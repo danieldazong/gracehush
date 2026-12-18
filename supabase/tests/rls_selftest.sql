@@ -36,6 +36,21 @@
 -- 2026-11-20 (supabase/migrations/20261120120000_scholar_free_conversation.sql): checks 97 to 100 prove the record of the free
 -- conversation with Scholar: the server's two functions and who may call them, one conversation per account, the app reading only
 -- its own row, and that the record goes with the account and outlives its conversation. Run it after that migration.
+--
+-- 2026-12-16 (prompt 42, supabase/migrations/20261216120000_prayers_of_their_own.sql): checks 101 to 104 prove a prayer of the
+-- person's own: the status 'prayer' and the shape of its row, that the app can answer a saved prayer and never untrack it, that
+-- only the server writes its day, status, words and name, and the index of the daily ceiling. Run it after that migration.
+--
+-- 2026-12-17 (prompt 45, supabase/migrations/20261217130000_reading_plans.sql): checks 106 to 115 prove the reading plans: the
+-- catalog only the server reads, a person's journeys and ticks under row level security (their own alone, another's invisible
+-- and a tick on another's journey refused), an unknown plan refused, the same plan twice refused while it runs and accepted once
+-- finished, a fourth unfinished journey refused for the app and the server, the app writing only the columns it is granted,
+-- a visitor touching nothing, the private bucket of plan files with no storage policy, the cascade from the account, and every
+-- policy naming the person. Run it after that migration.
+--
+-- 2026-12-17 (prompt 46, supabase/migrations/20261217150000_bible_audio.sql): check 116 proves the spoken readings' bucket:
+-- private, WAV and MP3 up to 25 MB, with no storage policy naming it (only the server writes and reads it, and the app is handed
+-- a short-lived link). Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -1571,7 +1586,342 @@ begin
                      where conrelid = 'public.scholar_free_use'::regclass and contype = 'f'
                        and confrelid = 'public.scholar_conversations'::regclass));
 
-  -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows and talks.
+  -- ===== A prayer of the person's own (supabase/migrations/20261216120000_prayers_of_their_own.sql) =====
+  -- The server saves a prayer as a row in 'prayer': its day, its words, no devotional. Since prompt 44 (one entry, two views) it
+  -- may be on no list: an entry saved from Today that asks for nothing, or one the person removed from Prayers. Any other shape
+  -- is refused, and the status check still refuses a word it does not know.
+  insert into rls_results values (101, 'a saved entry is accepted, tracked or not, and a prayer row without its shape is refused',
+    pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries
+           (user_id, input_type, processing_status, prayed_at, transcript, is_active_prayer, prayer_title)
+         values ('selftest_a', 'text', 'prayer', now(), 'Lord, guide me in this new job.', true, 'My new job')$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries
+           (user_id, input_type, processing_status, prayed_at, transcript, is_answered, answered_at)
+         values ('selftest_a', 'audio', 'prayer', now(), 'Thank you for the answer.', true, now())$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries
+           (user_id, input_type, processing_status, prayed_at, transcript, is_active_prayer, devotional_script)
+         values ('selftest_a', 'text', 'prayer', now(), 'Lord, guide me.', true, 'A devotional.')$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries (user_id, input_type, processing_status, transcript, is_active_prayer)
+         values ('selftest_a', 'text', 'prayer', 'Lord, guide me.', true)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries (user_id, input_type, processing_status, prayed_at, is_active_prayer)
+         values ('selftest_a', 'audio', 'prayer', now(), true)$q$) = '23514'
+    -- An entry on no list (prompt 44): a saved entry that is not a prayer request.
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries (user_id, input_type, processing_status, prayed_at, transcript)
+         values ('selftest_a', 'text', 'prayer', now(), 'Today was long and I am tired.')$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries (user_id, input_type, processing_status)
+         values ('selftest_a', 'text', 'archived')$q$) = '23514'
+    -- A prayer that has its reflection is a ready row that keeps its day.
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.journal_entries
+           (user_id, input_type, processing_status, prayed_at, transcript, is_active_prayer, devotional_script)
+         values ('selftest_a', 'text', 'ready', now() - interval '3 days', 'Lord, guide me.', true, 'A devotional.')$q$)
+      = 'ok:1');
+
+  -- The app can mark a saved prayer answered, move it back, and (prompt 44) remove it from Prayers: it stays on Today.
+  insert into rls_results values (102, 'the app answers a saved prayer, moves it back, and removes it from Prayers',
+    pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.journal_entries
+           (id, user_id, input_type, processing_status, prayed_at, transcript, is_active_prayer)
+         values ('a1000000-0000-4000-8000-000000000042', 'selftest_a', 'text', 'prayer', now(), 'Lord, guide me.', true)$q$,
+      $q$update public.journal_entries set is_active_prayer = false
+         where id = 'a1000000-0000-4000-8000-000000000042'$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.journal_entries
+           (id, user_id, input_type, processing_status, prayed_at, transcript, is_active_prayer)
+         values ('a1000000-0000-4000-8000-000000000042', 'selftest_a', 'text', 'prayer', now(), 'Lord, guide me.', true)$q$,
+      $q$update public.journal_entries set is_answered = true, answered_at = now(), answered_notes = 'Thank you.'
+         where id = 'a1000000-0000-4000-8000-000000000042'$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.journal_entries
+           (id, user_id, input_type, processing_status, prayed_at, transcript, is_active_prayer, is_answered, answered_at)
+         values ('a1000000-0000-4000-8000-000000000042', 'selftest_a', 'text', 'prayer', now(), 'Lord, guide me.', true,
+                 true, now())$q$,
+      $q$update public.journal_entries set is_active_prayer = true, is_answered = false, answered_at = null,
+           answered_notes = null
+         where id = 'a1000000-0000-4000-8000-000000000042'$q$) = 'ok:1');
+
+  -- Only the server writes a prayer: the app cannot write its day, its status, its words or its name, and still cannot insert.
+  insert into rls_results values (103, 'the app reads a prayer''s day and cannot write it, the status, the words or the name',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$select prayed_at from public.journal_entries where id = 'a0000000-0000-4000-8000-000000000001'$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.journal_entries set prayed_at = now()
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.journal_entries set processing_status = 'prayer'
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.journal_entries set transcript = 'Other words.'
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.journal_entries set prayer_title = 'Another name'
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.journal_entries (user_id, input_type, processing_status, prayed_at, transcript, is_active_prayer)
+         values ('selftest_a', 'text', 'prayer', now(), 'Lord, guide me.', true)$q$) = '42501');
+
+  -- The daily ceiling of new prayers reads a person's prayers of one day through its own partial index.
+  insert into rls_results values (104, 'a person''s prayers by day have their own index, on the rows that were prayers',
+    exists (select 1 from pg_indexes
+             where schemaname = 'public' and tablename = 'journal_entries'
+               and indexname = 'journal_entries_user_prayed_idx'
+               and indexdef like '%(user_id, prayed_at)%' and indexdef like '%WHERE (prayed_at IS NOT NULL)%'));
+
+  -- ===== One entry, two views (supabase/migrations/20261217120000_one_entry_two_views.sql) =====
+  -- The week dots and the streak light for any entry: a day with a saved entry (status 'prayer') counts like a day with a
+  -- finished reflection, by created_at. An entry still being saved (processing, with its day) does not.
+  insert into rls_results values (105, 'the run of days counts a saved entry''s day, and not an entry still being saved',
+    pg_temp.value_as('authenticated', claims_s, array[new_s, entries_s || format(
+      $q$('selftest_s', 'text', 'ready', false, 'd', pg_temp.noon(%1$L, 1))$q$, streak_zone), format(
+      $q$insert into public.journal_entries (user_id, input_type, processing_status, prayed_at, transcript, created_at)
+         values ('selftest_s', 'text', 'prayer', pg_temp.noon(%1$L, 0), 'Today was long.', pg_temp.noon(%1$L, 0))$q$,
+      streak_zone)], streak) = 'ok:2'
+    and pg_temp.value_as('authenticated', claims_s, array[new_s, format(
+      $q$insert into public.journal_entries (user_id, input_type, processing_status, prayed_at, transcript, created_at)
+         values ('selftest_s', 'text', 'prayer', pg_temp.noon(%1$L, 0), 'Today was long.', pg_temp.noon(%1$L, 0))$q$,
+      streak_zone)], streak) = 'ok:1'
+    and pg_temp.value_as('authenticated', claims_s, array[new_s, format(
+      $q$insert into public.journal_entries (user_id, input_type, processing_status, prayed_at, created_at)
+         values ('selftest_s', 'text', 'processing', pg_temp.noon(%1$L, 0), pg_temp.noon(%1$L, 0))$q$,
+      streak_zone)], streak) = 'ok:0');
+
+  -- ===== Reading plans (supabase/migrations/20261217130000_reading_plans.sql) =====
+  -- The catalog of the fifteen plans is the server's: the app holds the same list in its code and has no grant here.
+  insert into rls_results values (106, 'the catalog holds the fifteen plans, under row level security, and only the server reads it',
+    (select count(*) from public.reading_plans) = 15
+    and (select relrowsecurity from pg_class where oid = 'public.reading_plans'::regclass)
+    and pg_temp.try_as('service_role', no_claims, null, 'select * from public.reading_plans') = 'ok:15'
+    and pg_temp.try_as('authenticated', claims_a, null, 'select * from public.reading_plans') = '42501'
+    and pg_temp.try_as('anon', no_claims, null, 'select * from public.reading_plans') = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.reading_plans (id, arrangement, span, total_days)
+         values ('selftest-plan', 'traditional', '1_year', 365)$q$) = '42501');
+
+  -- A person starts a journey with the id the phone made, reads, finishes and stops their own, and sees nothing of another's.
+  insert into rls_results values (107, 'a person starts, reads, finishes and stops their own journeys, and another''s are invisible',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000001', 'traditional-order', current_date)$q$) = 'ok:1'
+    and pg_temp.value_as('authenticated', claims_a, array[
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date),
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date)$q$],
+      'select count(*)::text from public.reading_journeys') = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date),
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date)$q$,
+      $q$update public.reading_journeys set finished_at = now()
+         where id = 'e1000000-0000-4000-8000-000000000001'$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date)$q$,
+      $q$update public.reading_journeys set finished_at = now()
+         where id = 'e1000000-0000-4000-8000-000000000002'$q$) = 'ok:0'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$delete from public.reading_journeys where id = 'e1000000-0000-4000-8000-000000000001'$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date)$q$,
+      $q$delete from public.reading_journeys where id = 'e1000000-0000-4000-8000-000000000002'$q$) = 'ok:0');
+
+  -- A tick is the person's own: one on another's journey has no row to point at (the composite key carries the person), and
+  -- a journey's ticks go with it.
+  insert into rls_results values (108, 'a person ticks and unticks their own readings, a tick on another''s journey is refused, and ticks go with the journey',
+    pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, day, position, read_at)
+         values ('e1000000-0000-4000-8000-000000000001', 1, 0, now())$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, day, position, read_at)
+         values ('e1000000-0000-4000-8000-000000000002', 1, 0, now())$q$) = '23503'
+    and pg_temp.value_as('authenticated', claims_a, array[
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date),
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, user_id, day, position) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 1, 0),
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 1, 0)$q$],
+      'select count(*)::text from public.reading_progress') = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date);
+         insert into public.reading_progress (journey_id, user_id, day, position) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 1, 0)$q$,
+      $q$delete from public.reading_progress
+         where journey_id = 'e1000000-0000-4000-8000-000000000001' and day = 1 and position = 0$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, day, position)
+         values ('e1000000-0000-4000-8000-000000000001', 1461, 0)$q$) = '23514'
+    and pg_temp.value_as('service_role', no_claims, array[
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, user_id, day, position) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 1, 0),
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 1, 1)$q$,
+      $q$delete from public.reading_journeys where id = 'e1000000-0000-4000-8000-000000000001'$q$],
+      $q$select count(*)::text from public.reading_progress
+         where journey_id = 'e1000000-0000-4000-8000-000000000001'$q$) = 'ok:0');
+
+  -- A journey names a plan of the catalog (the check runs as the owner: the app needs no grant on the catalog), the same plan is
+  -- never followed twice at once, and a finished journey lets the plan be started again.
+  insert into rls_results values (109, 'an unknown plan is refused, the same plan twice is refused while it runs, and may start again once finished',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000003', 'no-such-plan', current_date)$q$) = '23503'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000003', 'traditional-order', current_date)$q$) = '23505'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, finished_at) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date, now())$q$,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000003', 'traditional-order', current_date)$q$) = 'ok:1'
+    -- Another person's journey of the same plan is no clash.
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000003', 'traditional-order', current_date)$q$) = 'ok:1'
+    and exists (select 1 from pg_indexes
+                 where schemaname = 'public' and tablename = 'reading_journeys'
+                   and indexname = 'reading_journeys_one_open_per_plan'
+                   and indexdef like '%(user_id, plan_id)%' and indexdef like '%WHERE (finished_at IS NULL)%'));
+
+  -- Three unfinished journeys at most, counted for the new row's person alone, and a finished one does not count.
+  insert into rls_results values (110, 'a fourth unfinished journey is refused for the app and for the server; a finished one and another''s do not count',
+    pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date),
+           ('e1000000-0000-4000-8000-000000000004', 'selftest_a', 'chronological-1-year', current_date),
+           ('e1000000-0000-4000-8000-000000000005', 'selftest_a', 'balanced-1-year', current_date)$q$,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000006', 'balanced-6-month', current_date)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date),
+           ('e1000000-0000-4000-8000-000000000004', 'selftest_a', 'chronological-1-year', current_date),
+           ('e1000000-0000-4000-8000-000000000005', 'selftest_a', 'balanced-1-year', current_date)$q$,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000006', 'selftest_a', 'balanced-6-month', current_date)$q$) = '23514'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, finished_at) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date, now()),
+           ('e1000000-0000-4000-8000-000000000004', 'selftest_a', 'chronological-1-year', current_date, null),
+           ('e1000000-0000-4000-8000-000000000005', 'selftest_a', 'balanced-1-year', current_date, null)$q$,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000006', 'balanced-6-month', current_date)$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date),
+           ('e1000000-0000-4000-8000-000000000007', 'selftest_b', 'chronological-1-year', current_date),
+           ('e1000000-0000-4000-8000-000000000008', 'selftest_b', 'balanced-1-year', current_date)$q$,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000006', 'balanced-6-month', current_date)$q$) = 'ok:1');
+
+  -- The app writes only the columns it is granted: a journey's id, plan and start at the insert, finished_at after it, and a
+  -- tick's four columns at the insert; never user_id or created_at, and never an update of a tick.
+  insert into rls_results values (111, 'the app cannot write user_id, created_at, a journey''s plan or start after the insert, or update a tick',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000003', 'selftest_a', 'traditional-order', current_date)$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, created_at)
+         values ('e1000000-0000-4000-8000-000000000003', 'traditional-order', current_date, now())$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$update public.reading_journeys set plan_id = 'balanced-1-year'
+         where id = 'e1000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$update public.reading_journeys set starts_on = current_date - 1
+         where id = 'e1000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$update public.reading_journeys set user_id = 'selftest_b'
+         where id = 'e1000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, user_id, day, position)
+         values ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 1, 0)$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date);
+         insert into public.reading_progress (journey_id, user_id, day, position) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 1, 0)$q$,
+      $q$update public.reading_progress set read_at = now()
+         where journey_id = 'e1000000-0000-4000-8000-000000000001'$q$) = '42501');
+
+  insert into rls_results values (112, 'a visitor can touch neither journeys nor ticks',
+    pg_temp.try_as('anon', no_claims, null, 'select * from public.reading_journeys') = '42501'
+    and pg_temp.try_as('anon', no_claims, null, 'select * from public.reading_progress') = '42501'
+    and pg_temp.try_as('anon', no_claims, null,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000003', 'traditional-order', current_date)$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, null, 'delete from public.reading_journeys') = '42501'
+    and pg_temp.try_as('anon', no_claims, null, 'delete from public.reading_progress') = '42501');
+
+  -- The plan files: a private bucket of JSON files up to 1 MB, with no storage policy naming it (only the server reads it).
+  insert into rls_results values (113, 'the plan files live in a private bucket of JSON up to 1 MB that no app role may read',
+    exists (select 1 from storage.buckets
+            where id = 'reading-plans' and not public and file_size_limit = 1048576
+              and allowed_mime_types = array['application/json'])
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'storage' and tablename = 'objects'
+                      and (coalesce(qual, '') like '%reading-plans%' or coalesce(with_check, '') like '%reading-plans%')));
+
+  -- Everything of a person here goes with their account.
+  insert into rls_results values (114, 'a person''s journeys and ticks go with their account',
+    pg_temp.value_as('service_role', no_claims, array[
+      $q$insert into public.users_profile (id) values ('selftest_rp')$q$,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000009', 'selftest_rp', 'traditional-order', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, user_id, day, position) values
+           ('e1000000-0000-4000-8000-000000000009', 'selftest_rp', 1, 0)$q$,
+      $q$delete from public.users_profile where id = 'selftest_rp'$q$],
+      $q$select ((select count(*) from public.reading_journeys where user_id = 'selftest_rp')
+              + (select count(*) from public.reading_progress where journey_id = 'e1000000-0000-4000-8000-000000000009'))::text$q$)
+      = 'ok:0');
+
+  -- Every policy on the two tables names the person: a row is read, written or deleted only by its own user_id.
+  insert into rls_results values (115, 'every policy on journeys and ticks names the person, in its using and its with check',
+    (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_journeys') = 4
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_progress') = 3
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'public' and tablename in ('reading_journeys', 'reading_progress')
+                      and ((cmd in ('SELECT', 'DELETE', 'UPDATE', 'ALL') and coalesce(qual, '') not like '%requesting_user_id%')
+                        or (cmd in ('INSERT', 'UPDATE', 'ALL') and coalesce(with_check, '') not like '%requesting_user_id%'))));
+
+  -- The spoken readings (prompt 46): a private bucket of WAV and MP3 files up to 25 MB, with no storage policy naming it.
+  insert into rls_results values (116, 'the spoken readings live in a private bucket of WAV and MP3 up to 25 MB that no app role may read',
+    exists (select 1 from storage.buckets
+            where id = 'bible-audio' and not public and file_size_limit = 26214400
+              and allowed_mime_types = array['audio/wav', 'audio/mpeg'])
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'storage' and tablename = 'objects'
+                      and (coalesce(qual, '') like '%bible-audio%' or coalesce(with_check, '') like '%bible-audio%')));
+
+  -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
+  -- and ticks.
   delete from public.users_profile where id like 'selftest\_%';
   -- The fixtures fired the broadcast triggers (step 33). Their messages went to self-test topics that no account can join; they go
   -- too where this role may delete them (a hosted project's editor may not: they stay until Supabase drops the day's table).

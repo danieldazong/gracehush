@@ -196,6 +196,36 @@ from (
                                    from (values ('anon'), ('authenticated')) as r (name)
                                    where has_table_privilege(r.name, 'public.scholar_free_use', 'insert, update, delete')),
                                   ''), 'nothing')
-        end)
+        end),
+    (25, 'Reading plans (prompt 45)',
+        case
+          when to_regclass('public.reading_journeys') is null then 'absent'
+          else 'exists, row level security '
+               || case when (select relrowsecurity from pg_class where oid = to_regclass('public.reading_journeys'))
+                       then 'on' else 'OFF' end
+               || ', the app may read: '
+               || coalesce(nullif((select string_agg(r.name, ', ' order by r.name)
+                                   from (values ('anon'), ('authenticated')) as r (name)
+                                   where has_table_privilege(r.name, 'public.reading_journeys', 'select')), ''), 'nothing')
+               -- Read through query_to_xml, so the table's name is resolved only when this branch runs: a plain subquery
+               -- would make the whole preflight fail to parse on a database that has no reading tables yet.
+               || ', plans in the catalog: '
+               || coalesce((xpath('/row/c/text()',
+                                  query_to_xml('select count(*) as c from public.reading_plans', false, true, '')))[1]::text,
+                           '0')
+               || ', bucket reading-plans: '
+               || coalesce((select case when public then 'PUBLIC' else 'private' end from storage.buckets
+                             where id = 'reading-plans'), 'absent')
+        end),
+    (26, 'Spoken readings (prompt 46)',
+        coalesce((select 'bucket bible-audio: ' || case when public then 'PUBLIC' else 'private' end
+                         || ', limit ' || coalesce(file_size_limit::text, 'none') || ' bytes'
+                         || ', types ' || coalesce(array_to_string(allowed_mime_types, ' '), 'any')
+                         || ', storage policies naming it: '
+                         || (select count(*) from pg_policies
+                              where schemaname = 'storage' and tablename = 'objects'
+                                and (coalesce(qual, '') like '%bible-audio%' or coalesce(with_check, '') like '%bible-audio%'))::text
+                  from storage.buckets where id = 'bible-audio'),
+                 'bucket bible-audio: absent'))
 ) as checks (position, item, found)
 order by position;

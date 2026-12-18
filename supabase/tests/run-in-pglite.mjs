@@ -47,6 +47,10 @@ const HELP = migrations.find((name) => name.includes("help_lines"));
 const VOICE = migrations.find((name) => name.includes("scholar_voice"));
 const CREDITS = migrations.find((name) => name.includes("scholar_credits"));
 const FREE = migrations.find((name) => name.includes("scholar_free_conversation"));
+const PRAYERS = migrations.find((name) => name.includes("prayers_of_their_own"));
+const ENTRY = migrations.find((name) => name.includes("one_entry_two_views"));
+const READING = migrations.find((name) => name.includes("reading_plans"));
+const AUDIO = migrations.find((name) => name.includes("bible_audio"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 const lf = (text) => text.replace(/\r\n/g, "\n");
@@ -232,7 +236,9 @@ for (const model of MODELS) {
             (select count(*) from public.scholar_safety_daily)::int as scholar_safety_daily,
             (select count(*) from public.scholar_voice_sessions)::int as scholar_voice_sessions,
             (select count(*) from public.scholar_credits)::int as scholar_credits,
-            (select count(*) from public.scholar_free_use)::int as scholar_free_use`,
+            (select count(*) from public.scholar_free_use)::int as scholar_free_use,
+            (select count(*) from public.reading_journeys)::int as reading_journeys,
+            (select count(*) from public.reading_progress)::int as reading_progress`,
   );
   console.log("rows left behind by the tests:", JSON.stringify(left.rows[0]));
   if (Object.values(left.rows[0]).some((count) => count !== 0)) failures += 1;
@@ -330,10 +336,12 @@ if (process.argv.includes("--negative")) {
     ["a heavy moment is never a prayer (crisis_not_prayer stays)", "off", dropLine("alter table public.journal_entries drop constraint if exists crisis_not_prayer;"), [44, 67], HEAVY],
     ["a heavy moment has no first line (validation_line_crisis stays)", "off", dropLine("alter table public.journal_entries drop constraint if exists validation_line_crisis;"), [65, 67], HEAVY],
     ["a heavy moment gets no affirmations (the old trigger stays)", "off", (sql) => sql.replace("drop trigger if exists daily_affirmations_no_crisis on public.daily_affirmations;", "").replace("drop function if exists public.reject_affirmation_for_crisis_entry();", ""), [31, 67], HEAVY],
-    ["the run skips heavy moments", "off", (sql) => sql.replace("and e.devotional_script is not null", "and not e.is_crisis"), [64], HEAVY],
-    ["the run counts entries with no devotional", "off", (sql) => sql.replace(/\s+and e\.devotional_script is not null/, ""), [64], HEAVY],
-    ["the run counts every day with a reflection", "off", (sql) => sql.replace("(select count(*)::int from ranked where local_day = start_day - (n - 1))", "(select count(*)::int from days)"), [64], HEAVY],
-    ["visitors may ask for the run of reflection days", "off", (sql) => sql + "\ngrant execute on function public.reflection_streak_days(text) to anon;", [64], HEAVY],
+    // The run of days is made again by prompt 44's migration (it counts a saved entry's day too), so these four variants break
+    // that copy of the function: broken in the heavy-moments migration alone, they would be written over and never caught.
+    ["the run skips heavy moments", "off", (sql) => sql.replace("and e.devotional_script is not null", "and not e.is_crisis"), [64], ENTRY],
+    ["the run counts entries with no devotional", "off", (sql) => sql.replace(/\s+and e\.devotional_script is not null/, ""), [64], ENTRY],
+    ["the run counts every day with a reflection", "off", (sql) => sql.replace("(select count(*)::int from ranked where local_day = start_day - (n - 1))", "(select count(*)::int from days)"), [64], ENTRY],
+    ["visitors may ask for the run of reflection days", "off", (sql) => sql + "\ngrant execute on function public.reflection_streak_days(text) to anon;", [64], ENTRY],
     // Affirmation verses (step 37, its own migration).
     ["a verse with no reference, or a reference with no words", "off", dropLine(/alter table public\.daily_affirmations add constraint affirmation_verse_pair\s+check \(\(verse_reference is null\) = \(verse_text is null\)\);/), [68], VERSES],
     ["a verse of any length", "off", (sql) => sql.replace("char_length(verse_text) between 1 and 200", "true").replace("char_length(verse_reference) between 1 and 60", "true"), [68], VERSES],
@@ -395,6 +403,37 @@ if (process.argv.includes("--negative")) {
     ["the free conversation does not follow the account", "off", (sql) => sql.replace("references public.users_profile (id) on delete cascade", "references public.users_profile (id)"), [100], FREE],
     ["deleting the free conversation gives it back", "off", (sql) => sql.replace("  conversation_id uuid        not null,", "  conversation_id uuid        not null references public.scholar_conversations (id) on delete cascade,"), [100], FREE],
     ["ON: the free conversation keeps the API roles' default grants", "on", dropLine("revoke all on public.scholar_free_use from anon, authenticated;"), [99], FREE],
+    // A prayer of the person's own (prompt 42, its own migration). The row shape is made again by prompt 44's migration, so its
+    // variants are made there.
+    ["no status for a saved prayer", "off", (sql) => sql.replace("'ready', 'failed', 'prayer')", "'ready', 'failed')"), [101, 102], PRAYERS],
+    ["the app may write a prayer's day", "off", (sql) => sql + "\ngrant update (prayed_at) on public.journal_entries to authenticated;", [103], PRAYERS],
+    ["the app may write a prayer's words and name", "off", (sql) => sql + "\ngrant update (transcript, prayer_title) on public.journal_entries to authenticated;", [103], PRAYERS],
+    ["no index for the daily ceiling", "off", dropLine(/create index if not exists journal_entries_user_prayed_idx\s+on public\.journal_entries \(user_id, prayed_at\) where prayed_at is not null;/), [104], PRAYERS],
+    // One entry, two views (prompt 44, its own migration).
+    ["a prayer row of any shape (no prayer_row_shape)", "off", dropLine(/alter table public\.journal_entries add constraint prayer_row_shape\s+check \(processing_status <> 'prayer' or \(\s+prayed_at is not null and transcript is not null and devotional_script is null\)\);/), [101], ENTRY],
+    ["a saved entry must still be tracked or answered (prompt 42's clause kept)", "off", (sql) => sql.replace("transcript is not null and devotional_script is null));", "transcript is not null and devotional_script is null\n    and (is_active_prayer or is_answered)));"), [101, 102], ENTRY],
+    ["the run of days ignores a saved entry", "off", (sql) => sql.replace(" or e.processing_status = 'prayer')", ")"), [105], ENTRY],
+    ["the run of days counts an entry still being saved", "off", (sql) => sql.replace("or e.processing_status = 'prayer')", "or e.prayed_at is not null)"), [105], ENTRY],
+    // Reading plans (prompt 45, its own migration).
+    ["row level security off on the journeys", "off", (sql) => sql.replace("alter table public.reading_journeys enable row level security;", "alter table public.reading_journeys disable row level security;"), [107], READING],
+    ["row level security off on the ticks", "off", (sql) => sql.replace("alter table public.reading_progress enable row level security;", "alter table public.reading_progress disable row level security;"), [108], READING],
+    ["the insert policy on journeys takes any row (no with check of the person)", "off", (sql) => sql.replace("create policy reading_journeys_insert_own on public.reading_journeys\n  for insert to authenticated\n  with check (user_id = (select public.requesting_user_id()));", "create policy reading_journeys_insert_own on public.reading_journeys\n  for insert to authenticated\n  with check (true);"), [115], READING],
+    ["the app may write user_id (in the insert grant)", "off", (sql) => sql.replace("grant insert (id, plan_id, starts_on) on public.reading_journeys to authenticated;", "grant insert (id, user_id, plan_id, starts_on) on public.reading_journeys to authenticated;"), [111], READING],
+    ["the app may move a journey's start (in the update grant)", "off", (sql) => sql.replace("grant update (finished_at) on public.reading_journeys to authenticated;", "grant update (finished_at, starts_on) on public.reading_journeys to authenticated;"), [111], READING],
+    ["no limit of three open journeys (no trigger)", "off", dropLine(/create trigger reading_journeys_open_limit\s+before insert on public\.reading_journeys\s+for each row execute function public\.reading_journeys_open_limit\(\);/), [110], READING],
+    ["the same plan may run twice (no unique index)", "off", dropLine(/create unique index if not exists reading_journeys_one_open_per_plan\s+on public\.reading_journeys \(user_id, plan_id\)\s+where finished_at is null;/), [109], READING],
+    ["ticks do not go with their journey (no cascade)", "off", (sql) => sql.replace("references public.reading_journeys (id, user_id) on delete cascade,", "references public.reading_journeys (id, user_id),"), [108, 114], READING],
+    ["journeys do not go with the account (no cascade)", "off", (sql) => sql.replace("references public.users_profile (id) on delete cascade,", "references public.users_profile (id),"), [114], READING],
+    ["the plan files' bucket is public", "off", (sql) => sql.replace("values ('reading-plans', 'reading-plans', false,", "values ('reading-plans', 'reading-plans', true,").replace("      public = false,", "      public = true,"), [113], READING],
+    ["a storage policy lets the app read the plan files", "off", (sql) => sql + "\ncreate policy reading_plans_read_any on storage.objects for select to authenticated using (bucket_id = 'reading-plans');", [113], READING],
+    ["the app may read the catalog", "off", (sql) => sql + "\ngrant select on public.reading_plans to authenticated;\ncreate policy reading_plans_read_all on public.reading_plans for select to authenticated using (true);", [106], READING],
+    ["a tick may be updated", "off", (sql) => sql + "\ngrant update on public.reading_progress to authenticated;\ncreate policy reading_progress_update_own on public.reading_progress for update to authenticated using (user_id = (select public.requesting_user_id())) with check (user_id = (select public.requesting_user_id()));", [111], READING],
+    ["ON: the reading tables keep the API roles' default grants", "on", dropLine("revoke all on public.reading_journeys, public.reading_progress from public, anon, authenticated;"), [112], READING],
+    // The spoken readings' bucket (prompt 46, its own migration).
+    ["the spoken readings' bucket is public", "off", (sql) => sql.replace("values ('bible-audio', 'bible-audio', false,", "values ('bible-audio', 'bible-audio', true,").replace("      public = false,", "      public = true,"), [116], AUDIO],
+    ["a storage policy lets the app read the spoken readings", "off", (sql) => sql + " create policy bible_audio_read_any on storage.objects for select to authenticated using (bucket_id = 'bible-audio');", [116], AUDIO],
+    ["the spoken readings' bucket takes a file of any size", "off", (sql) => sql.replace("false, 26214400, array['audio/wav', 'audio/mpeg']", "false, null, array['audio/wav', 'audio/mpeg']").replace("      file_size_limit = excluded.file_size_limit,", "      file_size_limit = null,"), [116], AUDIO],
+    ["the spoken readings' bucket takes a file of any type", "off", (sql) => sql.replace("array['audio/wav', 'audio/mpeg'])", "null)").replace("      allowed_mime_types = excluded.allowed_mime_types;", "      allowed_mime_types = null;"), [116], AUDIO],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],
