@@ -33,6 +33,8 @@ const STATUSES: readonly ProcessingStatus[] = [
   "processing",
   "ready",
   "failed",
+  // Prompt 42: a saved prayer, the person's words and no reflection.
+  "prayer",
 ];
 const PRAYER_CATEGORIES: readonly PrayerCategory[] = [
   "FAMILY & HEALING",
@@ -86,8 +88,7 @@ export function toUserProfile(row: UserProfileRow): UserProfile {
     },
     timezone: row.timezone || getDeviceTimezone(),
     ambientSound: pick(AMBIENT_SOUNDS, row.ambient_sound) ?? "off",
-    ambientVolume:
-      typeof volume === "number" && Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0.5,
+    ambientVolume: typeof volume === "number" && Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0.5,
     affirmationsEnabled: row.affirmations_enabled ?? true,
   };
 }
@@ -145,17 +146,26 @@ function toDevotional(row: EntryRow): Devotional | null {
   };
 }
 
+// A prayer (prompt 42) is a tracked or answered entry that is ready, a saved prayer ('prayer'), or a prayer whose reflection is
+// being written (processing, with its day). Anything else that is unfinished is never one. The server's response.ts has the same
+// rule.
+function isPrayerRow(row: EntryRow): boolean {
+  const status = getStatus(row);
+  return status === "ready" || status === "prayer" || (status === "processing" && !!row.prayed_at);
+}
+
 // is_active_prayer means "tracked as a prayer"; an answered prayer may or may not keep it.
 export function toPrayer(row: EntryRow): Prayer | null {
   const isAnswered = row.is_answered === true;
-  if (!isFinished(row) || !(row.is_active_prayer === true || isAnswered)) return null;
+  if (!isPrayerRow(row) || !(row.is_active_prayer === true || isAnswered)) return null;
   return {
     id: row.id,
     title: row.prayer_title ?? "",
     category: pick(PRAYER_CATEGORIES, row.prayer_category),
     summary: row.prayer_summary ?? "",
     scriptureReference: row.scripture_reference ?? null,
-    createdAt: row.created_at,
+    // The day it was saved (prompt 42), or the entry's own for a reflection tracked before 1.1.
+    createdAt: row.prayed_at ?? row.created_at,
     isAnswered,
     answeredAt: isAnswered ? (row.answered_at ?? null) : null,
     answeredNote: isAnswered ? (row.answered_notes ?? null) : null,
@@ -170,6 +180,9 @@ export function toJournalEntry(row: EntryRow): JournalEntry {
     clientEntryId: row.client_entry_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at ?? row.created_at,
+    prayedAt: row.prayed_at ?? null,
+    // Prompt 44: an entry of the person's own keeps its name whether or not it is on Prayers.
+    name: row.prayed_at ? (row.prayer_title ?? null) : null,
     inputType: pick(INPUT_TYPES, row.input_type) ?? "text",
     transcript: row.transcript ?? null,
     dominantEmotion: finished ? (row.dominant_emotion ?? null) : null,
@@ -240,6 +253,8 @@ export function toScholarMessage(row: MessageRow): ScholarMessage {
     helpLine: role === "scholar" && isHeavy ? (pick(HELP_KINDS, typeof help === "string" ? help : null) ?? "crisis") : null,
     // A welcome (scholar-v3) shows the situations' chips under it; never in a heavy conversation.
     welcome: role === "scholar" && !isHeavy && content?.welcome === true,
+    // A goodbye (scholar-v5) ends a live talk once it has been spoken; never in a heavy conversation.
+    farewell: role === "scholar" && !isHeavy && content?.farewell === true,
     createdAt: row.created_at,
   };
 }

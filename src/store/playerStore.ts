@@ -6,7 +6,7 @@ import { KEEP_SESSION_ACTIVE, LOAD_TIMEOUT_MS, NEW_REFLECTION_AMBIENT, PLAYER_UP
 import { setAmbientBed, setAmbientRemoteHandler, stopAmbient } from "@/services/ambientPlayer";
 import { setSessionMode } from "@/services/audioSession";
 import { forgetDevotionalFile, getDevotionalFile } from "@/services/devotionalAudio";
-import { activateLockScreen, clearLockScreen } from "@/services/lockScreen";
+import { activateLockScreen, clearLockScreen, ownsLockScreen } from "@/services/lockScreen";
 import type {
   AmbientDefault,
   AmbientSound,
@@ -282,6 +282,8 @@ async function startPlayback(gen: number) {
       if (gen !== generation || player !== current || !wantsPlaying) return;
     }
     playRequested = true;
+    // The day's readings may have taken the lock screen while this devotional was paused (prompt 46): whichever plays takes it.
+    if (track !== null && !ownsLockScreen(current)) activateLockScreen(current, track);
     current.play();
   } catch {
     failPlayback();

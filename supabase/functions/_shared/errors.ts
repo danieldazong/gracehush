@@ -1,7 +1,8 @@
 // One error format for every Edge Function: { error: { code, message, requestId } }. The 402 (LIMIT_REACHED) also carries
 // the saved entry's id and the week's usage beside `error` (step 22, AppError.details).
 // Each function's contract (process-entry/contracts.ts) lists the codes that function can answer with, and the app's
-// copy of that list must match (src/types/contractParity.ts checks it). process-entry never answers NOT_FOUND;
+// copy of that list must match (src/types/contractParity.ts checks it). process-entry answers NOT_FOUND only for "Reflect on
+// this" on a row that is not this person's saved prayer (prompt 42);
 // confirm-scripture does, and so does delete-entry (which also answers ALREADY_PROCESSING, for a reflection that is still
 // being made). sync-subscription (step 30) answers NOT_FOUND for a caller with no profile and BILLING_UNAVAILABLE when
 // RevenueCat cannot be read. delete-account (step 31) answers DELETE_INCOMPLETE when a step of the deletion failed: what was done
@@ -9,7 +10,12 @@
 // reflection that already has all ten affirmations. scholar-turn (step 38) answers SCHOLAR_UNAVAILABLE (503) while the server's
 // switch is off or the free daily budget is used up; never for a flagged message or in a heavy conversation. It answers
 // SCHOLAR_ADULTS_ONLY (403, 2026-11-11) for a clear message from an account Scholar was closed for, after the person said they are
-// under 18; a message that shows danger is still answered, with full care.
+// under 18; a message that shows danger is still answered, with full care. read-bible (prompt 43) answers NOT_FOUND for a book or
+// chapter the Bible does not have (the app goes back to the book list and never shows its message), and BIBLE_UNAVAILABLE (503)
+// when the Bible API could not be read. read-plan (prompt 45) answers NOT_FOUND for a plan the catalog does not have and
+// PLAN_UNAVAILABLE (503) when the plan's file is missing from its bucket or did not pass its checks. read-bible-audio (prompt
+// 46) answers AUDIO_OFF (503) while the server's switch for listening is off, and SPEECH_UNAVAILABLE (503) when the voice could
+// not read a part (speech off, set up wrong, or Google failing).
 
 export type ErrorCode =
   | "INVALID_REQUEST"
@@ -29,7 +35,11 @@ export type ErrorCode =
   | "DELETE_INCOMPLETE"
   | "AFFIRMATION_LIMIT"
   | "SCHOLAR_UNAVAILABLE"
-  | "SCHOLAR_ADULTS_ONLY";
+  | "SCHOLAR_ADULTS_ONLY"
+  | "BIBLE_UNAVAILABLE"
+  | "PLAN_UNAVAILABLE"
+  | "AUDIO_OFF"
+  | "SPEECH_UNAVAILABLE";
 
 export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   INVALID_REQUEST: 400,
@@ -50,6 +60,10 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   AFFIRMATION_LIMIT: 409,
   SCHOLAR_UNAVAILABLE: 503,
   SCHOLAR_ADULTS_ONLY: 403,
+  BIBLE_UNAVAILABLE: 503,
+  PLAN_UNAVAILABLE: 503,
+  AUDIO_OFF: 503,
+  SPEECH_UNAVAILABLE: 503,
 };
 
 // The only text a response ever carries about a failure: calm, user-safe, and never built from a provider's words.
@@ -74,6 +88,10 @@ export const MESSAGE_BY_CODE: Record<ErrorCode, string> = {
   SCHOLAR_UNAVAILABLE: "Scholar is resting right now. Please try again later.",
   SCHOLAR_ADULTS_ONLY:
     "Scholar is for adults, so it isn’t available on this account. If you think this is a mistake, write to support@nouvrix.com.",
+  BIBLE_UNAVAILABLE: "We couldn’t open this chapter. Please try again.",
+  PLAN_UNAVAILABLE: "We couldn’t load this plan. Please try again.",
+  AUDIO_OFF: "Listening isn’t available right now.",
+  SPEECH_UNAVAILABLE: "We couldn’t prepare the audio. Please try again.",
 };
 
 export class AppError extends Error {

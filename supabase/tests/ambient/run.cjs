@@ -736,6 +736,8 @@ const view = (store) => {
       }
       assert.deepEqual(mentioning(/from "@\/services\/ambientPlayer"/), [
         "src/screens/profile/ProfileScreen.tsx",
+        // Prompt 46: the day's readings stop the bed and the preview when they start, and pause when a preview starts.
+        "src/services/readingPlayer.ts",
         "src/services/recorder.ts",
         // Step 39: a live talk stops the bed (and the preview) before the microphone opens.
         "src/services/talkAudio.ts",

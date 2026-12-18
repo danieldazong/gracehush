@@ -55,3 +55,15 @@ verify_jwt = false
 [functions.scholar-voice-end]
 # Live voice (step 39): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
 verify_jwt = false
+
+[functions.read-bible]
+# The Bible tab (prompt 43): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
+verify_jwt = false
+
+[functions.read-plan]
+# Reading plans (prompt 45): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
+verify_jwt = false
+
+[functions.read-bible-audio]
+# Listening to a plan's readings (prompt 46): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
+verify_jwt = false

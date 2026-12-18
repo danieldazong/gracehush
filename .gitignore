@@ -68,3 +68,8 @@ example
 # pages and stay out of the public repository. The facts file is not inside site/, so uploading site/ publishes nothing but the pages.
 /site/
 /docs/site/facts.json
+
+# The lead's fifteen reading plan files (prompt 45), named {plan_id}.json: served to the app from the private reading-plans
+# bucket of each Supabase project, never from the public repository. Tests read them from here; the folder is filled from the
+# lead's zip.
+/reading-plans/

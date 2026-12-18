@@ -194,8 +194,14 @@ const DAY_MS = 86_400_000;
 function near(iso: string | null | undefined, at: number, message: string): void {
   assert(typeof iso === "string" && Math.abs(Date.parse(iso) - at) < 5_000, `${message}: ${iso}`);
 }
-const textBlock = (body: { blocks: { type: string }[] }) =>
-  (body.blocks.find((block) => block.type === "text") as { text: string } | undefined)?.text;
+// An answer's reply: its text blocks, in order. A lead passage stands between the reply's opening and its rest (scholar-v4), and
+// these fixtures are one paragraph, cut after its first sentence, so a space puts the reply back together.
+const textBlock = (body: { blocks: { type: string }[] }) => {
+  const texts = body.blocks.flatMap((block) =>
+    block.type === "text" ? [(block as { type: string; text: string }).text] : []
+  );
+  return texts.length === 0 ? undefined : texts.join(" ");
+};
 const scholarRows = (world: World, replyTo = MESSAGE) => world.messages.filter((row) => row.reply_to === replyTo);
 // The reference of an answer's passage card, or null.
 const cardOf = (body: { blocks: { type: string }[] }) => {
@@ -368,13 +374,18 @@ Deno.test(
     assertEquals(body.answer.role, "scholar");
     assertEquals(body.answer.replyTo, MESSAGE);
     assertEquals(body.answer.isHeavy, false);
-    // The lead passage, the text, the supporting passage, the prayer; every passage read from the Bible, as BSB.
-    assertEquals(body.answer.blocks.map((block) => block.type), ["passage", "text", "passage", "prayer"]);
-    const [lead, text, support, prayer] = body.answer.blocks;
+    // The reply's opening, the lead passage, the rest of the reply, the supporting passage, the prayer (scholar-v4: the person
+    // is answered before the verse is shown); every passage read from the Bible, as BSB.
+    assertEquals(body.answer.blocks.map((block) => block.type), ["text", "passage", "text", "passage", "prayer"]);
+    const [opening, lead, rest, support, prayer] = body.answer.blocks;
     assert(lead.type === "passage" && lead.scripture.reference === "Psalm 23:1" && lead.scripture.verified);
     assert(lead.type === "passage" && (lead.scripture.text ?? "").startsWith("The LORD is my shepherd"));
     assertEquals(lead.type === "passage" ? lead.scripture.translation : null, "BSB");
-    assertEquals(text, { type: "text", text: REPLY });
+    // The reply is one paragraph here, so its opening is its first sentence, and nothing of it is lost or said twice.
+    const cut = REPLY.indexOf(". ") + 1;
+    assertEquals(opening, { type: "text", text: REPLY.slice(0, cut) });
+    assertEquals(rest, { type: "text", text: REPLY.slice(cut + 1) });
+    assertEquals(textBlock(body.answer), REPLY);
     assert(support.type === "passage" && support.scripture.reference === "Psalm 46:1");
     assertEquals(prayer, { type: "prayer", text: PRAYER });
     // A Pro account with no credits row yet: this message's 4 credits start a window of 24 hours.
@@ -410,7 +421,7 @@ Deno.test(
     assertEquals(Object.keys(line), Object.keys(blankLogLine({ requestId: "x", status: 200 })));
     assertEquals(Object.keys(line).length, 43);
     assertEquals(line.reason, "scholar:answered");
-    assertEquals(line.promptVersion, "scholar-v3");
+    assertEquals(line.promptVersion, "scholar-v5");
     assertEquals(line.screen, "clear");
     assertEquals(line.inputType, "text");
     assertEquals(line.limit, "pro_ok");
@@ -448,6 +459,43 @@ Deno.test(
     assertEquals(next.conversation.title, "The Shepherd Who Stays");
     assertEquals(next.answer.welcome, false);
     assertEquals(Object.keys(scholarRows(world, NEXT)[0].content as Row), ["blocks"]);
+  }),
+);
+
+const FAREWELL_REPLY = "You’re welcome. I’m glad you came today, and I’ll be here whenever you want to talk again.";
+
+Deno.test(
+  "scholar-v5: a goodbye is saved as one with its words alone, and a reply that asks or prays is never one",
+  flow(async (world) => {
+    world.geminiQueue.push(geminiOk(answerOutput({ farewell: true, reply: FAREWELL_REPLY })));
+    const body = await ok(await send(world, typed("Thanks, I will stop here for now.")));
+    assertEquals(body.answer.farewell, true);
+    assertEquals(body.message.farewell, false);
+    // No passage card and no title, though the writer named both: a goodbye brings no new verse.
+    assertEquals(body.answer.blocks, [{ type: "text", text: FAREWELL_REPLY }]);
+    assertEquals(body.conversation.title, null);
+    assertEquals(scholarRows(world)[0].content, { blocks: [{ type: "text", text: FAREWELL_REPLY }], farewell: true });
+    assertEquals(lastLog(world).reason, "scholar:answered");
+
+    // A reply that asks something is no goodbye, whatever the writer marked: a live talk never ends on a question.
+    world.geminiQueue.push(
+      geminiOk(answerOutput({ farewell: true, reply: `${FAREWELL_REPLY} Is there anything else on your heart?` })),
+    );
+    const asked = await ok(await send(world, typed("Thanks, that is all.", { messageId: NEXT })));
+    assertEquals(asked.answer.farewell, false);
+    assert(!("farewell" in (scholarRows(world, NEXT)[0].content as Row)));
+  }),
+);
+
+Deno.test(
+  "scholar-v5: a heavy conversation never has a goodbye, whatever the writer says",
+  flow(async (world) => {
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(heavyAnswer({ farewell: true })));
+    const body = await ok(await send(world, typed(TIRED)));
+    assertEquals(body.answer.isHeavy, true);
+    assertEquals(body.answer.farewell, false);
+    assert(!("farewell" in (scholarRows(world)[0].content as Row)));
   }),
 );
 

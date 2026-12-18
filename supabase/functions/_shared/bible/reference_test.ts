@@ -5,6 +5,7 @@ import {
   MAX_VERSE_SPAN,
   parseReference,
   type ScriptureRef,
+  spokenChapter,
   spokenReference,
   validateRefShape,
 } from "./reference.ts";
@@ -121,6 +122,25 @@ Deno.test("spokenReference: how a passage is read aloud", () => {
   assertEquals(spoken("Jude 1:24–25"), "Jude, verses 24 through 25");
   assertEquals(spoken("3 John 1:2"), "Third John, verse 2");
   assertEquals(spoken("Philemon 1:6"), "Philemon, verse 6");
+});
+
+Deno.test("spokenChapter (prompt 46): how a whole chapter is read aloud", () => {
+  assertEquals(spokenChapter("GEN", 24), "Genesis chapter 24");
+  assertEquals(spokenChapter("PSA", 23), "Psalm 23");
+  assertEquals(spokenChapter("2KI", 4), "Second Kings chapter 4");
+  assertEquals(spokenChapter("1JN", 3), "First John chapter 3");
+  assertEquals(spokenChapter("SNG", 2), "Song of Solomon chapter 2");
+  // A book of one chapter is its name alone.
+  assertEquals(spokenChapter("JUD", 1), "Jude");
+  assertEquals(spokenChapter("3JN", 1), "Third John");
+  assertEquals(spokenChapter("PHM", 1), "Philemon");
+  for (const book of BSB_BOOKS) {
+    const text = spokenChapter(book.id, 1);
+    const tail = book.chapters === 1 ? "" : book.id === "PSA" ? " 1" : " chapter 1";
+    assert(text.endsWith(tail), `${book.id}: "${text}"`);
+    const name = text.slice(0, text.length - tail.length);
+    assert(name.length > 0 && !/[0-9]/.test(name), `${book.id}: "${text}" keeps a digit in the book's name`);
+  }
 });
 
 Deno.test("spokenReference: every book reads as words, with no digit left in its name", () => {

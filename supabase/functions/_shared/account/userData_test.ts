@@ -70,8 +70,8 @@ Deno.test(
   "collect: a person with no profile row and no entries reads as nothing, after one request per table",
   flow(async (world) => {
     const data = await collectUserData(createAdmin(), USER);
-    assertEquals(data, { profile: null, entries: [], conversations: [] });
-    assertEquals(world.requests.length, 5);
+    assertEquals(data, { profile: null, entries: [], conversations: [], readingPlans: [] });
+    assertEquals(world.requests.length, 7);
   }),
 );
 
@@ -122,6 +122,55 @@ Deno.test(
       data.conversations[index].messages.map((row) => (row.content as { blocks: { text: string }[] }).blocks[0].text);
     assertEquals(texts(0), ["First, first message.", "First, second message."]);
     assertEquals(texts(1), ["Second, first message."]);
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 45): the person's reading plans oldest first, each with its ticks by day and position in pages of 500, and nobody else's",
+  flow(async (world) => {
+    world.seedUser(USER);
+    world.seedUser("user_other");
+    const journey = (userId: string, planId: string, startsOn: string) => {
+      const id = crypto.randomUUID();
+      world.journeys.push({
+        id,
+        user_id: userId,
+        plan_id: planId,
+        starts_on: startsOn,
+        created_at: world.now(),
+        finished_at: null,
+      });
+      return id;
+    };
+    const first = journey(USER, "traditional-order", "2026-01-01");
+    const second = journey(USER, "balanced-4-year", "2026-03-14");
+    const theirs = journey("user_other", "traditional-order", "2026-01-01");
+    // 1,203 ticks on the first plan, pushed out of order, and three on the second: they come back by day and position.
+    const days: number[] = [];
+    for (let day = 1; day <= 1203; day += 1) days.push(day);
+    days.sort((a, b) => (a % 2) - (b % 2) || a - b);
+    for (const day of days) {
+      world.readingTicks.push({ journey_id: first, user_id: USER, day, position: 0, read_at: world.now() });
+    }
+    world.readingTicks.push({ journey_id: second, user_id: USER, day: 2, position: 1, read_at: world.now() });
+    world.readingTicks.push({ journey_id: second, user_id: USER, day: 2, position: 0, read_at: world.now() });
+    world.readingTicks.push({ journey_id: second, user_id: USER, day: 1, position: 0, read_at: world.now() });
+    world.readingTicks.push({ journey_id: theirs, user_id: "user_other", day: 1, position: 0, read_at: world.now() });
+
+    const data = await collectUserData(createAdmin(), USER);
+    assertEquals(data.readingPlans.map((row) => row.id), [first, second], "oldest first, as read");
+    assertEquals(data.readingPlans[0].ticks.length, 1203);
+    assertEquals(data.readingPlans[0].ticks.map((row) => row.day).slice(0, 5), [1, 2, 3, 4, 5]);
+    assertEquals(data.readingPlans[1].ticks.map((row) => [row.day, row.position]), [[1, 0], [2, 0], [2, 1]]);
+    assert(data.readingPlans.every((row) => row.ticks.every((tick) => tick.user_id === USER)));
+
+    const pages = world.requests.filter((request) => request.url.pathname === "/rest/v1/reading_progress");
+    assertEquals(pages.map((request) => request.url.searchParams.get("offset")), ["0", "500", "1000"]);
+    assert(pages.every((request) => request.url.searchParams.get("order") === "journey_id.asc,day.asc,position.asc"));
+    const journeys = world.requests.filter((request) => request.url.pathname === "/rest/v1/reading_journeys");
+    assertEquals(journeys.length, 1);
+    assertEquals(journeys[0].url.searchParams.get("order"), "created_at.asc,id.asc");
     assertEquals(unscopedRequests(world, USER), []);
   }),
 );

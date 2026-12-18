@@ -1,5 +1,5 @@
 import type { SymbolViewProps } from "expo-symbols";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -34,10 +34,15 @@ type SpeakSectionProps = {
   // Asks before a recording is thrown away. "Record again" and the orb after a recording both use it.
   onRecordAgain: () => void;
   onWriteInstead: () => void;
+  // New Prayer (prompt 42): its own words, and `children` (the prayer's name field, once there is a recording) in place of the
+  // note on what a reflection makes.
+  prayer?: boolean;
+  children?: ReactNode;
 };
 
-export function SpeakSection({ recorder, onRecordAgain, onWriteInstead }: SpeakSectionProps) {
+export function SpeakSection({ recorder, onRecordAgain, onWriteInstead, prayer = false, children }: SpeakSectionProps) {
   const { speak } = copy.newEntry;
+  const words = prayer ? copy.newEntry.prayer.speak : speak;
   const { state, durationMs, levels, error } = recorder;
   const recording = state === "recording";
   const paused = state === "paused";
@@ -77,7 +82,7 @@ export function SpeakSection({ recorder, onRecordAgain, onWriteInstead }: SpeakS
   } else if (recording && durationMs >= RECORDING_WARNING_MS) {
     message = { text: speak.warning, className: "text-rosewood" };
   } else if (atLimit) {
-    message = { text: speak.limit, className: "text-mauve" };
+    message = { text: words.limit, className: "text-mauve" };
   }
   // The start and the stop have no text on screen. Android hears them through a hidden live region.
   const transition = recording ? speak.started : recorded && !atLimit ? speak.stopped(spoken) : null;
@@ -109,10 +114,10 @@ export function SpeakSection({ recorder, onRecordAgain, onWriteInstead }: SpeakS
       <View className="mb-4 items-center">
         <Text className="eyebrow mb-1 text-center">{speak.eyebrow}</Text>
         <Text accessibilityRole="header" className="text-center text-headline text-plum-deep">
-          {speak.title}
+          {words.title}
         </Text>
         <Text className="mt-2 max-w-[320px] self-center text-center text-body text-ink/80">
-          {speak.helper}
+          {words.helper}
         </Text>
       </View>
 
@@ -232,15 +237,19 @@ export function SpeakSection({ recorder, onRecordAgain, onWriteInstead }: SpeakS
         </View>
       )}
 
-      <View className="card card--blush mt-4 flex-row items-start gap-3">
-        <View className="size-8 items-center justify-center rounded-full bg-rose/50">
-          <Icon name={icons.ear} size={18} color={colors.plumDeep} />
+      {prayer ? (
+        children
+      ) : (
+        <View className="card card--blush mt-4 flex-row items-start gap-3">
+          <View className="size-8 items-center justify-center rounded-full bg-rose/50">
+            <Icon name={icons.ear} size={18} color={colors.plumDeep} />
+          </View>
+          <View className="flex-1">
+            <Text className="text-label-md text-plum-deep">{speak.info.title}</Text>
+            <Text className="mt-0.5 text-body-sm text-ink/80">{speak.info.body}</Text>
+          </View>
         </View>
-        <View className="flex-1">
-          <Text className="text-label-md text-plum-deep">{speak.info.title}</Text>
-          <Text className="mt-0.5 text-body-sm text-ink/80">{speak.info.body}</Text>
-        </View>
-      </View>
+      )}
     </View>
   );
 }

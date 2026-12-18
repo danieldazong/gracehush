@@ -7,7 +7,8 @@ const daysLabel = (days: number) => (days === 1 ? "1 day" : `${days} days`);
 const greetingPrefix = (period: TimeSlot, withName: boolean) => (withName ? `Good ${period},` : `Good ${period}`);
 
 // "1 day of reflection", "5 days of reflection": the Today tab's week strip says it in its spoken label.
-const reflectionDaysText = (count: number) => (count === 1 ? "1 day of reflection" : `${count} days of reflection`);
+// Prompt 44: a day with any saved entry or finished reflection counts.
+const reflectionDaysText = (count: number) => (count === 1 ? "1 day in a row" : `${count} days in a row`);
 
 // A clock time ("8:00 AM") keeps its digits and its AM or PM on one line (step 34b: the Permissions card and the Sign In
 // subtitle name the three reminder times).
@@ -67,8 +68,9 @@ export const copy = {
   // The eight voices of a live talk (step 39): one Scholar, eight voices. Since 2026-11-19 (the owner's request) each has a
   // Christian name and a painted portrait (images.voiceAvatars), and the line under the name says how it sounds; until then each
   // was named for its sound ("Warm", "Storyteller"). The names are the owner's to change: none is God's, Jesus's, an angel's or
-  // the name of a central figure of the Bible, because Scholar never speaks as one, and every voice still says it is Scholar, an
-  // AI. The keys are constants/scholarVoices.ts's, and the server never sees a name.
+  // the name of a central figure of the Bible, because Scholar never speaks as one, and every voice says it is an AI. Since
+  // 2026-11-26 a talk's greeting says the voice's name, so the server holds the names too (a Node check holds them equal to
+  // these). The keys are constants/scholarVoices.ts's.
   scholarVoice: {
     title: "Choose Scholar’s voice",
     start: "Start talking",
@@ -228,10 +230,12 @@ export const copy = {
     today: "Today",
     scholar: "Scholar",
     prayers: "Prayers",
+    // The third tab (prompt 43): the Berean Standard Bible, chapter by chapter.
+    bible: "Bible",
+    // Profile's title: since prompt 43 a screen opened from the profile picture, no longer a tab.
     profile: "Profile",
     // iOS only: with the new architecture React Native speaks no role for a tab, so the label says it.
-    a11yLabel: (name: string, position: number, total: number) =>
-      `${name}, tab, ${position} of ${total}`,
+    a11yLabel: (name: string, position: number, total: number) => `${name}, tab, ${position} of ${total}`,
   },
   header: {
     // The wordmark is two spans, so the header colours Grace and Hush apart; a screen reader hears one name
@@ -248,9 +252,11 @@ export const copy = {
     label: { free: "Free", trial: "Trial", pro: "Pro" },
     a11y: { free: "Free plan", trial: "free trial", pro: "Pro plan" },
   },
+  // The floating pen and mic show on Prayers alone since prompt 42, and there they open New Entry for an entry of the person's
+  // own (prompt 44); Today's orb and pen say the same words.
   dock: {
-    write: "Write a reflection",
-    speak: "Speak a reflection",
+    write: "Write an entry",
+    speak: "Speak an entry",
   },
   auth: {
     back: "Go back",
@@ -299,8 +305,7 @@ export const copy = {
       network: "We couldn’t connect. Please check your internet and try again.",
       unknown: "Something went wrong. Please try again.",
       extraVerification: "We couldn’t finish signing you in. Please try another way to continue.",
-      providerUnavailable:
-        "That sign-in option isn’t available right now. Please try another way to continue.",
+      providerUnavailable: "That sign-in option isn’t available right now. Please try another way to continue.",
       codeExpired: "That code has expired. Please request a new one.",
       rateLimited: "Please wait a moment before trying again.",
     },
@@ -326,6 +331,9 @@ export const copy = {
       body: (price: string, period: string) =>
         `Keep unlimited devotionals, and Scholar opens when your plan begins. After your trial, Pro continues at ${price} per ${period}. Tap to manage your plan.`,
     },
+    // The reading plans' daily reminder (prompt 45): one a day at the person's time, about the plan opened last. Its body is the
+    // day's title ("Genesis 1–3"), a place in the Bible and never a word of it.
+    readingReminder: { title: "Today’s reading" },
   },
   // Step 37: the verse under an affirmation in the app (the Journal card, Reflection's Affirmations tab).
   affirmationVerse: {
@@ -341,11 +349,13 @@ export const copy = {
       // What a person gets, in three icons: the three things the Welcome step lists.
       gets: { scripture: "Scripture", devotional: "Spoken devotional", affirmations: "Affirmations" },
       speak: "Tap to speak",
-      speakLabel: "Speak a reflection",
-      speakHint: "Opens a new reflection",
+      // Since 2026-12-16 the orb and the pen open New Entry, like the dock on Prayers (the owner: one gesture, one meaning);
+      // since prompt 44 an entry of the person's own, which the server places on Prayers when it asks for something.
+      speakLabel: "Speak an entry",
+      speakHint: "Opens a new entry",
       write: "or write it",
-      writeLabel: "Write a reflection",
-      writeHint: "Opens a new reflection",
+      writeLabel: "Write an entry",
+      writeHint: "Opens a new entry",
     },
     listenAgain: {
       eyebrow: "Listen again",
@@ -371,11 +381,12 @@ export const copy = {
       previous: "Previous reflection",
     },
     // The week strip under the greeting: seven days, oldest first, today last. A screen reader hears one sentence; the count
-    // of days in a row stays here and is no longer drawn. Nothing counts what was missed.
+    // of days in a row stays here and is no longer drawn. A day is lit by any saved entry or finished reflection (prompt 44), so
+    // the sentence says the person was here, not that they reflected. Nothing counts what was missed.
     week: {
       label: (reflectedDays: readonly string[], streakDays: number) => {
         const parts = ["This week."];
-        if (reflectedDays.length > 0) parts.push(`You reflected on ${reflectedDays.join(", ")}.`);
+        if (reflectedDays.length > 0) parts.push(`You were here on ${reflectedDays.join(", ")}.`);
         if (streakDays > 0) parts.push(`${reflectionDaysText(streakDays)}.`);
         return parts.join(" ");
       },
@@ -403,21 +414,35 @@ export const copy = {
       unsave: "Remove from saved",
       // Shown under the card when saving the heart failed and the heart went back (step 25).
       saveError: "We couldn’t save that. Please try again.",
-      footer: (time: string, source: string | null) =>
-        source ? `${time} • Tied to ${source}` : time,
+      footer: (time: string, source: string | null) => (source ? `${time} • Tied to ${source}` : time),
       sourceToday: "today’s prayer",
       sourceYesterday: "yesterday’s prayer",
       sourceOn: (date: string) => `your ${date} prayer`,
     },
+    // Today's newest entries (2026-12-18: three, with "See all" under them when there are more, which says the whole count), and
+    // the Filter of Your Entries, which lists them all.
     section: {
-      title: "Your Reflections",
-      entryCount: (count: number) => (count === 1 ? "1 entry" : `${count} entries`),
+      title: "Recent entries",
+      seeAll: (count: number) => `See all ${count} entries`,
+      seeAllHint: "Opens Your Entries",
       filter: "Filter",
       filterOn: "Filter · 1",
     },
+    // The Your Entries screen (2026-12-18), behind Today's "See all": every entry, under its day, searched on this phone. The
+    // headings are the Conversations screen's.
+    entries: {
+      title: "Your Entries",
+      back: "Back",
+      search: "Search your entries",
+      searchField: "Search your entries by their words or name",
+      clearSearch: "Clear search",
+      noResults: (query: string) => `No entries match “${query}”.`,
+      moreFailed: "We couldn’t load more entries.",
+      retry: "Try again",
+    },
     filter: {
-      title: "Filter reflections",
-      showing: (name: string) => `Filter reflections, showing ${name}`,
+      title: "Filter entries",
+      showing: (name: string) => `Filter entries, showing ${name}`,
       chips: {
         all: "All",
         anxious: "Anxious",
@@ -427,7 +452,7 @@ export const copy = {
         hopeful: "Hopeful",
         prayers: "Prayer requests",
       },
-      show: (count: number) => (count === 1 ? "Show 1 reflection" : `Show ${count} reflections`),
+      show: (count: number) => (count === 1 ? "Show 1 entry" : `Show ${count} entries`),
       reset: "Reset",
     },
     card: {
@@ -458,9 +483,7 @@ export const copy = {
       pendingLine: (status: OutboxStatus, online: boolean | null, resetDay: string | null) => {
         switch (status) {
           case "queued":
-            return online === false
-              ? "Saved on this phone · Waiting to connect"
-              : "Preparing your reflection…";
+            return online === false ? "Saved on this phone · Waiting to connect" : "Preparing your reflection…";
           case "sending":
             return "Preparing your reflection…";
           case "needs_action":
@@ -487,10 +510,10 @@ export const copy = {
       title: "Offline mode",
       body: (unsynced: number) =>
         unsynced === 0
-          ? "You’re offline. New reflections will be saved on this device."
+          ? "You’re offline. New entries will be saved on this device."
           : unsynced === 1
-            ? "You’re offline. 1 reflection is saved and will be prepared when you reconnect."
-            : `You’re offline. ${unsynced} reflections are saved and will be prepared when you reconnect.`,
+            ? "You’re offline. 1 entry is saved and will be sent when you reconnect."
+            : `You’re offline. ${unsynced} entries are saved and will be sent when you reconnect.`,
     },
     // What "Review" on a refused reflection offers (one ConfirmDialog with two steps).
     review: {
@@ -513,21 +536,43 @@ export const copy = {
       offline: "Saved. We’ll prepare your reflection when you’re back online.",
       permission: "Nothing was sent. You can allow Google’s AI anytime in Profile, or the next time you start a reflection.",
     },
-    synced: "All reflections synced",
+    // What Today says under the greeting about an entry of the person's own (prompt 44). `saved` and `savedTracked` come from
+    // the sync engine once the server has saved an entry from here (on Prayers too when it asks for something); the rest follow
+    // a choice in an entry's menu. The banner stays until it is dismissed or the list is refreshed, never on a timer.
+    entryNotice: {
+      saved: "Saved.",
+      savedTracked: "Saved and added to Prayers.",
+      added: "Added to Prayers.",
+      removed: "Removed from Prayers.",
+      deleted: "Entry deleted.",
+      failed: "We couldn’t save that change.",
+      deleteOffline: "Connect to the internet to delete an entry.",
+      reflectFailed: "We couldn’t make the reflection. Your entry is still here.",
+    },
+    // Delete entry… (prompt 44), for an entry with no reflection, from its card on Today. A typed entry has no recording to name.
+    deleteEntry: {
+      title: "Delete this entry?",
+      body: "This permanently deletes the entry and its recording. This can’t be undone.",
+      bodyText: "This permanently deletes the entry. This can’t be undone.",
+      confirm: "Delete Entry",
+      cancel: "Cancel",
+      failed: "We couldn’t delete this entry. Please try again.",
+    },
+    synced: "All entries synced",
     // The hero above is the way in (2026-11-16), so the empty list has nothing to press: it says what will gather here.
     empty: {
-      title: "Your reflections will gather here",
-      body: "Each one keeps its Scripture, its spoken devotional and its affirmations.",
+      title: "Your entries will gather here",
+      body: "Prayers, worries and thank-yous, in your own words. Reflect on any of them when you want to.",
     },
     filteredEmpty: {
-      message: "No reflections match this filter.",
+      message: "No entries match this filter.",
       clear: "Clear filter",
     },
-    loading: "Loading your reflections",
-    // The small spinner under the last card while older reflections come.
-    loadingMore: "Loading more reflections",
+    loading: "Loading your entries",
+    // The small spinner under the last card while older entries come.
+    loadingMore: "Loading more entries",
     error: {
-      message: "We couldn’t load your reflections.",
+      message: "We couldn’t load your entries.",
       retry: "Try again",
     },
   },
@@ -584,8 +629,7 @@ export const copy = {
       placeholder: "Type freely. Share your worries, praises or questions, without judgment.",
       inputLabel: "Your reflection",
       words: (count: number) => (count === 1 ? "1 word" : `${count} words`),
-      limit: (count: number, max: number) =>
-        `${count.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`,
+      limit: (count: number, max: number) => `${count.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`,
     },
     footer: {
       cancel: "Cancel",
@@ -650,6 +694,63 @@ export const copy = {
         },
       },
     },
+    // New Entry for an entry of the person's own (prompt 42; prompt 44, one entry, two views): this screen with `origin`, opened
+    // by Today's orb and pen and by the dock on Prayers. The entry is saved as it is, in the person's words, and nothing is made
+    // from it. Everything not here is New Reflection's own.
+    prayer: {
+      title: "New Entry",
+      editTitle: "Edit Entry",
+      name: {
+        label: "Name this entry (optional)",
+        placeholder: "For example, My new job",
+      },
+      write: {
+        title: "What’s on your heart?",
+        placeholder: "Write it in your own words: a prayer, a worry, a thank-you.",
+        inputLabel: "Your entry",
+      },
+      speak: {
+        title: "Say it out loud",
+        helper: "Speak freely, in your own words. GraceHush keeps what you say.",
+        limit: "Your 5 minutes are up. You can finish your entry now.",
+      },
+      footer: {
+        save: "Save",
+      },
+      // An edit asks only when something changed, and the saved entry keeps its words.
+      discard: {
+        title: "Discard this entry?",
+        body: "What you’ve recorded or written will be deleted.",
+        editTitle: "Discard your changes?",
+        editBody: "Your entry stays as it was.",
+        confirm: "Discard",
+        cancel: "Keep editing",
+      },
+      // The overlay while the entry is sent, for up to NEW_ENTRY_WAIT_MS: no steps, because nothing is prepared.
+      saving: "Saving your words…",
+      failures: {
+        save: {
+          title: "We couldn’t save this entry.",
+          body: "Your words are still on this screen. Please try again.",
+          primary: "Try again",
+          secondary: "Keep editing",
+        },
+        refusedTitle: "We couldn’t save this entry.",
+      },
+      // Why the server refused an entry (problems.reason, worded for an entry).
+      reason: (code: string | null) => {
+        switch (code) {
+          case "TOO_SHORT":
+            return "That entry was too short to save. You can add a little more.";
+          case "NO_SPEECH":
+            return "We couldn’t hear anything in that recording. You can record it again.";
+          case "PAYLOAD_TOO_LARGE":
+            return "That entry is too large to send. You can shorten it or record a shorter one.";
+          default:
+            return "Something about this entry can’t be saved. You can edit it, record it again or discard it.";
+        }
+      },
+    },
   },
   // Why a refused reflection could not be prepared, for New Entry's overlay and for Journal's "Review".
   problems: {
@@ -706,6 +807,9 @@ export const copy = {
       translation: "BSB",
       confirming: "We’re confirming this passage.",
       a11y: (reference: string, body: string) => `${reference}, Berean Standard Bible. ${body}`,
+      // Under a verified passage (prompt 43): opens the Bible tab at its chapter, with the passage marked.
+      readChapter: "Read the whole chapter",
+      readChapterHint: "Opens the chapter in the Bible tab",
     },
     // Curly quotes. `quote` is for the user's own words: a verse goes through quoteVerse (utils/format),
     // which keeps the quote marks the verse already has. The stored closing prayer has no "Amen", so it
@@ -834,6 +938,13 @@ export const copy = {
         // person records or writes it again.
         body: "Your words are safe. Please record or write this reflection again.",
       },
+      // A reflection asked of a saved prayer ("Reflect on this", prompt 42) that could not be made: the server put the prayer
+      // back as it was.
+      prayerKept: {
+        title: "We couldn’t make the reflection.",
+        body: "Your prayer is still on your Prayers list.",
+        back: "Back to Prayers",
+      },
       notFound: "This reflection couldn’t be found.",
       error: {
         message: "We couldn’t load this reflection.",
@@ -898,8 +1009,7 @@ export const copy = {
       answered: "Answered",
       // The spoken label of a tab carries its count.
       activeA11y: (count: number) => (count === 1 ? "Active, 1 prayer" : `Active, ${count} prayers`),
-      answeredA11y: (count: number) =>
-        count === 1 ? "Answered, 1 prayer" : `Answered, ${count} prayers`,
+      answeredA11y: (count: number) => (count === 1 ? "Answered, 1 prayer" : `Answered, ${count} prayers`),
     },
     loading: "Loading your prayers",
     error: {
@@ -926,10 +1036,17 @@ export const copy = {
     notice: {
       marked: "Marked as answered.",
       view: "View in Answered",
-      // Remove from Prayers and Delete reflection… (step 29b).
-      removed: "Removed from Prayers. It’s still in your reflections.",
+      // Remove from Prayers and Delete reflection… (step 29b). Since prompt 44 a saved prayer can be removed too; either way the
+      // entry stays on Today.
+      removed: "Removed from Prayers. It’s still on Today.",
       deleted: "Reflection deleted.",
       failed: "We couldn’t save that change.",
+      // A prayer of the person's own (prompt 42): saved in New Entry from this tab (prompt 44), deleted, or no reflection could
+      // be made from it.
+      saved: "Saved to your prayers.",
+      prayerDeleted: "Prayer deleted.",
+      reflectFailed: "We couldn’t make the reflection. Your prayer is still here.",
+      deleteOffline: "Connect to the internet to delete a prayer.",
     },
     // Under the title while the phone is offline and changes wait to be sent (step 29).
     offlinePending: "Changes will sync when you’re back online.",
@@ -941,13 +1058,35 @@ export const copy = {
       openHint: "Opens the reflection",
       answered: "Answered",
       answeredOn: (date: string) => `Answered on ${date}`,
-      afterDays: (days: number) =>
-        days <= 0 ? "The same day" : days === 1 ? "After 1 day" : `After ${days} days`,
+      afterDays: (days: number) => (days <= 0 ? "The same day" : days === 1 ? "After 1 day" : `After ${days} days`),
       // Curly quotes around the user's own words (not a verse: that goes through quoteVerse).
       note: (text: string) => `“${text}”`,
       addNote: "Add a gratitude note",
       addNoteLabel: (title: string) => `Add a gratitude note, ${title}`,
       more: (title: string) => `More options, ${title}`,
+      // A prayer of the person's own (prompt 42). One spoken and still waiting on this phone has no words yet. Its bottom spot says
+      // where it stands, and a control's label names the prayer.
+      spoken: "Spoken prayer",
+      waiting: "Waiting to sync",
+      permission: "Waiting for your permission in Profile",
+      saving: "Saving…",
+      failed: "We couldn’t save this prayer.",
+      tryAgain: "Try again",
+      tryAgainLabel: (name: string) => `Try again, ${name}`,
+      reflect: "Reflect on this",
+      reflectLabel: (name: string) => `Reflect on this prayer, ${name}`,
+      reflectOffline: "Connect to the internet to reflect on this prayer.",
+      reflecting: "Preparing your reflection…",
+      reflectingLabel: (name: string) => `Preparing your reflection, ${name}`,
+      // Today's entry card (prompt 44): the same spots worded for an entry, its time, and its chip for an entry on Prayers.
+      entry: {
+        from: (timestamp: string) => `Entry from ${timestamp}`,
+        request: "Prayer request",
+        spoken: "Spoken entry",
+        failed: "We couldn’t save this entry.",
+        reflectLabel: (name: string) => `Reflect on this entry, ${name}`,
+        reflectOffline: "Connect to the internet to reflect on this entry.",
+      },
       // One spoken summary for a card: the parts it shows, in reading order, without the empty ones, each
       // ending in a full stop (a part that already ends in one, such as a quoted note, keeps its own).
       a11y: (parts: (string | null)[]) =>
@@ -961,14 +1100,42 @@ export const copy = {
       moveBack: "Move back to Active",
       removeFromPrayers: "Remove from Prayers",
       deleteReflection: "Delete reflection…",
+      // A prayer with no reflection (prompt 42).
+      editPrayer: "Edit prayer",
+      deletePrayer: "Delete prayer…",
+      // Today's entry card (prompt 44).
+      addToPrayers: "Add to Prayers",
+      editEntry: "Edit entry",
+      deleteEntry: "Delete entry…",
     },
     // Asked for an answered prayer only (step 29b): its answered date and gratitude note go with it. An Active prayer loses only its
     // flag, so it is removed at once.
     removeFromPrayers: {
       title: "Remove this from Prayers?",
-      body: "Its answered date and gratitude note will be removed. The reflection is kept.",
+      body: "Its answered date and gratitude note will be removed. The entry stays on Today.",
       confirm: "Remove",
       cancel: "Keep",
+    },
+    // "Reflect on this" asks first (prompt 42). The free line shows on the free plan only, and with no number: the app holds none.
+    // `preparing` is the handoff of up to three seconds, in the same sheet, before Reflection opens.
+    reflect: {
+      // Worded for both tabs (prompt 44): a prayer on Prayers, an entry on Today.
+      title: "Reflect on this?",
+      body: "GraceHush will write a short devotional, choose a Bible passage and add three affirmations from what you wrote or said. Your words stay as they are.",
+      free: "On the free plan, this uses one of this week’s reflections.",
+      confirm: "Make Reflection",
+      cancel: "Not Now",
+      preparing: "Preparing your reflection…",
+    },
+    // Delete prayer… (prompt 42), for a prayer with no reflection: the reflections' delete removes the row and any recording. A
+    // typed prayer has no recording to name.
+    deletePrayer: {
+      title: "Delete this prayer?",
+      body: "This permanently deletes the prayer and its recording. This can’t be undone.",
+      bodyText: "This permanently deletes the prayer. This can’t be undone.",
+      confirm: "Delete Prayer",
+      cancel: "Cancel",
+      failed: "We couldn’t delete this prayer. Please try again.",
     },
     moveBack: {
       title: "Move this prayer back to Active?",
@@ -981,15 +1148,12 @@ export const copy = {
       markTitle: "How was this prayer answered?",
       noteTitle: "Your gratitude note",
       dateLabel: "Date answered",
-      dateA11y: (date: string, relative: string | null) =>
-        `Date answered, ${date}${relative ? `, ${relative}` : ""}`,
+      dateA11y: (date: string, relative: string | null) => `Date answered, ${date}${relative ? `, ${relative}` : ""}`,
       dateHint: "Opens a date picker",
       noteLabel: "Note of gratitude (optional)",
       noteA11y: "Note of gratitude",
-      notePlaceholder:
-        "Write a note of gratitude… How did you see God’s faithfulness in this situation?",
-      counter: (count: number, max: number) =>
-        `${count.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`,
+      notePlaceholder: "Write a note of gratitude… How did you see God’s faithfulness in this situation?",
+      counter: (count: number, max: number) => `${count.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`,
       save: "Save Answered Prayer",
       saveNote: "Save note",
       notYet: "Not yet — keep in active prayers",
@@ -1027,9 +1191,190 @@ export const copy = {
     linkLabel: "Delete this reflection",
     linkHint: "Asks before deleting",
   },
+  // The Bible tab (prompt 43): the Berean Standard Bible, chapter by chapter, free on every plan. Every word of scripture on it
+  // comes from the server; these are the screen's own words.
+  bible: {
+    translation: "Berean Standard Bible",
+    oldTestament: "Old Testament",
+    newTestament: "New Testament",
+    pickerTitle: "Choose a book",
+    chapterLabel: (n: number) => `Chapter ${n}`,
+    // The header's button and the reader's title: "John 3".
+    place: (book: string, chapter: number) => `${book} ${chapter}`,
+    previous: "Previous chapter",
+    next: "Next chapter",
+    offline: "Connect to the internet to read this chapter.",
+    unavailable: "We couldn’t open this chapter. Try again.",
+    tryAgain: "Try again",
+    // The verse sheet: the tapped verse's reference and one action, with "Pro" where Scholar's own button shows it. The
+    // question is put in a new conversation's composer and sent only when the person taps Send.
+    askScholar: "Ask Scholar about this",
+    askPrefill: (reference: string) => `What does ${reference} mean?`,
+    pro: "Pro",
+    a11y: {
+      pickerHint: "Opens the books and chapters",
+      book: (name: string, chapters: number) => `${name}, ${chapters} ${chapters === 1 ? "chapter" : "chapters"}`,
+      chapter: (n: number) => `Chapter ${n}`,
+      verse: (n: number, text: string) => `Verse ${n}. ${text}`,
+      markedVerse: (n: number, text: string) => `Verse ${n}, marked. ${text}`,
+      verseHint: "Shows Ask Scholar about this",
+      backToReading: (place: string) => `Back to ${place}`,
+      backToBooks: "Back to the books",
+      loading: "Opening the chapter",
+      askScholarPro: "Ask Scholar about this, Pro",
+      move: (label: string, place: string) => `${label}, ${place}`,
+    },
+  },
+  // Reading plans (prompt 45, release 1.3): the Bible tab's home, the wizard, a plan, a day's readings, Today's card and the
+  // reminder. Every passage's words come from the server; these are the screens' own. A plan's name is built from its
+  // arrangement and its span ("Traditional order · 1 year", utils/planName.ts). An unfinished day waits under "Earlier
+  // readings": never "missed", "behind" or "catch up" (Decision 3), never a count, nothing red.
+  reading: {
+    home: {
+      title: "Bible",
+      subtitle: "A little time with God every day.",
+      todaysReading: "Today’s reading",
+      readToday: "Read today’s Scripture",
+      yourPlans: "Your reading plans",
+      startPlan: "Start a reading plan",
+      threePlans: "You can follow up to three plans at a time.",
+      browse: "Browse the Bible",
+      continueAt: (chapter: string) => `Continue at ${chapter}`,
+      inviteTitle: "Read the whole Bible, a little each day",
+      inviteBody: "Choose a pace and an order. GraceHush brings you each day’s passages.",
+    },
+    // The hero's and a day's states.
+    state: {
+      rest: "No new reading today.",
+      notYet: (date: string, title: string) => `Your plan begins on ${date} with ${title}.`,
+      done: "You’ve read today’s passages.",
+      openPlan: "Open your plan",
+      finished: "You’ve read the whole plan.",
+      startAnother: "Start another plan",
+      offlinePlan: "Connect to the internet to load this plan.",
+      // Beyond the prompt's list: the server answered, and not with the plan (its file is missing or did not pass its checks).
+      unavailablePlan: "We couldn’t load this plan. Try again.",
+      offlinePassage: "Connect to the internet to read this passage.",
+      unavailablePassage: "We couldn’t open this passage. Try again.",
+      tryAgain: "Try again",
+    },
+    numbers: {
+      dayOf: (day: number, total: number) => `Day ${day} of ${total}`,
+      percent: (percent: number) => `${percent}% read`,
+      complete: "Complete",
+    },
+    names: {
+      arrangement: {
+        traditional: "Traditional order",
+        chronological: "Chronological order",
+        balanced: "Balanced reading",
+      },
+      span: { "6_months": "6 months", "1_year": "1 year", "2_years": "2 years", "3_years": "3 years", "4_years": "4 years" },
+      plan: (arrangement: string, span: string) => `${arrangement} · ${span}`,
+    },
+    // The wizard: one header, three steps, one Continue. The pace lines are the honest ones (Decision 12).
+    wizard: {
+      title: "Start a reading plan",
+      step: (n: number) => `Step ${n} of 3`,
+      continue: "Continue",
+      paceTitle: "Choose your reading pace",
+      paceBody: "Pick a pace that feels right for your life.",
+      pace: {
+        "6_months": { title: "Bible in 6 months", body: "A focused season. 6 or 7 chapters a day, about 20 minutes." },
+        "1_year": { title: "Bible in 1 year", body: "A steady, well-loved pace. About 3 chapters a day, about 10 minutes." },
+        "2_years": { title: "Bible in 2 years", body: "A gentle pace. 1 or 2 chapters a day, about 5 minutes." },
+        "3_years": { title: "Bible in 3 years", body: "An unhurried pace. About a chapter a day, 3 or 4 minutes." },
+        "4_years": { title: "Bible in 4 years", body: "The slowest pace. A short passage a day, 2 or 3 minutes." },
+      },
+      orderTitle: "How would you like to journey through Scripture?",
+      order: {
+        traditional: "Read from Genesis to Revelation, in the order the books appear.",
+        chronological: "Follow the events of the Bible in the order they happened.",
+        balanced: "The Old and New Testaments every day, with Psalms and Proverbs woven in.",
+      },
+      alreadyFollowing: "You’re already following this plan.",
+      startTitle: "When would you like to begin?",
+      startToday: "Start today",
+      startTodayBody: (title: string) => `Begin with today’s reading: ${title}.`,
+      startAtBeginning: "Start at the beginning",
+      startAtBeginningBody: (date: string, title: string) => `Begin on ${date} with ${title}.`,
+      remind: "Remind me each day",
+      startPlan: "Start my plan",
+    },
+    plan: {
+      earlier: "Earlier readings",
+      showAll: "Show all earlier readings",
+      about: "About this plan",
+      stop: "Stop this plan",
+      stopTitle: (name: string) => `Stop ${name}?`,
+      stopBody: "Your ticks for this plan will be removed. You can start it again at any time.",
+      stopConfirm: "Stop plan",
+      keepReading: "Keep reading",
+    },
+    day: {
+      markComplete: "Mark as complete",
+      complete: "Day complete",
+      writeAbout: "Write about this reading",
+      wholeChapter: "Read the whole chapter",
+      translation: "Berean Standard Bible",
+    },
+    // Today's card, between the deck of words and the capture bar, for the plan opened last.
+    today: {
+      title: "Continue your Bible reading",
+      open: "Open today’s reading",
+    },
+    notice: {
+      duplicate: "You’re already following this plan.",
+      limit: "You can follow up to three plans at a time.",
+      // Beyond the prompt's list: the server refused a start for another reason (a plan it does not have).
+      failed: "We couldn’t start this plan. Try again later.",
+      // The reminder's switch when notifications are off for GraceHush: the whole line opens the phone's Settings.
+      allowNotifications: "Allow notifications for GraceHush in Settings.",
+    },
+    // Listening to the day's readings (prompt 46): the hero's second button, the player on a day's screen and its states.
+    listen: {
+      instead: "Listen instead",
+      title: "Listen to the day’s readings",
+      preparing: "Preparing the audio…",
+      offline: "Connect to the internet to listen.",
+      failed: "We couldn’t play this reading.",
+      off: "Listening isn’t available right now.",
+      ticks: "Listening to a reading to the end ticks it too.",
+      speed: (rate: number) => `${rate}×`,
+      // The lock screen's second line: the app's name and the plan's.
+      lockScreen: (plan: string) => `GraceHush • ${plan}`,
+    },
+    a11y: {
+      // The tick beside a reading, a checkbox: "Genesis 24, read".
+      tick: (label: string, read: boolean) => `${label}, ${read ? "read" : "not read"}`,
+      progress: (percent: number) => `${percent} percent of the plan read`,
+      back: "Back",
+      close: "Close",
+      heroHint: "Opens today’s reading",
+      planHint: "Opens the plan",
+      dayHint: "Opens the day’s readings",
+      stepDots: (step: number, total: number) => `Step ${step} of ${total}`,
+      pace: (title: string, chosen: boolean) => `${title}${chosen ? ", chosen" : ""}`,
+      reminder: (on: boolean) => `Remind me each day, ${on ? "on" : "off"}`,
+      reminderTime: (time: string) => `Reminder time, ${time}`,
+      settingsHint: "Opens the phone’s Settings",
+      partRead: "Partly read",
+      // The player (prompt 46).
+      listenHint: "Opens today’s readings and reads them aloud.",
+      play: "Play the day’s readings",
+      pause: "Pause",
+      previous: "Previous reading",
+      next: "Next reading",
+      speed: (rate: number) => `Speed, ${rate}×`,
+      scrubber: "Listening position",
+      heard: (elapsed: string, total: string) => `${elapsed} of ${total}`,
+    },
+  },
   // Profile & Settings (step 15). Row titles are Title Case as in the design, subtitles and dialog buttons are
   // sentence case, and the group labels are stored in sentence case (the eyebrow style uppercases them).
   profile: {
+    // The back chevron (prompt 43): Profile is a screen opened from the profile picture, and its title is copy.tabs.profile.
+    back: "Back",
     loading: "Loading your profile",
     account: {
       friend: "Friend",
@@ -1070,8 +1415,7 @@ export const copy = {
       summary: (times: { name: string; time: string }[]) =>
         times.map(({ name, time }) => `${name} ${time.replace(" ", " ")}`).join(" • "),
       // The bullets are read aloud as "bullet", so the spoken label uses commas.
-      spoken: (times: { name: string; time: string }[]) =>
-        times.map(({ name, time }) => `${name} ${time}`).join(", "),
+      spoken: (times: { name: string; time: string }[]) => times.map(({ name, time }) => `${name} ${time}`).join(", "),
       timezone: (zone: string) => `Times use your phone’s time zone (${zone}).`,
       showHint: "Shows the times",
       hideHint: "Hides the times",
@@ -1079,8 +1423,7 @@ export const copy = {
     ambient: {
       title: "Ambient Soundscape",
       // The volume is left out while the sound is off (percent is null): "Soft Rain, 50% volume" or "Off".
-      summary: (label: string, percent: number | null) =>
-        percent === null ? label : `${label}, ${percent}% volume`,
+      summary: (label: string, percent: number | null) => (percent === null ? label : `${label}, ${percent}% volume`),
       // Since 2026-11-20 every reflection made on the phone starts with Gentle Piano at 100% (NEW_REFLECTION_AMBIENT).
       helper: "Your new reflections start with Gentle Piano at 100%. Other devotionals start with the sound you choose here.",
       showHint: "Shows the sounds",
@@ -1106,8 +1449,7 @@ export const copy = {
     sync: {
       title: "Offline Reflections",
       status: (synced: number, pending: number) => `${synced} synced, ${pending} pending`,
-      label: (synced: number, pending: number) =>
-        `Offline Reflections, ${synced} synced, ${pending} pending`,
+      label: (synced: number, pending: number) => `Offline Reflections, ${synced} synced, ${pending} pending`,
     },
     // The live talk's two rows (step 39): Scholar's voice under Preferences, and the ElevenLabs permission under Privacy.
     scholarVoice: {
@@ -1223,8 +1565,7 @@ export const copy = {
       deleteAppleCancelled: "Nothing was deleted. Apple’s confirmation was cancelled.",
       signOut: "We couldn’t sign you out. Please try again.",
       link: "We couldn’t open that page.",
-      email: (address: string) =>
-        `We couldn’t open your email app. You can write to us at ${address}.`,
+      email: (address: string) => `We couldn’t open your email app. You can write to us at ${address}.`,
       subscription: "We couldn’t open your subscription settings.",
     },
   },

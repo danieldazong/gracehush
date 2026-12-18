@@ -78,6 +78,13 @@ function wordsNotLetters(text: string): string {
   return text.replace(/\b[A-Z]{2,}\b/g, (word) => word[0] + word.slice(1).toLowerCase());
 }
 
+// Scripture read aloud (prompt 46; the devotional's passage since the same day): the Bible's text is not a model's, so a square
+// bracket is dropped and its words are kept (Exodus 38:28 "[of silver]", Judges 16:14 "[it]"; 59 other verses end in bracketed
+// closing quotes), the LORD is read as a word, and everything else is what cleanForSpeech does.
+export function cleanScripture(text: string): string {
+  return cleanForSpeech(wordsNotLetters(text.replace(/[[\]]/g, " ")));
+}
+
 // A prayer that already ends in "Amen" (older rows may) is not given a second one, and a prayer always ends a sentence.
 function prayerText(prayer: string): string {
   let text = prayer.replace(/[\s.!"']*\bamen\b[\s.!"']*$/i, "").trim();
@@ -97,7 +104,7 @@ export function buildSpeechScript(input: SpeechInput): SpeechScript | null {
   let reading: string[] | null = null;
   if (input.scripture !== null) {
     const ref = parseReference(input.scripture.reference);
-    const verse = cleanForSpeech(wordsNotLetters(input.scripture.text));
+    const verse = cleanScripture(input.scripture.text);
     // A reference that cannot be read, or a verse with nothing left, is no reading: never a guess.
     if (ref !== null && verse !== "") {
       reading = ["[pause long]", `A reading from ${spokenReference(ref)}.`, "[pause short]", verse];

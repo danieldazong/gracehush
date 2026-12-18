@@ -638,6 +638,8 @@ export function ConversationScreen({ navigation, route }: RootStackScreenProps<"
             onSend={chat.send}
             onSendSpoken={chat.sendSpoken}
             onTalk={canTalk ? openTalk : null}
+            // Prompt 43: a verse's question, only while the conversation is new (a composer drawn again later starts empty).
+            initialText={chat.messages.length === 0 ? params.prefill : undefined}
           />
         </View>
       </>

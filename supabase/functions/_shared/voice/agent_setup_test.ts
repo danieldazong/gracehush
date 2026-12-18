@@ -12,7 +12,7 @@ import {
   withIds,
 } from "./agent_setup.ts";
 import { VOICE_LIMITS, VOICE_SESSION_TTL_MS, voiceTiming } from "./constants.ts";
-import { VOICE_LINES } from "./lines.ts";
+import { openingLine, VOICE_LINES } from "./lines.ts";
 import { DEFAULT_VOICE, readVoiceAgents, VOICE_KEYS, VOICES } from "./voices.ts";
 
 // Scholar's voice agents as code (step 39): what each agent is set to, the check behind every setting that keeps a talk safe,
@@ -43,7 +43,7 @@ function withSetting(agent: Record<string, unknown>, path: string, value: unknow
   return copy;
 }
 
-Deno.test("setup: every voice's agent passes all twenty-seven checks as it is written, and the eight differ only in their voice", () => {
+Deno.test("setup: every voice's agent passes all twenty-seven checks as it is written, and the eight differ only in their voice and the name they open with", () => {
   const stripped = VOICES.map((voice) => {
     const config = agentConfig(TARGET, SECRET_ID, voice);
     const checks = checksFor(config, TARGET, SECRET_ID, voice);
@@ -53,15 +53,28 @@ Deno.test("setup: every voice's agent passes all twenty-seven checks as it is wr
     assertEquals(readPath(config, "conversation_config.tts.voice_id"), voice.elevenLabsVoiceId);
     assertEquals(config.name, `GraceHush Scholar: ${voice.key} (development)`);
     assertEquals(config.tags, ["gracehush", "development", voice.key]);
-    // Without its name, its tag and its voice, an agent is the same as every other.
-    const rest = withSetting(config, "conversation_config.tts.voice_id", "-");
+    // Its first line says its own name (2026-11-26), and no other voice's.
+    const first = readPath(config, "conversation_config.agent.first_message") as string;
+    assertEquals(first, openingLine(voice.name));
+    for (const other of VOICES) {
+      assertEquals(first.includes(other.name), other.key === voice.key, `${voice.key} names ${other.name}`);
+    }
+    // Without its name, its tag, its voice and its first line, an agent is the same as every other.
+    const rest = withSetting(
+      withSetting(config, "conversation_config.tts.voice_id", "-"),
+      "conversation_config.agent.first_message",
+      "-",
+    );
     delete rest.name;
     delete rest.tags;
     return JSON.stringify(rest);
   });
   assertEquals(new Set(stripped).size, 1);
   // An agent checked against another voice is not that voice's agent.
-  assertEquals(failing(agentConfig(TARGET, SECRET_ID, VOICES[1]), WARM), ["speaks in its own voice"]);
+  assertEquals(failing(agentConfig(TARGET, SECRET_ID, VOICES[1]), WARM), [
+    "opens with its own name and says it is AI, in our words",
+    "speaks in its own voice",
+  ]);
 });
 
 function readPath(object: unknown, path: string): unknown {
@@ -73,7 +86,7 @@ function readPath(object: unknown, path: string): unknown {
 
 Deno.test("setup: the opening and the 30-minute line are the talk's own lines, and the times fit ElevenLabs' limits", () => {
   const config = agentConfig(TARGET, SECRET_ID, WARM);
-  assertEquals(readPath(config, "conversation_config.agent.first_message"), VOICE_LINES.opening);
+  assertEquals(readPath(config, "conversation_config.agent.first_message"), openingLine("Hannah"));
   assertEquals(readPath(config, "conversation_config.agent.max_conversation_duration_message"), VOICE_LINES.backstop);
   assertEquals(readPath(config, "conversation_config.conversation.max_duration_seconds"), 1_800);
   assertEquals(VOICE_LIMITS.backstopSeconds, 1_800);
@@ -130,8 +143,16 @@ Deno.test("setup: each setting that keeps a talk safe has a check that notices w
     [`${override}.turn.soft_timeout_config.message`, true, [passNothing]],
     ["platform_settings.overrides.enable_conversation_initiation_client_data_from_webhook", true, [passNothing]],
     ["platform_settings.overrides.enable_starting_workflow_node_id_from_client", true, [passNothing]],
-    ["conversation_config.agent.first_message", "Hello! How can I help?", ["opens by saying it is AI, in our words"]],
-    ["conversation_config.agent.first_message", "", ["opens by saying it is AI, in our words"]],
+    ["conversation_config.agent.first_message", "Hello! How can I help?", [
+      "opens with its own name and says it is AI, in our words",
+    ]],
+    ["conversation_config.agent.first_message", "", ["opens with its own name and says it is AI, in our words"]],
+    ["conversation_config.agent.first_message", openingLine("Scholar"), [
+      "opens with its own name and says it is AI, in our words",
+    ]],
+    ["conversation_config.agent.first_message", openingLine(VOICES[1].name), [
+      "opens with its own name and says it is AI, in our words",
+    ]],
     ["conversation_config.tts.voice_id", VOICES[5].elevenLabsVoiceId, ["speaks in its own voice"]],
     ["conversation_config.tts.model_id", "eleven_flash_v2_5", [pinned]],
     ["conversation_config.tts.stability", 0.3, [pinned]],

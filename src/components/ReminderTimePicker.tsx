@@ -6,7 +6,6 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
 import { colors, radii, spacing } from "@/constants/theme";
-import type { TimeSlot } from "@/types";
 
 const { done } = copy.onboarding.rhythm;
 
@@ -32,24 +31,24 @@ export function openAndroidTimeDialog(value: string, onChange: (hhmm: string) =>
 }
 
 type ReminderTimePickerProps = {
-  // The slot being edited, or null while the sheet is closed.
-  slot: TimeSlot | null;
-  // The "HH:mm" of that slot.
+  // Whether the sheet is open (Profile: a slot is being edited; a reading plan's reminder: its one time).
+  visible: boolean;
+  // The "HH:mm" being edited.
   value: string;
   onChange: (hhmm: string) => void;
   onClose: () => void;
 };
 
 // iOS only: a bottom sheet with Expo UI's spinner (the community iOS picker never reports changes under the new
-// architecture) and a Done button, shown while `slot` is set. It is a screen-level Modal, so it is never opened
+// architecture) and a Done button, shown while `visible`. It is a screen-level Modal, so it is never opened
 // from inside another Modal. On Android it renders nothing: use openAndroidTimeDialog.
-export function ReminderTimePicker({ slot, value, onChange, onClose }: ReminderTimePickerProps) {
+export function ReminderTimePicker({ visible, value, onChange, onClose }: ReminderTimePickerProps) {
   if (Platform.OS === "android") {
     return null;
   }
 
   return (
-    <Modal visible={slot !== null} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       {/* A Modal is presented outside the app's root view on iOS, so a SafeAreaView in it needs a provider of its own. */}
       <SafeAreaProvider>
         <View className="flex-1 justify-end bg-ink/40">
@@ -60,7 +59,7 @@ export function ReminderTimePicker({ slot, value, onChange, onClose }: ReminderT
             onPress={onClose}
           />
           <SafeAreaView edges={["bottom"]} style={styles.sheet}>
-            {slot ? (
+            {visible ? (
               <DateTimePicker
                 value={toDate(value)}
                 mode="time"

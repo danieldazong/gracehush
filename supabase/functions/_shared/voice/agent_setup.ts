@@ -8,14 +8,14 @@
 //     --environment development --write-ids supabase/functions/.env.local
 //
 // The agents are kept as code so development and production get the same settings, and so the eight differ in their voice and
-// in nothing else. What matters for safety, checked on every agent after every run: the custom LLM is the only brain (no backup
+// the name their first line says (2026-11-26), and in nothing else. What matters for safety, checked on every agent after every run: the custom LLM is the only brain (no backup
 // LLM that could answer around Scholar's screening when our server is slow), ElevenLabs' own guardrails that end or rewrite a
 // call are off (Scholar's care decides, never a filter that hangs up on someone in a hard moment), it never speaks into a
 // silence or asks for an answer before the person has finished, the agent is private (a talk needs a token from our server), the
 // phone can pass nothing but the signed session (not a voice, a prompt or a first message), and ElevenLabs keeps and analyses as
 // little as it allows. It prints settings as counts and names, never a key, a secret, an id or anything said in a talk.
 import { SPEECH, VOICE_LIMITS } from "./constants.ts";
-import { VOICE_LINES } from "./lines.ts";
+import { openingLine, VOICE_LINES } from "./lines.ts";
 import { DEFAULT_VOICE, VOICE_KEYS, type VoiceKey, VOICES } from "./voices.ts";
 
 const API = "https://api.elevenlabs.io";
@@ -108,15 +108,17 @@ async function callApi(key: string, method: string, path: string, body?: unknown
   return text.length === 0 ? null : JSON.parse(text);
 }
 
-// One voice's agent. The eight differ in their name, their tag and their voice, and in nothing else.
+// One voice's agent. The eight differ in their name, their tag, their voice and the name their first line says, and in nothing
+// else.
 export function agentConfig(target: AgentTarget, secretId: string, voice: Voice): Record<string, unknown> {
   return {
     name: `GraceHush Scholar: ${voice.key} (${target.environment})`,
     tags: ["gracehush", target.environment, voice.key],
     conversation_config: {
       agent: {
-        // The first thing a person hears says it is AI. The agent says it by itself; every later word comes from our server.
-        first_message: VOICE_LINES.opening,
+        // The first thing a person hears says the voice's name and that it is AI. The agent says it by itself; every later word
+        // comes from our server.
+        first_message: openingLine(voice.name),
         // What the agent says when ElevenLabs' own limit ends a talk (conversation.max_duration_seconds below).
         max_conversation_duration_message: VOICE_LINES.backstop,
         language: "en",
@@ -270,8 +272,8 @@ export function checksFor(agent: unknown, target: AgentTarget, secretId: string,
     // Step 39's own settings.
     ["the phone can pass nothing but the signed session", passable.length === 0],
     [
-      "opens by saying it is AI, in our words",
-      readPath(agent, "conversation_config.agent.first_message") === VOICE_LINES.opening,
+      "opens with its own name and says it is AI, in our words",
+      readPath(agent, "conversation_config.agent.first_message") === openingLine(voice.name),
     ],
     ["speaks in its own voice", tts("voice_id") === voice.elevenLabsVoiceId],
     [

@@ -49,6 +49,8 @@ export const MIN_RECORDING_MS = 3_000;
 export const RECORDING_WARNING_MS = 270_000;
 export const MAX_TEXT_LENGTH = 5_000;
 export const MIN_TEXT_LENGTH = 10;
+// A prayer's name (prompt 42): process-entry's LIMITS.prayerTitle.
+export const MAX_PRAYER_NAME_LENGTH = 60;
 export const TEXT_COUNTER_FROM = 4_500;
 
 // The bars on the New Entry waveform. Here and not in the component, so the recorder hook (the levels it
@@ -63,6 +65,11 @@ export const GRATITUDE_COUNTER_FROM = 900;
 // ENTRY_CACHE_LIMIT on the phone (the read cache of step 24).
 export const ENTRIES_PAGE_SIZE = 30;
 export const ENTRY_CACHE_LIMIT = 200;
+// Today and Your Entries (2026-12-18): Today shows its TODAY_RECENT_ENTRIES newest entries and a "See all" row under them;
+// Your Entries lists them all, ENTRIES_PAGE_SIZE at a time, and searches them on this phone once the typing has paused this
+// long (the Conversations screen's pause).
+export const TODAY_RECENT_ENTRIES = 3;
+export const ENTRIES_SEARCH_DEBOUNCE_MS = 350;
 // Prayers (step 29): the most prayers the screen asks the server for at once, newest first. The cache keeps every prayer
 // besides its ENTRY_CACHE_LIMIT other entries.
 export const PRAYERS_LIMIT = 300;
@@ -101,6 +108,10 @@ export const REALTIME_TOKEN_RENEW_S = 15;
 // 150, step 22), and the sync engine's own ceiling (200 seconds, step 24) is above this one.
 export const PROCESS_ENTRY_TIMEOUT_MS = 155_000;
 export const CONFIRM_SCRIPTURE_TIMEOUT_MS = 15_000;
+// read-bible (prompt 43) reads one chapter: a try of up to 5 seconds and one more after half a second, then the answer.
+export const READ_BIBLE_TIMEOUT_MS = 15_000;
+// The Bible chapters kept on the phone (prompt 43): past this many, the one read longest ago goes.
+export const BIBLE_CHAPTERS_KEPT = 300;
 // delete-entry (step 29b) makes a few Storage and database calls from a region far from the database: up to about 10 seconds. A
 // request that times out may still have succeeded, and sending it again answers NOT_FOUND, which counts as deleted.
 export const DELETE_ENTRY_TIMEOUT_MS = 30_000;
@@ -206,3 +217,23 @@ export const KEEP_AWAKE_TALK_TAG = "gracehush-talk";
 // check keeps the first in the server's list.
 export const TALK_HOLD_WORDS = "Wait.";
 export const TALK_RESUME_WORDS = "Okay, go on.";
+
+// Reading plans (prompt 45). A plan's file comes from read-plan once and is kept on the phone; it is asked for again when
+// the kept one is older than READING_PLAN_FILE_MAX_AGE_MS and the phone is online. The person's plans and ticks are read
+// from the server at most once every READING_PLAN_REFRESH_MS (on the Bible tab, Today, a plan screen and the foreground).
+// READING_PLANS_MAX_OPEN is the server's rule (a trigger refuses a fourth): the app only chooses which line the Bible home
+// shows under the plans. The daily reminder is planned READING_REMINDER_DAYS days ahead, at READING_REMINDER_DEFAULT until
+// the person picks a time.
+export const READ_PLAN_TIMEOUT_MS = 15_000;
+// Listening to the readings (prompt 46): a part the server has not made yet takes the voice up to about 20 seconds, within the
+// function's own 45-second deadline for the speech.
+export const READ_BIBLE_AUDIO_TIMEOUT_MS = 60_000;
+export const READING_PLAN_REFRESH_MS = 60_000;
+export const READING_PLAN_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const READING_PLANS_MAX_OPEN = 3;
+export const READING_REMINDER_DEFAULT = "07:00";
+export const READING_REMINDER_DAYS = 7;
+// How many passages of a day's readings are opened at a time (a day of the balanced plans has up to four).
+export const READING_PASSAGES_AT_ONCE = 2;
+// How many ticks one page of the server's answer holds when the person's plans are read (PostgREST answers at most 1,000 rows).
+export const READING_TICKS_PAGE_SIZE = 1000;

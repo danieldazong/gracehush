@@ -16,6 +16,22 @@ import { deleteUserRows, removeUserFiles } from "./lifecycle.ts";
 const USER = "user_test";
 
 // One Scholar conversation of the person's (step 38), with one message, a day of usage and (step 39) the record of one live talk.
+// Prompt 45: one reading plan with two ticks.
+function seedReading(world: World, userId: string): void {
+  const journeyId = crypto.randomUUID();
+  world.journeys.push({
+    id: journeyId,
+    user_id: userId,
+    plan_id: "traditional-order",
+    starts_on: "2026-03-14",
+    created_at: world.now(),
+    finished_at: null,
+  });
+  for (const position of [0, 1]) {
+    world.readingTicks.push({ journey_id: journeyId, user_id: userId, day: 73, position, read_at: world.now() });
+  }
+}
+
 function seedScholar(world: World, userId: string): void {
   world.seedUser(userId);
   const conversation = crypto.randomUUID();
@@ -115,6 +131,8 @@ Deno.test(
     seedDevotional(world, "user_other");
     seedScholar(world, USER);
     seedScholar(world, "user_other");
+    seedReading(world, USER);
+    seedReading(world, "user_other");
     assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 0 });
     assertEquals(world.users.map((row) => row.id), ["user_other"]);
     assertEquals(world.entries.map((row) => row.user_id), ["user_other"]);
@@ -127,6 +145,8 @@ Deno.test(
     assertEquals(world.scholarCredits.map((row) => row.user_id), ["user_other"]);
     // Live talk (step 39): the record of the person's talks goes with the account, and nobody else's.
     assertEquals(world.voiceSessions.map((row) => row.user_id), ["user_other"]);
+    assertEquals(world.journeys.map((row) => row.user_id), ["user_other"]);
+    assertEquals(world.readingTicks.map((row) => row.user_id), ["user_other", "user_other"]);
     assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 0, leftover: 0 });
     assertEquals(unscopedRequests(world, USER), []);
   }),
@@ -150,12 +170,14 @@ Deno.test(
     });
     seedDeletedDevotional(world, USER, world.now());
     seedScholar(world, USER);
+    seedReading(world, USER);
     world.cascade = false;
-    assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 9 });
+    assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 12 });
     assertEquals([world.entries.length, world.affirmations.length, world.deletedDevotionals.length], [0, 0, 0]);
     assertEquals([world.conversations.length, world.messages.length, world.scholarUsage.length], [0, 0, 0]);
     assertEquals([world.scholarCredits.length, world.scholarFree.length, world.voiceSessions.length], [0, 0, 0]);
-    // A message goes before its conversation, and an affirmation before its entry.
+    assertEquals([world.journeys.length, world.readingTicks.length], [0, 0]);
+    // A message goes before its conversation, a plan's ticks before the plan, and an affirmation before its entry.
     const deletes = world.requests.filter((request) => request.method === "DELETE").map((request) =>
       request.url.pathname.replace("/rest/v1/", "")
     );
@@ -167,6 +189,8 @@ Deno.test(
       "scholar_credits",
       "scholar_free_use",
       "scholar_voice_sessions",
+      "reading_progress",
+      "reading_journeys",
       "daily_affirmations",
       "journal_entries",
       "deleted_devotionals",

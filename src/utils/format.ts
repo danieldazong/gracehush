@@ -1,5 +1,5 @@
 import { copy } from "@/constants/copy";
-import type { EmotionKey, JournalEntry, Prayer } from "@/types";
+import type { EmotionKey, JournalEntry, ListedPrayer, Prayer } from "@/types";
 
 const HEADLINE_EMOTIONS: readonly EmotionKey[] = [
   "anxious",
@@ -169,6 +169,21 @@ export function getPrayerTitle(prayer: Pick<Prayer, "title" | "createdAt">): str
   return title === "" ? copy.prayers.card.untitled(formatShortDate(prayer.createdAt)) : title;
 }
 
+const FIRST_WORDS_CHARS = 40;
+
+// What names a prayer in a control's label and at the top of its menu (prompt 42): its name; for a prayer of the person's own
+// with none, its first words (cut at a word, with an ellipsis), or "Spoken prayer" while a recording has none yet; for a
+// reflection tracked before 1.1, its title (getPrayerTitle).
+export function getPrayerName(prayer: Pick<ListedPrayer, "title" | "createdAt" | "own" | "words" | "inputType">): string {
+  if (prayer.title.trim() !== "" || !prayer.own) return getPrayerTitle(prayer);
+  const words = prayer.words.replace(/\s+/g, " ").trim();
+  if (words === "") return prayer.inputType === "audio" ? copy.prayers.card.spoken : getPrayerTitle(prayer);
+  if (words.length <= FIRST_WORDS_CHARS) return words;
+  const cut = words.slice(0, FIRST_WORDS_CHARS);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 // "08:00" or "08:00:00" to "8:00 AM". Anything else comes back unchanged.
 export function formatTime12(hhmm: string): string {
   const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(hhmm);
@@ -187,6 +202,16 @@ export function formatCalendarDate(isoDate: string): string {
   if (!match) return isoDate;
   const local = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   return local.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+}
+
+// "Thursday, March 14" from a calendar day of the phone's zone (a reading plan's day, prompt 45).
+export function formatCalendarDayLong(day: { year: number; month: number; day: number }): string {
+  return formatLongDate(new Date(day.year, day.month - 1, day.day));
+}
+
+// "March 14": an earlier reading's date in a plan's list.
+export function formatCalendarDayShort(day: { year: number; month: number; day: number }): string {
+  return new Date(day.year, day.month - 1, day.day).toLocaleDateString("en-US", { month: "long", day: "numeric" });
 }
 
 // "October 2026"

@@ -52,11 +52,12 @@ export function sanitizePatch(value: unknown): PrayerPatch | null {
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
-// The entry once the patch is applied, by the rule of toPrayer (data/mappers.ts) on the changed row: only a finished entry can be
-// a prayer (a heavy moment included, since 2026-11-08), so any other entry comes back unchanged. What the model wrote (the title,
-// the summary, the category) stays as the entry had it; an entry that was not a prayer has none of it.
+// The entry once the patch is applied, by the rule of toPrayer (data/mappers.ts) on the changed row: a finished entry (a heavy
+// moment included, since 2026-11-08) or a saved prayer (prompt 42) can be a prayer, so any other entry comes back unchanged. The
+// title, the summary and the category stay as the entry had them; an entry that was not a prayer has none of them. A saved
+// prayer is never untracked unless it is answered (the table's prayer_row_shape refuses it, and no menu offers it).
 export function applyPrayerPatch(entry: JournalEntry, patch: PrayerPatch): JournalEntry {
-  if (entry.status !== "ready") return entry;
+  if (entry.status !== "ready" && entry.status !== "prayer") return entry;
   const before = entry.prayer;
   const wasPrayer = before !== null;
   const tracked = patch.is_active_prayer ?? wasPrayer;
@@ -70,7 +71,7 @@ export function applyPrayerPatch(entry: JournalEntry, patch: PrayerPatch): Journ
     category: before?.category ?? null,
     summary: before?.summary ?? "",
     scriptureReference: before?.scriptureReference ?? entry.scripture?.reference ?? null,
-    createdAt: entry.createdAt,
+    createdAt: entry.prayedAt ?? entry.createdAt,
     isAnswered: answered,
     answeredAt: answered ? answeredAt : null,
     answeredNote: answered ? answeredNote : null,

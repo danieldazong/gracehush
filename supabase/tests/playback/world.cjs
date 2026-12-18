@@ -584,6 +584,9 @@ function world({ platform = "ios", extraFakes = {} } = {}) {
       playerSceneSquares: Array.from({ length: 20 }, (_, i) => 7 + i),
     },
     "@/constants/sounds": { sounds: SOUNDS },
+    // Prompt 46: the recorder and sign-out pause or stop the day's readings; the reading player's playlist is not part of this
+    // world (supabase/tests/reading-plans/listen.cjs runs it), so a stand-in takes the calls.
+    "@/services/readingPlayer": { pauseReadings: () => undefined, stopReadings: () => undefined, clearReadingAudio: async () => undefined },
     expo: { PermissionStatus: { GRANTED: "granted", DENIED: "denied", UNDETERMINED: "undetermined" } },
     ...extraFakes,
   };
@@ -630,6 +633,7 @@ function track(n = 1, extra = {}) {
 module.exports = {
   SOUNDS,
   makeEnv,
+  makePlaybackFs,
   storageJs,
   clock,
   installClock,

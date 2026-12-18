@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "../../process-entry/testing/assert.ts";
-import { buildSpeechScript, cleanForSpeech, MAX_SCRIPT_BYTES, type SpeechInput } from "./script.ts";
+import { buildSpeechScript, cleanForSpeech, cleanScripture, MAX_SCRIPT_BYTES, type SpeechInput } from "./script.ts";
 
 const DEVOTIONAL = "It makes sense that you feel tired.\n\nGod is near in the quiet hours.\n\nRest now, you are held.";
 const VERSE =
@@ -78,6 +78,30 @@ Deno.test("a reference that cannot be read, or a verse with nothing left, is no 
       JSON.stringify(scripture),
     );
   }
+});
+
+Deno.test("cleanScripture (prompt 46): a square bracket is dropped and its words are kept, God's name reads as a word, and the rest is cleanForSpeech's", () => {
+  assertEquals(cleanScripture("the hooks [of silver] for the posts"), "the hooks of silver for the posts");
+  assertEquals(cleanScripture("and she tightened [it] with the pin"), "and she tightened it with the pin");
+  assertEquals(
+    cleanScripture("The LORD is my shepherd;\nI shall not want."),
+    "The Lord is my shepherd; I shall not want.",
+  );
+  assertEquals(cleanScripture("Thus says the Lord GOD—"), "Thus says the Lord God,");
+  assertEquals(cleanScripture("He said, “Go.”" + ZWSP), 'He said, "Go."');
+  // The devotional's passage goes through the same cleaner, so its bracketed words are read too.
+  const script = buildSpeechScript(
+    input({ scripture: { reference: "Exodus 38:28", text: "he made the hooks [of silver] for the posts" } }),
+  );
+  assert(script !== null);
+  assert(
+    script.markup.includes(
+      "A reading from Exodus chapter 38, verse 28. [pause short] he made the hooks of silver for the posts",
+    ),
+    script.markup,
+  );
+  // A model's text still loses a bracketed span whole: cleanForSpeech is unchanged.
+  assertEquals(cleanForSpeech("the hooks [of silver] for the posts"), "the hooks for the posts");
 });
 
 Deno.test("what the model wrote cannot add a tag: pause tags, SSML and marks go with what is inside them", () => {

@@ -46,6 +46,12 @@ const PRAYER = {
 };
 const AT = "2026-10-27T12:00:00.000Z";
 
+// The player store and the downloaded audio, which the deletion service touches (see test()).
+const playerFakes = () => ({
+  "@/store/playerStore": { __esModule: true, usePlayerStore: { getState: () => ({ entryId: null, stop: () => {} }) } },
+  "@/services/devotionalAudio": { __esModule: true, forgetDevotionalFile: () => {} },
+});
+
 // Words, notes, ids and tokens that must never reach the development log.
 const FORBIDDEN_IN_LOGS = [
   "the words of entry",
@@ -81,7 +87,9 @@ async function test(name, run, options = {}) {
   installClock();
   installVirtualDate();
   clock.now = options.now ?? BASE;
-  const w = makeLiveWorld(options);
+  // usePrayers deletes a prayer through services/entryDeletion (prompt 42), which loads the player and the downloaded audio:
+  // plain Node cannot load expo-audio or expo-file-system, so they are faked unless a check brings its own.
+  const w = makeLiveWorld({ ...options, fakes: { ...playerFakes(), ...(options.fakes ?? {}) } });
   let limit;
   try {
     if (options.signIn !== false) await w.signIn();
@@ -398,17 +406,20 @@ async function writeChecks() {
     assert.equal((await r.updateAnsweredNote(idOf(2), "a note on an open prayer")).code, "INVALID");
   }, { now: Date.parse("2026-10-25T15:00:00Z") });
 
-  await test("write: Mark as Prayer Request makes a reflection a prayer titled by its date with the reflection's title as summary, never the words; off clears the answer", async (w) => {
+  // Prompt 42 (Decision 5) replaced step 29's rule (the reflection's title as the summary, never the words): a card holds the
+  // prayer's name and the person's own words, and never a summary or a category the model wrote.
+  await test("write: Mark as Prayer Request makes a reflection a prayer titled by its date; its card shows the person's words, and no card a summary or category; off clears the answer", async (w) => {
     await seedBoth(w, 2, (n) => (n === 2 ? { ...PRAYER, is_answered: true, answered_at: AT, answered_notes: NOTE } : {}));
     const r = repo(w);
     const on = await r.setPrayerTracked(idOf(1), true);
     assert.equal(on.ok, true);
     assert.equal(on.data.title, "");
-    assert.equal(on.data.summary, "Title 1", "the reflection's title");
+    assert.equal(on.data.summary, "", "no summary");
+    assert.equal(on.data.words, "the words of entry 1", "the person's own words");
     const listed = await r.readCachedPrayers();
     const shown = listed.find((prayer) => prayer.id === idOf(1));
-    assert.equal(shown.summary, "Title 1");
-    assert.ok(listed.every((prayer) => !prayer.summary.includes("the words of entry")), "never the transcript");
+    assert.equal(shown.words, "the words of entry 1");
+    assert.ok(listed.every((prayer) => prayer.summary === "" && prayer.category === null), "not even one the model wrote");
     assert.equal(w.use("@/utils/format").getPrayerTitle(shown), "Prayer from Oct 25");
     const off = await r.setPrayerTracked(idOf(2), false);
     assert.deepEqual(off, { ok: true, data: null });
@@ -588,7 +599,7 @@ async function engineChecks() {
 
 // ================================================================== the reads
 async function readChecks() {
-  await test("read: the server is asked for the finished entries that are tracked or answered, a heavy moment's included, newest first, at most 300, by the explicit columns", async (w) => {
+  await test("read: the server is asked for the entries that are tracked or answered (finished, saved, or being reflected with their day), a heavy moment's included, newest first, at most 300, by the explicit columns", async (w) => {
     seedServer(w, 6, (n) =>
       n === 1
         ? PRAYER
@@ -606,7 +617,7 @@ async function readChecks() {
     const [request] = prayerReads(w);
     const query = new URLSearchParams(request.search);
     assert.equal(query.get("is_crisis"), null, "a heavy moment its person marked is a prayer too (2026-11-08)");
-    assert.equal(query.get("processing_status"), "eq.ready");
+    assert.equal(query.get("processing_status"), "in.(ready,prayer,processing)", "prompt 42; a processing row with no day is no prayer");
     assert.equal(query.get("or"), "(is_active_prayer.eq.true,is_answered.eq.true)");
     assert.equal(query.get("order"), "created_at.desc");
     assert.equal(query.get("limit"), "300");
@@ -640,6 +651,29 @@ async function readChecks() {
     assert.equal(entry.prayer, null);
     assert.equal(await cachedPrayer(w, 1), null);
     assert.equal(serverOf(w, 1).is_active_prayer, true, "the server still has the old value");
+  });
+
+  // Prompt 44 (breakage 8): an entry saved from Today waits on Today alone until the server has judged it, so Prayers never lists
+  // it from the outbox; one from Prayers (or from before prompt 44, with no origin) waits here; an edit takes its saved prayer's
+  // place whichever tab it came from, and an edit of an entry that is not on Prayers stays off it.
+  await test("read: an entry from Today that waits on the phone is not on Prayers; one from Prayers is, and an edit takes its prayer's place", async (w) => {
+    const { withWaitingPrayers, toWaitingPrayer } = w.use("@/data/selectors");
+    const item = (clientEntryId, origin, extra = {}) => ({
+      clientEntryId, inputType: "text", text: "Lord, please help my sister find a job this month", durationMs: null, mimeType: null,
+      status: "queued", attempts: 0, nextAttemptAt: 0, lastErrorCode: null, serverEntryId: null, limitResetsAt: null,
+      createdAt: 1_700_000_000_000, uploaded: false, kind: "prayer", name: null, origin, ...extra,
+    });
+    const saved = { ...toWaitingPrayer(item("c-saved", "prayers"), null), id: "server-saved", stage: "saved" };
+    const listed = withWaitingPrayers([saved], [
+      item("c-today", "today"),
+      item("c-prayers", "prayers"),
+      item("c-old", null),
+      item("c-saved", "today", { serverEntryId: "server-saved", text: "Lord, hold my sister close" }),
+      item("c-off", "today", { serverEntryId: "server-off" }),
+      item("c-reflection", null, { kind: "reflection" }),
+    ]);
+    assert.deepEqual(listed.map((prayer) => [prayer.id, prayer.stage]), [["server-saved", "waiting"], ["c-prayers", "waiting"], ["c-old", "waiting"]]);
+    assert.equal(listed[0].words, "Lord, hold my sister close", "the edit's words in the saved prayer's place, whichever tab it came from");
   });
 
   await test("read: a prayer this phone cached that the server no longer counts as one stops being one here too", async (w) => {
@@ -796,8 +830,9 @@ async function otherChecks() {
   });
 
   // 2026-11-08: a heavy moment may be a prayer its person marked, and no analytics event is about a heavy moment. Prayers asks the
-  // phone whether a prayer is one before it sends its three events; the screen is not loaded in Node, so its wiring is read.
-  await test("heavy: isHeavyMoment answers from the phone, and Prayers sends none of its events for a heavy moment", async (w) => {
+  // phone whether a prayer is one before it sends its three events, and Reflect on This (prompt 42) reads the server's answer; the
+  // screen is not loaded in Node, so its wiring is read.
+  await test("heavy: isHeavyMoment answers from the phone, and Prayers, Today and the reflect sheet send none of their events for a heavy moment", async (w) => {
     await seedBoth(w, 3, (n) => (n === 1 ? { ...PRAYER, is_crisis: true } : n === 2 ? PRAYER : {}));
     const r = repo(w);
     assert.equal(await r.isHeavyMoment(idOf(1)), true);
@@ -814,6 +849,22 @@ async function otherChecks() {
     assert.ok(screen.includes("deletingHeavy.current = await isHeavyMoment(prayer.id); const opened = deletion.ask"), "asked before the entry is gone");
     assert.ok(screen.includes('if (!deletingHeavy.current) track("reflection_deleted"'), "deleted");
     assert.equal(screen.split("track(").length - 1, 3, "three call sites, each guarded");
+    // Prompt 44: "Reflect on this" lives in the shared hook (Today's entry cards use it too), and Today's own Add to Prayers and
+    // Remove from Prayers are guarded the same way; deleting an entry that has no reflection sends nothing.
+    const hook = flat(fs.readFileSync(path.join(root, "src/hooks/useReflectSheet.ts"), "utf8"));
+    assert.ok(hook.includes('if (!outcome.isCrisis) { track("reflection_ready"'), "a reflection made from an entry");
+    assert.equal(hook.split("track(").length - 1, 1, "the hook's one call site, guarded");
+    // 2026-12-18: an entry card's actions are shared by Today and Your Entries (hooks/useEntryActions.ts).
+    const actions = flat(fs.readFileSync(path.join(root, "src/hooks/useEntryActions.ts"), "utf8"));
+    assert.ok(
+      actions.includes('if (result.ok && !(await isHeavyMoment(entry.id))) { if (tracked) track("prayer_tracked_changed", { tracked: true }); else track("prayer_removed"'),
+      "an entry card's Add to Prayers and Remove from Prayers",
+    );
+    assert.equal(actions.split("track(").length - 1, 2, "the two above, each guarded");
+    const today = flat(fs.readFileSync(path.join(root, "src/screens/journal/JournalFeedScreen.tsx"), "utf8"));
+    assert.equal(today.split("track(").length - 1, 1, "Today: the consent card's onboarding_completed");
+    const entries = flat(fs.readFileSync(path.join(root, "src/screens/journal/EntriesScreen.tsx"), "utf8"));
+    assert.equal(entries.split("track(").length - 1, 0, "Your Entries sends no event of its own");
     const reflection = flat(fs.readFileSync(path.join(root, "src/screens/journal/ReflectionScreen.tsx"), "utf8"));
     assert.ok(reflection.includes('if (result.ok && !heavy) track("prayer_tracked_changed"'), "Reflection's toggle");
   });

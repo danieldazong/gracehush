@@ -16,9 +16,14 @@ export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 export const MAX_TRANSCRIPT_LENGTH = 20_000;
 
-// The most entries one user may start in the window below. Counted from journal_entries, so it survives restarts.
+// The most entries one user may start in the window below. Counted from journal_entries, so it survives restarts. A saved
+// prayer is not counted, and a prayer request is not checked against it (prompt 42): a long prayer list never blocks a reflection.
 export const RATE_LIMIT_MAX = 10;
 export const RATE_LIMIT_WINDOW_MS = 10 * 60_000;
+
+// Prompt 42: prayers are unlimited on every plan. Against abuse, at most this many new prayers a day per account, on the person's
+// own clock, checked after the screening. Never for a heavy prayer or an edit.
+export const PRAYERS_PER_DAY = 50;
 
 // The model calls of one request must end this long after the request started. The platform stops a function at 150 s
 // (free plan), and step 22's speech needs about 40 s of that.

@@ -1,6 +1,7 @@
 import { type Zippable, zipSync } from "fflate";
 
-import type { UserConversation, UserData, UserEntry, UserRow } from "../_shared/account/userData.ts";
+import type { UserConversation, UserData, UserEntry, UserJourney, UserRow } from "../_shared/account/userData.ts";
+import { planInfo } from "../_shared/plans/catalog.ts";
 
 // The pure half of export-data (step 31): the README, the JSON and the Markdown, which audio goes first and under what name,
 // how many bytes a ZIP will take, and the ZIP itself. Nothing here reads, writes or logs.
@@ -9,12 +10,20 @@ import type { UserConversation, UserData, UserEntry, UserRow } from "../_shared/
 // has no devotional, so in the Markdown it is its day and the person's own words, like an entry that never finished. The JSON
 // keeps every column, `is_crisis` included, because it is the person's own data. A Scholar conversation (step 38) is the same:
 // every column in the JSON, `is_heavy` included, and in the Markdown its title (or a plain one) and its messages, never a label.
+//
+// A prayer of the person's own (prompt 42) is a row with `prayed_at`. With no reflection it is its own section in the Markdown: its
+// name (or "Prayer"), the day it was saved, its words and whether it is answered. With one, it is a reflection like any other,
+// with the prayer's day under its title. The JSON is schema version 3: the same columns as before, and `prayed_at`.
+//
+// A reading plan (prompt 45) is a journey row with the readings the person marked as read under it. In the JSON every column
+// but user_id, with each tick as its day, position and time; in the Markdown the plan's name, the day it started, how many
+// readings are marked as read and the day it finished. Schema version 4 adds `readingPlans`.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 4;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -144,7 +153,7 @@ function exportRow(row: UserRow, included: ReadonlyMap<string, string>): UserRow
   const out: UserRow = {};
   const file = (value: unknown) => (typeof value === "string" ? included.get(value) ?? null : null);
   for (const [key, value] of Object.entries(row)) {
-    if (key === "user_id" || key === "affirmations" || key === "messages") continue;
+    if (key === "user_id" || key === "affirmations" || key === "messages" || key === "ticks") continue;
     if (key === "audio_path") out.recording_file = file(value);
     else if (key === "devotional_audio_path") out.devotional_audio_file = file(value);
     else out[key] = value;
@@ -165,6 +174,11 @@ export function buildJson(
     ...exportRow(row, options.included),
     messages: row.messages.map((message) => exportRow(message, options.included)),
   }));
+  // Prompt 45: every reading plan, oldest first as read, with its ticks under it as their day, position and time.
+  const readingPlans = data.readingPlans.map((row) => ({
+    ...exportRow(row, options.included),
+    ticks: row.ticks.map((tick) => ({ day: tick.day, position: tick.position, read_at: tick.read_at })),
+  }));
   const document = {
     exportedAt: options.exportedAt,
     schemaVersion: SCHEMA_VERSION,
@@ -172,6 +186,7 @@ export function buildJson(
     profile: data.profile,
     entries,
     conversations,
+    readingPlans,
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -186,16 +201,45 @@ const words = (value: unknown): string | null => {
 // "You are held." from "You are held", and "Rest is allowed!" stays as it is.
 const sentence = (text: string) => (/[.!?…”’"]$/.test(text) ? text : `${text}.`);
 
+// A moment as a Date, or null when the column holds none.
+const momentOf = (value: unknown): Date | null => {
+  if (typeof value !== "string") return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+};
+
+// An answered prayer's day and note, or the line of an open one; nothing for a reflection that is no prayer.
+function prayerLines(entry: UserEntry): string[] {
+  if (entry.is_answered === true && typeof entry.answered_at === "string") {
+    const note = words(entry.answered_notes);
+    return ["", `**Answered on ${answeredDay(entry.answered_at)}**`, ...(note === null ? [] : ["", note])];
+  }
+  return entry.is_active_prayer === true ? ["", "**Prayer request**"] : [];
+}
+
+// An entry of the person's own with no reflection (prompt 42; prompt 44: on Prayers or not): its name (or "Entry"), the day it
+// was saved on the profile's clock, the person's words and its answered state.
+function prayerSection(entry: UserEntry, zone: string, prayedAt: Date): string[] {
+  const out = [`## ${words(entry.prayer_title) ?? "Entry"}`, "", `Saved on ${longDay(prayedAt, zone)}`];
+  const shared = words(entry.transcript);
+  if (shared !== null) out.push("", shared);
+  return [...out, ...prayerLines(entry)];
+}
+
 function entrySection(entry: UserEntry, zone: string): string[] {
   const made = new Date(String(entry.created_at));
   const heading = `## ${weekdayDay(made, zone)}, ${clockTime(made, zone)}`;
   const shared = words(entry.transcript);
+  const prayedAt = momentOf(entry.prayed_at);
   // An entry with no reflection (one that never finished, or a heavy moment saved before 2026-11-08): the day and the
-  // person's words, nothing else.
+  // person's words, nothing else. A prayer of the person's own has its own section.
   if (entry.processing_status !== "ready" || words(entry.devotional_script) === null) {
+    if (prayedAt !== null) return prayerSection(entry, zone, prayedAt);
     return shared === null ? [heading] : [heading, "", shared];
   }
   const out = [heading, "", `### ${words(entry.devotional_title) ?? words(entry.prayer_title) ?? "Reflection"}`];
+  // A reflection made from a prayer: the day the prayer was saved, under the title (its heading is the reflection's day).
+  if (prayedAt !== null) out.push("", `Prayer saved on ${longDay(prayedAt, zone)}`);
   // The first line of the Reflection screen (step 36), when the reflection has one: a reflection made before it has none.
   const line = words(entry.validation_line);
   if (line !== null) out.push("", line);
@@ -211,13 +255,7 @@ function entrySection(entry: UserEntry, zone: string): string[] {
   // Stored without its "Amen" (the app adds it, as it does here).
   const prayer = words(entry.closing_prayer);
   if (prayer !== null) out.push("", "**Closing prayer**", "", `${prayer} Amen.`);
-  if (entry.is_answered === true && typeof entry.answered_at === "string") {
-    out.push("", `**Answered on ${answeredDay(entry.answered_at)}**`);
-    const note = words(entry.answered_notes);
-    if (note !== null) out.push("", note);
-  } else if (entry.is_active_prayer === true) {
-    out.push("", "**Prayer request**");
-  }
+  out.push(...prayerLines(entry));
   const affirmations = entry.affirmations.flatMap((row) => {
     const headline = words(row.headline);
     const text = words(row.affirmation_text);
@@ -284,6 +322,50 @@ function conversationSection(row: UserConversation, zone: string): string[] {
   return out;
 }
 
+// ---- reading plans (prompt 45) ---------------------------------------------------------------------------------------
+const ARRANGEMENT_NAMES: Record<string, string> = {
+  traditional: "Traditional order",
+  chronological: "Chronological order",
+  balanced: "Balanced reading",
+};
+const SPAN_NAMES: Record<string, string> = {
+  "6_months": "6 months",
+  "1_year": "1 year",
+  "2_years": "2 years",
+  "3_years": "3 years",
+  "4_years": "4 years",
+};
+
+// "Traditional order · 1 year", from the plan's place in the catalog; a plan the catalog no longer has keeps its id.
+function planName(planId: unknown): string {
+  const info = planInfo(String(planId));
+  if (info === null) return String(planId);
+  return `${ARRANGEMENT_NAMES[info.arrangement] ?? info.arrangement} · ${SPAN_NAMES[info.span] ?? info.span}`;
+}
+
+// A calendar date column ("2026-03-14") as "March 14, 2026": a date has no zone, so it is read as it is written.
+function dateColumn(value: unknown): string | null {
+  const match = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})/.exec(value) : null;
+  if (match === null) return null;
+  return longDay(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))), "UTC");
+}
+
+const startedMs = (row: UserJourney) => {
+  const ms = Date.parse(String(row.created_at));
+  return Number.isFinite(ms) ? ms : 0;
+};
+
+// One plan: its name, the day it started, how many readings are marked as read, and the day it finished when it has.
+function planSection(row: UserJourney, zone: string): string[] {
+  const out = [`## ${planName(row.plan_id)}`];
+  const started = dateColumn(row.starts_on);
+  if (started !== null) out.push("", `Started on ${started}`);
+  out.push("", count(row.ticks.length, "reading marked as read", "readings marked as read"));
+  const finished = momentOf(row.finished_at);
+  if (finished !== null) out.push("", `Finished on ${longDay(finished, zone)}`);
+  return out;
+}
+
 export function buildMarkdown(data: UserData, options: { exportedAt: string; zone: string }): string {
   const lines = [
     "# Your GraceHush journal",
@@ -297,6 +379,13 @@ export function buildMarkdown(data: UserData, options: { exportedAt: string; zon
       lastMessageMs(b) - lastMessageMs(a) || String(b.id).localeCompare(String(a.id))
     );
     for (const row of newest) lines.push("", ...conversationSection(row, options.zone));
+  }
+  if (data.readingPlans.length > 0) {
+    lines.push("", "# Reading plans");
+    const newest = [...data.readingPlans].sort((a, b) =>
+      startedMs(b) - startedMs(a) || String(b.id).localeCompare(String(a.id))
+    );
+    for (const row of newest) lines.push("", ...planSection(row, options.zone));
   }
   return `${lines.join("\n")}\n`;
 }
@@ -322,9 +411,10 @@ export function buildReadme(options: {
     "What is inside:",
     "- journal.md: your journal, newest first, to read in any text app.",
     "- journal.json: the same journal with every field, for another app.",
-    "- audio/recordings: your spoken reflections, as you recorded them.",
+    "- audio/recordings: your spoken reflections and prayers, as you recorded them.",
     "- audio/devotionals: your spoken devotionals.",
     "- Scholar conversations: your conversations with Scholar, at the end of journal.md and in journal.json.",
+    "- Reading plans: the Bible reading plans you follow and the readings you marked as read, at the end of journal.md and in journal.json.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${
       count(options.included, "audio file", "audio files")

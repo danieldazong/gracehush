@@ -110,6 +110,13 @@ function makeHooks() {
     return value;
   };
   react.useDebugValue = () => undefined;
+  // Prompt 45: the reading plans' hooks derive their views with useMemo (the hooks before them did not use it).
+  const sameDeps = (a, b) => a && b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+  react.useMemo = (factory, deps) => {
+    const memo = react.useRef(null);
+    if (memo.current === null || !sameDeps(memo.current.deps, deps)) memo.current = { deps, value: factory() };
+    return memo.current.value;
+  };
   return { react, renderHook };
 }
 
@@ -163,6 +170,8 @@ function serverRow(n, extra = {}) {
     prayer_title: null,
     prayer_category: null,
     prayer_summary: null,
+    // Prompt 42: the day a prayer of the person's own was saved; null on every reflection.
+    prayed_at: null,
     ...extra,
   };
 }
@@ -263,6 +272,107 @@ const limitBody = (entryId, resetsAt) => ({
   usage: { used: 3, limit: 3, resetsAt },
 });
 
+// Prompt 43: read-bible's answer when a check queues none, shaped as the real function's: the chapter asked for by its book and
+// number, or, for a reference, Philippians 4 with verses 6 and 7 marked. The words are placeholders: the app never checks them.
+const bibleBlocks = (chapter) => [
+  { type: "heading", text: "A heading" },
+  { type: "verse", number: 1, text: `Placeholder words of chapter ${chapter}, verse 1.`, poetic: false },
+  { type: "paragraph" },
+  { type: "verse", number: 2, text: `Placeholder words of chapter ${chapter}, verse 2.`, poetic: true },
+];
+function readBibleAnswer(body) {
+  if (typeof body?.reference === "string") {
+    return { bookId: "PHP", bookName: "Philippians", chapter: 4, chapters: 4, blocks: bibleBlocks(4), highlight: { start: 6, end: 7 } };
+  }
+  return { bookId: body.bookId, bookName: `Book ${body.bookId}`, chapter: body.chapter, chapters: 50, blocks: bibleBlocks(body.chapter), highlight: null };
+}
+
+// Prompt 46: read-bible-audio's answer when a check queues none, shaped as the real function's: every reading is read in two
+// parts of thirty seconds by the devotional's voice, so a reading is a minute; a third part is NOT_FOUND. The link is a
+// placeholder the fake download takes as it is.
+const READING_PART_MS = 30_000;
+const READING_PARTS = 2;
+function readBibleAudioAnswer(body) {
+  if (body.part > READING_PARTS) return fnError(404, "NOT_FOUND");
+  return json(200, {
+    part: body.part,
+    parts: READING_PARTS,
+    url: `https://project.example/storage/v1/object/sign/bible-audio/google/p${body.position}-${body.part}.wav?token=t`,
+    durationMs: READING_PART_MS,
+    readingMs: READING_PART_MS * READING_PARTS,
+    voice: "google",
+  });
+}
+
+// Prompt 45: the fifteen plans of the catalog (src/constants/readingPlans.ts), and read-plan's answer when a check queues none:
+// a file of the plan's length on the guide's calendar (no February 29; a year only in a plan of more than one), one chapter of
+// Genesis a day (two readings on a Balanced plan, with Matthew; an era on a Chronological one), and on day 2 a verse range, so
+// a check can see "Read the whole chapter". The words are placeholders: the app never reads a word of scripture from a plan.
+const READING_PLAN_DAYS = {
+  "traditional-order-6-month": 181,
+  "traditional-order": 365,
+  "traditional-order-2-year": 730,
+  "traditional-order-3-year": 1095,
+  "traditional-order-4-year": 1460,
+  "chronological-6-month": 181,
+  "chronological-1-year": 365,
+  "chronological-2-year": 730,
+  "chronological-3-year": 1095,
+  "chronological-4-year": 1460,
+  "balanced-6-month": 181,
+  "balanced-1-year": 365,
+  "balanced-2-year": 730,
+  "balanced-3-year": 1095,
+  "balanced-4-year": 1460,
+};
+const READING_PLAN_IDS = Object.keys(READING_PLAN_DAYS);
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function readPlanAnswer(planId) {
+  const totalDays = READING_PLAN_DAYS[planId];
+  const balanced = planId.startsWith("balanced");
+  const chronological = planId.startsWith("chronological");
+  const days = [];
+  for (let n = 1; n <= totalDays; n += 1) {
+    let ordinal = ((n - 1) % 365) + 1;
+    let month = 1;
+    while (ordinal > MONTH_DAYS[month - 1]) {
+      ordinal -= MONTH_DAYS[month - 1];
+      month += 1;
+    }
+    const chapter = ((n - 1) % 50) + 1;
+    const range = n === 2;
+    const first = {
+      slot: "old_testament",
+      label: range ? `Genesis ${chapter}:1–2` : `Genesis ${chapter}`,
+      book: "GEN",
+      chapter,
+      verses: range ? [1, 2] : null,
+    };
+    const second = balanced
+      ? { slot: "new_testament", label: `Matthew ${((n - 1) % 28) + 1}`, book: "MAT", chapter: ((n - 1) % 28) + 1, verses: null }
+      : null;
+    days.push({
+      day: n,
+      year: totalDays <= 365 ? null : Math.floor((n - 1) / 365) + 1,
+      month,
+      dayOfMonth: ordinal,
+      summary: balanced ? null : first.label,
+      era: chronological ? "The Beginnings" : null,
+      secondSlot: balanced ? "new_testament" : null,
+      oldTestament: balanced ? first.label : null,
+      second: balanced ? second.label : null,
+      readings: second === null ? [first] : [first, second],
+    });
+  }
+  return {
+    planId,
+    version: "0123456789abcdef",
+    totalDays,
+    eras: chronological ? [{ name: "The Beginnings", firstDay: 1 }] : null,
+    days,
+  };
+}
+
 // ------------------------------------------------------------------ the fake server
 function withAbort(signal, promise) {
   if (!signal) return promise;
@@ -293,6 +403,9 @@ function makeServer() {
     functions: {
       "process-entry": [],
       "confirm-scripture": [],
+      "read-bible": [],
+      "read-plan": [],
+      "read-bible-audio": [],
       "delete-entry": [],
       "sync-subscription": [],
       "export-data": [],
@@ -313,6 +426,13 @@ function makeServer() {
     scholarConversations: [],
     scholarMessages: [],
     uploads: [],
+    // Prompt 45: the reading plans' two tables, in database shape (supabase/migrations/20261217130000_reading_plans.sql). A
+    // journey's user_id is the token's (the column's default): the app never sends it. The fake keeps the table's rules: one
+    // unfinished journey per plan (the partial unique index), at most three unfinished (the trigger's 23514), a tick only on the
+    // caller's own journey (the foreign key), and the app's grants (insert id, plan_id and starts_on; update finished_at alone).
+    readingJourneys: [],
+    readingProgress: [],
+    readingOpenLimit: 3,
     // 2026-11-18: Scholar is for Pro alone. The free plan and a free trial are refused by their plan, a trial with the day its
     // plan begins (serverPlanEnds: the server's subscription_expires_at). A Pro account spends credits (scholar_credits in
     // database shape, supabase/migrations/20261118120000_scholar_credits.sql) from a window that renews scholarWindowMs after
@@ -353,6 +473,8 @@ function makeServer() {
       scholar_messages: [],
       scholar_credits: [],
       scholar_free_use: [],
+      reading_journeys: [],
+      reading_progress: [],
     },
     // What a process-entry call with no scripted answer makes of the entry.
     makeEntry: readyResult,
@@ -400,11 +522,18 @@ function makeServer() {
     let out = rows;
     for (const [key, value] of params) {
       if (["select", "order", "limit", "offset"].includes(key)) continue;
-      // or=(a.eq.x,b.eq.y): any of them (step 29 asks for the tracked or answered prayers this way).
+      // or=(a.eq.x,b.eq.y): any of them (step 29 asks for the tracked or answered prayers this way). Prompt 42: a part may be
+      // a.is.null too (Today's rows are the ready ones and those with no prayer day), true for a null cell (or one a row seeded
+      // without the column does not have).
       if (key === "or") {
-        const parts = value.replace(/^\(|\)$/g, "").split(",").map((part) => /^([a-z_]+)\.eq\.(.*)$/.exec(part));
-        if (parts.some((part) => part === null)) throw new Error(`the fake server does not know the filter or=${value}`);
-        out = out.filter((row) => parts.some(([, column, operand]) => String(row[column]) === operand));
+        const parts = value.replace(/^\(|\)$/g, "").split(",").map((part) => /^([a-z_]+)\.(eq|is)\.(.*)$/.exec(part));
+        if (parts.some((part) => part === null || (part[2] === "is" && part[3] !== "null"))) {
+          throw new Error(`the fake server does not know the filter or=${value}`);
+        }
+        const isNull = (cell) => cell === null || cell === undefined;
+        out = out.filter((row) =>
+          parts.some(([, column, op, operand]) => (op === "is" ? isNull(row[column]) : String(row[column]) === operand))
+        );
         continue;
       }
       const m = /^(eq|neq|lt|lte|gt|gte|in|ilike)\.(.*)$/s.exec(value);
@@ -444,11 +573,87 @@ function makeServer() {
     scholar_messages: "scholarMessages",
     scholar_credits: "scholarCreditRows",
     scholar_free_use: "scholarFreeUse",
+    reading_journeys: "readingJourneys",
+    reading_progress: "readingProgress",
   };
+
+  // A PostgREST error body, as supabase-js hands it to the app (the status is the response's).
+  const pgError = (status, code, message) => json(status, { code, message, details: null, hint: null });
+
+  // Prompt 45: an insert into a reading table, as the migration's grants, defaults and constraints answer it.
+  function insertReading(table, body, headers, sub) {
+    const rows = Array.isArray(body) ? body : [body];
+    if (rows.length !== 1 || rows[0] === null || typeof rows[0] !== "object") {
+      state.violations.push(`insert ${table}: not one row`);
+      return pgError(400, "PGRST102", "one row expected");
+    }
+    const row = rows[0];
+    const granted = table === "reading_journeys" ? ["id", "plan_id", "starts_on"] : ["journey_id", "day", "position", "read_at"];
+    const extra = Object.keys(row).filter((key) => !granted.includes(key));
+    if (extra.length > 0) {
+      state.violations.push(`grant: ${extra.join(", ")}`);
+      return pgError(403, "42501", `permission denied for table ${table}`);
+    }
+    if (table === "reading_journeys") {
+      if (typeof row.id !== "string" || typeof row.plan_id !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(String(row.starts_on))) {
+        return pgError(400, "22P02", "invalid input syntax");
+      }
+      if (!READING_PLAN_IDS.includes(row.plan_id)) {
+        return pgError(409, "23503", 'insert or update on table "reading_journeys" violates foreign key constraint "reading_journeys_plan_id_fkey"');
+      }
+      if (state.readingJourneys.some((kept) => kept.id === row.id)) {
+        return pgError(409, "23505", 'duplicate key value violates unique constraint "reading_journeys_pkey"');
+      }
+      const open = state.readingJourneys.filter((kept) => kept.user_id === sub && kept.finished_at === null);
+      if (open.some((kept) => kept.plan_id === row.plan_id)) {
+        return pgError(409, "23505", 'duplicate key value violates unique constraint "reading_journeys_one_open_per_plan"');
+      }
+      if (open.length >= state.readingOpenLimit) return pgError(400, "23514", "reading_journeys_open_limit");
+      state.readingJourneys.push({
+        id: row.id,
+        user_id: sub,
+        plan_id: row.plan_id,
+        starts_on: row.starts_on,
+        created_at: stamp(clock.now),
+        finished_at: null,
+      });
+    } else {
+      const day = row.day;
+      const position = row.position;
+      if (!Number.isInteger(day) || day < 1 || day > 1460 || !Number.isInteger(position) || position < 0 || position > 31) {
+        return pgError(400, "23514", 'new row for relation "reading_progress" violates check constraint "reading_progress_day_check"');
+      }
+      if (!state.readingJourneys.some((kept) => kept.id === row.journey_id && kept.user_id === sub)) {
+        return pgError(409, "23503", 'insert or update on table "reading_progress" violates foreign key constraint "reading_progress_journey_id_user_id_fkey"');
+      }
+      if (state.readingProgress.some((kept) => kept.journey_id === row.journey_id && kept.day === day && kept.position === position)) {
+        return pgError(409, "23505", 'duplicate key value violates unique constraint "reading_progress_pkey"');
+      }
+      state.readingProgress.push({
+        journey_id: row.journey_id,
+        user_id: sub,
+        day,
+        position,
+        read_at: typeof row.read_at === "string" ? row.read_at : stamp(clock.now),
+      });
+    }
+    if ((headers.prefer ?? "").includes("return=representation")) state.violations.push(`insert ${table} asked for the row back`);
+    return new Response(null, { status: 201 });
+  }
 
   async function rest(table, method, url, headers, body, sub) {
     const params = [...url.searchParams.entries()];
-    if (!params.some(([k, v]) => k === "user_id" && v === `eq.${sub}`)) state.violations.push(`no user filter on ${table}`);
+    // An insert has no filter: its user_id is the token's, by the column's default, and row level security's WITH CHECK.
+    if (method !== "POST" && !params.some(([k, v]) => k === "user_id" && v === `eq.${sub}`)) {
+      state.violations.push(`no user filter on ${table}`);
+    }
+    if (method === "POST") {
+      if (table !== "reading_journeys" && table !== "reading_progress") {
+        state.violations.push(`${method} ${table}`);
+        return json(405, { message: "the fake server does not answer this" });
+      }
+      return insertReading(table, body, headers, sub);
+    }
     const visible = state[TABLE_STATE[table]].filter((row) => row.user_id === sub);
     const matched = applyFilters(visible, params);
     if (method === "GET") {
@@ -457,10 +662,25 @@ function makeServer() {
       if (order === "created_at.desc" || order === "last_message_at.desc") {
         const column = order.slice(0, -".desc".length);
         rows.sort((a, b) => (a[column] < b[column] ? 1 : a[column] > b[column] ? -1 : a.id < b.id ? 1 : -1));
+      } else if (order !== null) {
+        // Prompt 45: "created_at.asc,id.asc" and "journey_id.asc,day.asc,position.asc", as supabase-js writes several orders.
+        const keys = order.split(",").map((part) => {
+          const [column, direction = "asc"] = part.split(".");
+          return { column, sign: direction === "desc" ? -1 : 1 };
+        });
+        rows.sort((a, b) => {
+          for (const { column, sign } of keys) {
+            if (a[column] < b[column]) return -sign;
+            if (a[column] > b[column]) return sign;
+          }
+          return 0;
+        });
       }
       const total = rows.length;
       const limit = url.searchParams.get("limit");
-      const page = limit === null ? rows : rows.slice(0, Number(limit));
+      // .range(from, to) is offset and limit (prompt 45 reads the ticks in pages).
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const page = limit === null ? rows.slice(offset) : rows.slice(offset, offset + Number(limit));
       const result = project(page, url.searchParams.get("select"), table);
       const counted = (headers.prefer ?? "").includes("count=exact");
       const range = total === 0 ? "*/0" : `0-${page.length - 1}/${total}`;
@@ -515,6 +735,27 @@ function makeServer() {
       if ((headers.prefer ?? "").includes("return=representation")) {
         return json(200, project(matched, url.searchParams.get("select"), table));
       }
+      return new Response(null, { status: 204 });
+    }
+    // Prompt 45: the reading plans' writes. A journey's update may set finished_at alone (the grant); a deleted journey takes
+    // its ticks with it (the cascade); a tick is deleted by its key.
+    if (method === "PATCH" && table === "reading_journeys") {
+      const extra = Object.keys(body ?? {}).filter((key) => key !== "finished_at");
+      if (extra.length > 0) {
+        state.violations.push(`grant: ${extra.join(", ")}`);
+        return pgError(403, "42501", "permission denied for table reading_journeys");
+      }
+      matched.forEach((row) => Object.assign(row, body));
+      return new Response(null, { status: 204 });
+    }
+    if (method === "DELETE" && table === "reading_journeys") {
+      const ids = new Set(matched.map((row) => row.id));
+      state.readingJourneys = state.readingJourneys.filter((row) => !ids.has(row.id));
+      state.readingProgress = state.readingProgress.filter((row) => !ids.has(row.journey_id));
+      return new Response(null, { status: 204 });
+    }
+    if (method === "DELETE" && table === "reading_progress") {
+      state.readingProgress = state.readingProgress.filter((row) => !matched.includes(row));
       return new Response(null, { status: 204 });
     }
     state.violations.push(`${method} ${table}`);
@@ -885,6 +1126,9 @@ function makeServer() {
         : free
         ? { talkSeconds: freeLeft, monthSecondsLeft: null, resetsAt: state.talkResetsAt }
         : { talkSeconds: Math.min(600, state.talkMonthLeft), monthSecondsLeft: state.talkMonthLeft, resetsAt: state.talkResetsAt },
+      // The hum's switch (2026-11-26), as the real function sends it: a server before it sends none, and a heavy conversation
+      // is always "off".
+      ...(state.talkHum === undefined ? {} : { hum: heavy ? "off" : state.talkHum }),
     });
   }
 
@@ -1003,6 +1247,26 @@ function makeServer() {
         state.appleCodesSent.push(code !== undefined);
         return json(200, { deleted: true });
       }
+      if (name === "read-plan") {
+        // Prompt 45: the app sends a plan id and nothing else; a plan the catalog does not have is 404.
+        const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
+        if (keys !== "planId") state.violations.push(`read-plan was sent "${keys}"`);
+        if (!READING_PLAN_IDS.includes(body?.planId)) return fnError(404, "NOT_FOUND");
+        return json(200, readPlanAnswer(body.planId));
+      }
+      if (name === "read-bible") {
+        // Prompt 43: the app sends a book and a chapter, or a reference, and nothing else.
+        const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
+        if (keys !== "bookId,chapter" && keys !== "reference") state.violations.push(`read-bible was sent "${keys}"`);
+        return json(200, readBibleAnswer(body));
+      }
+      if (name === "read-bible-audio") {
+        // Prompt 46: the app names a part of a reading by its place in the plan (the plan, the day, the position and the part),
+        // never by a range, and nothing else.
+        const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
+        if (keys !== "day,part,planId,position") state.violations.push(`read-bible-audio was sent "${keys}"`);
+        return readBibleAudioAnswer(body);
+      }
       return json(200, { scripture: null });
     }
     if (!sub) return json(401, { code: "PGRST301", message: "JWT invalid", details: null, hint: null });
@@ -1021,6 +1285,8 @@ function makeServer() {
       "scholar_messages",
       "scholar_credits",
       "scholar_free_use",
+      "reading_journeys",
+      "reading_progress",
     ];
     for (const table of tables) {
       if (url.pathname === `/rest/v1/${table}`) {
@@ -1078,6 +1344,7 @@ function makeLiveWorld({
   realtime = "fake",
   aiPermission = "fake",
   scholarPlayer = "fake",
+  readingPlayer = "fake",
 } = {}) {
   const sqlite = offline.makeSqlite();
   const secure = offline.makeSecureStore();
@@ -1138,6 +1405,11 @@ function makeLiveWorld({
       return () => void calendarListeners.delete(listener);
     },
   };
+  // Prompt 44: Today deletes an entry through services/entryDeletion (as Prayers has since prompt 42), which loads the player
+  // store and the downloaded audio: plain Node cannot load expo-audio or expo-file-system, so they are faked unless a check
+  // brings its own (supabase/tests/deletion checks the service against its own stand-ins, supabase/tests/playback the real ones).
+  fakes["@/store/playerStore"] = { __esModule: true, usePlayerStore: { getState: () => ({ entryId: null, stop: () => {} }) } };
+  fakes["@/services/devotionalAudio"] = { __esModule: true, forgetDevotionalFile: () => {} };
   // Step 34: the analytics service imports PostHog and expo-constants, which plain Node cannot load. A stand-in records
   // every event the app would send (supabase/tests/analytics checks the real service).
   const analyticsCalls = [];
@@ -1171,6 +1443,19 @@ function makeLiveWorld({
       subscribeScholarListen: () => () => undefined,
     };
   }
+  // Prompt 46: the day's readings' player needs expo-audio's playlist and expo-file-system, which plain Node cannot load. A
+  // stand-in counts what recorder.ts, talkAudio.ts and account.ts ask of it (supabase/tests/reading-plans/listen.cjs runs the
+  // real player with readingPlayer: "real" and fakes of its own).
+  const readingAudio = { pauses: 0, stops: 0, clears: 0 };
+  if (readingPlayer === "fake") {
+    fakes["@/services/readingPlayer"] = {
+      __esModule: true,
+      startReadings: async () => undefined,
+      pauseReadings: () => void (readingAudio.pauses += 1),
+      stopReadings: () => void (readingAudio.stops += 1),
+      clearReadingAudio: async () => void (readingAudio.clears += 1),
+    };
+  }
   // Step 39: the live talk's own sound (the players, the keep-awake tag and the playback mode) needs expo-audio and
   // expo-keep-awake. A stand-in records the calls in order; the talk service itself is real.
   const talkAudio = { calls: [] };
@@ -1179,6 +1464,22 @@ function makeLiveWorld({
     quietBeforeTalk: () => void talkAudio.calls.push("quiet"),
     holdAwake: (on) => void talkAudio.calls.push(on ? "awake" : "asleep"),
     restorePlaybackMode: async () => void talkAudio.calls.push("playback mode"),
+  };
+  // 2026-11-26: Scholar's wordless "mm" plays bundled takes (the native mixer on an iPhone, expo-audio elsewhere), and since
+  // 2026-11-27 a spoken presence line takes turns with it ("line"). A stand-in records its calls in the same list, so the order against the talk's own sound shows (supabase/tests/scholar checks the real
+  // player with fakes of its own). `talkAudio.noHum` is a phone that cannot play one: an iPhone build without the mixer.
+  fakes["@/services/talkHum"] = {
+    __esModule: true,
+    prepareTalkHum: (voice) => {
+      if (talkAudio.noHum) return false;
+      talkAudio.calls.push(`hum takes ${voice}`);
+      return true;
+    },
+    playTalkHum: async (sound) => {
+      talkAudio.calls.push(sound === "line" ? "line" : "hum");
+      return true;
+    },
+    releaseTalkHum: () => void talkAudio.calls.push("hum takes released"),
   };
   // 2026-11-18: the trial-end reminder needs expo-notifications behind services/notifications.ts, which plain Node cannot load
   // (supabase/tests/trial-reminder checks the real service). The paywall hook, sign-out and the plan watch only call these, so a
@@ -1194,6 +1495,19 @@ function makeLiveWorld({
     clearTrialReminder: async () => void (trialReminderCalls.cleared += 1),
     reconcileTrialReminder: async (trial) => void trialReminderCalls.reconciled.push(trial),
     scheduleTestTrialReminder: async () => void (trialReminderCalls.tests += 1),
+  };
+  // Prompt 45: the reading plans' daily reminder needs expo-notifications too (supabase/tests/reading-plans/app.cjs checks the
+  // real service on the notifications world). Sign-out clears it and the screens switch it: a stand-in records both.
+  const readingReminderCalls = { cleared: 0, enabled: 0, replanned: 0 };
+  fakes["@/services/readingReminder"] = {
+    __esModule: true,
+    enableReadingReminder: async () => {
+      readingReminderCalls.enabled += 1;
+      return "on";
+    },
+    replanReadingReminder: async () => void (readingReminderCalls.replanned += 1),
+    clearReadingReminder: async () => void (readingReminderCalls.cleared += 1),
+    startReadingReminder: () => () => undefined,
   };
   // 2026-11-20: the picture of the Today tab's word card needs expo-file-system and react-native, which plain Node cannot load
   // (supabase/tests/share-card checks the real service). Sign-out only deletes the pictures, so a stand-in counts that, and no
@@ -1236,8 +1550,10 @@ function makeLiveWorld({
     analyticsCalls,
     hapticsCalls,
     scholarAudio,
+    readingAudio,
     talkAudio,
     trialReminderCalls,
+    readingReminderCalls,
     wordPictures,
     affirmationRequests: () => affirmationRequests,
     calendarChanged: () => [...calendarListeners].forEach((listener) => listener()),
@@ -1291,6 +1607,12 @@ function makeLiveWorld({
 module.exports = {
   makeLiveWorld,
   makeServer,
+  bibleBlocks,
+  readPlanAnswer,
+  readBibleAudioAnswer,
+  READING_PART_MS,
+  READING_PARTS,
+  READING_PLAN_IDS,
   serverRow,
   affirmationRows,
   readyResult,

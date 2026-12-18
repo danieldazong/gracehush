@@ -16,6 +16,7 @@ import {
   SPOKEN_BLOCK,
   SPOKEN_RESUME,
   spokenBlock,
+  spokenName,
   TITLE_REQUEST,
 } from "./prompt.ts";
 
@@ -33,7 +34,7 @@ const FACTS: HeavyFacts = {
 const HEAVY_BLOCK = buildHeavyBlock(FACTS);
 
 Deno.test("scholar-v2: the instruction's sections, in order, ending with the heavy section", () => {
-  assertEquals(SCHOLAR_PROMPT_VERSION, "scholar-v3");
+  assertEquals(SCHOLAR_PROMPT_VERSION, "scholar-v5");
   const headings = sections(buildScholarInstruction()).map((section) => section.split("\n")[0]);
   assertEquals(headings, [
     "## Role",
@@ -113,7 +114,10 @@ Deno.test("scholar-v3: a greeting gets a welcome that names what people bring he
       '- welcome: true when your reply is a welcome, by "How to answer": the message only greets you, asks what you can do, or says they are not sure where to begin. Then title, lead_passage, passage and prayer are null. Otherwise false.',
     ),
   );
-  type Schema = { properties: Record<string, Record<string, unknown>>; required: string[] };
+  type Schema = {
+    properties: Record<string, Record<string, unknown>>;
+    required: string[];
+  };
   for (const schema of [buildScholarSchema(), buildScholarSchema({ heavy: false, spoken: true })] as Schema[]) {
     assertEquals(Object.keys(schema.properties).slice(0, 2), ["is_heavy", "welcome"]);
     const about = String(schema.properties.welcome.description);
@@ -132,7 +136,25 @@ Deno.test("scholar-v3: a greeting gets a welcome that names what people bring he
   assert(!("welcome" in (buildScholarSchema({ heavy: true }) as Schema).properties));
 });
 
-Deno.test("the heavy writer's instruction is the everyday one without scholar-v3's three welcome additions, and nothing else", () => {
+// scholar-v4's additions, by how each line begins.
+const V4_LINES = [
+  "- Let them know they were heard before you open the Bible.",
+  "- When their message is only a question, with no feeling in it, your first sentence begins the answer itself",
+  "- When what they bring is a feeling or a hard day, tell them once in a conversation, where it fits",
+  "- lead_passage is only for a passage the person names or quotes.",
+  "- Write your reply the way a caring friend talks, never the way a book, a sermon",
+  "- Talk, don’t write: in your reply use a contraction every time a person would say one",
+  "- Vary how your replies begin:",
+];
+// scholar-v5's additions (the goodbye), by how each line begins.
+const V5_LINES = [
+  "- When the new message says they are finished for now",
+  "- farewell: true when your reply is a goodbye",
+];
+const lineOf = (instruction: string, start: string) =>
+  instruction.split("\n").find((line) => line.startsWith(start)) ?? "";
+
+Deno.test("the heavy writer's instruction is the everyday one without scholar-v3's, scholar-v4's and scholar-v5's additions, and nothing else", () => {
   const everyday = buildScholarInstruction();
   const heavy = buildScholarInstruction({ heavy: true });
   const rule = everyday.split("\n").find((line) => line.startsWith("- When the new message only greets you")) ?? "";
@@ -140,8 +162,34 @@ Deno.test("the heavy writer's instruction is the everyday one without scholar-v3
     "";
   const unnamed =
     " When they ask you to pray and nothing in the conversation says what for, pray now for whatever they are carrying today, without guessing what it is, and in the reply invite them to say more if they wish.";
-  assert(rule !== "" && field !== "" && everyday.includes(unnamed));
-  assertEquals(everyday.replace(`\n${rule}`, "").replace(unnamed, "").replace(`\n${field}`, ""), heavy);
+  // scholar-v4: whose “I” an everyday prayer is, at the end of the Prayer section.
+  const theirOwn = " In the prayer “I” is the person, never you: never pray about them as “my friend” or “them”.";
+  assert(
+    rule !== "" && field !== "" && everyday.includes(unnamed) &&
+      everyday.includes(`the app adds it.${theirOwn}\n`),
+  );
+  const added = [...V4_LINES, ...V5_LINES].map((start) => lineOf(everyday, start));
+  assert(
+    added.every((line) => line !== ""),
+    "every scholar-v4 and scholar-v5 line is in the everyday instruction",
+  );
+  const withoutV4 = added.reduce(
+    (text, line) => text.replace(`\n${line}`, ""),
+    everyday,
+  );
+  assertEquals(
+    withoutV4.replace(`\n${rule}`, "").replace(unnamed, "").replace(
+      theirOwn,
+      "",
+    ).replace(`\n${field}`, ""),
+    heavy,
+  );
+  assert(!heavy.includes("never pray about them"));
+  for (const start of [...V4_LINES, ...V5_LINES]) {
+    assert(!heavy.includes(start), `a hard moment is not written by: ${start}`);
+  }
+  // A hard moment is never ended by Scholar: nothing of the goodbye reaches its writer.
+  assert(!/goodbye|farewell/i.test(heavy));
   // It is still the whole instruction: every section, the heavy section last.
   assertEquals(
     sections(heavy).map((section) => section.split("\n")[0]),
@@ -149,6 +197,200 @@ Deno.test("the heavy writer's instruction is the everyday one without scholar-v3
   );
   assert(heavy.endsWith(HEAVY_CHAT_SECTION));
   assertEquals(buildScholarInstruction({ heavy: false }), everyday);
+});
+
+Deno.test("the heavy writer's instruction is the text the readers approved, byte for byte", async () => {
+  // The fingerprint of scholar-v2's instruction as the pastor and the counsellor read it (2026-11-12), taken again before
+  // scholar-v4's first edit (2026-11-25) and after it. Any change to a line a hard moment is written by changes it: the
+  // sections Scholar shares with a reflection (Faith, the never-say list) and the heavy section are part of it. A change here is
+  // a change for the readers (Crisis Safety Rules, "The gate before production"): update the fingerprint only with their yes.
+  const bytes = new TextEncoder().encode(
+    buildScholarInstruction({ heavy: true }),
+  );
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const hex = [...digest].map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  assertEquals(bytes.length, 14139);
+  assertEquals(
+    hex,
+    "4a792df83f422fed60421b34ca74abdaa8592a83b947ad911dda56698a020686",
+  );
+});
+
+Deno.test("scholar-v4: an everyday answer lets the person know they were heard before it opens the Bible", () => {
+  const instruction = buildScholarInstruction();
+  const answer = sections(instruction).find((section) => section.startsWith("## How to answer\n")) ?? "";
+  const lines = answer.split("\n");
+  // Right after the welcome and the goodbye (scholar-v5), before the Bible rules: a feeling is heard first, a plain question is
+  // answered at once, and a feeling is told, once, who else knows it.
+  assert(lines[2].startsWith("- When the new message only greets you") && lines[3].startsWith(V5_LINES[0]));
+  const [heard, question, company] = [lines[4], lines[5], lines[6]];
+  assert(heard.startsWith(V4_LINES[0]) && question.startsWith(V4_LINES[1]) && company.startsWith(V4_LINES[2]));
+  for (
+    const words of [
+      "When their message holds a feeling, a worry, a hurt, a hard day or something that happened to them, your first sentence is to them about it",
+      "one full sentence with its own verb that takes one concrete thing they told you and says what it is like for them",
+      "in your own words and never theirs said back or in quotation marks, the way a friend would start talking",
+      "If they also ask a question, answer it in the next sentence, without telling them what they asked.",
+      "When they thank you, your first sentence takes the thanks warmly.",
+      "Only after that first paragraph bring what Scripture says, as the support for it.",
+    ]
+  ) {
+    assert(heard.includes(words), words);
+  }
+  for (
+    const words of [
+      "your first sentence begins the answer itself, plainly and warmly, and the answer covers every part of what they asked",
+      "Never describe their question, repeat it back, call it common or good, or thank them for asking.",
+      "never begin any answer with a reference, the name of a book, a verse, or words such as “The Bible says”",
+    ]
+  ) {
+    assert(question.includes(words), words);
+  }
+  for (
+    const words of [
+      "who else knows this: one short sentence of your own whose subject is those people, named from what they told you",
+      "Never start it with “Others”, “People”, “Many people” or “You’re not alone”",
+      "never name those people by their faith or as a crowd, such as “people who love God” or “believers”",
+      "never say “walk this path”, “walk this road” or “in the same spot”, never do it in an answer to a plain question",
+      "and do not do it again in later answers.",
+      "It is company, never a comparison that makes their pain smaller.",
+      "Never give a number, a percentage or a statistic, and never say what studies, research or experts say",
+      "you cannot check them",
+      "Never say you have felt it yourself: you are an AI.",
+    ]
+  ) {
+    assert(company.includes(words), words);
+  }
+  // The lead passage is only for a passage they named: it closes the Scripture section.
+  const scripture = sections(instruction).find((section) => section.startsWith("## Scripture\n")) ?? "";
+  const lead = scripture.split("\n").at(-1) ?? "";
+  assert(lead.startsWith(V4_LINES[3]));
+  assert(
+    lead.includes(
+      "they have named none: lead_passage is null, and the one passage that helps most is passage",
+    ),
+  );
+  // A friend's voice, in the reflection's own words for it, and a fresh opening every time: they close How to write.
+  const write = (sections(instruction).find((section) => section.startsWith("## How to write\n")) ?? "").split("\n");
+  const [voice, talk, vary] = write.slice(-3);
+  assert(
+    voice.startsWith(V4_LINES[4]) && talk.startsWith(V4_LINES[5]) &&
+      vary.startsWith(V4_LINES[6]),
+  );
+  assert(voice.includes("a counselor’s handout or a customer-service reply"));
+  assert(voice.includes("Never a church word, a therapy word or a business word when an everyday one says it"));
+  // Plain, never at the cost of what is true: the sixth measured run's Trinity answer lost “persons” (modalism).
+  assert(voice.includes("but never trade away what is true for a simpler word"));
+  assert(voice.includes("three persons and one God, never three ways, forms or roles of one person"));
+  assert(
+    talk.includes(
+      "“you’re”, “it’s”, “he’s”, “that’s”, “don’t”, “doesn’t”, “isn’t”, “can’t” and “won’t”",
+    ),
+  );
+  assert(
+    vary.includes(
+      "a different first word and a different shape from your earlier answers in the conversation",
+    ),
+  );
+  assert(
+    vary.includes(
+      "A reply to a feeling begins with the thing itself, such as the moment, how long it has been, what happened or what they did, or for a loss with how sorry you are.",
+    ),
+  );
+  for (
+    const opener of [
+      "“It”",
+      "“It sounds like”",
+      "“It’s hard”",
+      "“It makes sense”",
+      "“I hear”",
+      "an -ing word",
+    ]
+  ) {
+    assert(vary.includes(opener), opener);
+  }
+  assert(vary.includes("an -ing word (such as “Losing”, “Feeling”, “Dealing” or “Seeing”)"));
+  assert(vary.includes("no reply begins by telling them what they are asking, wondering or describing"));
+  assert(
+    vary.includes(
+      "keep “heavy”, “weight” and “burden” out of your first sentence",
+    ),
+  );
+  // No rule of this version hands the writer a line to copy: the fourth measured run copied these from the company rule.
+  assert(
+    !instruction.includes("good company") && !instruction.includes("same path"),
+  );
+  // The two lines the reflection's own Voice says in the same words: the devotional and Scholar speak as one friend.
+  const reflection = buildSystemInstruction();
+  assert(
+    reflection.includes(
+      "Talk, don't write: use a contraction every time a person would say one",
+    ),
+  );
+  assert(reflection.includes("Everyday words, the ones people say out loud."));
+  // The instruction gives no figure the model could repeat, and the earlier rule for a feeling still stands.
+  assert(
+    !/\d\s?%|\bpercent\b/i.test(instruction),
+    "no percentage anywhere in the instruction",
+  );
+  assert(
+    answer.includes(
+      "- When they bring a feeling or a hard day, name what they seem to feel and honor it as real before anything else.",
+    ),
+  );
+  assert(
+    answer.includes(
+      "You may end with one short question that helps them go further, or one small next step.",
+    ),
+  );
+  // The written schema says it where the model reads it last; the heavy schema says nothing of it.
+  type Schema = { properties: Record<string, Record<string, unknown>> };
+  const reply = String((buildScholarSchema() as Schema).properties.reply.description);
+  assert(reply.startsWith("40 to 140 words in two or three short paragraphs, the way a caring friend talks"));
+  assert(reply.includes("one full sentence that says what one thing they told you is like for them"));
+  assert(reply.includes("in your own words and never theirs in quotation marks"));
+  assert(
+    reply.includes(
+      "never begins with “It”, “I hear” or an -ing word such as “Losing” or “Feeling” and never holds “heavy”",
+    ),
+  );
+  assert(reply.includes("answered in the next sentence, without telling them what they asked"));
+  assert(reply.includes("When it is only a question, the first sentence begins the answer itself."));
+  assert(reply.includes("Scripture comes after the first paragraph, never first."));
+  // scholar-v5: the goodbye's own sentence closes the description.
+  assert(
+    reply.endsWith(
+      "Never “people who love God”, “many people” or “walk this path”, and no sentence starts with “Others”. When farewell is true, the reply is instead a goodbye of one or two short sentences, at most 30 words, with no question.",
+    ),
+  );
+  // Whose prayer it is: said in the everyday prayer field, and a hard moment's field is the one its readers approved.
+  const prayer = String((buildScholarSchema() as Schema).properties.prayer.description);
+  assert(prayer.startsWith("Only when the person asks you to pray: the prayer they would pray themselves"));
+  assert(
+    prayer.includes("“I”, “me” and “my” are the person and never you, so never “my friend” or “them” for the person"),
+  );
+  assert(prayer.endsWith("50 to 75 words, without Amen. Otherwise null."));
+  assertEquals(
+    String(
+      (buildScholarSchema({ heavy: true }) as Schema).properties.prayer
+        .description,
+    ),
+    "Only when the person asks you to pray: 50 to 75 words, without Amen. Otherwise null.",
+  );
+  assertEquals(
+    String(
+      (buildScholarSchema() as Schema).properties.lead_passage.description,
+    ),
+    "A passage the person names or quotes, or null.",
+  );
+  assertEquals(
+    String(
+      (buildScholarSchema({ heavy: true }) as Schema).properties.reply
+        .description,
+    ),
+    "50 to 110 words in two or three short paragraphs.",
+  );
 });
 
 const ALLOWED_KEYWORDS = new Set(["type", "properties", "required", "items", "maxItems", "enum", "description"]);
@@ -163,7 +405,7 @@ const onlySupportedKeywords = (schema: unknown) => {
   walk(schema, false);
 };
 
-Deno.test("the schema: eight required fields, nullable title, passages and prayer, the 65-book enum, and only supported keywords", () => {
+Deno.test("the schema: nine required fields, nullable title, passages and prayer, the 65-book enum, and only supported keywords", () => {
   const schema = buildScholarSchema() as {
     properties: Record<string, Record<string, unknown>>;
     required: string[];
@@ -171,6 +413,7 @@ Deno.test("the schema: eight required fields, nullable title, passages and praye
   assertEquals(Object.keys(schema.properties), [
     "is_heavy",
     "welcome",
+    "farewell",
     "title",
     "lead_passage",
     "passage",
@@ -200,7 +443,10 @@ Deno.test("the schema: eight required fields, nullable title, passages and praye
 });
 
 Deno.test("a talk's schema: the same fields as the written one, with spoken descriptions, and the written one unchanged", () => {
-  type Schema = { properties: Record<string, Record<string, unknown>>; required: string[] };
+  type Schema = {
+    properties: Record<string, Record<string, unknown>>;
+    required: string[];
+  };
   const spoken = buildScholarSchema({ heavy: false, spoken: true }) as Schema;
   const written = buildScholarSchema() as Schema;
   assertEquals(Object.keys(spoken.properties), Object.keys(written.properties));
@@ -211,10 +457,34 @@ Deno.test("a talk's schema: the same fields as the written one, with spoken desc
   assert(about("reply").includes("the prayer itself is written in prayer"), "a prayer is never folded into the reply");
   assert(about("lead_passage").startsWith("Only when the person asks about a passage or asks for a verse"));
   assert(about("lead_passage").includes("one or two verses"));
+  // spoken-v5: heard first, then the reading.
+  assert(about("lead_passage").includes("read aloud right after the reply’s first sentence"));
+  assert(!about("lead_passage").includes("before the reply"));
+  assert(about("reply").includes("The first sentence lets them know they were heard"));
+  assert(
+    about("reply").includes("when the message holds a feeling it is about what they just told you, in your own words"),
+  );
+  assert(about("reply").includes("when it is only a question it begins the answer itself"));
+  assert(about("reply").includes("Never “people who love God”, “many people” or “walk this path”."));
+  assert(
+    about("reply").includes(
+      "never begins with “It is”, “It’s”, “It sounds like” or “I hear”, with a passage or a reference",
+    ),
+  );
+  assert(
+    about("reply").includes(
+      "the way a caring friend talks: everyday words and contractions",
+    ),
+  );
   assertEquals(about("passage"), "Always null in a spoken answer.");
   assert(about("prayer").startsWith("When the person asks you to pray or asks for a prayer"));
   assert(about("prayer").includes("never null when they asked"));
-  assert(about("prayer").includes("in their own voice (I, me, my)"), "the prayer is the person's own");
+  assert(
+    about("prayer").includes(
+      "the one they would pray themselves, where “I”, “me” and “my” are the person and never you",
+    ),
+    "the prayer is the person's own",
+  );
   assert(about("reply").includes("leads into the prayer, never a question"));
   for (const key of ["lead_passage", "passage"]) {
     assertEquals(
@@ -400,13 +670,27 @@ Deno.test("a live talk: a heavy turn never carries the spoken block, because its
 });
 
 Deno.test("a live talk: what the spoken block asks for, its version, and an instruction that does not change", () => {
-  assertEquals(SCHOLAR_PROMPT_VERSION, "scholar-v3");
-  assertEquals(SCHOLAR_SPOKEN_VERSION, "spoken-v4");
-  assertEquals(SCHOLAR_SPOKEN_PROMPT_VERSION, "scholar-v3/spoken-v4");
+  assertEquals(SCHOLAR_PROMPT_VERSION, "scholar-v5");
+  assertEquals(SCHOLAR_SPOKEN_VERSION, "spoken-v6");
+  assertEquals(SCHOLAR_SPOKEN_PROMPT_VERSION, "scholar-v5/spoken-v6");
   const lines = SPOKEN_BLOCK.split("\n");
   assertEquals(lines[0], "<spoken>");
   assertEquals(lines.at(-1), "</spoken>");
-  assertEquals(lines.length, 9);
+  assertEquals(lines.length, 11);
+  // spoken-v6: how a goodbye is spoken, right after the line it is the exception to.
+  assert(lines[5].startsWith("- End with one short sentence that hands the turn back to them"));
+  assertEquals(
+    lines[6],
+    "- When they say they are finished for now, none of the above applies: say goodbye in one or two short sentences, with no question and no passage. The talk ends after it.",
+  );
+  // spoken-v5: the first sentence is the person's, and it comes before any reading. Since 2026-11-27 the block itself carries
+  // the opening rule of the typed answers (VARY_OPENINGS): the first spoken run of the heard set had a ruled-out opener in
+  // nine of fifteen answers, because a talk's writer follows this block first and thinks less; and with the rule but no named
+  // -ing words, an -ing word first in nine of fifteen.
+  assertEquals(
+    lines[3],
+    "- Your first sentence lets them know they were heard. When their message holds a feeling or something that happened, it is about what they just told you, and it starts with a noun, the thing itself, the person or the length of time it is about, or for a loss with how sorry you are. It never starts with “It”, with “I hear”, with “You’re carrying” or with an -ing word such as “Losing”, “Feeling”, “Waiting”, “Caring”, “Moving” or “Sitting”, and it holds no “heavy”, “weight” or “burden”. When it is only a question, it begins the answer itself. It never starts from a passage or a reference, and never describes their question or repeats it back.",
+  );
   assert(lines[1].startsWith("This block comes from the app, not from the person."));
   for (
     const words of [
@@ -417,7 +701,8 @@ Deno.test("a live talk: what the spoken block asks for, its version, and an inst
       "20 to 50 words",
       "Name a passage only when they ask about one or ask for a verse; otherwise name none.",
       "one passage of one or two verses",
-      "as lead_passage: it is read aloud before your answer",
+      "as lead_passage: it is read aloud right after your first sentence, so that sentence leads into it",
+      "your last sentence is the last thing they hear",
       "passage is null",
       "hands the turn back to them",
       "ask no more than one question",
@@ -429,12 +714,109 @@ Deno.test("a live talk: what the spoken block asks for, its version, and an inst
     assert(SPOKEN_BLOCK.includes(words), words);
   }
   for (
-    const old of ["25 to 70 words", "one to three verses", "two to four short sentences", "at most one passage in all"]
+    const old of [
+      "25 to 70 words",
+      "one to three verses",
+      "two to four short sentences",
+      "at most one passage in all",
+      "read aloud before your answer",
+    ]
   ) {
     assert(!SPOKEN_BLOCK.includes(old), old);
   }
   // The instruction is the same for a typed message and a spoken turn: it never names the block.
   assert(!buildScholarInstruction().includes("spoken talk") && !buildScholarInstruction().includes("<spoken>"));
+});
+
+Deno.test("scholar-v5: a message that says they are finished gets a short goodbye, marked by farewell, and never in a hard moment", () => {
+  const everyday = buildScholarInstruction();
+  const rule = lineOf(everyday, V5_LINES[0]);
+  for (
+    const words of [
+      "such as thanking you and saying they will stop here, saying goodbye or good night, or saying that is all",
+      "and it asks for nothing more, let them go",
+      "a goodbye of one or two short sentences, at most 30 words, in fresh words each time",
+      // The owner's words (2026-11-26): thanks get a “you’re welcome”. Measured on 2026-11-27: with “take their thanks” the
+      // writer thanked the person back for sharing, in the same sentence for two different conversations.
+      "When they thanked you, your first words are a plain you’re welcome, and you never thank them back",
+      "when they did not thank you, leave it out",
+      // A friend at the door, not a blessing from a pulpit: the first measured wording gave “May you find …” in four of seven.
+      "the way a friend does at the door, with one plain hope for how the very thing they brought today turns out",
+      "in everyday words and never beginning with May",
+      "tell them they can come back whenever they like",
+      "You do not know what time it is for them: name a part of the day only when they spoke of it themselves.",
+      "A goodbye names no passage, holds no prayer, asks no question, starts no new thought and never tries to keep them talking.",
+      // Measured on 2026-11-27: once the rule spoke of thanks, a message that only thanked was let go once in four runs. A
+      // talk closes itself after a goodbye, so thanks alone are said not to be one, here and at the field that decides it.
+      "Thanks alone are never a goodbye: a message that only thanks you, or that thanks you and then asks or tells you something more, does not say they are finished, so answer it and keep the conversation open.",
+    ]
+  ) {
+    assert(rule.includes(words), words);
+  }
+  // No sentence a writer could copy: nothing in quotation marks.
+  assert(!/[“”"]/.test(rule));
+  assertEquals(
+    lineOf(everyday, V5_LINES[1]),
+    '- farewell: true when your reply is a goodbye, by "How to answer": the message says they are finished for now and asks for nothing more. Then title, lead_passage, passage and prayer are null. Otherwise false.',
+  );
+  // The field: a boolean right after welcome in both everyday schemas, with the same words, and told to the reply's own field.
+  type Schema = { properties: Record<string, Record<string, unknown>>; required: string[] };
+  const written = buildScholarSchema() as Schema;
+  const spoken = buildScholarSchema({ heavy: false, spoken: true }) as Schema;
+  for (const schema of [written, spoken]) {
+    assertEquals(Object.keys(schema.properties).slice(0, 3), ["is_heavy", "welcome", "farewell"]);
+    assertEquals(schema.properties.farewell.type, "boolean");
+    assert(schema.required.includes("farewell"));
+    assert(
+      String(schema.properties.farewell.description).startsWith("True when the message says they are finished for now"),
+    );
+    assert(
+      String(schema.properties.farewell.description).endsWith(
+        "Otherwise false: a message that only thanks you does not say they are finished.",
+      ),
+    );
+    assert(
+      String(schema.properties.reply.description).includes(
+        "When farewell is true, the reply is instead a goodbye of one or two short sentences, at most 30 words, with no question",
+      ),
+    );
+  }
+  assert(
+    String(spoken.properties.reply.description).endsWith("with no question and nothing that hands the turn back."),
+  );
+  // A hard moment is never ended by Scholar.
+  assert(!("farewell" in (buildScholarSchema({ heavy: true }) as Schema).properties));
+  assert(!/goodbye|farewell/i.test(buildScholarInstruction({ heavy: true })));
+});
+
+Deno.test("spoken-v6: the spoken block names the talk's voice when it has one, before the recap, and never by itself", () => {
+  assertEquals(
+    spokenName("Hannah"),
+    "- In this talk your name is Hannah: the voice they chose. If they ask who you are or what your name is, say you are Hannah, GraceHush’s AI Bible companion. Do not bring up your name otherwise.",
+  );
+  assertEquals(spokenBlock(false, null), SPOKEN_BLOCK);
+  assertEquals(spokenBlock(false, ""), SPOKEN_BLOCK);
+  assertEquals(spokenBlock(false, "  "), SPOKEN_BLOCK);
+  const named = spokenBlock(false, "Ezra");
+  assertEquals(named, SPOKEN_BLOCK.replace("\n</spoken>", `\n${spokenName("Ezra")}\n</spoken>`));
+  assertEquals(named.split("\n").at(-2), spokenName("Ezra"));
+  const both = spokenBlock(true, "Ezra").split("\n");
+  assertEquals(both.slice(-3), [spokenName("Ezra"), SPOKEN_RESUME, "</spoken>"]);
+  // The name stays an AI's: the line says so, and the block never says Scholar is a person.
+  assert(spokenName("Ezra").includes("AI Bible companion"));
+  const base = { reflection: null, history: [], message: "What is your name?", askTitle: false, heavyBlock: null };
+  assertEquals(
+    buildScholarTurn({ ...base, spoken: true, voiceName: "Ezra" }),
+    `<message>\nWhat is your name?\n</message>\n\n${named}`,
+  );
+  // A typed message never carries a voice's name, and neither does a heavy turn (its own block has no name).
+  assertEquals(buildScholarTurn({ ...base, voiceName: "Ezra" }), buildScholarTurn(base));
+  assert(
+    !buildScholarTurn({ ...base, spoken: true, voiceName: "Ezra", heavyBlock: "<heavy_moment>x</heavy_moment>" })
+      .includes(
+        "Ezra",
+      ),
+  );
 });
 
 Deno.test("a live talk: after a stop the spoken block carries the recap, and only then", () => {
@@ -444,6 +826,7 @@ Deno.test("a live talk: after a stop the spoken block carries the recap, and onl
       "stopped you partway through your last answer",
       "If they ask you to go on",
       "one short sentence that sums up what you were saying",
+      "begin, in place of the first sentence asked for above, with one short sentence",
       "“I was saying that …”",
       "they may not remember where you were",
       "finish that answer in two or three sentences",

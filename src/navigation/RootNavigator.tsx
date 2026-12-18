@@ -9,13 +9,19 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { colors } from "@/constants/theme";
 import { SignInScreen } from "@/screens/auth/SignInScreen";
+import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
+import { ReadingDayScreen } from "@/screens/reading/ReadingDayScreen";
+import { ReadingPlanScreen } from "@/screens/reading/ReadingPlanScreen";
+import { ReadingPlanStartScreen } from "@/screens/reading/ReadingPlanStartScreen";
 import { ConversationScreen } from "@/screens/scholar/ConversationScreen";
 import { ScholarHistoryScreen } from "@/screens/scholar/ScholarHistoryScreen";
+import { EntriesScreen } from "@/screens/journal/EntriesScreen";
 import { NewEntryScreen } from "@/screens/journal/NewEntryScreen";
 import { NowPlayingScreen } from "@/screens/journal/NowPlayingScreen";
 import { ReflectionScreen } from "@/screens/journal/ReflectionScreen";
 import { OnboardingScreen } from "@/screens/onboarding/OnboardingScreen";
 import { PaywallScreen } from "@/screens/paywall/PaywallScreen";
+import { ProfileScreen } from "@/screens/profile/ProfileScreen";
 import { useOnboardingStore } from "@/store/onboardingStore";
 
 import { MainTabs } from "./MainTabs";
@@ -84,7 +90,7 @@ export function RootNavigator() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
       {isSignedIn ? (
-        // MainTabs comes first, so it is the initial route. The five screens above it hide the tab
+        // MainTabs comes first, so it is the initial route. The screens above it hide the tab
         // bar and the dock by covering them.
         <>
           <Stack.Screen name="MainTabs" component={MainTabs} />
@@ -97,6 +103,13 @@ export function RootNavigator() {
           <Stack.Screen name="Reflection" component={ReflectionScreen} />
           <Stack.Screen name="Conversation" component={ConversationScreen} />
           <Stack.Screen name="ScholarHistory" component={ScholarHistoryScreen} />
+          <Stack.Screen name="Entries" component={EntriesScreen} />
+          <Stack.Screen name="Profile" component={ProfileScreen} />
+          {/* The Bible's chapter reader and the reading plans (prompt 45): pushed over the tabs, each with a back chevron. */}
+          <Stack.Screen name="BibleChapter" component={BibleChapterScreen} />
+          <Stack.Screen name="ReadingPlanStart" component={ReadingPlanStartScreen} />
+          <Stack.Screen name="ReadingPlan" component={ReadingPlanScreen} />
+          <Stack.Screen name="ReadingDay" component={ReadingDayScreen} />
           <Stack.Screen name="ScholarTalk" getComponent={loadTalkScreen} options={talkOptions} layout={modalLayout} />
           <Stack.Screen
             name="NowPlaying"

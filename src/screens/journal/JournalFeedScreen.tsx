@@ -3,9 +3,7 @@ import { useIsFocused, useScrollToTop } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   FlatList,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -18,26 +16,26 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AnalyticsConsentCard } from "@/components/AnalyticsConsentCard";
-import { Icon } from "@/components/Icon";
-import { JournalCard } from "@/components/JournalCard";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { OfflineBanner } from "@/components/OfflineBanner";
-import { PendingReviewDialog } from "@/components/PendingReviewDialog";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { ShareSheet } from "@/components/ShareSheet";
 import { Skeleton } from "@/components/Skeleton";
 import { Toast } from "@/components/Toast";
 import { CaptureBar } from "@/components/today/CaptureBar";
+import { EntryCard } from "@/components/today/EntryCard";
+import { EntrySheets } from "@/components/today/EntrySheets";
 import { ListenAgainCard } from "@/components/today/ListenAgainCard";
+import { ReadingCard } from "@/components/today/ReadingCard";
 import { TodayHero } from "@/components/today/TodayHero";
 import { WeekStrip } from "@/components/today/WeekStrip";
 import { WordStack } from "@/components/today/WordStack";
+import { TODAY_RECENT_ENTRIES } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { analyticsEnv } from "@/constants/env";
 import { colors, layout } from "@/constants/theme";
 import {
-  filterEntries,
   getAffirmationForSlot,
   getGreeting,
   getListenAgainEntry,
@@ -46,19 +44,19 @@ import {
   getUnsentCount,
   getWeekDots,
   getWordStack,
-  type JournalFilter,
   type WordStackCard,
 } from "@/data/selectors";
 import { useAiPermission } from "@/hooks/useAiPermission";
+import { useAnnounce } from "@/hooks/useAnnounce";
+import { useEntryActions, type EntryNotice } from "@/hooks/useEntryActions";
 import { useJournalHome } from "@/hooks/useJournalHome";
 import { useShareSheet } from "@/hooks/useShareSheet";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
 import { useWordShare } from "@/hooks/useWordShare";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
-import { discardItem } from "@/services/syncEngine";
+import { useNoticeStore } from "@/store/noticeStore";
 import { useOnboardingStore } from "@/store/onboardingStore";
-import { usePlayerStore } from "@/store/playerStore";
 import type { HomeEntry } from "@/types";
 import {
   flowVerse,
@@ -70,8 +68,6 @@ import {
 } from "@/utils/format";
 import { deckScenes } from "@/utils/sceneMatch";
 
-import { JournalFilterSheet } from "./JournalFilterSheet";
-
 const SYNCED_TOAST_MS = 2500;
 
 // The HTML's gap between its state toggle and the greeting. The toggle is not built, the gap stays.
@@ -81,8 +77,10 @@ const LIST_TOP_PADDING = 20;
 const BOTTOM_AIR = 36;
 
 const icons = {
-  filter: { android: "tune", ios: "slider.horizontal.3" },
+  chevron: { android: "chevron_right", ios: "chevron.right" },
 } satisfies Record<string, SymbolViewProps["name"]>;
+
+const { entryNotice } = copy.journal;
 
 // FlatList clones ListEmptyComponent with a style and an onLayout, so each state forwards both to its root.
 type ListEmptyProps = {
@@ -107,11 +105,7 @@ function LoadingState({ style, onLayout }: ListEmptyProps) {
       style={style}
       onLayout={onLayout}
     >
-      <View
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        className="gap-5"
-      >
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="gap-5">
         <Skeleton height={180} />
         <View className="gap-3.5">
           <Skeleton height={130} />
@@ -146,32 +140,10 @@ function EmptyState({ style, onLayout }: ListEmptyProps) {
   );
 }
 
-function FilteredEmptyState({ onClear, style, onLayout }: ListEmptyProps & { onClear: () => void }) {
-  return (
-    <CenteredState style={style} onLayout={onLayout}>
-      <Text className="text-center text-body text-mauve">{copy.journal.filteredEmpty.message}</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={copy.journal.filteredEmpty.clear}
-        className="min-h-11 items-center justify-center"
-        onPress={onClear}
-      >
-        <Text className="btn-text__label btn-text__label--rosewood">
-          {copy.journal.filteredEmpty.clear}
-        </Text>
-      </Pressable>
-    </CenteredState>
-  );
-}
-
 // The greeting while the data loads: the hero under it does not wait for the data.
 function GreetingSkeleton() {
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="gap-1 pt-1"
-    >
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="gap-1 pt-1">
       <Skeleton width="35%" height={16} radius={8} />
       <Skeleton width="60%" height={28} radius={8} />
     </View>
@@ -207,65 +179,8 @@ function GreetingBlock({ now, name }: GreetingBlockProps) {
   );
 }
 
-type SectionRowProps = {
-  count: number;
-  // The name of the filter that is on, or null for All.
-  filterName: string | null;
-  onFilter: () => void;
-};
-
-function SectionRow({ count, filterName, onFilter }: SectionRowProps) {
-  const { section, filter } = copy.journal;
-
-  return (
-    <View className="flex-row items-center gap-2 pt-1">
-      <View className="flex-1 flex-row flex-wrap items-baseline gap-x-2">
-        <Text accessibilityRole="header" className="text-section tracking-[-0.5px] text-ink">
-          {section.title}
-        </Text>
-        <Text className="text-label-md text-mauve">{section.entryCount(count)}</Text>
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={filterName ? filter.showing(filterName) : filter.title}
-        // The label is 18 tall, so 13 above and below makes a 44 touch area.
-        hitSlop={{ top: 13, bottom: 13, left: 8, right: 8 }}
-        onPress={onFilter}
-        style={({ pressed }) => pressed && styles.pressed}
-      >
-        <View className="shrink-0 flex-row items-center gap-1">
-          <Text
-            className={
-              filterName
-                ? "font-dm-semibold text-[13px] leading-[18px] text-plum-deep"
-                : "text-label-md text-plum-deep"
-            }
-          >
-            {filterName ? section.filterOn : section.filter}
-          </Text>
-          <Icon name={icons.filter} size={16} color={colors.plumDeep} />
-        </View>
-      </Pressable>
-    </View>
-  );
-}
-
 function ItemSeparator() {
   return <View className="h-3.5" />;
-}
-
-// The small spinner under the last card while the next page of older entries comes (step 25).
-function LoadingMore() {
-  return (
-    <View
-      accessible
-      accessibilityLabel={copy.journal.loadingMore}
-      accessibilityState={{ busy: true }}
-      className="items-center py-5"
-    >
-      <ActivityIndicator size="small" color={colors.plum} />
-    </View>
-  );
 }
 
 export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">) {
@@ -287,21 +202,21 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
       opening.current = false;
     }
   }, [focused]);
+  // Since 2026-12-16 the orb and the pen open New Entry for an entry of the person's own, as the dock on Prayers does (the
+  // owner's decision: one gesture means one thing on every tab); since prompt 44 the entry says it came from Today (`origin`),
+  // lands back here, and the server's one question says whether it goes on Prayers too. A reflection is made from the entry's
+  // card ("Reflect on this"); New Reflection is reached only by "Edit and resend" below.
   function openNewEntry(mode: "speak" | "write") {
     if (opening.current) {
       return;
     }
     opening.current = true;
-    navigation.navigate("NewEntry", { mode });
+    navigation.navigate("NewEntry", { mode, origin: "today" });
   }
   const listRef = useRef<FlatList<HomeEntry>>(null);
   useScrollToTop(listRef);
 
   // Screen state, reset when the screen unmounts.
-  const [filter, setFilter] = useState<JournalFilter>("all");
-  const [sheetVisible, setSheetVisible] = useState(false);
-  // The refused reflection whose "Review" was tapped.
-  const [reviewing, setReviewing] = useState<HomeEntry | null>(null);
   // The card of the deck whose picture is being made for sharing: its Share button shows the spinner.
   const [sharingId, setSharingId] = useState<string | null>(null);
 
@@ -343,8 +258,41 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
   }, [syncedVisible]);
 
   const ready = state.status === "ready" ? state : null;
-  const visibleEntries = ready ? filterEntries(ready.entries, filter) : [];
+  // The newest entries (2026-12-18), the ones waiting on this phone first, so they stay in view. "See all" under them opens Your
+  // Entries, which lists them all.
+  const recentEntries = ready ? ready.entries.slice(0, TODAY_RECENT_ENTRIES) : [];
   const hasNoEntries = ready !== null && ready.entries.length === 0;
+
+  // What this screen says under the greeting (prompt 44): a choice made in an entry's menu, or that an entry saved from here is
+  // saved ("Saved.", or "Saved and added to Prayers." when the server placed it on Prayers), set by the sync engine once the
+  // server had it, inside New Entry's handoff or after it. It stays until it is dismissed or the list is refreshed, never on a
+  // timer, and a notice of this screen's own takes the saved one's place.
+  const [todayNotice, setTodayNotice] = useState<EntryNotice | null>(null);
+  const savedHere = useNoticeStore((store) => (store.entrySaved?.origin === "today" ? store.entrySaved : null));
+  const noticeMessage =
+    todayNotice !== null
+      ? entryNotice[todayNotice]
+      : savedHere !== null
+        ? savedHere.tracked
+          ? entryNotice.savedTracked
+          : entryNotice.saved
+        : null;
+  useAnnounce(noticeMessage);
+
+  function clearTodayNotice() {
+    setTodayNotice(null);
+    useNoticeStore.getState().clearEntrySaved("today");
+  }
+
+  function showTodayNotice(next: EntryNotice) {
+    useNoticeStore.getState().clearEntrySaved("today");
+    setTodayNotice(next);
+  }
+
+  // An entry card's actions (hooks/useEntryActions.ts), the same on Your Entries; the notice they leave is this screen's.
+  const entryActions = useEntryActions(ready, { show: showTodayNotice, clear: clearTodayNotice });
+  // A Journal card's play pill and the "Listen again" row play through the one function.
+  const playEntry = entryActions.card.play;
 
   // Share on a card of the deck sends the card itself, as a picture (2026-11-20), drawn with the card's own scene. A heavy
   // moment's word keeps the text share it had, and so does a word whose reflection this screen does not hold: what leaves the
@@ -356,8 +304,7 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
     const asPicture = card.entry !== null && !card.entry.isCrisis;
     // The verse as text, the way Reflection shares it: also where no picture can be made (Expo Go, Android) or the drawing
     // fails.
-    const asText = () =>
-      shareSheet.share(copy.reflection.share.message(quoteVerse(verse.text), verse.reference));
+    const asText = () => shareSheet.share(copy.reflection.share.message(quoteVerse(verse.text), verse.reference));
     if (!asPicture) {
       asText();
       return;
@@ -431,18 +378,6 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
   const listenEntry = ready ? getListenAgainEntry(ready.entries) : null;
   const listenTrack = listenEntry ? getPlaybackTrack(listenEntry) : null;
 
-  // What the mini player's play button does, then the reflection opens with its player showing: a Journal card's play pill
-  // and the "Listen again" row. The player is read without subscribing: this screen must not redraw on every tick of the clock.
-  function playEntry(entry: HomeEntry) {
-    if (!ready) return;
-    const track = getPlaybackTrack(entry);
-    if (track === null) return;
-    const player = usePlayerStore.getState();
-    player.load(track, ready.profile);
-    player.play();
-    navigation.navigate("Reflection", { entryId: entry.id });
-  }
-
   let greeting: ReactElement | null = null;
   if (ready) {
     const weekDots = getWeekDots(ready.entries, ready.now, ready.profile.timezone);
@@ -470,17 +405,9 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
   // it (2026-11-16). While the data loads, or if it could not be loaded, the compact bar stands in: it is the action at its
   // smallest, and the hero only grows in once, for a person who has none.
   const wayIn = hasNoEntries ? (
-    <TodayHero
-      active={focused}
-      onSpeak={() => openNewEntry("speak")}
-      onWrite={() => openNewEntry("write")}
-    />
+    <TodayHero active={focused} onSpeak={() => openNewEntry("speak")} onWrite={() => openNewEntry("write")} />
   ) : (
-    <CaptureBar
-      active={focused}
-      onSpeak={() => openNewEntry("speak")}
-      onWrite={() => openNewEntry("write")}
-    />
+    <CaptureBar active={focused} onSpeak={() => openNewEntry("speak")} onWrite={() => openNewEntry("write")} />
   );
   const header = (
     <View className="gap-6 pb-6">
@@ -490,7 +417,10 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
       {ready && ready.savedNote !== null ? (
         <NoticeBanner message={copy.journal.notes[ready.savedNote]} onDismiss={ready.dismissNote} />
       ) : null}
+      {noticeMessage !== null ? <NoticeBanner message={noticeMessage} onDismiss={clearTodayNotice} /> : null}
       {wordStack}
+      {/* The plan opened last (prompt 45), for a person who follows one; nothing otherwise. */}
+      <ReadingCard />
       {wayIn}
       {ready && askConsent ? (
         <AnalyticsConsentCard onShare={() => chooseAnalytics("granted")} onNotNow={() => chooseAnalytics("declined")} />
@@ -503,12 +433,11 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
           onPlay={() => playEntry(listenEntry)}
         />
       ) : null}
+      {/* Today's newest entries (2026-12-18), under the Scholar tab's kind of heading; the whole list is Your Entries'. */}
       {ready && !hasNoEntries ? (
-        <SectionRow
-          count={filter === "all" ? ready.entryCount : visibleEntries.length}
-          filterName={filter === "all" ? null : copy.journal.filter.chips[filter]}
-          onFilter={() => setSheetVisible(true)}
-        />
+        <Text accessibilityRole="header" className="pt-1 text-section tracking-[-0.5px] text-ink">
+          {copy.journal.section.title}
+        </Text>
       ) : null}
     </View>
   );
@@ -520,8 +449,6 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
     emptyState = <ErrorState onRetry={state.retry} />;
   } else if (hasNoEntries) {
     emptyState = <EmptyState />;
-  } else if (visibleEntries.length === 0) {
-    emptyState = <FilteredEmptyState onClear={() => setFilter("all")} />;
   }
 
   return (
@@ -529,24 +456,17 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
       <ScreenHeader title={copy.tabs.today} />
       <FlatList
         ref={listRef}
-        data={visibleEntries}
+        data={recentEntries}
         keyExtractor={(entry) => entry.id}
         renderItem={({ item }) =>
           ready ? (
-            <JournalCard
+            <EntryCard
               entry={item}
               now={ready.now}
+              active={focused}
               online={ready.isOffline ? false : ready.isOnline}
-              heldForPermission={!aiAllowed}
-              onOpen={(entryId) => navigation.navigate("Reflection", { entryId })}
-              onPlay={playEntry}
-              onReview={setReviewing}
-              onUnlock={(entry) =>
-                navigation.navigate("Paywall", {
-                  source: "limit",
-                  entryId: entry.pending?.serverEntryId ?? entry.id,
-                })
-              }
+              allowed={aiAllowed}
+              actions={entryActions.card}
             />
           ) : null
         }
@@ -555,9 +475,20 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
         ItemSeparatorComponent={ItemSeparator}
         ListHeaderComponent={header}
         ListEmptyComponent={emptyState ?? undefined}
-        ListFooterComponent={ready?.loadingMore ? <LoadingMore /> : undefined}
-        onEndReached={ready ? ready.loadMore : undefined}
-        onEndReachedThreshold={0.5}
+        // More entries than these: a row under the last card opens Your Entries, and says how many there are in all.
+        ListFooterComponent={
+          ready && ready.entryCount > TODAY_RECENT_ENTRIES ? (
+            <View className="pt-3.5">
+              <PrimaryButton
+                tone="ghost"
+                label={copy.journal.section.seeAll(ready.entryCount)}
+                iconRight={icons.chevron}
+                accessibilityHint={copy.journal.section.seeAllHint}
+                onPress={() => navigation.navigate("Entries")}
+              />
+            </View>
+          ) : undefined
+        }
         // The content runs under the floating tab bar; the indicator stops above it.
         scrollIndicatorInsets={{ bottom: barClearance }}
         contentContainerStyle={{
@@ -570,7 +501,10 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
           ready ? (
             <RefreshControl
               refreshing={ready.refreshing}
-              onRefresh={ready.refresh}
+              onRefresh={() => {
+                clearTodayNotice();
+                void ready.refresh();
+              }}
               tintColor={colors.plum}
               colors={[colors.plum]}
             />
@@ -579,27 +513,11 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
       />
       <Toast message={copy.journal.synced} visible={syncedVisible} />
       <ShareSheet text={shareSheet.text} whatsApp={shareSheet.whatsApp} onClose={shareSheet.close} />
-      <JournalFilterSheet
-        visible={sheetVisible}
-        onClose={() => setSheetVisible(false)}
-        filter={filter}
-        onChange={setFilter}
-        count={visibleEntries.length}
-      />
-      <PendingReviewDialog
-        entry={reviewing}
-        onClose={() => setReviewing(null)}
-        onEdit={(clientEntryId) => {
-          setReviewing(null);
-          navigation.navigate("NewEntry", { mode: "write", resend: clientEntryId });
-        }}
-        onDelete={discardItem}
-      />
+      <EntrySheets {...entryActions.sheets} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.linen },
-  pressed: { opacity: 0.6 },
 });

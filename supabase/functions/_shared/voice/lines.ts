@@ -3,8 +3,6 @@
 // pack), and none makes a claim Scholar may not make: it is never a person, a pastor or a counselor, nothing is confidential,
 // and no outcome is promised (lines_test.ts).
 export const VOICE_LINES = {
-  // The first thing a person hears: it says it is AI.
-  opening: "Hi, I’m Scholar, GraceHush’s AI Bible companion. What’s on your heart today?",
   // No answer is ready after voiceTiming.holdMs. The three holding lines go out with a pad after them, so that ElevenLabs
   // speaks them when they are sent and not together with the answer (sse.ts, HOLD_PAD).
   hold: "Give me a moment to think about that.",
@@ -32,6 +30,13 @@ export const VOICE_LINES = {
 } as const;
 
 export type VoiceLine = keyof typeof VOICE_LINES;
+
+// The first thing a person hears: the voice's own name (voices.ts; 2026-11-26, the owner's request: until then every voice opened
+// as Scholar), and that it is AI. Each voice's agent says it by itself (agent_setup.ts), so it is the one line of a talk our
+// server does not send.
+export function openingLine(name: string): string {
+  return `Hi, I’m ${name}, GraceHush’s AI Bible companion. What’s on your heart today?`;
+}
 
 // The holding line for this moment of a turn: the first one, and in a heavy conversation the second.
 export function holdLine(heavy: boolean, second: boolean): string | null {

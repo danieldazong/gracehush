@@ -379,6 +379,11 @@ async function policyChecks() {
       ["reflection_ready", { input: "audio", scripture_verified: true }],
       ["reflection_ready", { input: "text", scripture_verified: "yes" }],
       ["reflection_ready", { input: "text" }],
+      ["entry_saved", { input: "audio", source: "today", tracked: true }],
+      ["entry_saved", { input: "text", source: "home", tracked: true }],
+      ["entry_saved", { input: "text", source: "today", tracked: "yes" }],
+      ["entry_saved", { input: "text" }],
+      ["entry_saved", {}],
       ["entry_failed", { code: "AI_UNAVAILABLE" }],
       ["affirmation_favorited", {}],
       ["affirmation_notification_opened", { slot: "midday" }],
@@ -389,6 +394,17 @@ async function policyChecks() {
       ["restore_completed", { found: 1 }],
       ["onboarding_completed", { permissions_prompted: null }],
       ["reflection_deleted", { source: "journal" }],
+      // How a live talk ended is one of five words (goodbye since 2026-11-26: Scholar's goodbye closed it).
+      ["scholar_talk_ended", { length: "under_1", ended_by: "farewell" }],
+      ["scholar_talk_ended", { length: "under_1" }],
+      // Prompt 45: a plan started says its arrangement, its span and whether it began today or at the beginning, from the lists.
+      ["reading_plan_started", { arrangement: "traditional", span: "1_year" }],
+      ["reading_plan_started", { arrangement: "classic", span: "1_year", start: "today" }],
+      ["reading_plan_started", { arrangement: "traditional", span: "5_years", start: "today" }],
+      ["reading_plan_started", { arrangement: "traditional", span: "1_year", start: "tomorrow" }],
+      // Prompt 46: a day's readings read aloud say the kind of voice alone, one of two words.
+      ["reading_listen_started", {}],
+      ["reading_listen_started", { voice: "elevenlabs" }],
     ];
     for (const [name, props] of dropped) assert.equal(sanitizeEvent(message(name, props)), null, `${name} ${JSON.stringify(props)}`);
     const kept = [
@@ -396,12 +412,24 @@ async function policyChecks() {
       ["devotional_completed", { rate: 1 }],
       ["ambient_changed", { sound: "off", source: "now_playing" }],
       ["reflection_ready", { input: "voice", scripture_verified: false }],
+      ["entry_saved", { input: "voice", source: "prayers", tracked: true }],
+      ["entry_saved", { input: "text", source: "today", tracked: false }],
       ["entry_failed", { code: "OTHER" }],
       ["affirmation_notification_opened", { slot: "afternoon" }],
       ["purchase_failed", { code: "CANCELLED" }],
       ["data_export_requested", {}],
+      ["scholar_talk_ended", { length: "under_1", ended_by: "goodbye" }],
+      ["scholar_talk_ended", { length: "1_to_5", ended_by: "person" }],
+      ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "beginning" }],
+      ["reading_day_completed", {}],
+      ["reading_listen_started", { voice: "google" }],
+      ["reading_listen_started", { voice: "recorded" }],
     ];
     for (const [name, props] of kept) assert.notEqual(sanitizeEvent(message(name, props)), null, `${name} ${JSON.stringify(props)}`);
+    // Prompt 46: a property the catalog does not name is stripped, as on every event: the plan a person listens to never goes.
+    const listen = sanitizeEvent(message("reading_listen_started", { voice: "google", plan: "traditional-order" }));
+    assert.equal(listen.properties.voice, "google");
+    assert.equal("plan" in listen.properties, false, "the plan is stripped from reading_listen_started");
   });
 
   await test("policy: data_export_requested keeps no property of its own, and an extra one is dropped", async () => {
@@ -410,11 +438,26 @@ async function policyChecks() {
     assert.notEqual(out, null);
     assert.equal("size_bytes" in out.properties, false);
     assert.equal("partial" in out.properties, false);
+    // Prompt 45: a day read keeps nothing of its own either: never the plan, the day or the journey.
+    const completed = sanitizeEvent(message("reading_day_completed", { day: 73, planId: "traditional-order", journeyId: "j" }));
+    assert.notEqual(completed, null);
+    for (const key of ["day", "planId", "journeyId"]) assert.equal(key in completed.properties, false, key);
   });
 
   await test("policy: $screen keeps only a tracked name, and is dropped for Reflection, a Scholar conversation, Support Resources, Onboarding, Sign In, the tabs and no name", async () => {
     const { sanitizeEvent, TRACKED_SCREENS } = world().policy();
-    assert.deepEqual([...TRACKED_SCREENS], ["Journal", "Scholar", "Prayers", "Profile", "NewEntry", "NowPlaying", "Paywall"]);
+    // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day.
+    assert.deepEqual(
+      [...TRACKED_SCREENS],
+      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay"],
+    );
+    const day = sanitizeEvent(message("$screen", { $screen_name: "ReadingDay", journeyId: "j", day: 73, planId: "traditional-order" }));
+    assert.equal(day.properties.$screen_name, "ReadingDay");
+    for (const key of ["journeyId", "day", "planId"]) assert.equal(key in day.properties, false, key);
+    // The Bible tab (prompt 43) is named, and nothing about what is read leaves the phone with it.
+    const bible = sanitizeEvent(message("$screen", { $screen_name: "Bible", bookId: "JHN", chapter: 3, reference: "John 3:16" }));
+    assert.equal(bible.properties.$screen_name, "Bible");
+    for (const key of ["bookId", "chapter", "reference"]) assert.equal(key in bible.properties, false, key);
     for (const name of TRACKED_SCREENS) {
       const out = sanitizeEvent(message("$screen", { $screen_name: name, entryId: "x" }));
       assert.notEqual(out, null, name);
@@ -673,7 +716,7 @@ async function consentChecks() {
       w.analytics().track("data_export_requested", {});
       w.nav.route = "Journal";
       w.analytics().trackCurrentScreen();
-      w.emit({ type: "finished", clientEntryId: "c", entryId: "e", isCrisis: false, inputType: "text", scriptureVerified: true });
+      w.emit({ type: "finished", clientEntryId: "c", entryId: "e", status: "ready", sent: "entry", isCrisis: false, inputType: "text", scriptureVerified: true });
       w.player.setState({ entryId: "e1", status: "playing", rate: 1 });
       await settle();
       assert.equal(w.posthog.instances.length, 0, String(consent));
@@ -735,7 +778,7 @@ async function consentChecks() {
     w.nav.route = "Prayers";
     w.analytics().trackCurrentScreen();
     w.player.setState({ entryId: "e1", status: "playing", rate: 1 });
-    w.emit({ type: "finished", clientEntryId: "c", entryId: "e", isCrisis: false, inputType: "text", scriptureVerified: true });
+    w.emit({ type: "finished", clientEntryId: "c", entryId: "e", status: "ready", sent: "entry", isCrisis: false, inputType: "text", scriptureVerified: true });
     await settle();
     assert.equal(w.captures().length, capturesBefore, "nothing more is captured");
     assert.equal(client.calls.filter((call) => call[0] === "screen").length, 0);
@@ -965,15 +1008,43 @@ async function engineChecks() {
   await test("engine: a finished reflection sends reflection_ready with its two facts; a crisis entry sends nothing", async () => {
     const w = world({ consent: "granted" });
     await w.start();
-    w.emit({ type: "finished", clientEntryId: "c1", entryId: "e1", isCrisis: false, inputType: "audio", scriptureVerified: true });
-    w.emit({ type: "finished", clientEntryId: "c2", entryId: "e2", isCrisis: false, inputType: "text", scriptureVerified: false });
-    w.emit({ type: "finished", clientEntryId: "c3", entryId: "e3", isCrisis: true, inputType: "text", scriptureVerified: false });
+    const entry = { status: "ready", sent: "entry" };
+    w.emit({ type: "finished", clientEntryId: "c1", entryId: "e1", ...entry, isCrisis: false, inputType: "audio", scriptureVerified: true });
+    w.emit({ type: "finished", clientEntryId: "c2", entryId: "e2", ...entry, isCrisis: false, inputType: "text", scriptureVerified: false });
+    w.emit({ type: "finished", clientEntryId: "c3", entryId: "e3", ...entry, isCrisis: true, inputType: "text", scriptureVerified: false });
     const sent = w.captures().map((call) => [call[1], call[2]]);
     assert.deepEqual(sent, [
       ["reflection_ready", { input: "voice", scripture_verified: true }],
       ["reflection_ready", { input: "text", scripture_verified: false }],
     ]);
     assert.ok(!JSON.stringify(sent).includes("has_audio"), "no has_audio: it would always be false");
+  });
+
+  // Prompt 42 (breakage 16): an entry the server saved as it is sends entry_saved with how it was made, once; prompt 44 (breakage
+  // 10): with the tab it came from and whether it was placed on Prayers, and an event with no origin (none is made any more) reads
+  // as Prayers. An edit sends nothing, a saved entry never sends reflection_ready, and a heavy entry (its whole reflection written
+  // on its row) sends no event at all, whichever tab it came from.
+  await test("engine: a saved entry sends entry_saved with its input, its tab and whether it is on Prayers, never reflection_ready; an edit and a heavy entry send nothing", async () => {
+    const w = world({ consent: "granted" });
+    await w.start();
+    const saved = { status: "prayer", isCrisis: false, scriptureVerified: false };
+    w.emit({ type: "finished", clientEntryId: "p1", entryId: "e1", ...saved, sent: "prayer", inputType: "text", origin: "prayers", tracked: true });
+    w.emit({ type: "finished", clientEntryId: "p2", entryId: "e2", ...saved, sent: "prayer", inputType: "audio", origin: "today", tracked: false });
+    w.emit({ type: "finished", clientEntryId: "p3", entryId: "e3", ...saved, sent: "edit", inputType: "text", origin: "today", tracked: true });
+    w.emit({ type: "finished", clientEntryId: "p4", entryId: "e4", status: "ready", sent: "prayer", isCrisis: true, inputType: "text", scriptureVerified: true, origin: "today", tracked: false });
+    w.emit({ type: "finished", clientEntryId: "p5", entryId: "e5", status: "prayer", sent: "prayer", isCrisis: true, inputType: "audio", scriptureVerified: false, origin: "prayers", tracked: true });
+    w.emit({ type: "finished", clientEntryId: "p6", entryId: "e6", status: "ready", sent: "edit", isCrisis: true, inputType: "text", scriptureVerified: false, origin: "today", tracked: false });
+    w.emit({ type: "finished", clientEntryId: "p7", entryId: "e7", ...saved, sent: "prayer", inputType: "text", origin: "today", tracked: true });
+    w.emit({ type: "finished", clientEntryId: "p8", entryId: "e8", ...saved, sent: "prayer", inputType: "text", origin: null, tracked: true });
+    assert.deepEqual(
+      w.captures().map((call) => [call[1], call[2]]),
+      [
+        ["entry_saved", { input: "text", source: "prayers", tracked: true }],
+        ["entry_saved", { input: "voice", source: "today", tracked: false }],
+        ["entry_saved", { input: "text", source: "today", tracked: true }],
+        ["entry_saved", { input: "text", source: "prayers", tracked: true }],
+      ],
+    );
   });
 
   await test("engine: a reflection only the person can fix sends entry_failed with its mapped code; any other outcome sends nothing", async () => {
@@ -1167,8 +1238,9 @@ async function contractChecks() {
     }
     const policy = read("src/services/analyticsPolicy.ts");
     const names = [...policy.matchAll(/name: "([a-z_]+)"/g)].map((match) => match[1]);
-    // Step 39 added scholar_talk_started and scholar_talk_ended, and 2026-11-20 acquisition_source_answered (23 in all).
-    assert.equal(names.length, 23, names.join(","));
+    // Step 39 added scholar_talk_started and scholar_talk_ended, 2026-11-20 acquisition_source_answered, prompt 42 prayer_saved
+    // (entry_saved since prompt 44) and prompt 45 reading_plan_started and reading_day_completed (26 in all).
+    assert.equal(names.length, 27, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

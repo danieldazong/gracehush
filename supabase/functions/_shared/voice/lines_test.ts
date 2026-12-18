@@ -1,12 +1,32 @@
 import { assert, assertEquals } from "../../process-entry/testing/assert.ts";
 import { spokenHelpLine } from "../scholar/heavyChat.ts";
-import { holdLine, sayNumbers, stopLine, VOICE_LINES } from "./lines.ts";
+import { holdLine, openingLine, sayNumbers, stopLine, VOICE_LINES } from "./lines.ts";
+import { VOICES } from "./voices.ts";
 
 // The fixed lines of a live talk (step 39): what each says, and what none of them may say.
 
-Deno.test("lines: the twelve lines a talk can say with no model, word for word", () => {
+// Every fixed line by a name: the eleven our server sends, and each voice's own opening (2026-11-26).
+const ALL_LINES: [string, string][] = [
+  ...Object.entries(VOICE_LINES),
+  ...VOICES.map((voice): [string, string] => [`opening:${voice.key}`, openingLine(voice.name)]),
+];
+
+Deno.test("lines: the opening says the voice's own name, word for word", () => {
+  assertEquals(openingLine("Hannah"), "Hi, I’m Hannah, GraceHush’s AI Bible companion. What’s on your heart today?");
+  assertEquals(
+    VOICES.map((voice) => voice.name),
+    ["Hannah", "Phoebe", "Lydia", "Selah", "Nathan", "Gideon", "Caleb", "Ezra"],
+  );
+  // No voice opens as Scholar any more, and none as another voice.
+  for (const voice of VOICES) {
+    const line = openingLine(voice.name);
+    assert(!/\bScholar\b/.test(line), voice.key);
+    assertEquals(VOICES.filter((other) => line.includes(other.name)).map((other) => other.key), [voice.key]);
+  }
+});
+
+Deno.test("lines: the eleven lines our server says with no model, word for word", () => {
   assertEquals(VOICE_LINES, {
-    opening: "Hi, I’m Scholar, GraceHush’s AI Bible companion. What’s on your heart today?",
     hold: "Give me a moment to think about that.",
     holdHeavy: "I’m here. Give me a moment.",
     secondHoldHeavy: "I’m still here with you.",
@@ -41,7 +61,7 @@ Deno.test("lines: none claims to be a person, a pastor or a counselor, calls any
     /\bsomeone (?:was|has been|will be) (?:told|notified|called)\b/i,
     /\bhelp is (?:coming|on (?:its|the) way)\b/i,
   ];
-  for (const [name, line] of Object.entries(VOICE_LINES)) {
+  for (const [name, line] of ALL_LINES) {
     for (const pattern of forbidden) {
       assert(!pattern.test(line), `${name} says something a fixed line may not: ${pattern}`);
     }
@@ -49,7 +69,7 @@ Deno.test("lines: none claims to be a person, a pastor or a counselor, calls any
 });
 
 Deno.test("lines: typographic punctuation, whole sentences, and the app's name spelled GraceHush", () => {
-  for (const [name, line] of Object.entries(VOICE_LINES)) {
+  for (const [name, line] of ALL_LINES) {
     assert(!/['"]/.test(line), `${name} has a straight quote or apostrophe`);
     assert(!line.includes("..."), `${name} has three dots`);
     assert(!/\s{2,}|^\s|\s$/.test(line), `${name} has stray spaces`);
@@ -60,8 +80,8 @@ Deno.test("lines: typographic punctuation, whole sentences, and the app's name s
   }
 });
 
-Deno.test("lines: the opening says it is AI, and the lines that end a talk say the conversation is saved", () => {
-  assert(/\bAI\b/.test(VOICE_LINES.opening), "the opening names AI");
+Deno.test("lines: every opening says it is AI, and the lines that end a talk say the conversation is saved", () => {
+  for (const voice of VOICES) assert(/\bAI\b/.test(openingLine(voice.name)), `${voice.key}'s opening names AI`);
   for (const name of ["cap", "off", "backstop"] as const) {
     assert(/saved/.test(VOICE_LINES[name]), `${name} says the conversation is saved`);
     assert(/keep writing to me/.test(VOICE_LINES[name]), `${name} says the person can keep writing`);

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { AppState } from "react-native";
 
 import { startAffirmationSchedule, stopAffirmationSchedule } from "@/services/affirmationScheduler";
+import { startReadingReminder } from "@/services/readingReminder";
 import { startConnectivity, stopConnectivity } from "@/services/connectivity";
 import { startNewReflectionAmbient, stopNewReflectionAmbient } from "@/services/newReflectionAmbient";
 import { endOfflineSession, startOfflineSession } from "@/services/offlineSession";
@@ -56,6 +57,9 @@ export function SupabaseAuthBridge() {
     const stopPlanWatch = startPlanWatch(signedInUserId);
     // The daily affirmation notifications follow this account until the session ends (step 28).
     startAffirmationSchedule(signedInUserId);
+    // The reading plans' daily reminder (prompt 45): planned a week ahead from the plan opened last, and planned again as things
+    // change, until the session ends.
+    const stopReadingReminder = startReadingReminder(signedInUserId);
     // Each reflection made on this phone starts with Gentle Piano at 100% under its devotional (2026-11-20).
     startNewReflectionAmbient();
     // Realtime follows this account's entries while the app is in front (step 33): it waits for its own conditions.
@@ -69,6 +73,7 @@ export function SupabaseAuthBridge() {
       stopWatchingPlan();
       stopPlanWatch();
       stopAffirmationSchedule();
+      stopReadingReminder();
       stopNewReflectionAmbient();
       void stopRealtime();
     };

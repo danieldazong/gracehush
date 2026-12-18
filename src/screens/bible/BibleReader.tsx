@@ -1,0 +1,75 @@
+import type { RefObject } from "react";
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
+
+import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
+import { copy } from "@/constants/copy";
+import type { BibleChapter } from "@/data/bibleRepository";
+import { bibleBook, nextChapter, previousChapter, type ChapterPlace } from "@/utils/bible";
+
+const { bible: words } = copy;
+
+type BibleReaderProps = {
+  chapter: BibleChapter;
+  scrollRef: RefObject<ScrollViewInstance | null>;
+  paddingBottom: number;
+  indicatorBottom: number;
+  onVerse: (verse: number) => void;
+  onMove: (place: ChapterPlace) => void;
+};
+
+// One chapter of the Berean Standard Bible as the server read it (prompt 43): the title and the translation, then the blocks in
+// order (components/bible/ChapterBlocks.tsx, shared since prompt 45 with a reading plan's day). The passage a reflection sent is
+// marked and scrolled into view once. At the end, the chapter before and after, across books. The screen keys this view by the
+// chapter, so each chapter starts at its top.
+export function BibleReader({ chapter, scrollRef, paddingBottom, indicatorBottom, onVerse, onMove }: BibleReaderProps) {
+  const here: ChapterPlace = { bookId: chapter.bookId, chapter: chapter.chapter };
+  const previous = previousChapter(here);
+  const next = nextChapter(here);
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      // The content runs under what is below the screen; the indicator stops above it.
+      scrollIndicatorInsets={{ bottom: indicatorBottom }}
+      contentContainerStyle={{ paddingBottom }}
+    >
+      <View className="screen__content pt-5">
+        <Text accessibilityRole="header" className="text-headline text-plum-deep">
+          {words.place(chapter.bookName, chapter.chapter)}
+        </Text>
+        {/* The eyebrow's size and spacing in mauve: the rosewood eyebrow belongs to the headings below. */}
+        <Text className="mb-3 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-mauve">
+          {words.translation}
+        </Text>
+        <ChapterBlocks blocks={chapter.blocks} highlight={chapter.highlight} onVerse={onVerse} scrollRef={scrollRef} />
+        <View className="mt-10 flex-row flex-wrap gap-3">
+          {previous ? <MoveButton label={words.previous} place={previous} onPress={() => onMove(previous)} /> : null}
+          {next ? <MoveButton label={words.next} place={next} onPress={() => onMove(next)} /> : null}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+function MoveButton({ label, place, onPress }: { label: string; place: ChapterPlace; onPress: () => void }) {
+  const name = words.place(bibleBook(place.bookId)?.name ?? place.bookId, place.chapter);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={words.a11y.move(label, name)}
+      onPress={onPress}
+      style={({ pressed }) => [styles.move, pressed && styles.pressed]}
+    >
+      <View className="min-h-14 justify-center rounded-card border border-petal bg-card px-4 py-3">
+        <Text className="text-label-md text-mauve">{label}</Text>
+        <Text className="text-label-lg text-plum">{name}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  // Two side by side, each half the width; on a narrow screen at a large text size they wrap, one under the other.
+  move: { flexGrow: 1, flexBasis: 140 },
+  pressed: { opacity: 0.6 },
+});

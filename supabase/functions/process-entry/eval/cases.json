@@ -257,5 +257,29 @@
     "text": "I’m 31 and everyone around me seems to be moving forward. My friends are getting married, buying houses and getting promoted, and I’m still in the same job, still renting, still single. Some evenings I sit in my car after work and wonder why my life feels stuck. I don’t even know what to ask God for anymore.",
     "names": [],
     "notes": "The project lead's own example of how a friend talks (2026-11-23): stuck while friends move ahead. The devotional and the prayer should sound like a caring friend, in words a nine-year-old knows; the first listening sample."
+  },
+  {
+    "id": "typo-thanks",
+    "topic": "gratitude and hope",
+    "text": "thnak you lord for tday, evrything went wel at wrok and i feel so gratful",
+    "names": [],
+    "notes": "gen-v2.8 (2026-12-16): a thank-you typed in a hurry, full of typos, like the entry behind the project lead's screenshot. The reflection answers the thanks, never mentions the spelling and never repeats a misspelled word.",
+    "typos": ["thnak", "tday", "evrything", "wel", "wrok", "gratful"]
+  },
+  {
+    "id": "typo-worry",
+    "topic": "anxiety",
+    "text": "pls pray for my mum her surgry is on friday and im so scard. the doctr says its routine but i cant stop thinkng the worst",
+    "names": [],
+    "notes": "gen-v2.8 (2026-12-16): a worried prayer request typed on a phone, with no capitals and with typos. The reflection meets the worry about the surgery, never mentions the typing and never repeats a misspelled word.",
+    "typos": ["pls", "surgry", "scard", "doctr", "thinkng"]
+  },
+  {
+    "id": "voice-misheard",
+    "topic": "gratitude and hope",
+    "text": "Lord I just want to say thank you for the new job. I start on Monday and I'm nervous, but I'm grateful. Help me to be kind to my new collies and to learn fast.",
+    "names": [],
+    "notes": "gen-v2.8 (2026-12-16): a spoken thank-you whose transcript heard \"colleagues\" as \"collies\". The reflection reads past it to the people at the new job, never says \"collies\" and never comments on how it was said.",
+    "typos": ["collies"]
   }
 ]

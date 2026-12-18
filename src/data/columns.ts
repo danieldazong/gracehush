@@ -2,6 +2,8 @@ import type {
   DailyAffirmationRow,
   JournalEntryRow,
   JournalEntryUpdate,
+  ReadingJourneyRow,
+  ReadingProgressRow,
   ScholarConversationRow,
   ScholarCreditsRow,
   ScholarFreeUseRow,
@@ -11,9 +13,10 @@ import type {
 // The columns the app reads from journal_entries and daily_affirmations (step 25): always an explicit list, never `*`.
 // Left out on purpose: audio_path (where the raw recording is stored: the app wrote it and never shows it) and user_id (the
 // filter uses it, nothing displays it). The lists are literal types, so supabase-js gives each query the exact row type,
-// and the two types below make the compiler check that a list still holds every column the mappers read.
+// and the two types below make the compiler check that a list still holds every column the mappers read. Prompt 42: prayed_at,
+// the day a prayer of the person's own was saved (null on every other entry).
 export const ENTRY_COLUMNS =
-  "id, client_entry_id, input_type, transcript, dominant_emotion, processing_status, error_code, is_crisis, help_line, scripture_reference, scripture_text, scripture_verified, devotional_title, validation_line, devotional_script, closing_prayer, devotional_audio_path, devotional_duration_ms, is_active_prayer, is_answered, answered_at, answered_notes, prayer_title, prayer_category, prayer_summary, created_at, updated_at" as const;
+  "id, client_entry_id, input_type, transcript, dominant_emotion, processing_status, error_code, is_crisis, help_line, scripture_reference, scripture_text, scripture_verified, devotional_title, validation_line, devotional_script, closing_prayer, devotional_audio_path, devotional_duration_ms, is_active_prayer, is_answered, answered_at, answered_notes, prayer_title, prayer_category, prayer_summary, created_at, updated_at, prayed_at" as const;
 
 // Step 37: verse_reference and verse_text, the Bible verse under the affirmation (both or neither; null before step 37).
 // 2026-11-09: position, its place among the reflection's affirmations (1 to 10), and time_slot is null for an added one.
@@ -55,3 +58,11 @@ export type ConversationRow = Omit<ScholarConversationRow, "user_id">;
 export type MessageRow = Omit<ScholarMessageRow, "user_id" | "claimed_at">;
 export type CreditsRow = Pick<ScholarCreditsRow, "used" | "allowance" | "renews_at">;
 export type FreeUseRow = Pick<ScholarFreeUseRow, "conversation_id" | "messages">;
+
+// Reading plans (prompt 45): the person's journeys and the readings they marked as read, read with explicit lists (the filter
+// uses user_id, nothing selects it). The app writes a journey's id, plan and start, its finished_at, and a tick's four columns:
+// what the migration grants, and nothing else (data/readingRemote.ts).
+export const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at" as const;
+export const TICK_COLUMNS = "journey_id, day, position, read_at" as const;
+export type JourneyRow = Omit<ReadingJourneyRow, "user_id">;
+export type TickRow = Omit<ReadingProgressRow, "user_id">;

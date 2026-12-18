@@ -15,6 +15,7 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { TalkCaptions } from "@/components/scholar/TalkCaptions";
 import { VoiceAvatar } from "@/components/scholar/VoiceAvatar";
 import { type OrbState, type OrbTrack, VoiceOrb } from "@/components/scholar/VoiceOrb";
+import { subscribeMicLevel } from "@/components/scholar/voiceLevels";
 import { SCHOLAR_TALK_WARNING_S, SUPPORT_EMAIL } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { colors, shadows } from "@/constants/theme";
@@ -31,6 +32,7 @@ import {
   setTalkMuted,
   subscribeTalk,
   talkEvent,
+  talkMicLevel,
   type TalkState,
 } from "@/services/scholarTalk";
 import {
@@ -307,6 +309,10 @@ function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
     void beginTalk({ conversationId, entryId: entryId ?? null });
   }, [conversationId, entryId]);
 
+  // The hum's ears (2026-11-26): each report of the person's microphone, as the voice orb hears it, goes to the talk service,
+  // which decides whether Scholar makes its wordless "mm" now.
+  useEffect(() => subscribeMicLevel(talkMicLevel), []);
+
   // Leaving ends the talk: End, the back key, and the Paywall that replaces a free account's page. When the page has gone, an
   // ended or failed talk goes back to idle.
   useEffect(
@@ -317,6 +323,12 @@ function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
     [navigation],
   );
   useEffect(() => () => resetTalk(), []);
+  // A talk that Scholar's goodbye ended (scholar-v5) closes by itself: the person said they were finished, so the page goes back
+  // to the conversation, where the talk's words are.
+  const saidGoodbye = state.phase === "ended" && state.endedBy === "goodbye";
+  useEffect(() => {
+    if (saidGoodbye) navigation.goBack();
+  }, [saidGoodbye, navigation]);
   // The captions belong to one live talk: they go when it stops being live and when the page goes.
   const live = state.phase === "live";
   useEffect(() => {

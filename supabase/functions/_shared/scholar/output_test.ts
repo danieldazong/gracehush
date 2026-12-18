@@ -1,13 +1,21 @@
 import { OutputInvalid } from "../../process-entry/output.ts";
 import { assert, assertEquals } from "../../process-entry/testing/assert.ts";
 import {
+  answerBlocks,
   hurtProblem,
+  openingWords,
+  opensWithIng,
+  opensWithScripture,
+  opensWithStock,
   parseScholarReply,
+  prayerAboutThem,
   repeatedStock,
   repeatsEarlier,
   type ScholarAnswer,
   type ScholarParseContext,
   scholarStyle,
+  splitOpening,
+  statisticProblem,
   welcomeSituations,
 } from "./output.ts";
 
@@ -267,6 +275,50 @@ Deno.test("scholar-v3: a welcome keeps only its words: no title, no passage, no 
   assert(heavy.kind === "answer" && heavy.welcome === false);
 });
 
+const FAREWELL_REPLY = "You’re welcome. I’m glad you came today, and I’ll be here whenever you want to talk again.";
+
+Deno.test("scholar-v5: a goodbye keeps only its words: no title, no passage, no prayer, no question; only true is true", () => {
+  const read = (text: string) => {
+    const parsed = parseScholarReply(text, everyday({ message: "Thanks, I will stop here for now.", askTitle: true }));
+    assert(parsed.kind === "answer");
+    return parsed;
+  };
+  const goodbye = read(
+    reply({
+      farewell: true,
+      title: "Rest For The Weary",
+      lead_passage: { book_id: "PSA", chapter: 23, verse_start: 1, verse_end: 1 },
+      passage: { book_id: "PSA", chapter: 46, verse_start: 1, verse_end: 1 },
+      reply: FAREWELL_REPLY,
+    }),
+  );
+  // A goodbye brings no new verse and takes no title, whatever the writer named.
+  assertEquals(
+    [goodbye.farewell, goodbye.welcome, goodbye.title, goodbye.leadPassage, goodbye.passage, goodbye.prayer],
+    [true, false, null, null, null, null],
+  );
+  assertEquals(goodbye.reply, FAREWELL_REPLY);
+  // An ordinary answer is none, and keeps what it named.
+  const answer = read(reply({ farewell: false, title: "Peace In The Waiting" }));
+  assertEquals([answer.farewell, answer.title], [false, "Peace In The Waiting"]);
+  for (const value of ["true", 1, null, undefined, {}]) {
+    assertEquals(read(reply({ farewell: value, reply: FAREWELL_REPLY })).farewell, false, String(value));
+  }
+  assertEquals(read(reply()).farewell, false);
+  // A reply that asks something is no goodbye: a live talk ends by itself after one, and never on a question.
+  const asks = read(reply({ farewell: true, reply: `${FAREWELL_REPLY} Is there anything else on your heart?` }));
+  assertEquals(asks.farewell, false);
+  // A reply that also prays is no goodbye: the person asked for prayer, and the prayer stands.
+  const prays = read(reply({ farewell: true, reply: FAREWELL_REPLY, prayer: PRAYER }));
+  assertEquals([prays.farewell, prays.prayer], [false, PRAYER]);
+  // A reply marked as both is a welcome: it greets, so the talk goes on.
+  const both = read(reply({ farewell: true, welcome: true, reply: FAREWELL_REPLY }));
+  assertEquals([both.welcome, both.farewell], [true, false]);
+  // A heavy answer is never a goodbye: in a hard moment Scholar never ends the conversation.
+  const heavy = parseScholarReply(heavyReply({ farewell: true }), heavyContext());
+  assert(heavy.kind === "answer" && heavy.farewell === false);
+});
+
 Deno.test("scholar-v3: the situations a welcome names, as the evaluation counts them", () => {
   assertEquals(welcomeSituations(WELCOME_REPLY), 5);
   assertEquals(welcomeSituations("When you feel anxious, tired, grieving or without hope, I can pray with you."), 5);
@@ -349,7 +401,9 @@ Deno.test("scholar-v2: to someone being hurt, no instruction to leave, stay or a
 
 Deno.test("scholar-v2: a stock phrase said twice, a run of six words said before, and a length out of range are asked again and kept", () => {
   const salvage = (error: OutputInvalid) => {
-    const kept = error.salvage as ({ kind: "answer" } & ScholarAnswer) | undefined;
+    const kept = error.salvage as
+      | ({ kind: "answer" } & ScholarAnswer)
+      | undefined;
     assert(kept !== undefined && kept.kind === "answer", "a soft check keeps the reply");
     return kept;
   };
@@ -463,6 +517,16 @@ Deno.test("a correction note names the rule and never a word of the person's", (
     invalid(reply({ reply: `${REPLY} Everything happens for a reason.` }), everyday(), "never_say:reason").note,
     invalid(reply({ reply: `${REPLY} “Adaeze and Lagos forever, my lost friend.”` }), everyday(), "echo_invented").note,
     invalid(
+      reply({ reply: `${REPLY} About 30% of adults feel lost like this.` }),
+      everyday(),
+      "statistic",
+    ).note,
+    invalid(
+      reply({ prayer: ABOUT_THEM }),
+      everyday({ message: ASKS, privateSource: ASKS }),
+      "prayer_about_them",
+    ).note,
+    invalid(
       reply({ reply: `When you said “I feel lost without her” I listened.\n\n${REPLY}` }),
       everyday({ heavy: true }),
       "heavy_quote",
@@ -485,4 +549,308 @@ Deno.test("style measures, never a refusal: the prayer's voice, its petitions an
   const none = parseScholarReply(reply(), everyday());
   assert(none.kind === "answer");
   assertEquals(scholarStyle(none, MESSAGE).prayerVoice, null);
+});
+
+// ---- scholar-v4 (2026-11-25): heard first, no figure nobody checked, and the verse after the opening ------------------------
+
+// A prayer the everyday writer wrote about the person, as the measured runs showed it, and one that is the person's own.
+const ASKS = "I have an exam on Friday and I freeze every time I sit down to study. Will you pray for me?";
+const ABOUT_THEM =
+  "Father, I come to you with this test my friend faces on Friday. Please help them when the panic rises and they feel stuck in their study. Grant them a clear mind, the ability to recall what they’ve learned, and a deep sense of your peace. You are the source of all wisdom and calm. I trust you to hold them through these final days of preparation.";
+const THEIR_OWN =
+  "Father, you know the pressure I feel before my exam on Friday. I freeze when I sit down to study. Please clear my mind of this worry. Help me find calm as I prepare these next few days. Give me clarity to recall what I’ve learned when I walk into that room. You are my strength and my steady anchor. I place this week in your hands.";
+
+Deno.test("scholar-v4: a prayer about the person is asked for again, and kept when no better one comes", () => {
+  const context = everyday({ message: ASKS, privateSource: ASKS });
+  assert(prayerAboutThem(ABOUT_THEM, ASKS));
+  const error = invalid(
+    reply({ prayer: ABOUT_THEM }),
+    context,
+    "prayer_about_them",
+  );
+  assert(
+    error.note?.includes("write the prayer as the person’s own"),
+    error.note,
+  );
+  // A soft check: the reply it refuses is the one kept when the second try is no better.
+  const kept = error.salvage as
+    | ({ kind: "answer" } & ScholarAnswer)
+    | undefined;
+  assert(kept !== undefined && kept.kind === "answer");
+  assertEquals(kept.prayer, ABOUT_THEM);
+  assertEquals(kept.reply, REPLY);
+  // The person's own prayer passes, and so does a prayer for a friend they named, now or earlier in the conversation.
+  assert(!prayerAboutThem(THEIR_OWN, ASKS));
+  assertEquals(
+    parseScholarReply(reply({ prayer: THEIR_OWN }), context).kind,
+    "answer",
+  );
+  assert(!prayerAboutThem(PRAYER, MESSAGE));
+  assertEquals(
+    parseScholarReply(reply({ prayer: PRAYER }), everyday()).kind,
+    "answer",
+  );
+  assertEquals(
+    parseScholarReply(
+      reply({ prayer: PRAYER }),
+      everyday({
+        message: "Will you pray about that?",
+        privateSource: `${MESSAGE}\nWill you pray about that?`,
+      }),
+    ).kind,
+    "answer",
+  );
+  // God called a friend is not a prayer about the person; a prayer with no “I” of theirs is.
+  const godIsFriend = THEIR_OWN.replace(
+    "You are my strength",
+    "You are my friend, my strength",
+  );
+  assert(
+    godIsFriend.includes("You are my friend") &&
+      !prayerAboutThem(godIsFriend, ASKS),
+  );
+  const noVoice =
+    "Father, be near to the one who is afraid of Friday. Give a clear mind and a quiet heart for the days of study that remain. Bring back what has been learned when the room goes still. Let your peace settle over every anxious hour. You are the source of all wisdom and all calm, and you hold every hour of this week in your hands.";
+  assert(prayerAboutThem(noVoice, ASKS));
+  // Never a hard moment's check: its prayer rules are the ones its readers approved.
+  assertEquals(
+    parseScholarReply(
+      heavyReply({ prayer: ABOUT_THEM }),
+      heavyContext({ message: ASKS }),
+    ).kind,
+    "answer",
+  );
+});
+
+Deno.test("scholar-v4: a figure about people, or an appeal to studies, is asked for again; what the Bible counts passes", () => {
+  for (
+    const said of [
+      "About 30% of adults live with this.",
+      "Nearly 40 percent of Americans say they feel lonely.",
+      "Twenty percent of people carry this.",
+      "One in five adults knows this weight.",
+      "1 in 4 U.S. adults has felt it.",
+      "Three out of every ten people worry like this.",
+      "Studies show that worry is common.",
+      "Research suggests it eases with time.",
+      "Statistics say you are in good company.",
+      "According to a recent survey, most people feel this.",
+      "Psychologists say this is normal.",
+    ]
+  ) {
+    assert(statisticProblem([said]), said);
+    const error = invalid(reply({ reply: `${REPLY}\n\n${said}` }), everyday(), "statistic");
+    // The note names the rule and hands the writer no line to copy (the company line is the instruction's, in its own words).
+    assert(
+      error.note !== undefined &&
+        error.note.endsWith("You cannot check them. Write the whole reply again without any of it."),
+    );
+    assert(!error.note.includes("many people"), said);
+  }
+  for (
+    const said of [
+      REPLY,
+      "So many people carry this, and you are not strange for feeling it.",
+      "Abram gave him a tenth of everything.",
+      "Half of the people followed Tibni.",
+      "Jesus fed about five thousand men, besides women and children.",
+      "Thousands of people came out to hear him.",
+      "He fasted forty days and forty nights.",
+      "Only one of the ten came back to thank him.",
+      "Giving ten percent of his income was how he honored God.",
+      "We are one in Christ, and God is three in one.",
+      "A word study shows that the Hebrew word means to bind together.",
+      "Many scholars say Moses wrote the first five books.",
+    ]
+  ) {
+    assert(!statisticProblem([said]), said);
+  }
+  // The prayer is held to it too, and a good reply still passes whole.
+  invalid(
+    reply({ prayer: `${PRAYER} Studies show that prayer helps.` }),
+    everyday(),
+    "statistic",
+  );
+  assertEquals(parseScholarReply(reply(), everyday()).kind, "answer");
+});
+
+Deno.test("scholar-v4: the saved order is the reply's opening, the lead passage, the rest, the supporting passage, the prayer", () => {
+  const lead = {
+    reference: "Psalm 23:1",
+    text: "The LORD is my shepherd; I shall not want.",
+  };
+  const support = {
+    reference: "Psalm 46:1",
+    text: "God is our refuge and strength.",
+  };
+  const passage = (card: { reference: string; text: string }) => ({
+    type: "passage",
+    ...card,
+  });
+  const [first, second] = REPLY.split("\n\n");
+
+  // Paragraphs: the first is the opening, and the lead passage follows it. Nothing of the reply is lost or said twice.
+  assertEquals(answerBlocks({ reply: REPLY, lead, support, prayer: PRAYER }), [
+    { type: "text", text: first },
+    passage(lead),
+    { type: "text", text: second },
+    passage(support),
+    { type: "prayer", text: PRAYER },
+  ]);
+  const three = `${first}\n\n${second}\n\nWhat would help you most today?`;
+  assertEquals(splitOpening(three), [
+    first,
+    `${second}\n\nWhat would help you most today?`,
+  ]);
+
+  // One paragraph (a talk's answer): the first sentence is the opening, so a reading comes after it and never first.
+  const spoken =
+    "That sounds like a long week. Psalm 23 speaks of a shepherd who leads. What part of it stays with you?";
+  assertEquals(
+    answerBlocks({ reply: spoken, lead, support: null, prayer: null }),
+    [
+      { type: "text", text: "That sounds like a long week." },
+      passage(lead),
+      {
+        type: "text",
+        text: "Psalm 23 speaks of a shepherd who leads. What part of it stays with you?",
+      },
+    ],
+  );
+  // A sentence that ends inside quotation marks is still one sentence.
+  assertEquals(splitOpening("You said “I feel lost.” That is a real grief."), [
+    "You said “I feel lost.”",
+    "That is a real grief.",
+  ]);
+  // One sentence: it is all opening, and the passage follows it.
+  assertEquals(
+    answerBlocks({ reply: "Here it is.", lead, support: null, prayer: null }),
+    [
+      { type: "text", text: "Here it is." },
+      passage(lead),
+    ],
+  );
+
+  // No lead passage: the reply stays one block, as before (a hard-moment answer and a written answer carry a supporting card).
+  assertEquals(
+    answerBlocks({ reply: REPLY, lead: null, support, prayer: null }),
+    [
+      { type: "text", text: REPLY },
+      passage(support),
+    ],
+  );
+  assertEquals(
+    answerBlocks({ reply: REPLY, lead: null, support: null, prayer: null }),
+    [{
+      type: "text",
+      text: REPLY,
+    }],
+  );
+  // The first block is the person's answer in every case: never a passage.
+  for (const reply of [REPLY, spoken, "Here it is."]) {
+    assertEquals(
+      answerBlocks({ reply, lead, support, prayer: PRAYER })[0].type,
+      "text",
+    );
+  }
+});
+
+Deno.test("scholar-v4, measured and never refused: whether an answer begins with the Bible, with a stock opener, or like another", () => {
+  for (
+    const opening of [
+      "In John 3:16, Jesus tells Nicodemus what God’s love looks like.",
+      "John 3:16 is the heart of the whole story.",
+      "When you look at Psalm 46, you see a people in trouble.",
+      "1 Peter 5 was written to tired people.",
+      "The Bible says a great deal about worry.",
+      "Scripture tells us that God is near.",
+      "This truth is found in Lamentations 3:22-23.",
+      "This verse was chosen because you are tired.",
+    ]
+  ) {
+    assert(opensWithScripture(`${opening}\n\nMore follows.`), opening);
+  }
+  for (
+    const opening of [
+      "That is a lot to carry in one week.",
+      "You asked about John 3:16, and it is worth slowing down for.",
+      "Losing your job would shake anyone.",
+      "Job loss hits hard, and you are not strange for reeling.",
+      "Numbers on a page can feel dry, so let’s start with the story.",
+      REPLY,
+    ]
+  ) {
+    assert(!opensWithScripture(opening), opening);
+  }
+  // Only the first sentence is looked at: Scripture belongs in what follows.
+  assert(
+    !opensWithScripture(
+      "That is a heavy week.\n\nIn Psalm 46, God is called a refuge.",
+    ),
+  );
+
+  for (
+    const opening of [
+      "It is completely understandable that you feel this way.",
+      "It’s understandable to feel worn out.",
+      "It makes sense that your mind will not rest.",
+      "It sounds like you are carrying a great deal.",
+      "I hear you.",
+      "It is heavy to feel invisible in a new town.",
+      "It’s a hard week.",
+      "It makes total sense that you reached a breaking point.",
+      "It takes courage to say that.",
+      "You are asking about John 3:16, a passage many people love.",
+      "You’re wondering who wrote Genesis.",
+      "You are carrying a heavy weight.",
+      "You’re describing a difficult shift.",
+      "I can hear how tired you are.",
+    ]
+  ) {
+    assert(opensWithStock(opening), opening);
+  }
+  for (
+    const opening of [
+      "That makes sense to me.",
+      "Fourteen years is a long time to love someone.",
+      "Items on a list can wait.",
+      "Its last line is the hard one.",
+      "You’re not the only one who lies awake over money.",
+      REPLY,
+    ]
+  ) {
+    assert(!opensWithStock(opening), opening);
+  }
+
+  // An -ing word first: one shape of first sentence, counted so that it does not become every answer's.
+  for (
+    const opening of [
+      "Losing your dad is a deep loss.",
+      "Feeling invisible in a new city is lonely.",
+      REPLY,
+    ]
+  ) {
+    assert(opensWithIng(opening), opening);
+  }
+  for (
+    const opening of [
+      "Nothing about this week has been easy.",
+      "Morning after morning in that parking lot wears on a person.",
+      "King David knew this.",
+      "Three kids under five would wear anyone out.",
+      "I’m so sorry about your dad.",
+    ]
+  ) {
+    assert(!opensWithIng(opening), opening);
+  }
+
+  assertEquals(
+    openingWords("It’s been a long week, hasn’t it?"),
+    "it's been a",
+  );
+  assertEquals(
+    openingWords("Losing someone close is hard."),
+    openingWords("Losing someone close can ache."),
+  );
+  assert(openingWords("That is a lot.") !== openingWords("This is a lot."));
 });

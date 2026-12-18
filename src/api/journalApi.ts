@@ -7,6 +7,9 @@ import {
   DELETE_ENTRY_TIMEOUT_MS,
   EXPORT_DATA_TIMEOUT_MS,
   PROCESS_ENTRY_TIMEOUT_MS,
+  READ_BIBLE_TIMEOUT_MS,
+  READ_BIBLE_AUDIO_TIMEOUT_MS,
+  READ_PLAN_TIMEOUT_MS,
   SCHOLAR_SPEAK_TIMEOUT_MS,
   SCHOLAR_SPOKEN_TURN_TIMEOUT_MS,
   SCHOLAR_TURN_TIMEOUT_MS,
@@ -31,6 +34,12 @@ import type {
   Prayer,
   ProcessEntryRequest,
   ProcessEntryResponse,
+  ReadBibleAudioRequest,
+  ReadBibleAudioResponse,
+  ReadBibleRequest,
+  ReadBibleResponse,
+  ReadPlanRequest,
+  ReadPlanResponse,
   ScholarBlock,
   ScholarConversation,
   ScholarMessage,
@@ -49,12 +58,16 @@ import type {
 } from "@/types";
 import { affirmationPosition } from "@/utils/affirmationOrder";
 import { readAffirmationVerse } from "@/utils/affirmationVerse";
+import { readBlocks } from "@/utils/bible";
+import { readPlanResponse } from "@/utils/planFile";
 import { NO_SESSION_ERROR_NAME } from "@/utils/supabaseErrors";
 
 // The only code that calls the Edge Functions (step 25, delete-entry since step 29b, sync-subscription since step 30, export-data
 // and delete-account since step 31, add-affirmation since 2026-11-09, Scholar's scholar-turn and scholar-speak since step 38,
-// and the live talk's scholar-voice-start and scholar-voice-end since step 39). supabase-js sends the Clerk session token as the bearer
-// token by itself (the accessToken option of src/services/supabaseClient.ts), so nothing here builds an Authorization
+// the live talk's scholar-voice-start and scholar-voice-end since step 39, the Bible tab's read-bible since prompt 43, the
+// reading plans' read-plan since prompt 45 and the readings' read-bible-audio since prompt 46).
+// supabase-js sends the Clerk session token as the bearer token by itself (the accessToken option of
+// src/services/supabaseClient.ts), so nothing here builds an Authorization
 // header or asks Clerk for a token. Every call answers with data or with a failure that carries the HTTP status and a
 // code; it never throws.
 //
@@ -73,7 +86,10 @@ export type FunctionName =
   | "scholar-turn"
   | "scholar-speak"
   | "scholar-voice-start"
-  | "scholar-voice-end";
+  | "scholar-voice-end"
+  | "read-bible"
+  | "read-plan"
+  | "read-bible-audio";
 
 export type FunctionResult<T> =
   | { ok: true; data: T }
@@ -82,7 +98,12 @@ export type FunctionResult<T> =
   // was saved and when the week resets.
   | { ok: false; status: number; code: string; body: unknown };
 
-export type FunctionCall = { name: FunctionName; status: number; code: string | null; ms: number };
+export type FunctionCall = {
+  name: FunctionName;
+  status: number;
+  code: string | null;
+  ms: number;
+};
 
 let lastCall: FunctionCall | null = null;
 
@@ -102,7 +123,7 @@ function record<T>(name: FunctionName, started: number, result: FunctionResult<T
 }
 
 // ---- shapes: small guards for what the functions promise (src/types/index.ts, kept equal to contracts.ts) -------------
-const STATUSES: readonly string[] = ["pending", "uploading", "processing", "ready", "failed"];
+const STATUSES: readonly string[] = ["pending", "uploading", "processing", "ready", "failed", "prayer"];
 const SLOTS: readonly string[] = ["morning", "afternoon", "evening"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -160,6 +181,9 @@ function isEntry(value: unknown): value is JournalEntry {
     isNullableString(value.clientEntryId) &&
     isString(value.createdAt) &&
     isString(value.updatedAt) &&
+    // Prompt 42: a function from before it sends none (read as null below); prompt 44, the name, the same.
+    (value.prayedAt === undefined || isNullableString(value.prayedAt)) &&
+    (value.name === undefined || isNullableString(value.name)) &&
     (value.inputType === "text" || value.inputType === "audio") &&
     isNullableString(value.transcript) &&
     isNullableString(value.dominantEmotion) &&
@@ -189,7 +213,12 @@ function isAffirmation(value: unknown): value is Affirmation {
 }
 
 function isProcessEntryResponse(value: unknown): value is ProcessEntryResponse {
-  return isRecord(value) && isEntry(value.entry) && Array.isArray(value.affirmations) && value.affirmations.every(isAffirmation);
+  return (
+    isRecord(value) &&
+    isEntry(value.entry) &&
+    Array.isArray(value.affirmations) &&
+    value.affirmations.every(isAffirmation)
+  );
 }
 
 function isAddAffirmationResponse(value: unknown): value is AddAffirmationResponse {
@@ -204,6 +233,21 @@ function normalizeAffirmation(item: Affirmation): Affirmation {
 
 function isConfirmScriptureResponse(value: unknown): value is ConfirmScriptureResponse {
   return isRecord(value) && "scripture" in value && (value.scripture === null || isScripture(value.scripture));
+}
+
+// read-bible (prompt 43): one chapter, its blocks the text the server read, and the passage of a reference when one was asked for.
+function isReadBibleResponse(value: unknown): value is ReadBibleResponse {
+  if (!isRecord(value)) return false;
+  const { highlight } = value;
+  return (
+    isString(value.bookId) &&
+    isString(value.bookName) &&
+    typeof value.chapter === "number" &&
+    typeof value.chapters === "number" &&
+    readBlocks(value.blocks) !== null &&
+    (highlight === null ||
+      (isRecord(highlight) && typeof highlight.start === "number" && typeof highlight.end === "number"))
+  );
 }
 
 function isDeleteEntryResponse(value: unknown): value is DeleteEntryResponse {
@@ -383,6 +427,8 @@ async function callFunction<T>(
     | ScholarSpeakRequest
     | ScholarVoiceStartRequest
     | ScholarVoiceEndRequest
+    | ReadBibleRequest
+    | ReadPlanRequest
     | Record<string, never>,
   timeout: number,
   isValid: (value: unknown) => value is T,
@@ -413,7 +459,61 @@ async function callFunction<T>(
 export async function processEntry(request: ProcessEntryRequest): Promise<FunctionResult<ProcessEntryResponse>> {
   const result = await callFunction("process-entry", request, PROCESS_ENTRY_TIMEOUT_MS, isProcessEntryResponse);
   if (!result.ok) return result;
-  return { ok: true, data: { ...result.data, affirmations: result.data.affirmations.map(normalizeAffirmation) } };
+  const { entry } = result.data;
+  return {
+    ok: true,
+    data: {
+      entry: {
+        ...entry,
+        prayedAt: entry.prayedAt ?? null,
+        name: entry.name ?? null,
+      },
+      affirmations: result.data.affirmations.map(normalizeAffirmation),
+    },
+  };
+}
+
+// read-bible (prompt 43): one chapter of the Berean Standard Bible, by book and chapter or by a reflection's stored reference.
+export function readBible(request: ReadBibleRequest): Promise<FunctionResult<ReadBibleResponse>> {
+  return callFunction("read-bible", request, READ_BIBLE_TIMEOUT_MS, isReadBibleResponse);
+}
+
+// An answer with the contract's shape, every day and reading checked (utils/planFile.ts).
+function isReadPlanResponse(value: unknown): value is ReadPlanResponse {
+  return readPlanResponse(value) !== null;
+}
+
+// read-plan (prompt 45): one reading plan's file, every day with its readings' places. The phone keeps it (db/readingDb.ts) and
+// asks again only when the kept copy is a week old.
+export function readPlan(request: ReadPlanRequest): Promise<FunctionResult<ReadPlanResponse>> {
+  return callFunction("read-plan", request, READ_PLAN_TIMEOUT_MS, isReadPlanResponse);
+}
+
+// An answer with the contract's shape: the part asked for, its count, an https link, the two lengths (null for a recording) and
+// the voice's kind.
+function isReadBibleAudioResponse(value: unknown): value is ReadBibleAudioResponse {
+  if (!isRecord(value)) return false;
+  const { part, parts, url, durationMs, readingMs, voice } = value;
+  const isCount = (candidate: unknown): candidate is number =>
+    typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 1;
+  const isLength = (candidate: unknown): candidate is number | null =>
+    candidate === null || (typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0);
+  return (
+    isCount(part) &&
+    isCount(parts) &&
+    part <= parts &&
+    typeof url === "string" &&
+    url.startsWith("https://") &&
+    isLength(durationMs) &&
+    isLength(readingMs) &&
+    (voice === "google" || voice === "recorded")
+  );
+}
+
+// read-bible-audio (prompt 46): one part of one reading of a plan's day read aloud, as a signed link the reading player
+// downloads at once (services/readingPlayer.ts). The reading is named by its place in the plan, never by a range.
+export function readBibleAudio(request: ReadBibleAudioRequest): Promise<FunctionResult<ReadBibleAudioResponse>> {
+  return callFunction("read-bible-audio", request, READ_BIBLE_AUDIO_TIMEOUT_MS, isReadBibleAudioResponse);
 }
 
 // confirm-scripture (step 20): the passage of one reflection, read again from the Bible.

@@ -16,6 +16,7 @@ import {
   RECORDING_OPTIONS,
 } from "@/constants/audio";
 import { stopAmbient } from "@/services/ambientPlayer";
+import { pauseReadings } from "@/services/readingPlayer";
 import { setSessionMode } from "@/services/audioSession";
 import { stopScholarAudio } from "@/services/scholarPlayer";
 import { usePlayerStore } from "@/store/playerStore";
@@ -150,8 +151,9 @@ export async function startRecording(onStatus: (status: RecorderStatus) => void)
   // bed stops at once as well, with no fade, which would still be playing from the speaker when the microphone opens.
   usePlayerStore.getState().pause();
   stopAmbient();
-  // Scholar's voice stops too (step 38): the take must not hear it.
+  // Scholar's voice stops too (step 38): the take must not hear it. The day's readings pause (prompt 46).
   stopScholarAudio();
+  pauseReadings();
   let recorder: AudioRecorder | null = null;
   try {
     await setSessionMode("recording");

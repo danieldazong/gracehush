@@ -21,7 +21,7 @@ import type { AffirmationRow, EntryRow } from "./lifecycle.ts";
 // on shared fixtures (fixtures/ here, supabase/tests/process-entry/parity.cjs in the app).
 
 const INPUT_TYPES: readonly InputType[] = ["text", "audio"];
-const STATUSES: readonly ProcessingStatus[] = ["pending", "uploading", "processing", "ready", "failed"];
+const STATUSES: readonly ProcessingStatus[] = ["pending", "uploading", "processing", "ready", "failed", "prayer"];
 const ERROR_CODES: readonly StoredErrorCode[] = [
   "INVALID_REQUEST",
   "UNAUTHORIZED",
@@ -67,16 +67,23 @@ function toDevotional(row: EntryRow): Devotional | null {
   };
 }
 
-function toPrayer(row: EntryRow, finished: boolean): Prayer | null {
+// A prayer (prompt 42) is a tracked or answered entry that is ready, a saved prayer ('prayer'), or a prayer whose reflection is
+// being written (processing, with its day). Anything else that is unfinished is never one. Its date is the day it was saved, or
+// the entry's created_at for a reflection tracked before 1.1. The app's toPrayer (src/data/mappers.ts) is the same rule.
+function isPrayerRow(row: EntryRow, status: ProcessingStatus): boolean {
+  return status === "ready" || status === "prayer" || (status === "processing" && !!row.prayed_at);
+}
+
+function toPrayer(row: EntryRow, status: ProcessingStatus): Prayer | null {
   const isAnswered = row.is_answered === true;
-  if (!finished || !(row.is_active_prayer === true || isAnswered)) return null;
+  if (!isPrayerRow(row, status) || !(row.is_active_prayer === true || isAnswered)) return null;
   return {
     id: row.id,
     title: row.prayer_title ?? "",
     category: pick<PrayerCategory>(PRAYER_CATEGORIES, row.prayer_category),
     summary: row.prayer_summary ?? "",
     scriptureReference: row.scripture_reference ?? null,
-    createdAt: row.created_at,
+    createdAt: row.prayed_at ?? row.created_at,
     isAnswered,
     answeredAt: isAnswered ? (row.answered_at ?? null) : null,
     answeredNote: isAnswered ? (row.answered_notes ?? null) : null,
@@ -115,6 +122,9 @@ export function toResponse(row: EntryRow, affirmations: AffirmationRow[]): Proce
     clientEntryId: row.client_entry_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at ?? row.created_at,
+    prayedAt: row.prayed_at ?? null,
+    // Prompt 44: an entry of the person's own keeps its name whether or not it is on Prayers.
+    name: row.prayed_at ? row.prayer_title ?? null : null,
     inputType: pick(INPUT_TYPES, row.input_type) ?? "text",
     transcript: row.transcript ?? null,
     dominantEmotion: finished ? (row.dominant_emotion ?? null) : null,
@@ -124,7 +134,7 @@ export function toResponse(row: EntryRow, affirmations: AffirmationRow[]): Proce
     helpLine: row.is_crisis === true ? (pick<HelpKind>(HELP_KINDS, row.help_line) ?? "crisis") : null,
     scripture: finished ? toScripture(row) : null,
     devotional: finished ? toDevotional(row) : null,
-    prayer: toPrayer(row, finished),
+    prayer: toPrayer(row, status),
     failureCode: pick(ERROR_CODES, row.error_code),
     isLocalOnly: status === "pending" || status === "uploading",
   };

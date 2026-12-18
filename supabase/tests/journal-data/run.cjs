@@ -15,6 +15,7 @@ const W = require("./world.cjs");
 
 const {
   makeLiveWorld,
+  bibleBlocks,
   serverRow,
   affirmationRows,
   readyResult,
@@ -306,7 +307,7 @@ async function gatewayChecks() {
 
   await test("gateway: no answer is NETWORK (status 0), and so is a request that outlasts its timeout", async (w) => {
     const api = w.use("@/api/journalApi");
-    const { PROCESS_ENTRY_TIMEOUT_MS, CONFIRM_SCRIPTURE_TIMEOUT_MS } = w.use("@/constants/app");
+    const { PROCESS_ENTRY_TIMEOUT_MS, CONFIRM_SCRIPTURE_TIMEOUT_MS, READ_BIBLE_TIMEOUT_MS } = w.use("@/constants/app");
     w.server.state.offline = true;
     let result = await api.processEntry(text("c1"));
     assert.deepEqual({ ok: result.ok, status: result.status, code: result.code }, { ok: false, status: 0, code: "NETWORK" });
@@ -315,6 +316,7 @@ async function gatewayChecks() {
     for (const [name, call, timeout] of [
       ["process-entry", () => api.processEntry(text("c1")), PROCESS_ENTRY_TIMEOUT_MS],
       ["confirm-scripture", () => api.confirmScripture("e1"), CONFIRM_SCRIPTURE_TIMEOUT_MS],
+      ["read-bible", () => api.readBible({ bookId: "JHN", chapter: 3 }), READ_BIBLE_TIMEOUT_MS],
     ]) {
       w.server.state.functions[name].push(() => new Promise(() => undefined));
       let settled = null;
@@ -327,6 +329,7 @@ async function gatewayChecks() {
     }
     assert.equal(PROCESS_ENTRY_TIMEOUT_MS, 155_000);
     assert.equal(CONFIRM_SCRIPTURE_TIMEOUT_MS, 15_000);
+    assert.equal(READ_BIBLE_TIMEOUT_MS, 15_000);
   });
 
   await test("gateway: signed out sends nothing; a token that cannot be had is UNAUTHORIZED with no request; a Clerk that cannot be reached is NETWORK", async (w) => {
@@ -415,7 +418,10 @@ async function queryChecks() {
     assert.equal(q.get("select"), ENTRY_COLUMNS.replace(/\s/g, ""));
     assert.ok(!q.get("select").split(",").some((c) => ["*", "audio_path", "user_id"].includes(c)));
     assert.equal(q.get("user_id"), "eq.user_a");
-    assert.equal(q.get("processing_status"), "in.(ready,processing)");
+    // Prompt 44: a saved entry of the person's own ('prayer') is listed with the reflections, on Prayers or not, and so is one
+    // being saved or reflected: no further filter.
+    assert.equal(q.get("processing_status"), "in.(ready,processing,prayer)");
+    assert.equal(q.get("or"), null, "every entry of the person's own shows on Today (prompt 44)");
     assert.equal(q.get("order"), "created_at.desc");
     assert.equal(q.get("limit"), "6");
     assert.equal(q.get("created_at"), null, "the first page has no cursor");
@@ -1024,9 +1030,31 @@ async function processorChecks() {
     assert.equal(outcome.affirmations.length, 3);
     assert.deepEqual(stages, ["receiving"]);
     const [call] = functionCalls(w, "process-entry");
-    assert.deepEqual(call.body, { clientEntryId: "c1", inputType: "text", text: WORDS });
+    // Prompt 42: a reflection from this version says it is one, so the server never makes it a prayer by itself.
+    assert.deepEqual(call.body, { clientEntryId: "c1", inputType: "text", text: WORDS, kind: "reflection" });
     assert.ok(!JSON.stringify(call.body).includes("user_a"));
     assert.equal(w.upload.calls.length, 0, "a written entry uploads nothing");
+  });
+
+  // Prompt 42: a prayer says what it is and carries its name, written or spoken; an edit of a saved prayer goes under the prayer's
+  // own client id with its new words and name (the server finds the prayer by that id), and names no other id. Prompt 44: it also
+  // says which tab it came from (origin), and an item from before prompt 44 says Prayers.
+  await test("processor (prompt 42): a prayer is sent with its kind, its name and its origin, written or spoken, and an edit under the prayer's own id", async (w) => {
+    const processor = w.use("@/services/entryProcessor");
+    for (const input of [
+      { ...text("p1", "Lord, guide me in my new job"), kind: "prayer", name: "My new job" },
+      { ...audio("p2"), kind: "prayer", name: null, origin: "today" },
+      { ...text("p3", "Lord, hold my mother close"), kind: "prayer", name: "Mum", editOf: "server-p3", origin: "prayers" },
+      { ...text("p4", "Today was long, and I felt held through it"), kind: "prayer", name: null, origin: "today" },
+    ]) {
+      assert.equal((await processor.processItem(await itemOf(w, input), () => undefined)).ok, true, input.clientEntryId);
+    }
+    assert.deepEqual(functionCalls(w, "process-entry").map((call) => call.body), [
+      { clientEntryId: "p1", inputType: "text", text: "Lord, guide me in my new job", kind: "prayer", name: "My new job", origin: "prayers" },
+      { clientEntryId: "p2", inputType: "audio", audioPath: "user_a/raw/p2.m4a", durationMs: 20000, mimeType: "audio/mp4", kind: "prayer", name: null, origin: "today" },
+      { clientEntryId: "p3", inputType: "text", text: "Lord, hold my mother close", kind: "prayer", name: "Mum", origin: "prayers" },
+      { clientEntryId: "p4", inputType: "text", text: "Today was long, and I felt held through it", kind: "prayer", name: null, origin: "today" },
+    ]);
   });
 
   // Since 2026-11-09 the stages are the Journal card's (New Entry leaves after 4 s): reflecting at 3 s, preparing at 9 s.
@@ -1073,7 +1101,7 @@ async function processorChecks() {
     assert.equal(outcome.ok, true);
     assert.deepEqual(w.upload.calls, [{ id: "a1", uri: "file:///recordings/a1.m4a", userId: "user_a" }]);
     const [call] = functionCalls(w, "process-entry");
-    assert.deepEqual(call.body, { clientEntryId: "a1", inputType: "audio", audioPath: "user_a/raw/a1.m4a", durationMs: 20000, mimeType: "audio/mp4" });
+    assert.deepEqual(call.body, { clientEntryId: "a1", inputType: "audio", audioPath: "user_a/raw/a1.m4a", durationMs: 20000, mimeType: "audio/mp4", kind: "reflection" });
     assert.equal((await outbox.get("a1")).uploaded, true, "remembered");
   });
 
@@ -1431,19 +1459,30 @@ async function engineChecks() {
     await outbox.enqueue(text("c1"));
     await outbox.enqueue(audio("a1"));
     const db = database.getDb();
-    // What version 1 did not have yet: version 2's column, version 3's table and column (step 29) and version 4's table (the
-    // Word Deck's calendar, 2026-11-17).
+    // What version 1 did not have yet: version 2's column, version 3's table and column (step 29), version 4's table (the
+    // Word Deck's calendar, 2026-11-17), version 5's two columns (prompt 42), version 6's table (the Bible's kept chapters,
+    // prompt 43), version 7's column (where an entry was saved from, prompt 44) and version 8's four tables (the reading plans,
+    // prompt 45).
+    await db.execAsync("ALTER TABLE outbox DROP COLUMN origin");
     await db.execAsync("ALTER TABLE outbox DROP COLUMN uploaded");
+    await db.execAsync("ALTER TABLE outbox DROP COLUMN kind");
+    await db.execAsync("ALTER TABLE outbox DROP COLUMN name");
     await db.execAsync("DROP TABLE mutations");
     await db.execAsync("ALTER TABLE entries_cache DROP COLUMN is_prayer");
     await db.execAsync("DROP TABLE word_calendar");
+    await db.execAsync("DROP TABLE bible_chapters");
+    for (const table of ["reading_changes", "reading_progress", "reading_journeys", "reading_plans"]) await db.execAsync(`DROP TABLE ${table}`);
     await db.execAsync("PRAGMA user_version = 1");
     await database.closeUserDatabase();
     await database.openUserDatabase("user_a");
-    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 4);
+    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 8);
     const names = (await database.getDb().getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
     assert.ok(names.includes("word_calendar"), "version 4's table is made");
+    assert.ok(names.includes("bible_chapters"), "version 6's table is made");
+    for (const table of ["reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) assert.ok(names.includes(table), `version 8's ${table} is made`);
     assert.equal((await outbox.get("c1")).text, WORDS, "the words are still readable with the same key");
+    assert.deepEqual([(await outbox.get("c1")).kind, (await outbox.get("a1")).kind], ["reflection", "reflection"], "version 5: what waited is a reflection");
+    assert.deepEqual([(await outbox.get("c1")).origin, (await outbox.get("a1")).origin], [null, null], "version 7: a reflection has no origin");
     assert.equal((await outbox.get("c1")).uploaded, false);
     assert.equal((await outbox.get("a1")).uploaded, false);
     await outbox.markUploaded("a1");
@@ -1487,9 +1526,14 @@ async function journalChecks() {
     w.use("@/services/affirmationScheduler").requestAffirmationReschedule = () => {
       seen.push(raw.prepare("SELECT COUNT(*) AS n FROM affirmations_cache WHERE entry_id = ?").get(newest).n);
     };
-    const handle = await render(w);
-    await until(handle, (s) => s.status === "ready" && s.entries.length === 3 && s.affirmations.length === 3, "the server's page");
-    raw.close();
+    let handle;
+    try {
+      handle = await render(w);
+      await until(handle, (s) => s.status === "ready" && s.entries.length === 3 && s.affirmations.length === 3, "the server's page");
+    } finally {
+      // Closed whatever happens: an open raw connection makes the world's cleanup fail on Windows (EPERM) and hides the failure.
+      raw.close();
+    }
     assert.ok(seen.length > 0, "Journal asks for the notifications to be planned again after its first page");
     assert.deepEqual(seen, seen.map(() => 3), "each time, the newest reflection's three affirmations are already on this phone");
     handle.unmount();
@@ -2470,8 +2514,13 @@ async function reflectionChecks() {
     const has = (haystack, needle, message) => assert.ok(haystack.includes(needle), `${message}: ${needle}`);
     const lacks = (haystack, needle, message) => assert.ok(!haystack.includes(needle), `${message}: ${needle}`);
     const newEntry = read("src/screens/journal/NewEntryScreen.tsx");
+    // The whole "later" case: since prompt 42 an entry of the person's own goes back to its tab there (prompt 44: Today or
+    // Prayers, where it came from), where its card shows it being saved.
     const laterAt = newEntry.indexOf('case "later":');
-    const later = newEntry.slice(laterAt, newEntry.indexOf("break;", laterAt));
+    const later = newEntry.slice(laterAt, newEntry.indexOf("async function submit()", laterAt));
+    has(later, "if (isPrayer) {", "an entry of the person's own has its own way out");
+    has(later, "leaveToOrigin();", "back to the tab it came from, with no notice yet");
+    has(newEntry, 'navigation.popTo("MainTabs", { screen: origin === "today" ? "Journal" : "Prayers" });', "the tab is the origin's");
     has(later, "leaving.current = true;", "the deliberate exit passes the leave guard");
     has(later, 'navigation.replace("Reflection", { entryId: item.clientEntryId });', "Reflection opens by the client id");
     lacks(later, "leaveToJournal", "no handoff to Journal any more");
@@ -2650,7 +2699,7 @@ async function timestampChecks() {
 
 // ================================================================== the pure rules of the lists
 async function selectorChecks() {
-  await test("selectors: a processing entry is listed until nothing has touched it for ten minutes; ready and crisis ones always; failed and waiting ones never", async (w) => {
+  await test("selectors: a processing entry is listed until nothing has touched it for ten minutes; ready and crisis ones always, and since prompt 44 saved entries and entries being reflected; failed and waiting ones never", async (w) => {
     const selectors = w.use("@/data/selectors");
     const { STALE_PROCESSING_MS } = w.use("@/constants/app");
     const now = clock.now;
@@ -2662,6 +2711,14 @@ async function selectorChecks() {
     assert.equal(selectors.isListedEntry(entry("ready", now - 10 * STALE_PROCESSING_MS), now), true);
     assert.equal(selectors.isListedEntry(entry("ready", now, { isCrisis: true }), now), true);
     for (const status of ["failed", "pending", "uploading"]) assert.equal(selectors.isListedEntry(entry(status, now), now), false, status);
+    // Prompt 44 (one entry, two views): Today lists a saved entry of the person's own, on Prayers or not, and one being saved or
+    // reflected (processing, with its day) while it was touched lately; a prayer reflected on is a reflection like any other.
+    const day = ISO(now - 3 * 86_400_000);
+    assert.equal(selectors.isListedEntry(entry("prayer", now, { prayedAt: day }), now), true, "a saved entry");
+    assert.equal(selectors.isListedEntry(entry("prayer", now - 10 * STALE_PROCESSING_MS, { prayedAt: day }), now), true, "however old");
+    assert.equal(selectors.isListedEntry(entry("processing", now, { prayedAt: day }), now), true, "an entry being reflected");
+    assert.equal(selectors.isListedEntry(entry("processing", now - STALE_PROCESSING_MS, { prayedAt: day }), now), false, "one that died");
+    assert.equal(selectors.isListedEntry(entry("ready", now, { prayedAt: day }), now), true, "an entry reflected on");
   }, { signIn: false });
 
   await test("selectors: merging puts the newer read of an entry over the older one, newest first, a tie broken by id, and changes neither input", async (w) => {
@@ -2755,6 +2812,13 @@ async function todayChecks() {
     assert.equal(copy.tabs.today, "Today");
     assert.equal(today.hero.title, copy.newEntry.speak.title, "the hero asks what New Entry asks");
     assert.deepEqual(Object.values(today.hero.gets), ["Scripture", "Spoken devotional", "Affirmations"]);
+    // Since 2026-12-16 the orb and the pen open New Entry, as the dock on Prayers does: they say what the dock says (prompt 44:
+    // an entry).
+    assert.equal(today.hero.speakLabel, copy.dock.speak, "the orb says what the dock's mic says: an entry");
+    assert.equal(today.hero.writeLabel, copy.dock.write, "and the pen what the dock's pen says");
+    assert.equal(today.hero.speakLabel, "Speak an entry");
+    assert.equal(today.hero.speakHint, "Opens a new entry", "the hint says what opens");
+    assert.equal(today.hero.writeHint, "Opens a new entry");
     const hero = [today.hero.title, ...Object.values(today.hero.gets), today.hero.speak, today.hero.speakLabel, today.hero.speakHint, today.hero.write, today.hero.writeLabel, today.hero.writeHint];
     const all = [...hero, today.listenAgain.eyebrow, today.listenAgain.hint, today.word.title, copy.tabs.today, copy.journal.empty.title, copy.journal.empty.body];
     for (const value of all) {
@@ -2770,9 +2834,11 @@ async function todayChecks() {
     assert.ok(label.includes("Rest in Him") && label.includes("1 minute 30 seconds") && label.startsWith("Listen again"));
     // the week strip's sentence: the count of days stays in it, a quiet week is just "This week.", and nothing counts what was missed
     assert.equal(today.week.label([], 0), "This week.");
-    assert.equal(today.week.label(["Monday", "Thursday"], 1), "This week. You reflected on Monday, Thursday. 1 day of reflection.");
-    assert.equal(today.week.label(["Sunday"], 5), "This week. You reflected on Sunday. 5 days of reflection.");
-    assert.equal(today.week.label([], 3), "This week. 3 days of reflection.");
+    // Prompt 44: a day is lit by any saved entry or finished reflection, so the sentence says the person was here.
+    assert.equal(today.week.label(["Monday", "Thursday"], 1), "This week. You were here on Monday, Thursday. 1 day in a row.");
+    assert.equal(today.week.label(["Sunday"], 5), "This week. You were here on Sunday. 5 days in a row.");
+    assert.equal(today.week.label([], 3), "This week. 3 days in a row.");
+    assert.equal(copy.journal.reflectionDays(2), "2 days in a row");
     for (const spoken of [today.week.label([], 0), today.week.label(["Monday"], 2)]) {
       assert.ok(!/miss|break|lost|behind|streak|don.t|keep it up|only/i.test(spoken), "no guilt in the strip: " + spoken);
     }
@@ -2841,7 +2907,7 @@ async function todayChecks() {
     assert.equal(JSON.stringify({ entries, words }), before, "nothing it was given is changed");
   }, { signIn: false });
 
-  await test("today: the week strip is the last seven days in the profile's time zone, oldest first, today last, and only a finished reflection marks a day", async (w) => {
+  await test("today: the week strip is the last seven days in the profile's time zone, oldest first, today last, and a finished reflection or a saved entry marks a day", async (w) => {
     const selectors = w.use("@/data/selectors");
     const at = (n, iso, extra = {}) => modelOf(w, n, { created_at: iso, updated_at: iso, ...extra });
     const now = new Date("2026-11-16T12:00:00.000Z"); // a Monday in UTC
@@ -2853,17 +2919,20 @@ async function todayChecks() {
     assert.deepEqual(dots.map((dot) => dot.today), [false, false, false, false, false, false, true]);
     assert.ok(dots.every((dot) => dot.reflected === false), "an empty week marks nothing");
 
-    // a finished reflection marks its day; unfinished ones, a reflection with no devotional (a heavy moment's words only) and
-    // other days do not
+    // a finished reflection marks its day, and so does a saved entry of the person's own (prompt 44, on Prayers or not);
+    // unfinished ones, a reflection with no devotional (a heavy moment's words only) and other days do not
     const entries = [
       at(1, "2026-11-16T08:00:00.000Z"),
       at(2, "2026-11-14T08:00:00.000Z"),
       at(3, "2026-11-13T08:00:00.000Z", { processing_status: "processing" }),
       at(4, "2026-11-12T08:00:00.000Z", { devotional_script: null }),
       at(5, "2026-11-01T08:00:00.000Z"),
+      at(7, "2026-11-11T08:00:00.000Z", { processing_status: "prayer", prayed_at: "2026-11-11T08:00:00.000Z", devotional_script: null, is_active_prayer: false }),
+      at(8, "2026-11-10T08:00:00.000Z", { processing_status: "processing", prayed_at: "2026-11-10T08:00:00.000Z", devotional_script: null }),
     ];
     const marked = selectors.getWeekDots(entries, now, "UTC").filter((dot) => dot.reflected).map((dot) => dot.key);
-    assert.deepEqual(marked, ["2026-11-14", "2026-11-16"]);
+    assert.deepEqual(marked, ["2026-11-11", "2026-11-14", "2026-11-16"]);
+    assert.equal(selectors.getReflectionDays(entries, now), 1, "the run of days counts a saved entry too");
     assert.equal(selectors.getWeekDots(entries, now, "UTC").at(-1).reflected && selectors.getWeekDots(entries, now, "UTC").at(-1).today, true, "today can be both");
 
     // the day is the day on the profile's clock: 23:30 UTC on Sunday is already Monday in Auckland and still Sunday in Pago Pago
@@ -2896,14 +2965,16 @@ async function todayChecks() {
     has(feed, "const wayIn = hasNoEntries ? (", "the hero only for a person with no reflection; the compact bar for everyone else, loading included");
     has(feed, "<TodayHero", "the hero");
     has(feed, "<CaptureBar", "the capture bar");
-    assert.equal(feed.split('onSpeak={() => openNewEntry("speak")}').length - 1, 2, "both open a spoken reflection");
+    assert.equal(feed.split('onSpeak={() => openNewEntry("speak")}').length - 1, 2, "both open a spoken prayer");
     assert.equal(feed.split('onWrite={() => openNewEntry("write")}').length - 1, 2, "and a written one");
-    assert.equal(feed.split("active={focused}").length - 1, 2, "the orb moves only while the tab is in front");
+    has(feed, 'navigation.navigate("NewEntry", { mode, origin: "today" });', "both open New Entry for an entry of the person's own, from Today (2026-12-16; prompt 44): one gesture, one meaning on every tab");
+    lacks(feed, "{ mode });", "never New Reflection from Today's orb or pen");
+    assert.equal(feed.split("active={focused}").length - 1, 3, "the orb, the capture bar and an entry card's name (prompt 44) move only while the tab is in front");
     has(feed, "if (opening.current) {", "a second tap is blocked until New Entry has taken focus");
     has(feed, "const paddingBottom = barClearance + BOTTOM_AIR;", "the content ends above the bar alone");
     lacks(feed, "useTabScreenBottomPadding()", "no room is kept for a dock that is not there");
     has(feed, "getListenAgainEntry(ready.entries)", "the row takes the selector's entry, a heavy moment never");
-    has(feed, "onPlay={playEntry}", "a Journal card's play pill and the row share one function");
+    has(feed, "const playEntry = entryActions.card.play;", "a Journal card's play pill and the row share one function (the cards' own since 2026-12-18)");
     has(feed, "onPlay={() => playEntry(listenEntry)}", "the row plays its entry");
     has(feed, "<ScreenHeader title={copy.tabs.today} />", "the header names the tab Today");
     lacks(feed, "copy.journal.empty.action", "the empty list has no button of its own");
@@ -2943,7 +3014,7 @@ async function todayChecks() {
     has(feed, "sharing={wordShare.preparing ? sharingId : null}", "only while a picture is being made");
     has(feed, "saveFailed={ready.favoriteFailed}", "a heart that could not be saved says so");
     has(feed, "if (ready && !hasNoEntries) {", "and only a person with a reflection has one");
-    const order = ["{greeting}", "<OfflineBanner", "<NoticeBanner", "{wordStack}", "{wayIn}", "<AnalyticsConsentCard", "<ListenAgainCard", "<SectionRow"].map((marker) => {
+    const order = ["{greeting}", "<OfflineBanner", "<NoticeBanner", "{wordStack}", "{wayIn}", "<AnalyticsConsentCard", "<ListenAgainCard", "{copy.journal.section.title}"].map((marker) => {
       const at = feed.indexOf("      " + marker) >= 0 ? feed.indexOf("      " + marker) : feed.indexOf(marker);
       assert.ok(at >= 0, "the header holds " + marker);
       return at;
@@ -3034,7 +3105,13 @@ async function todayChecks() {
     has(stack, "marginHorizontal: -side, marginTop: -ROOM_TOP, marginBottom: -ROOM_BOTTOM", "given back by negative margins");
     has(stack, 'className="flex-row items-center gap-3" style={styles.heading}', "the heading row over the room");
     has(stack, "heading: { zIndex: 1 },", "so the link back to today keeps its touch area");
-    has(feed, "{wordStack}\n      {wayIn}", "the capture bar right under the deck, 24 below it");
+    // Prompt 45: the reading card of the plan opened last sits between the deck and the capture bar, and draws nothing for a
+    // person without a plan, so for them the capture bar is still right under the deck, 24 below it.
+    has(
+      feed,
+      "{wordStack}\n      {/* The plan opened last (prompt 45), for a person who follows one; nothing otherwise. */}\n      <ReadingCard />\n      {wayIn}",
+      "the reading card between the deck and the capture bar",
+    );
     has(feed, '<View className="gap-6 pb-6">', "in the header's 24 gaps");
     has(stack, "const PEEK = 7;\nconst PEEK_NARROW = 5;\nconst NARROW = 360;", "each card behind peeks 7 out, 5 on a narrow phone");
     has(stack, "const SCALES = [1, 0.95, 0.9, 0.85] as const;", "each a little smaller");
@@ -3126,13 +3203,464 @@ async function todayChecks() {
     assert.equal(card.split("numberOfLines={1}").length - 1, 2, "the title and the line under it are each one line");
 
     const dock = read("src/components/GracehushTabBar.tsx");
-    has(dock, 'TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Scholar"]', "the dock is hidden where a screen has its own way in");
+    has(dock, 'TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Bible", "Scholar"]', "the dock is hidden where a screen has its own way in, and on the Bible (prompt 43: reading needs the whole screen); it opens New Prayer on Prayers alone (prompt 42)");
+    has(dock, "label: copy.tabs.bible", "the Bible is a tab (prompt 43; the second since 2026-12-17)");
+    has(dock, 'activeIcon: { android: "menu_book", ios: "book.fill" }', "with the book pair, filled when active on iOS");
+    lacks(dock, "copy.tabs.profile", "Profile is no longer a tab");
     has(dock, "label: copy.tabs.today", "the first tab is called Today");
     has(dock, 'ios: "sun.max"', "with a sun");
     const tabs = read("src/navigation/MainTabs.tsx");
     has(tabs, 'initialRouteName="Journal"', "the route keeps its name");
     has(tabs, '<Tab.Screen name="Journal" component={JournalFeedScreen} />', "so navigation and analytics keep working");
+    // The owner's order (2026-12-17): Today · Bible · Scholar · Prayers (Today · Prayers · Bible · Scholar from prompt 43 until
+    // then), and Profile on the root stack, opened from the profile picture.
+    const tabOrder = [...tabs.matchAll(/<Tab\.Screen name="(\w+)"/g)].map((match) => match[1]);
+    assert.deepEqual(tabOrder, ["Journal", "Bible", "Scholar", "Prayers"], "the tab bar reads Today, Bible, Scholar, Prayers");
+    const types = read("src/navigation/types.ts");
+    const tabList = /export type MainTabParamList = \{([^]*?)\r?\n\};/.exec(types)?.[1] ?? "";
+    assert.ok(tabList.includes("Journal"), "the tab list was found");
+    lacks(tabList, "Profile", "Profile is not a tab");
+    // Prompt 45: the Bible tab is the reading plans' home and takes no params; a chapter opens on BibleChapter, a root screen.
+    has(tabList, "Bible: undefined;", "the Bible tab takes no params");
+    has(types, "  BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;", "a chapter or a reflection's reference opens on the root stack");
+    has(types, "  Profile: undefined;", "Profile is a screen on the root stack");
+    has(types, "    prefill?: string;", "a conversation can open with a verse's question in its composer");
+    has(read("src/navigation/RootNavigator.tsx"), '<Stack.Screen name="Profile" component={ProfileScreen} />', "pushed over the tabs");
+    has(read("src/components/ScreenHeader.tsx"), 'onPress={() => navigation.navigate("Profile")}', "the picture opens Profile on every tab");
   });
+}
+
+// ================================================================== the Bible tab (prompt 43)
+async function bibleChecks() {
+  const net = (w, online) => w.use("@/store/offlineStore").useOfflineStore.getState().setNet(online, online);
+  const words = (w) => w.use("@/constants/copy").copy.bible;
+  const phoneStorage = (w) => w.use("@react-native-async-storage/async-storage").default;
+  const kept = (w) => w.use("@/db/database").getDb();
+  const keptCount = async (w) => (await kept(w).getFirstAsync("SELECT COUNT(*) AS n FROM bible_chapters")).n;
+  const keptRow = (w, bookId, chapter) =>
+    kept(w).getFirstAsync("SELECT blocks_json, read_at FROM bible_chapters WHERE book_id = ? AND chapter = ?", bookId, chapter);
+  const bibleCalls = (w) => functionCalls(w, "read-bible");
+
+  await test("bible gateway: read-bible sends the book and chapter, or the reference, alone, and takes only a whole chapter back", async (w) => {
+    const api = w.use("@/api/journalApi");
+    let result = await api.readBible({ bookId: "JHN", chapter: 3 });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.data, { bookId: "JHN", bookName: "Book JHN", chapter: 3, chapters: 50, blocks: bibleBlocks(3), highlight: null });
+    result = await api.readBible({ reference: "Philippians 4:6–7" });
+    assert.deepEqual(result.data.highlight, { start: 6, end: 7 });
+    assert.deepEqual(bibleCalls(w).map((call) => call.body), [{ bookId: "JHN", chapter: 3 }, { reference: "Philippians 4:6–7" }]);
+    const good = result.data;
+    const bad = [
+      {},
+      { ...good, blocks: [] },
+      { ...good, blocks: [{ type: "heading", text: "Only a heading" }, { type: "paragraph" }] },
+      { ...good, blocks: [{ type: "verse", number: 0, text: "x", poetic: false }] },
+      { ...good, blocks: [{ type: "verse", number: 1, text: "x" }] },
+      { ...good, blocks: [{ type: "note", text: "x" }, ...good.blocks] },
+      { ...good, highlight: undefined },
+      { ...good, highlight: { start: 6 } },
+      { ...good, chapters: "4" },
+      { ...good, bookName: null },
+    ];
+    for (const body of bad) {
+      w.server.state.functions["read-bible"].push(() => json(200, body));
+      assert.equal((await api.readBible({ bookId: "JHN", chapter: 3 })).code, "UNKNOWN", JSON.stringify(body).slice(0, 100));
+    }
+    w.server.state.functions["read-bible"].push(() => fnError(503, "BIBLE_UNAVAILABLE"));
+    result = await api.readBible({ bookId: "JHN", chapter: 3 });
+    assert.deepEqual({ status: result.status, code: result.code }, { status: 503, code: "BIBLE_UNAVAILABLE" });
+  });
+
+  await test("bible: a chapter is read from the server once and kept; it opens again with no call, offline too", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    let result = await bible.readChapter("JHN", 3);
+    assert.equal(result.ok, true);
+    assert.equal(bibleCalls(w).length, 1);
+    assert.equal(await keptCount(w), 1);
+    assert.deepEqual(JSON.parse((await keptRow(w, "JHN", 3)).blocks_json), bibleBlocks(3), "kept as the server sent it");
+    net(w, false);
+    result = await bible.readChapter("JHN", 3);
+    assert.deepEqual(
+      result,
+      { ok: true, data: { bookId: "JHN", bookName: "John", chapter: 3, chapters: 21, blocks: bibleBlocks(3), highlight: null } },
+      "the kept chapter, named from the books on the phone, with nothing marked",
+    );
+    assert.equal(bibleCalls(w).length, 1, "no call for a kept chapter");
+    result = await bible.readChapter("JHN", 4);
+    assert.deepEqual(result, { ok: false, code: "NETWORK", message: words(w).offline });
+    assert.equal(bibleCalls(w).length, 1, "offline, nothing is sent");
+    net(w, true);
+    result = await bible.readChapter("JHN", 4);
+    assert.equal(result.ok, true);
+    assert.equal(await keptCount(w), 2);
+  });
+
+  await test("bible: a chapter the Bible does not have is NOT_FOUND, with no call and nothing kept", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    for (const [bookId, chapter] of [["XYZ", 1], ["JHN", 0], ["JHN", 22], ["JHN", 1.5], ["jhn", 3], ["", 1]]) {
+      assert.deepEqual(await bible.readChapter(bookId, chapter), { ok: false, code: "NOT_FOUND", message: words(w).unavailable }, `${bookId} ${chapter}`);
+    }
+    assert.equal(bibleCalls(w).length, 0);
+    assert.equal(await keptCount(w), 0);
+  });
+
+  await test("bible: a reflection's reference is read by the server every time, and the chapter it opens is kept", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    let result = await bible.readReference("Philippians 4:6–7");
+    assert.deepEqual({ ok: result.ok, place: `${result.data.bookId} ${result.data.chapter}`, highlight: result.data.highlight }, { ok: true, place: "PHP 4", highlight: { start: 6, end: 7 } });
+    result = await bible.readReference("Philippians 4:6–7");
+    assert.equal(bibleCalls(w).length, 2, "a reference always goes to the server, which says what to mark");
+    result = await bible.readChapter("PHP", 4);
+    assert.deepEqual({ ok: result.ok, highlight: result.data.highlight }, { ok: true, highlight: null });
+    assert.equal(bibleCalls(w).length, 2, "opened by its place, the kept chapter needs no call");
+    net(w, false);
+    assert.deepEqual(await bible.readReference("Philippians 4:6–7"), { ok: false, code: "NETWORK", message: words(w).offline });
+    assert.equal(bibleCalls(w).length, 2);
+  });
+
+  await test("bible: the server's refusals become calm states, and a chapter that failed is not kept", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    const cases = [
+      [fnError(404, "NOT_FOUND"), "NOT_FOUND", words(w).unavailable],
+      [fnError(503, "BIBLE_UNAVAILABLE"), "UNKNOWN", words(w).unavailable],
+      [fnError(500, "INTERNAL"), "UNKNOWN", words(w).unavailable],
+      [fnError(400, "INVALID_REQUEST"), "INVALID", words(w).unavailable],
+      [json(200, { bookId: "JHN" }), "UNKNOWN", words(w).unavailable],
+    ];
+    for (const [response, code, message] of cases) {
+      w.server.state.functions["read-bible"].push(() => response);
+      assert.deepEqual(await bible.readChapter("JHN", 3), { ok: false, code, message }, code);
+    }
+    w.server.state.offline = true;
+    assert.deepEqual(await bible.readChapter("JHN", 3), { ok: false, code: "NETWORK", message: words(w).offline }, "no answer");
+    w.server.state.offline = false;
+    assert.equal(await keptCount(w), 0);
+  });
+
+  await test("bible: what is kept and cannot be read is asked for again and replaced", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    for (const [n, stored] of [[1, "not json"], [2, JSON.stringify([{ type: "paragraph" }])], [3, JSON.stringify({ blocks: [] })]]) {
+      await kept(w).runAsync("INSERT INTO bible_chapters (book_id, chapter, blocks_json, read_at) VALUES ('JHN', ?, ?, 1)", n, stored);
+      const result = await bible.readChapter("JHN", n);
+      assert.deepEqual(result.data.blocks, bibleBlocks(n), stored);
+      assert.equal(bibleCalls(w).length, n);
+      assert.deepEqual(JSON.parse((await keptRow(w, "JHN", n)).blocks_json), bibleBlocks(n), "replaced by the server's copy");
+    }
+  });
+
+  await test("bible: with no database the chapter is still shown from the server, and kept again once it opens", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    const database = w.use("@/db/database");
+    await database.closeUserDatabase();
+    const result = await bible.readChapter("JHN", 3);
+    assert.deepEqual({ ok: result.ok, blocks: result.data.blocks }, { ok: true, blocks: bibleBlocks(3) });
+    assert.equal(bibleCalls(w).length, 1);
+    await database.openUserDatabase("user_a");
+    assert.equal(await keptCount(w), 0, "nothing was kept while it was closed");
+  });
+
+  await test("bible: the 300 chapters read last are kept; the one read longest ago goes first, and reading one makes it the newest", async (w) => {
+    const chapters = w.use("@/db/bibleChapters");
+    const { BIBLE_CHAPTERS_KEPT } = w.use("@/constants/app");
+    assert.equal(BIBLE_CHAPTERS_KEPT, 300);
+    const places = [];
+    for (const [bookId, count] of [["PSA", 150], ["ISA", 66], ["JER", 52], ["GEN", 33]]) {
+      for (let chapter = 1; chapter <= count; chapter += 1) places.push([bookId, chapter]);
+    }
+    assert.equal(places.length, 301);
+    for (const [bookId, chapter] of places.slice(0, 300)) {
+      clock.now += 1000;
+      await chapters.keepChapter(bookId, chapter, bibleBlocks(chapter));
+    }
+    assert.equal(await keptCount(w), 300);
+    clock.now += 1000;
+    assert.deepEqual(await chapters.getKeptChapter("PSA", 1), bibleBlocks(1), "the first one read is read again");
+    assert.equal((await keptRow(w, "PSA", 1)).read_at, clock.now, "now the newest read");
+    clock.now += 1000;
+    await chapters.keepChapter(...places[300], bibleBlocks(33));
+    assert.equal(await keptCount(w), 300);
+    assert.notEqual(await keptRow(w, "PSA", 1), null, "read again, so kept");
+    assert.equal(await keptRow(w, "PSA", 2), null, "the one read longest ago went");
+    assert.notEqual(await keptRow(w, "GEN", 33), null);
+    assert.equal(await chapters.getKeptChapter("PSA", 2), null);
+  });
+
+  await test("bible hook: a chapter opens and becomes the last one read; offline, a retry opens it once the phone is back", async (w) => {
+    const { useBibleChapter } = w.use("@/hooks/useBibleChapter");
+    const store = w.use("@/store/bibleStore").useBibleStore;
+    let handle = w.renderHook(useBibleChapter, null, null, null);
+    assert.equal(handle.result.current.state.phase, "idle");
+    handle.unmount();
+    assert.equal(bibleCalls(w).length, 0, "nothing asked, nothing sent");
+
+    handle = w.renderHook(useBibleChapter, "JHN", 3, null);
+    assert.equal(handle.result.current.state.phase, "loading");
+    let shown = await until(handle, (s) => s.state.phase === "ready", "John 3");
+    assert.deepEqual({ place: `${shown.state.chapter.bookId} ${shown.state.chapter.chapter}`, highlight: shown.state.chapter.highlight }, { place: "JHN 3", highlight: null });
+    assert.deepEqual(store.getState().last, { bookId: "JHN", chapter: 3 });
+    handle.unmount();
+
+    net(w, false);
+    handle = w.renderHook(useBibleChapter, "JHN", 4, null);
+    await until(handle, (s) => s.state.phase === "offline", "offline");
+    assert.deepEqual(store.getState().last, { bookId: "JHN", chapter: 3 }, "a chapter that did not open is not the last one read");
+    net(w, true);
+    handle.result.current.retry();
+    assert.equal(handle.result.current.state.phase, "offline", "until the retry renders");
+    await until(handle, (s) => s.state.phase === "ready", "John 4 after the retry");
+    assert.deepEqual(store.getState().last, { bookId: "JHN", chapter: 4 });
+    handle.unmount();
+  });
+
+  await test("bible hook: a reference opens its chapter with the passage marked; a missing chapter and a Bible that cannot be read are states of their own", async (w) => {
+    const { useBibleChapter } = w.use("@/hooks/useBibleChapter");
+    const store = w.use("@/store/bibleStore").useBibleStore;
+    let handle = w.renderHook(useBibleChapter, null, null, "Philippians 4:6–7");
+    const shown = await until(handle, (s) => s.state.phase === "ready", "Philippians 4");
+    assert.deepEqual(shown.state.chapter.highlight, { start: 6, end: 7 });
+    assert.deepEqual(store.getState().last, { bookId: "PHP", chapter: 4 }, "the chapter, never the reference");
+    handle.unmount();
+
+    handle = w.renderHook(useBibleChapter, "JHN", 22, null);
+    await until(handle, (s) => s.state.phase === "notFound", "John 22");
+    handle.unmount();
+
+    w.server.state.functions["read-bible"].push(() => fnError(503, "BIBLE_UNAVAILABLE"));
+    handle = w.renderHook(useBibleChapter, "ROM", 8, null);
+    await until(handle, (s) => s.state.phase === "unavailable", "a Bible that cannot be read");
+    handle.result.current.retry();
+    await until(handle, (s) => s.state.phase === "ready", "Romans 8 after the retry");
+    handle.unmount();
+    assert.equal(bibleCalls(w).length, 3);
+  });
+
+  await test("bible: the last chapter read is kept on the phone as a place alone, and a damaged one is no place", async (w) => {
+    const store = w.use("@/store/bibleStore").useBibleStore;
+    store.getState().setLast({ bookId: "PHP", chapter: 4 });
+    await settle(2);
+    const saved = await phoneStorage(w).getItem("gracehush.bible");
+    assert.deepEqual(JSON.parse(saved), { state: { last: { bookId: "PHP", chapter: 4 } }, version: 1 });
+    for (const damaged of [{ last: { bookId: "PHP", chapter: 5 } }, { last: { bookId: "XYZ", chapter: 1 } }, { last: "PHP 4" }, { last: { bookId: "PHP", chapter: "4" } }]) {
+      await phoneStorage(w).setItem("gracehush.bible", JSON.stringify({ state: damaged, version: 1 }));
+      await store.persist.rehydrate();
+      assert.equal(store.getState().last, null, JSON.stringify(damaged));
+    }
+    await phoneStorage(w).setItem("gracehush.bible", JSON.stringify({ state: { last: { bookId: "PSA", chapter: 150 } }, version: 1 }));
+    await store.persist.rehydrate();
+    assert.deepEqual(store.getState().last, { bookId: "PSA", chapter: 150 });
+  });
+
+  await test("bible: the chapter before and after cross the books; a verse's reference is the one reflections write", async (w) => {
+    const bible = w.use("@/utils/bible");
+    assert.deepEqual(bible.nextChapter({ bookId: "MAL", chapter: 4 }), { bookId: "MAT", chapter: 1 });
+    assert.deepEqual(bible.previousChapter({ bookId: "MAT", chapter: 1 }), { bookId: "MAL", chapter: 4 });
+    assert.deepEqual(bible.nextChapter({ bookId: "JHN", chapter: 3 }), { bookId: "JHN", chapter: 4 });
+    assert.deepEqual(bible.previousChapter({ bookId: "EXO", chapter: 1 }), { bookId: "GEN", chapter: 50 });
+    assert.equal(bible.previousChapter({ bookId: "GEN", chapter: 1 }), null);
+    assert.equal(bible.nextChapter({ bookId: "REV", chapter: 22 }), null);
+    assert.deepEqual(bible.nextChapter({ bookId: "OBA", chapter: 1 }), { bookId: "JON", chapter: 1 }, "a book of one chapter");
+    assert.equal(bible.verseReference("JHN", 3, 16), "John 3:16");
+    assert.equal(bible.verseReference("PSA", 23, 1), "Psalm 23:1");
+    assert.equal(bible.verseReference("1CO", 13, 4), "1 Corinthians 13:4");
+    assert.equal(bible.isChapterPlace("PSA", 150), true);
+    for (const [bookId, chapter] of [["PSA", 151], ["PSA", 0], ["PSA", 1.5], ["XYZ", 1], [3, 1], ["PSA", "1"], [null, null]]) {
+      assert.equal(bible.isChapterPlace(bookId, chapter), false, `${bookId} ${chapter}`);
+    }
+  });
+}
+
+// ================================================================== Your Entries (2026-12-18)
+// Today shows its three newest entries and a "See all" row; Your Entries lists every entry by day, with the filter and a search
+// kept on this phone. An entry card's actions are shared by both (hooks/useEntryActions.ts).
+async function entriesChecks() {
+  const read = (file) => fs.readFileSync(path.join(REPO, file), "utf8").replace(/\r\n/g, "\n");
+  const has = (haystack, needle, message) => assert.ok(haystack.includes(needle), message + ": " + needle);
+  const lacks = (haystack, needle, message) => assert.ok(!haystack.includes(needle), message + ": " + needle);
+
+  await test("entries: the list alone asks for no deck, word or run of days, only its pages, and says when none older is left", async (w) => {
+    seedServer(w, 12);
+    w.use("@/store/devStore").useDevStore.getState().setPageSize(5);
+    const { useJournalHome } = w.use("@/hooks/useJournalHome");
+    const handle = await w.renderHook(useJournalHome, { listOnly: true });
+    let state = await until(handle, (s) => s.status === "ready" && s.entries.length === 5, "page 1");
+    assert.equal(state.hasMore, true, "older entries follow");
+    assert.equal(state.entryCount, 12);
+    state.loadMore();
+    state = await until(handle, (s) => s.status === "ready" && s.entries.length === 10 && !s.loadingMore, "page 2");
+    assert.equal(state.hasMore, true);
+    state.loadMore();
+    state = await until(handle, (s) => s.status === "ready" && s.entries.length === 12 && !s.loadingMore, "page 3");
+    assert.equal(state.hasMore, false, "the last page has been read");
+    await settle(30);
+    assert.equal(affirmationReads(w).length, 0, "no affirmations: the deck is Today's");
+    assert.equal(w.server.state.streakCalls.length, 0, "no run of days: the week strip is Today's");
+    handle.unmount();
+  });
+
+  await test("entries: Today's list still asks for the deck's words and the run of days", async (w) => {
+    seedServer(w, 3);
+    const { useJournalHome } = w.use("@/hooks/useJournalHome");
+    const handle = await w.renderHook(useJournalHome);
+    await until(handle, (s) => s.status === "ready" && s.entries.length === 3, "the page");
+    await settle(30);
+    assert.ok(affirmationReads(w).length > 0, "the affirmations are read");
+    assert.ok(w.server.state.streakCalls.length > 0, "and the run of days");
+    handle.unmount();
+  });
+
+  await test("entries: a page that fails says so and is asked for again only when asked; one that comes clears it", async (w) => {
+    seedServer(w, 12);
+    w.use("@/store/devStore").useDevStore.getState().setPageSize(5);
+    const { useJournalHome } = w.use("@/hooks/useJournalHome");
+    const handle = await w.renderHook(useJournalHome, { listOnly: true });
+    let state = await until(handle, (s) => s.status === "ready" && s.entries.length === 5, "page 1");
+    assert.equal(state.moreFailed, false);
+    w.server.state.rest.journal_entries.push(json(500, { code: "XX000", message: "boom" }));
+    state.loadMore();
+    state = await until(handle, (s) => s.status === "ready" && s.moreFailed && !s.loadingMore, "the failed page");
+    assert.equal(state.entries.length, 5, "the pages on screen stay");
+    assert.equal(state.hasMore, true, "and the older ones are still there to read");
+    await settle(30);
+    assert.equal(journalReads(w).filter((r) => query(r).get("created_at") !== null).length, 1, "nothing is asked for by itself");
+    state.loadMore();
+    state = await until(handle, (s) => s.status === "ready" && s.entries.length === 10 && !s.loadingMore, "the page, asked again");
+    assert.equal(state.moreFailed, false, "a page that came clears it");
+    handle.unmount();
+  });
+
+  await test("entries: a search finds every word typed, in any case and with either apostrophe, in an entry's words, name, prayer title, devotional title or passage", async (w) => {
+    const { searchEntries } = w.use("@/utils/entryHistory");
+    const base = (n, extra) => ({ ...modelOf(w, n), ...extra });
+    const a = base(1, { transcript: "Please hold my sister’s surgery tomorrow" });
+    const b = base(2, { transcript: "quiet words", name: "Job Interview" });
+    const c = base(3, { transcript: "quiet words", prayer: { title: "Healing for Dad" } });
+    const d = base(4, { transcript: "quiet words", devotional: { ...modelOf(w, 4).devotional, title: "Peace in the Waiting" } });
+    const e = base(5, { transcript: null, scripture: { ...modelOf(w, 5).scripture, reference: "Philippians 4:6–7" } });
+    const all = [a, b, c, d, e];
+    const ids = (list) => list.map((entry) => entry.id);
+    assert.deepEqual(ids(searchEntries(all, "")), ids(all), "nothing typed: every entry");
+    assert.deepEqual(ids(searchEntries(all, "   ")), ids(all), "spaces alone: every entry");
+    assert.deepEqual(ids(searchEntries(all, "SISTER'S")), [a.id], "any case; a straight apostrophe finds a curly one");
+    assert.deepEqual(ids(searchEntries(all, "sister’s")), [a.id], "and a curly one");
+    assert.deepEqual(ids(searchEntries(all, "surgery  sister")), [a.id], "every word, in any order");
+    assert.deepEqual(ids(searchEntries(all, "surgery brother")), [], "every word must be there");
+    assert.deepEqual(ids(searchEntries(all, "interview")), [b.id], "the entry's name");
+    assert.deepEqual(ids(searchEntries(all, "healing")), [c.id], "the prayer's title");
+    assert.deepEqual(ids(searchEntries(all, "waiting")), [d.id], "the devotional's title");
+    assert.deepEqual(ids(searchEntries(all, "philippians")), [e.id], "the passage");
+    assert.deepEqual(ids(searchEntries(all, "psalm")), ids([a, b, c, d]), "in the order given");
+    assert.deepEqual(ids(all), ids([a, b, c, d, e]), "the list given is not changed");
+  }, { signIn: false });
+
+  await test("entries: grouped under Today, Yesterday, Previous 7 days and a heading for each month, newest first; an entry kept on this phone sits under its own day", async (w) => {
+    const { groupEntries } = w.use("@/utils/entryHistory");
+    const now = new Date(2026, 11, 18, 15, 0);
+    const at = (month, day, hour = 9) => new Date(2026, month, day, hour, 0).toISOString();
+    const entry = (n, createdAt, extra = {}) => ({ ...modelOf(w, n), createdAt, ...extra });
+    const today = entry(1, at(11, 18, 8));
+    const waiting = entry(2, at(11, 17, 20), { pending: { status: "queued" } });
+    const yesterday = entry(3, at(11, 17, 7));
+    const week = entry(4, at(11, 12));
+    const november = entry(5, at(10, 30));
+    const earlyNovember = entry(6, at(10, 2));
+    const october = entry(7, at(9, 15));
+    // The list Today's hook gives puts what waits on this phone first.
+    const items = groupEntries([waiting, today, yesterday, week, november, earlyNovember, october], now);
+    assert.deepEqual(
+      items.map((item) => (item.kind === "header" ? item.title : item.entry.id)),
+      [
+        "Today", today.id,
+        "Yesterday", waiting.id, yesterday.id,
+        "Previous 7 days", week.id,
+        "November 2026", november.id, earlyNovember.id,
+        "October 2026", october.id,
+      ],
+    );
+    assert.equal(new Set(items.map((item) => item.key)).size, items.length, "every key is unique");
+    assert.deepEqual(groupEntries([], now), []);
+  }, { signIn: false });
+
+  await test("entries: Today shows its three newest entries and, when there are more, a See all row under them; Today pages no more and has no filter", async (w) => {
+    const feed = read("src/screens/journal/JournalFeedScreen.tsx");
+    const { TODAY_RECENT_ENTRIES, ENTRIES_SEARCH_DEBOUNCE_MS, ENTRIES_PAGE_SIZE } = w.use("@/constants/app");
+    assert.equal(TODAY_RECENT_ENTRIES, 3);
+    assert.equal(ENTRIES_SEARCH_DEBOUNCE_MS, 350, "the Conversations screen's pause");
+    assert.equal(ENTRIES_PAGE_SIZE, 30, "30 a page");
+    has(feed, "const recentEntries = ready ? ready.entries.slice(0, TODAY_RECENT_ENTRIES) : [];", "the newest three, the ones on this phone first");
+    has(feed, "data={recentEntries}", "the list draws only those");
+    has(feed, "ready && ready.entryCount > TODAY_RECENT_ENTRIES ? (", "the row only when there are more");
+    has(feed, "label={copy.journal.section.seeAll(ready.entryCount)}", "it says how many there are in all");
+    has(feed, 'tone="ghost"', "the white outlined button");
+    has(feed, "iconRight={icons.chevron}", "with a chevron");
+    has(feed, 'onPress={() => navigation.navigate("Entries")}', "it opens Your Entries");
+    lacks(feed, "onEndReached", "Today loads no page on scroll: the deck asks for its own");
+    lacks(feed, "JournalFilterSheet", "the filter is Your Entries'");
+    lacks(feed, "filterEntries(", "Today filters nothing");
+    lacks(feed, "<PrayerCard", "the cards are EntryCard's");
+    lacks(feed, "<JournalCard", "the cards are EntryCard's");
+    has(feed, "<EntryCard", "Today's cards");
+    has(feed, "<EntrySheets {...entryActions.sheets} />", "and their sheets");
+    has(feed, "useEntryActions(ready, { show: showTodayNotice, clear: clearTodayNotice })", "Today keeps its own notice");
+    const { copy } = w.use("@/constants/copy");
+    assert.equal(copy.journal.section.title, "Recent entries");
+    assert.equal(copy.journal.section.seeAll(19), "See all 19 entries");
+    assert.equal(copy.journal.entries.title, "Your Entries");
+    assert.equal(copy.journal.entries.search, "Search your entries");
+    assert.equal(copy.journal.entries.noResults("job"), "No entries match “job”.");
+    for (const value of [copy.journal.entries.moreFailed, copy.journal.section.seeAllHint, copy.journal.entries.searchField]) {
+      assert.ok(value.length > 3 && !value.includes("'"), value);
+    }
+  }, { signIn: false });
+
+  await test("entries: the Your Entries screen: back, its title, Filter, a search kept on this phone, headings that stick, the same cards and sheets, its states, and no event", async () => {
+    const screen = read("src/screens/journal/EntriesScreen.tsx");
+    has(screen, "const state = useJournalHome({ listOnly: true });", "the list alone: no deck, word or run of days");
+    has(screen, "setTimeout(() => setApplied(words), ENTRIES_SEARCH_DEBOUNCE_MS)", "the search waits for the typing to pause");
+    has(screen, "searchEntries(filterEntries(ready.entries, filter), applied)", "the filter and the search, on what the phone holds");
+    has(screen, "groupEntries(shown, ready.now)", "under the day's headings");
+    has(screen, "stickyHeaderIndices={headerIndices}", "which stick");
+    has(screen, "const searching = ready !== null && narrowed && ready.hasMore && !ready.moreFailed;", "a search or a filter reads every page");
+    has(screen, "if (searching && !loadingMore) loadMore?.();", "one page after the other");
+    has(screen, "onEndReached={ready !== null && !ready.moreFailed ? ready.loadMore : undefined}", "the next page on scroll, and not again after a failure until asked");
+    has(screen, "<EntryCard", "the same cards");
+    has(screen, "<EntrySheets {...actions.sheets} />", "the same sheets");
+    has(screen, "useEntryActions(ready, { show: setNotice, clear: () => setNotice(null) })", "its own notice");
+    has(screen, "<JournalFilterSheet", "the filter");
+    has(screen, "accessibilityLabel={text.back}", "a back button");
+    has(screen, "onPress={() => navigation.goBack()}", "that goes back");
+    has(screen, "placeholder={text.search}", "the search field");
+    has(screen, "text.noResults(applied)", "no match");
+    has(screen, "copy.journal.filteredEmpty.clear", "clear the filter");
+    has(screen, "text.moreFailed", "a page that did not come");
+    has(screen, "<RefreshControl", "pull to refresh");
+    lacks(screen, "track(", "no event");
+    lacks(screen, "fetch(", "no request of its own");
+    lacks(screen, "console.", "no log line");
+    has(read("src/navigation/types.ts"), "  Entries: undefined;", "a route of the root stack");
+    has(read("src/navigation/RootNavigator.tsx"), '<Stack.Screen name="Entries" component={EntriesScreen} />', "pushed over the tabs");
+  }, { signIn: false });
+
+  await test("entries: one card and one set of sheets for Today and Your Entries; Edit entry and the Paywall come back to the screen the card is on", async () => {
+    const card = read("src/components/today/EntryCard.tsx");
+    has(card, 'variant="entry"', "an entry of the person's own is Prayers' card");
+    has(card, "heldForPermission={!allowed}", "a reflection waiting for the permission says so");
+    has(card, "onPlay={actions.play}", "the play pill");
+    const sheets = read("src/components/today/EntrySheets.tsx");
+    has(sheets, 'getPrayerMenu("today", menuEntry.stage, menuEntry.mark !== null)', "the entry's own menu");
+    has(sheets, '<ReflectSheet {...reflect} free={tier === "free"} />', "the free line on the free plan only");
+    has(sheets, "onDelete={discardItem}", "Review's delete");
+    const actions = read("src/hooks/useEntryActions.ts");
+    has(actions, 'navigation.navigate("Paywall", { source: "limit", returnTo: "back" })', "the free limit's Paywall closes back to the list");
+    has(actions, 'editId: entry.id, returnTo: "back"', "Edit entry's Save comes back to the list");
+    has(actions, "if (!isOnlyOnPhone(entry) && !canDeleteNow()) {", "an entry the server has is deleted online only");
+    has(read("src/navigation/types.ts"), 'returnTo?: "Prayers" | "back";', "a Paywall that closes back");
+    has(
+      read("src/screens/paywall/PaywallScreen.tsx"),
+      'if (source === "limit" && returnTo !== "back") navigation.popTo("MainTabs", { screen: returnTo ?? "Journal" });',
+      "the limit's Paywall lands on its tab unless it was told to go back",
+    );
+    has(read("src/screens/journal/JournalFeedScreen.tsx"), "const playEntry = entryActions.card.play;", "Listen again plays through the cards' function");
+  }, { signIn: false });
 }
 
 (async () => {
@@ -3148,6 +3676,8 @@ async function todayChecks() {
   await selectorChecks();
   await copyChecks();
   await todayChecks();
+  await entriesChecks();
+  await bibleChecks();
   finished = true;
   console.log(`${passed} checks passed${failures.length > 0 ? `, ${failures.length} FAILED` : ""}`);
   if (failures.length > 0) {

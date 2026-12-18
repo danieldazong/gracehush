@@ -4,7 +4,7 @@ import { confirmPaidPlan } from "../_shared/billing/expiry.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 import { optionalEnv, requireEnv } from "../_shared/env.ts";
 import { AppError, errorResponse, jsonResponse } from "../_shared/errors.ts";
-import { checkDevotionalLimit, type LimitDecision } from "../_shared/limits/weekly.ts";
+import { checkDevotionalLimit, dayWindow, type LimitDecision, type LimitSubject } from "../_shared/limits/weekly.ts";
 import {
   type BillingStatus,
   blankLogLine,
@@ -19,27 +19,48 @@ import {
   type ValidationLineStatus,
   writeLog,
 } from "../_shared/log.ts";
-import { screenEntry, type ScreenInput, type ScreenResult, screenTiming } from "../_shared/safety/screen.ts";
+import {
+  phraseVerdict,
+  screenEntry,
+  type ScreenInput,
+  type ScreenResult,
+  screenTiming,
+} from "../_shared/safety/screen.ts";
 import { readTtsConfig } from "../_shared/tts/config.ts";
 import { downloadRecording } from "./audio.ts";
-import { GEMINI_DEADLINE_MS, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS } from "./constants.ts";
+import {
+  GEMINI_DEADLINE_MS,
+  MIN_TEXT_LENGTH,
+  PRAYERS_PER_DAY,
+  RATE_LIMIT_MAX,
+  RATE_LIMIT_WINDOW_MS,
+} from "./constants.ts";
 import type { HelpKind, ProcessEntryRequest } from "./contracts.ts";
 import { GeminiBlocked, type GeminiStats, generate, newStats } from "./gemini.ts";
 import { heavyFallback } from "./heavy.ts";
+import { judgeRequest } from "./request.ts";
 import {
   claimEntry,
+  claimPrayer,
+  claimReflect,
+  countPrayersBetween,
   countRecentEntries,
   ensureProfile,
   type EntryRow,
   failEntry,
   findEntry,
+  type InputRequest,
   listAffirmations,
   listRecentAffirmations,
   listRecentReflections,
+  markHeavy,
   needsSpeech,
   readProfile,
+  type ReadyFields,
   type RecentAffirmationRow,
   type RecentReflectionRow,
+  restorePrayer,
+  savePrayer,
   saveReadyEntry,
   saveTranscript,
 } from "./lifecycle.ts";
@@ -66,6 +87,15 @@ import { readJsonBody, validateRequest } from "./validate.ts";
 // request, a recording was blocked before its words were read, or no usable reply comes in time) it gets the written
 // fallback. Speech comes last and is best effort: a reflection that was saved is never lost to it, and since 2026-11-09 it
 // runs behind the answer (EdgeRuntime.waitUntil), so the person has the reflection the moment it is saved.
+//
+// Prompt 42 adds two kinds of request beside an entry. A prayer of the person's own (`kind: "prayer"`) is screened like an
+// entry and, clear, saved in their words with nothing made; a heavy one is written as a whole heavy-moment reflection on its
+// row, never counted, limited or paywalled. "Reflect on this" (`kind: "reflect"`) writes a reflection from a saved prayer's
+// words, on its row, only when the person asks. A failed edit or reflection puts the prayer back as it was.
+//
+// Prompt 44 (one entry, two views): every capture is an entry of the person's own, saved from Today or from the Prayers tab
+// (`origin`). One from Prayers is a prayer request by the person's choice; one from Today is placed on Prayers only when one
+// small question on its screened words says it asks for something (request.ts), and the person corrects that with one tap.
 
 type Counters = { authMs: number; dbMs: number };
 
@@ -97,6 +127,10 @@ type Context = {
   // the written fallback (gen-v2.4: no_words, blocked or unwritten). It is the 200 line's `reason`: one word, never what the
   // model wrote or a word of the person's.
   salvaged: string | null;
+  // Prompt 42: the 200 line's `reason` for a prayer's request, when nothing above says more: "prayer" (a clear prayer saved),
+  // "prayer_edit" or "reflect"; prompt 44: "entry" (a Today entry saved, no request) or "entry_request" (one saved as a request).
+  // One word, never a word of the person's.
+  reason: string | null;
   // Step 36, set once a reflection is saved: the shared content stems as a count, the prayer's voice, the line's source.
   grounding: number | null;
   prayerVoice: PrayerVoiceStatus | null;
@@ -192,26 +226,14 @@ function limitStatus(decision: LimitDecision): LimitStatus {
   return decision.zoneFallback ? `${word}:bad_timezone` : word;
 }
 
-// Reads the recording if there is one, and screens the entry. The recording's bytes live only inside this function, so
-// they are free to be collected before the reflection is written. The screening ends by its own deadline, earlier than
-// the request's, so that the reflection always has time after it.
-//
-// A recording that the free limit held back has the words the screening heard saved on its entry (`savedWords`). Sent
-// again, it is screened from those words as written text: the recording is not downloaded and not transcribed a second time.
-async function screenStage(
+// One screening (step 21), with its time and attempts on the request's log line. It ends by its own deadline, earlier than the
+// request's, so that a reflection always has time after it.
+async function screen(
   context: Context,
-  admin: ReturnType<typeof createAdmin>,
-  input: ProcessEntryRequest,
-  savedWords: string | null,
+  subject: ScreenInput,
   gemini: ReturnType<typeof readGeminiConfig>,
   deadlineAt: number,
 ): Promise<ScreenResult> {
-  const subject: ScreenInput = input.inputType === "text"
-    ? { kind: "text", text: input.text }
-    : savedWords !== null && savedWords.trim() !== ""
-    ? { kind: "text", text: savedWords }
-    : { kind: "audio", bytes: await timed(context, "dbMs", () => downloadRecording(admin, input.audioPath)) };
-
   const attemptsBefore = context.stats.attempts;
   const started = Date.now();
   try {
@@ -229,6 +251,77 @@ async function screenStage(
   }
 }
 
+// Reads the recording if there is one, and screens the entry. The recording's bytes live only inside this function, so
+// they are free to be collected before the reflection is written.
+//
+// A recording that the free limit held back has the words the screening heard saved on its entry (`savedWords`). Sent
+// again, it is screened from those words as written text: the recording is not downloaded and not transcribed a second time.
+async function screenStage(
+  context: Context,
+  admin: ReturnType<typeof createAdmin>,
+  input: InputRequest,
+  savedWords: string | null,
+  gemini: ReturnType<typeof readGeminiConfig>,
+  deadlineAt: number,
+): Promise<ScreenResult> {
+  const subject: ScreenInput = input.inputType === "text"
+    ? { kind: "text", text: input.text }
+    : savedWords !== null && savedWords.trim() !== ""
+    ? { kind: "text", text: savedWords }
+    : { kind: "audio", bytes: await timed(context, "dbMs", () => downloadRecording(admin, input.audioPath)) };
+  return await screen(context, subject, gemini, deadlineAt);
+}
+
+// What a prayer is screened as (prompt 42): its name, when it has one, above its words, so that a name holding the heavy part
+// is never missed. live_check.ts screens its made-up prayers with it too.
+export function withName(name: string | null, words: string): string {
+  return name === null || name === "" ? words : `${name}\n\n${words}`;
+}
+
+// A prayer's screening (prompt 42). Typed: its name and its words as one text. Spoken: one call that transcribes the recording
+// and screens the words, as an entry's is, then the phrase backstop on the typed name, which the recording does not hold.
+async function screenPrayer(
+  context: Context,
+  admin: ReturnType<typeof createAdmin>,
+  input: InputRequest,
+  name: string | null,
+  gemini: ReturnType<typeof readGeminiConfig>,
+  deadlineAt: number,
+): Promise<ScreenResult> {
+  if (input.inputType === "text") {
+    return await screen(context, { kind: "text", text: withName(name, input.text) }, gemini, deadlineAt);
+  }
+  const bytes = await timed(context, "dbMs", () => downloadRecording(admin, input.audioPath));
+  const heard = await screen(context, { kind: "audio", bytes }, gemini, deadlineAt);
+  if (heard.status !== "clear" || name === null) return heard;
+  const named = phraseVerdict(name);
+  if (named === null || named.status !== "crisis") return heard;
+  return { status: "crisis", transcript: heard.transcript, source: named.source, help: named.help };
+}
+
+function asAppError(error: unknown): AppError {
+  return error instanceof AppError
+    ? error
+    : new AppError("INTERNAL", `unhandled:${error instanceof Error ? error.name : "unknown"}`);
+}
+
+type PrayerColumns = Pick<ReadyFields, "is_active_prayer" | "prayer_title" | "prayer_category" | "prayer_summary">;
+
+// What writing one reflection needs: the claimed row, the screened words and what the screening found.
+type ReflectionJob = {
+  entryId: string;
+  // created_at of the claimed row: the recent reflections the model is told about are the ones made before it.
+  before: string;
+  // The screened words, or null for a recording a safety filter blocked before they were read (the written fallback).
+  words: string | null;
+  heavy: boolean;
+  helpLine: HelpKind;
+  // Runs once the recent reads have started, before the reflection is asked for: the free tier's limit for a clear one.
+  checkLimit: () => Promise<void>;
+  // The prayer columns the save writes, once it is known whether it is a heavy moment and what the model wrote.
+  prayerColumns: (heavy: boolean, reflection: Reflection) => PrayerColumns;
+};
+
 async function run(req: Request, context: Context): Promise<Response> {
   if (req.method !== "POST") throw new AppError("METHOD_NOT_ALLOWED");
 
@@ -238,7 +331,7 @@ async function run(req: Request, context: Context): Promise<Response> {
   context.model = gemini.model;
 
   const input: ProcessEntryRequest = validateRequest(await readJsonBody(req), user.userId);
-  context.inputType = input.inputType;
+  context.inputType = "inputType" in input ? input.inputType : null;
 
   // Speech is optional and this never throws: with no secrets set it is simply off, a half-set or malformed secret is
   // logged by name, and a reflection is made and saved as text either way.
@@ -273,45 +366,45 @@ async function run(req: Request, context: Context): Promise<Response> {
     return await speakThenRespond(row);
   }
 
-  await db(() => ensureProfile(admin, user.userId));
-  const existing = await db(() => findEntry(admin, user.userId, input.clientEntryId));
-  // A retry of an entry that already finished costs nothing: no screening, no limit, no model call, no rate limit.
-  if (existing?.processing_status === "ready") return await answerReady(existing);
+  // The free tier's limit (step 22), met only by a clear reflection, so a heavy moment is never counted and never blocked.
+  // `subject` is the claimed row. Over the limit, `onBlocked` runs and the answer is a 402 that carries the entry and the week's
+  // numbers; the caller's catch puts the row back (an entry is saved as failed with LIMIT_REACHED, a prayer goes back to
+  // 'prayer'), and sent again after an upgrade or when the week turns, it is claimed and checked again.
+  async function meetLimit(subject: LimitSubject, onBlocked: () => Promise<void>): Promise<void> {
+    const stored = await db(() => readProfile(admin, user.userId));
+    // The expiry guard (step 30, _shared/billing/expiry.ts since step 38).
+    const confirmed = await confirmPaidPlan(admin, user.userId, stored);
+    context.billing = confirmed.billing;
+    context.billingMs = confirmed.billingMs;
+    const decision = await db(() => checkDevotionalLimit(admin, user.userId, confirmed.profile, subject));
+    context.limit = limitStatus(decision);
+    context.limitUsed = decision.kind === "free" ? decision.used : null;
+    if (decision.kind === "free" && !decision.allowed) {
+      await onBlocked();
+      throw new AppError("LIMIT_REACHED", "free_limit", {
+        entryId: subject.id,
+        usage: { used: decision.used, limit: decision.limit, resetsAt: decision.resetsAt },
+      });
+    }
+  }
 
-  const since = new Date(Date.now() - RATE_LIMIT_WINDOW_MS).toISOString();
-  const recent = await db(() => countRecentEntries(admin, user.userId, since, existing?.id ?? null));
-  if (recent >= RATE_LIMIT_MAX) throw new AppError("RATE_LIMITED", "rate_limit");
+  // The daily ceiling of new prayers (prompt 42), on the person's own clock, met after the screening: never by a heavy prayer or
+  // an edit. Over it, the prayer waits on the phone and is sent again later.
+  async function meetCeiling(entryId: string): Promise<void> {
+    const stored = await db(() => readProfile(admin, user.userId));
+    const day = dayWindow(new Date(), stored.timezone);
+    const count = await db(() =>
+      countPrayersBetween(admin, user.userId, day.start.toISOString(), day.end.toISOString(), entryId)
+    );
+    if (count >= PRAYERS_PER_DAY) throw new AppError("RATE_LIMITED", "prayer_day_limit");
+  }
 
-  const claim = await db(() => claimEntry(admin, user.userId, input, existing, Date.now()));
-  if (claim.kind === "ready") return await answerReady(claim.row);
-  if (claim.kind === "busy") throw new AppError("ALREADY_PROCESSING", "claim_busy");
-  const entryId = claim.row.id;
-
-  // True once the entry has been saved as a reflection. From then on the catch below never marks it failed: a database that
-  // hiccups while the answer is built answers a plain 500, and the entry stays as it was saved (the same request sent again
-  // answers it from its saved row).
-  let saved = false;
-
-  try {
+  // Writes and saves the reflection of a claimed row, from its screened words: an entry's, a heavy prayer's, or a saved prayer's
+  // when the person asked for one ("Reflect on this"). The caller has screened the words and handles a failure.
+  async function writeReflection(job: ReflectionJob): Promise<EntryRow> {
+    const { entryId, words, helpLine } = job;
+    let heavy = job.heavy;
     const deadlineAt = context.startedAt + GEMINI_DEADLINE_MS;
-
-    // Screen first. No screening answer means no reflection: the entry is failed and can be sent again.
-    const screening = await screenStage(context, admin, input, claim.row.transcript, gemini, deadlineAt);
-    context.screen = screening.status;
-    if (screening.status === "failed") throw new AppError("AI_UNAVAILABLE", `screening_failed:${screening.reason}`);
-    if (screening.status === "no_speech") throw new AppError("NO_SPEECH", "no_speech");
-
-    // A heavy moment (gen-v2.4): the screening found a risk to the person. Its source (one word) reaches the log, and nothing
-    // else of the screening's answer does.
-    let heavy = screening.status === "crisis";
-    if (screening.status === "crisis") context.crisisSource = screening.source;
-    // Which help line a heavy moment shows (helpKind.ts, 2026-11-11): the screening's choice, saved as one word with the
-    // reflection. A heavy moment the screening did not find (the writer's own flag, a blocked reflection) shows the 988 line.
-    const helpLine: HelpKind = screening.status === "crisis" ? screening.help : "crisis";
-
-    // The reflection is written from the screened words alone, never from the recording again. A recording a safety filter
-    // blocked before its words were read has none, and gets the written fallback.
-    const words = screening.transcript;
 
     // The person's last ten reflections, read while the profile and the limit are, so that the model can vary its title, its
     // first word and its passage (step 32). Since step 36 only their first words, their titles' main words and their passages
@@ -319,7 +412,7 @@ async function run(req: Request, context: Context): Promise<Response> {
     // means no block, never a failed reflection, and its time is not part of dbMs.
     const recentReflections = words === null
       ? Promise.resolve<RecentReflectionRow[]>([])
-      : listRecentReflections(admin, user.userId, entryId, claim.row.created_at)
+      : listRecentReflections(admin, user.userId, entryId, job.before)
         .catch((): RecentReflectionRow[] => []);
     // gen-v2.5 (step 37): beside it, the person's newest affirmations, whose headlines and verses a new reflection must not
     // repeat. A read that fails means nothing to compare with, never a failed reflection.
@@ -327,28 +420,7 @@ async function run(req: Request, context: Context): Promise<Response> {
       ? Promise.resolve<RecentAffirmationRow[]>([])
       : listRecentAffirmations(admin, user.userId, entryId).catch((): RecentAffirmationRow[] => []);
 
-    // The free tier's limit. Only a clear screening meets it, so a heavy moment is never counted and never blocked. An entry
-    // over the limit is saved as failed with LIMIT_REACHED (the catch below does that) and answered with a 402 that carries
-    // the entry and the week's numbers; sent again after an upgrade or when the week turns, it is claimed and checked again.
-    if (!heavy && words !== null) {
-      const stored = await db(() => readProfile(admin, user.userId));
-      // The expiry guard (step 30, _shared/billing/expiry.ts since step 38).
-      const confirmed = await confirmPaidPlan(admin, user.userId, stored);
-      context.billing = confirmed.billing;
-      context.billingMs = confirmed.billingMs;
-      const profile = confirmed.profile;
-      const decision = await db(() => checkDevotionalLimit(admin, user.userId, profile, claim.row));
-      context.limit = limitStatus(decision);
-      context.limitUsed = decision.kind === "free" ? decision.used : null;
-      if (decision.kind === "free" && !decision.allowed) {
-        // A recording keeps the words that were heard in it, so that sending it again does not start from the recording.
-        if (input.inputType === "audio") await db(() => saveTranscript(admin, user.userId, entryId, words));
-        throw new AppError("LIMIT_REACHED", "free_limit", {
-          entryId,
-          usage: { used: decision.used, limit: decision.limit, resetsAt: decision.resetsAt },
-        });
-      }
-    }
+    await job.checkLimit();
 
     const recent: RecentReflection[] = (await recentReflections).map((row) => ({
       title: row.devotional_title,
@@ -456,6 +528,7 @@ async function run(req: Request, context: Context): Promise<Response> {
       verse: affirmationVerses.verses[index] ?? null,
     }));
 
+    const written = reflection;
     const row = await db(() =>
       saveReadyEntry(
         admin,
@@ -463,48 +536,232 @@ async function run(req: Request, context: Context): Promise<Response> {
         entryId,
         {
           transcript: words,
-          dominant_emotion: reflection.emotion,
-          devotional_title: reflection.title,
-          validation_line: reflection.validationLine,
-          devotional_script: reflection.devotional,
-          closing_prayer: reflection.closingPrayer,
+          dominant_emotion: written.emotion,
+          devotional_title: written.title,
+          validation_line: written.validationLine,
+          devotional_script: written.devotional,
+          closing_prayer: written.closingPrayer,
           scripture_reference: scripture.reference,
           scripture_text: scripture.text,
           scripture_verified: scripture.verified,
-          // A heavy moment is never made a prayer by the server: the person can track it from their own screen.
-          is_active_prayer: !heavy && reflection.prayer !== null,
-          prayer_title: heavy ? null : reflection.prayer?.title ?? null,
-          prayer_category: heavy ? null : reflection.prayer?.category ?? null,
-          prayer_summary: heavy ? null : reflection.prayer?.summary ?? null,
+          ...job.prayerColumns(heavy, written),
         },
         affirmations,
         heavy,
         helpLine,
       )
     );
-    saved = true;
     context.affirmationVerses = affirmations.filter((item) => item.verse !== null).length;
     // How the saved reflection is written from the entry, as a count and two words (step 36): never a word of either. The
     // written fallback is not written from the entry, so it has none.
     if (fromModel && words !== null) {
       context.grounding = groundingCount(words, [
-        reflection.validationLine ?? "",
-        reflection.devotional,
-        reflection.closingPrayer,
+        written.validationLine ?? "",
+        written.devotional,
+        written.closingPrayer,
       ]);
-      context.prayerVoice = prayerVoice(reflection.closingPrayer, words);
-      context.validationLine = reflection.validationSource === "model" ? "ok" : "salvaged";
+      context.prayerVoice = prayerVoice(written.closingPrayer, words);
+      context.validationLine = written.validationSource === "model" ? "ok" : "salvaged";
     }
-
-    // Speech, best effort, from the row that was just saved, behind the answer. It never throws and never changes the status.
-    return await speakThenRespond(row);
-  } catch (error) {
-    const failure = error instanceof AppError
-      ? error
-      : new AppError("INTERNAL", `unhandled:${error instanceof Error ? error.name : "unknown"}`);
-    if (!saved) await failEntry(admin, user.userId, entryId, failure.code);
-    throw failure;
+    return row;
   }
+
+  // An entry: no kind (a 1.0 app) or "reflection" (1.1). Once it is claimed, any failure marks it failed, so the person's text
+  // or recording stays saved and the same clientEntryId can be sent again; once it is saved as a reflection nothing marks it
+  // failed, whatever goes wrong while the answer is built (the same request sent again answers it from its saved row).
+  async function makeEntry(input: InputRequest, existing: EntryRow | null): Promise<Response> {
+    // A prayer's client id is never an entry's (prompt 42).
+    if (existing?.prayed_at) throw new AppError("INVALID_REQUEST", "a_prayer");
+    // A retry of an entry that already finished costs nothing: no screening, no limit, no model call, no rate limit.
+    if (existing?.processing_status === "ready") return await answerReady(existing);
+
+    const since = new Date(Date.now() - RATE_LIMIT_WINDOW_MS).toISOString();
+    const recent = await db(() => countRecentEntries(admin, user.userId, since, existing?.id ?? null));
+    if (recent >= RATE_LIMIT_MAX) throw new AppError("RATE_LIMITED", "rate_limit");
+
+    const claim = await db(() => claimEntry(admin, user.userId, input, existing, Date.now()));
+    if (claim.kind === "ready") return await answerReady(claim.row);
+    if (claim.kind === "busy") throw new AppError("ALREADY_PROCESSING", "claim_busy");
+    const claimed = claim.row;
+    const entryId = claimed.id;
+    let saved = false;
+    try {
+      const deadlineAt = context.startedAt + GEMINI_DEADLINE_MS;
+
+      // Screen first. No screening answer means no reflection: the entry is failed and can be sent again.
+      const screening = await screenStage(context, admin, input, claimed.transcript, gemini, deadlineAt);
+      context.screen = screening.status;
+      if (screening.status === "failed") throw new AppError("AI_UNAVAILABLE", `screening_failed:${screening.reason}`);
+      if (screening.status === "no_speech") throw new AppError("NO_SPEECH", "no_speech");
+
+      // A heavy moment (gen-v2.4): the screening found a risk to the person. Its source (one word) reaches the log, and nothing
+      // else of the screening's answer does. Which help line it shows (helpKind.ts, 2026-11-11) is the screening's choice,
+      // saved as one word with the reflection; a heavy moment the screening did not find (the writer's own flag, a blocked
+      // reflection) shows the 988 line.
+      const heavy = screening.status === "crisis";
+      if (screening.status === "crisis") context.crisisSource = screening.source;
+      const helpLine: HelpKind = screening.status === "crisis" ? screening.help : "crisis";
+
+      // The reflection is written from the screened words alone, never from the recording again. A recording a safety filter
+      // blocked before its words were read has none, and gets the written fallback.
+      const words = screening.transcript;
+      // Prompt 42: only a 1.0 app's entry (no kind) is still tracked by the server when the model wrote a prayer. An entry from
+      // 1.1 never is: the Reflection screen's switch is how a person adds a reflection to Prayers.
+      const automatic = input.kind === undefined;
+      const row = await writeReflection({
+        entryId,
+        before: claimed.created_at,
+        words,
+        heavy,
+        helpLine,
+        checkLimit: () =>
+          heavy || words === null ? Promise.resolve() : meetLimit(claimed, async () => {
+            // A recording keeps the words that were heard in it, so that sending it again does not start from the recording.
+            if (input.inputType === "audio") await db(() => saveTranscript(admin, user.userId, entryId, words));
+          }),
+        prayerColumns: (isHeavy, reflection) =>
+          automatic
+            ? {
+              // A heavy moment is never made a prayer by the server: the person can track it from their own screen.
+              is_active_prayer: !isHeavy && reflection.prayer !== null,
+              prayer_title: isHeavy ? null : reflection.prayer?.title ?? null,
+              prayer_category: isHeavy ? null : reflection.prayer?.category ?? null,
+              prayer_summary: isHeavy ? null : reflection.prayer?.summary ?? null,
+            }
+            : { is_active_prayer: false, prayer_title: null, prayer_category: null, prayer_summary: null },
+      });
+      saved = true;
+      // Speech, best effort, from the row that was just saved, behind the answer. It never throws and never changes the status.
+      return await speakThenRespond(row);
+    } catch (error) {
+      const failure = asAppError(error);
+      if (!saved) await failEntry(admin, user.userId, entryId, failure.code);
+      throw failure;
+    }
+  }
+
+  // A prayer of the person's own (prompt 42), new or edited. It is never checked against the rolling rate. Screened like an
+  // entry: clear, it is saved as it is (its words and name, nothing made); heavy, its flag goes on the row at once and it is
+  // written as a whole heavy-moment reflection, never counted, limited or paywalled. A failed new prayer is marked failed (the
+  // phone sends it again); a failed edit goes back to 'prayer' with its old words.
+  async function makePrayer(input: InputRequest, existing: EntryRow | null): Promise<Response> {
+    const name = input.name ?? null;
+    const claim = await db(() => claimPrayer(admin, user.userId, input, existing, Date.now()));
+    if (claim.kind === "ready") return await answerReady(claim.row);
+    if (claim.kind === "busy") throw new AppError("ALREADY_PROCESSING", "claim_busy");
+    const { row: claimed, edit } = claim;
+    const entryId = claimed.id;
+    let saved = false;
+    try {
+      const deadlineAt = context.startedAt + GEMINI_DEADLINE_MS;
+      const screening = await screenPrayer(context, admin, input, name, gemini, deadlineAt);
+      context.screen = screening.status;
+      if (screening.status === "failed") throw new AppError("AI_UNAVAILABLE", `screening_failed:${screening.reason}`);
+      if (screening.status === "no_speech") throw new AppError("NO_SPEECH", "no_speech");
+
+      if (screening.status === "crisis") {
+        context.crisisSource = screening.source;
+        await db(() => markHeavy(admin, user.userId, entryId, screening.help));
+        const row = await writeReflection({
+          entryId,
+          before: claimed.created_at,
+          words: input.inputType === "text" ? input.text : screening.transcript,
+          heavy: true,
+          helpLine: screening.help,
+          checkLimit: () => Promise.resolve(),
+          // It stays on the prayer list with its name: the row keeps its tracking and its day.
+          prayerColumns: () => ({ prayer_title: name, prayer_category: null, prayer_summary: null }),
+        });
+        saved = true;
+        return await speakThenRespond(row);
+      }
+
+      const words = input.inputType === "text" ? input.text : screening.transcript;
+      if (!edit) await meetCeiling(entryId);
+      // Prompt 44: an entry from Today is placed on Prayers only when it asks for something, by one small question on the words
+      // the screening read (request.ts); one from Prayers is a request by the person's choice; an edit keeps the tracking as it is.
+      const fromToday = input.origin === "today";
+      const tracked = edit ? null : !fromToday ? true : await judgeRequest(withName(name, words), {
+        apiKey: gemini.apiKey,
+        model: gemini.screeningModel,
+        deadlineAt,
+        stats: context.stats,
+      });
+      const row = await db(() => savePrayer(admin, user.userId, entryId, words, name, tracked));
+      saved = true;
+      context.reason = edit ? "prayer_edit" : !fromToday ? "prayer" : tracked ? "entry_request" : "entry";
+      return await respond(context, admin, user.userId, row);
+    } catch (error) {
+      const failure = asAppError(error);
+      if (!saved) {
+        if (edit) await restorePrayer(admin, user.userId, entryId, claimed.created_at);
+        else await failEntry(admin, user.userId, entryId, failure.code);
+      }
+      throw failure;
+    }
+  }
+
+  // "Reflect on this" (prompt 42): a reflection from a saved prayer's words, read from its row (no recording is read or
+  // transcribed again), screened again, counted like any reflection, on the same row. Any failure puts the row back in 'prayer'
+  // with its words and its date.
+  async function reflectOnPrayer(existing: EntryRow | null): Promise<Response> {
+    // Only this person's prayer: another person's, a reflection's or an unknown id looks like nothing.
+    if (existing === null || !existing.prayed_at) throw new AppError("NOT_FOUND", "not_a_prayer");
+    // A second tap costs nothing: the reflection is answered as it is.
+    if (existing.processing_status === "ready") return await answerReady(existing);
+    const words = existing.transcript ?? "";
+    // A saved prayer, or one whose reflection is being written (a fresh claim is busy, a lapsed one is taken again).
+    const reflectable = existing.processing_status === "prayer" || existing.processing_status === "processing";
+    if (!reflectable || words.trim() === "") throw new AppError("NOT_FOUND", "not_a_saved_prayer");
+    if (words.trim().length < MIN_TEXT_LENGTH) throw new AppError("TOO_SHORT", "prayer_short");
+
+    const since = new Date(Date.now() - RATE_LIMIT_WINDOW_MS).toISOString();
+    const recent = await db(() => countRecentEntries(admin, user.userId, since, existing.id));
+    if (recent >= RATE_LIMIT_MAX) throw new AppError("RATE_LIMITED", "rate_limit");
+
+    const claim = await db(() => claimReflect(admin, user.userId, existing, Date.now()));
+    if (claim.kind === "busy") throw new AppError("ALREADY_PROCESSING", "claim_busy");
+    const claimed = claim.row;
+    let saved = false;
+    try {
+      const deadlineAt = context.startedAt + GEMINI_DEADLINE_MS;
+      const screening = await screen(
+        context,
+        { kind: "text", text: withName(claimed.prayer_title, words) },
+        gemini,
+        deadlineAt,
+      );
+      context.screen = screening.status;
+      if (screening.status === "failed") throw new AppError("AI_UNAVAILABLE", `screening_failed:${screening.reason}`);
+      if (screening.status === "no_speech") throw new AppError("NO_SPEECH", "no_speech");
+      const heavy = screening.status === "crisis";
+      if (screening.status === "crisis") context.crisisSource = screening.source;
+      const helpLine: HelpKind = screening.status === "crisis" ? screening.help : "crisis";
+      const row = await writeReflection({
+        entryId: claimed.id,
+        before: claimed.created_at,
+        words,
+        heavy,
+        helpLine,
+        checkLimit: () => heavy ? Promise.resolve() : meetLimit(claimed, () => Promise.resolve()),
+        // The prayer keeps its tracking, its answered state and its name; the model's prayer object is ignored.
+        prayerColumns: () => ({ prayer_category: null, prayer_summary: null }),
+      });
+      saved = true;
+      context.reason = "reflect";
+      return await speakThenRespond(row);
+    } catch (error) {
+      const failure = asAppError(error);
+      if (!saved) await restorePrayer(admin, user.userId, claimed.id, existing.created_at);
+      throw failure;
+    }
+  }
+
+  await db(() => ensureProfile(admin, user.userId));
+  const existing = await db(() => findEntry(admin, user.userId, input.clientEntryId));
+  if (input.kind === "reflect") return await reflectOnPrayer(existing);
+  if (input.kind === "prayer") return await makePrayer(input, existing);
+  return await makeEntry(input, existing);
 }
 
 export async function handle(req: Request): Promise<Response> {
@@ -531,6 +788,7 @@ export async function handle(req: Request): Promise<Response> {
     billing: null,
     billingMs: 0,
     salvaged: null,
+    reason: null,
     grounding: null,
     prayerVoice: null,
     validationLine: null,
@@ -560,7 +818,7 @@ export async function handle(req: Request): Promise<Response> {
       requestId: context.requestId,
       status,
       code: failure?.code ?? null,
-      reason: failure?.reason ?? context.salvaged,
+      reason: failure?.reason ?? context.salvaged ?? context.reason,
       inputType: context.inputType,
       user: context.userHash,
       authMs: context.counters.authMs,

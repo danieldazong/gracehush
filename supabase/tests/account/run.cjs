@@ -63,6 +63,7 @@ function serviceFakes() {
     audioDeletes: 0,
     notificationClears: 0,
     trialReminderClears: 0,
+    readingReminderClears: 0,
     revenueCatLogouts: 0,
     // Apple's sheet (step 35): what it was asked, and what it answers.
     expoGo: false,
@@ -98,6 +99,11 @@ function serviceFakes() {
     "@/services/trialReminder": {
       __esModule: true,
       clearTrialReminder: async () => void (state.trialReminderClears += 1),
+    },
+    // Prompt 45: the reading plans daily reminder goes with the account too.
+    "@/services/readingReminder": {
+      __esModule: true,
+      clearReadingReminder: async () => void (state.readingReminderClears += 1),
     },
     "@/services/revenuecat": {
       __esModule: true,
@@ -280,6 +286,7 @@ async function deleteChecks() {
       [1, 1, 1, 1],
     );
     assert.equal(w.services.trialReminderClears, 1, "the trial-end reminder goes with the account");
+    assert.equal(w.services.readingReminderClears, 1, "and the reading plans reminder (prompt 45)");
     assert.equal(w.wordPictures.deleted, 1, "and so does the picture of the word card made for the last share");
     assert.equal(prefsOf(w), undefined);
     assert.ok(!w.services.order.some((step) => step.startsWith("start plan watch")), "nothing was started again");

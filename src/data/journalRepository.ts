@@ -1,17 +1,16 @@
 // The data the screens read and write. The profile (step 17), the entries, the affirmations and the usage (step 25), and the prayers (step 29) are real: they come from Supabase through the read cache of step 24, unless the data source is the mock (a development switch). Keep the names and argument order.
-import { addAffirmation as addAffirmationOnServer, deleteEntry as deleteEntryOnServer } from "@/api/journalApi";
 import {
-  AMBIENT_SOUNDS,
-  FREE_DEVOTIONALS_PER_WEEK,
-  MAX_GRATITUDE_NOTE_LENGTH,
-  WEEK_STARTS_ON,
-} from "@/constants/app";
+  addAffirmation as addAffirmationOnServer,
+  deleteEntry as deleteEntryOnServer,
+  processEntry,
+} from "@/api/journalApi";
+import { AMBIENT_SOUNDS, FREE_DEVOTIONALS_PER_WEEK, MAX_GRATITUDE_NOTE_LENGTH, WEEK_STARTS_ON } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import type { PrayerPatch } from "@/data/columns";
 import * as live from "@/data/entriesLive";
 import { selectReflectionStreak } from "@/data/entriesRemote";
 import { getDeviceTimezone, toAffirmation, toJournalEntry, toUserProfile } from "@/data/mappers";
-import { addMockAffirmation, addMockEntry, getMockDb, removeMockEntry } from "@/data/mock/db";
+import { addMockAffirmation, addMockEntry, addMockPrayer, getMockDb, removeMockEntry } from "@/data/mock/db";
 import {
   getDataSource,
   getEntriesPageSize,
@@ -22,10 +21,11 @@ import {
 } from "@/data/mock/scenario";
 import { toPendingEntry } from "@/data/pendingEntries";
 import { answerPatch, notePatch, trackPatch, unanswerPatch } from "@/data/prayerPatches";
-import { toListedPrayer } from "@/data/selectors";
+import { toListedPrayer, withWaitingPrayers } from "@/data/selectors";
 import { isDatabaseOpen } from "@/db/database";
 import * as mutations from "@/db/mutations";
 import * as outbox from "@/db/outbox";
+import { hasAiPermission } from "@/services/aiPermission";
 import { scheduleProfileSync, syncProfile } from "@/services/profileSync";
 import { getSupabaseUserId } from "@/services/supabaseClient";
 import { useEntitlementStore } from "@/store/entitlementStore";
@@ -36,11 +36,12 @@ import type {
   Affirmation,
   CurrentWord,
   HomeEntry,
+  InputType,
   JournalEntry,
+  ListedPrayer,
   MarkAnsweredInput,
   OutboxItem,
   PlanUsage,
-  Prayer,
   ProcessEntryRequest,
   ProcessingStage,
   ProcessOutcome,
@@ -369,8 +370,9 @@ async function findPendingItem(clientEntryId: string): Promise<OutboxItem | null
   }
 }
 
-// The reflections saved on this phone and not prepared yet, newest first. Empty while the database is not open, and when
-// it cannot be read: Journal and Profile show what the server has either way.
+// What is saved on this phone and not sent yet, newest first: the reflections and, since prompt 44, the entries of the person's
+// own, which Today lists too. Empty while the database is not open, and when it cannot be read: Today and Profile show what the
+// server has either way.
 export async function listPendingItems(): Promise<OutboxItem[]> {
   if (!isDatabaseOpen()) return [];
   try {
@@ -403,32 +405,106 @@ function knownTierFor(userId: string | null): SubscriptionTier | null {
   return userId === null ? null : (readLocalProfile(userId)?.subscriptionTier ?? null);
 }
 
-// Prayers (step 29). A prayer lives on its entry, so the two never disagree, and a summary the model did not write is the
-// reflection's title (toListedPrayer). Newest first: the step 14 selectors filter and sort.
-function listedPrayers(entries: readonly JournalEntry[]): Prayer[] {
+// Prayers (step 29). A prayer lives on its entry, so the two never disagree; its card holds the prayer's name and the person's
+// own words (toListedPrayer, prompt 42). Newest first: the step 14 selectors filter and sort.
+function listedPrayers(entries: readonly JournalEntry[]): ListedPrayer[] {
+  const now = Date.now();
   return entries.flatMap((entry) => {
-    const prayer = toListedPrayer(entry);
+    const prayer = toListedPrayer(entry, now);
     return prayer === null ? [] : [prayer];
   });
 }
 
-// What the phone already has, shown first: the cached prayers, with the changes not sent yet already in them. The mock data has
-// no cache, so it answers nothing here and Prayers waits for listPrayers.
-export async function readCachedPrayers(): Promise<Prayer[]> {
-  if (getDataSource() === "mock") return [];
-  return listedPrayers(await live.readCachedPrayerEntries());
+// The entries of the person's own that wait on this phone (prompt 42): new ones not sent yet, and edits. Which of them Prayers
+// lists is withWaitingPrayers' rule (prompt 44: not one saved from Today). None while the database is not open.
+async function listWaitingPrayers(): Promise<OutboxItem[]> {
+  if (!isDatabaseOpen()) return [];
+  try {
+    return await outbox.listPending("prayer");
+  } catch {
+    return [];
+  }
 }
 
-// The prayers the server has, with this phone's waiting changes on top. With no answer it is what the phone has, and no error.
-export async function listPrayers(): Promise<RepoResult<Prayer[]>> {
+// What the phone already has, shown first: the cached prayers, with the changes not sent yet already in them, and the prayers
+// that wait on this phone. The mock data has no cache, so it answers nothing here and Prayers waits for listPrayers.
+export async function readCachedPrayers(): Promise<ListedPrayer[]> {
+  if (getDataSource() === "mock") return [];
+  const cached = listedPrayers(await live.readCachedPrayerEntries());
+  return withWaitingPrayers(cached, await listWaitingPrayers());
+}
+
+// The prayers the server has, with this phone's waiting changes on top and its waiting prayers. With no answer it is what the
+// phone has, and no error.
+export async function listPrayers(): Promise<RepoResult<ListedPrayer[]>> {
   if (getDataSource() === "mock") {
     await simulateLatency();
     return { ok: true, data: listedPrayers(readEntries()) };
   }
   const result = await live.loadPrayerEntries();
-  if (result.ok) return { ok: true, data: listedPrayers(result.data) };
-  if (result.code !== "NETWORK") return result;
-  return { ok: true, data: listedPrayers(await live.readCachedPrayerEntries()) };
+  if (!result.ok && result.code !== "NETWORK") return result;
+  const entries = result.ok ? result.data : await live.readCachedPrayerEntries();
+  return {
+    ok: true,
+    data: withWaitingPrayers(listedPrayers(entries), await listWaitingPrayers()),
+  };
+}
+
+// "Reflect on this" (prompt 42): a reflection from a saved prayer's words, asked of process-entry directly, online only and only
+// with the AI permission (the screens offer it then). Nothing is written to the phone here: Realtime, or Reflection's own reading,
+// brings the reflection, as it brings any change the server makes. "running" is a reflection already being written.
+export type ReflectOutcome =
+  | {
+      kind: "ready";
+      entryId: string;
+      isCrisis: boolean;
+      inputType: InputType;
+      scriptureVerified: boolean;
+    }
+  | { kind: "running"; entryId: string }
+  | { kind: "limit" }
+  | { kind: "failed" };
+
+export async function reflectOnPrayer(prayer: Pick<ListedPrayer, "id" | "clientEntryId">): Promise<ReflectOutcome> {
+  if (getDataSource() === "mock" || prayer.clientEntryId === null) return { kind: "failed" };
+  if (!hasAiPermission() || !selectCanSend(useOfflineStore.getState())) return { kind: "failed" };
+  const result = await processEntry({
+    clientEntryId: prayer.clientEntryId,
+    kind: "reflect",
+  });
+  if (result.ok) {
+    const { entry } = result.data;
+    return {
+      kind: "ready",
+      entryId: entry.id,
+      isCrisis: entry.isCrisis,
+      inputType: entry.inputType,
+      scriptureVerified: entry.scripture?.verified === true,
+    };
+  }
+  if (result.code === "LIMIT_REACHED") return { kind: "limit" };
+  if (result.code === "ALREADY_PROCESSING") return { kind: "running", entryId: prayer.id };
+  return { kind: "failed" };
+}
+
+// The handoff of "Reflect on this" opens Reflection while the reflection is being written (prompt 42). A cached copy that still
+// says "prayer" (Realtime has not brought the claim yet) is marked as being prepared, so Reflection never opens on a prayer that
+// reads as a reflection that could not be made. Its time is left as it was, so the server's own change is still newer and Realtime
+// and the reads replace it.
+export async function markReflecting(entryId: string): Promise<void> {
+  if (getDataSource() === "mock" || !isDatabaseOpen()) return;
+  await live.markCachedReflecting(entryId);
+}
+
+// A prayer the server refused for a reason only the person can fix, sent again from its card (prompt 42). True when it went back
+// in the queue; the caller wakes the sync engine.
+export async function retryWaitingPrayer(clientEntryId: string): Promise<boolean> {
+  if (!isDatabaseOpen()) return false;
+  try {
+    return await outbox.requeue(clientEntryId, Date.now());
+  } catch {
+    return false;
+  }
 }
 
 // How many prayer changes this phone has not sent yet: Prayers' offline line and the developer panel. 0 while the database is
@@ -470,12 +546,12 @@ type BuildChange = (entry: JournalEntry) => RepoResult<PrayerPatch>;
 
 // The mock data: the mock row changes at once, after a short wait so a sheet or a dialog shows its spinner, and the developer
 // panel's "Fail next save" fails it once.
-async function changeMockPrayer(entryId: string, build: BuildChange): Promise<RepoResult<Prayer | null>> {
+async function changeMockPrayer(entryId: string, build: BuildChange): Promise<RepoResult<ListedPrayer | null>> {
   await simulateWrite(PRAYER_CHANGE_MS);
   if (takeMockPrayerMutationFailure()) return failure("NETWORK", copy.prayers.errors.save);
   const row = getMockDb().entries.find((candidate) => candidate.id === entryId);
   const entry = row === undefined ? null : toJournalEntry(row);
-  if (row === undefined || entry === null || entry.status !== "ready") {
+  if (row === undefined || entry === null || (entry.status !== "ready" && entry.status !== "prayer")) {
     return failure("NOT_FOUND", copy.prayers.errors.save);
   }
   const built = build(entry);
@@ -490,28 +566,29 @@ async function changeMockPrayer(entryId: string, build: BuildChange): Promise<Re
 // The prayer writes (steps 14 and 29). Each answers with the prayer as it now stands, or null when the entry is no longer one.
 // With the real data the change shows at once (the cached entry) and waits in the change queue until the sync engine sends it,
 // so it works offline: the caller wakes the engine (syncNow). The mock data changes the mock rows.
-async function changePrayer(entryId: string, build: BuildChange): Promise<RepoResult<Prayer | null>> {
+async function changePrayer(entryId: string, build: BuildChange): Promise<RepoResult<ListedPrayer | null>> {
   if (getDataSource() === "mock") return changeMockPrayer(entryId, build);
   const changed = await live.changePrayer(entryId, build);
   return changed.ok ? { ok: true, data: toListedPrayer(changed.data) } : changed;
 }
 
 // The writes on a prayer that stays one: an answer that is not a prayer any more is NOT_FOUND.
-function asPrayer(result: RepoResult<Prayer | null>): RepoResult<Prayer> {
+function asPrayer(result: RepoResult<ListedPrayer | null>): RepoResult<ListedPrayer> {
   if (!result.ok) return result;
   return result.data === null ? failure("NOT_FOUND", copy.prayers.errors.save) : { ok: true, data: result.data };
 }
 
 // Reflection's Mark as Prayer Request (step 29). Off also clears an answered date and a gratitude note.
-export async function setPrayerTracked(entryId: string, tracked: boolean): Promise<RepoResult<Prayer | null>> {
+export async function setPrayerTracked(entryId: string, tracked: boolean): Promise<RepoResult<ListedPrayer | null>> {
   return changePrayer(entryId, () => ({ ok: true, data: trackPatch(tracked) }));
 }
 
-export async function markPrayerAnswered(input: MarkAnsweredInput): Promise<RepoResult<Prayer>> {
+export async function markPrayerAnswered(input: MarkAnsweredInput): Promise<RepoResult<ListedPrayer>> {
   const result = await changePrayer(input.prayerId, (entry) => {
     if (entry.prayer === null) return failure("NOT_FOUND", copy.prayers.errors.save);
     const answeredAt = answeredDateToTimestamp(input.answeredDate);
-    if (answeredAt === null || !isValidAnsweredDate(input.answeredDate, entry.createdAt, new Date())) {
+    // Not before the prayer's own day (prompt 42: a prayer reflected on later keeps the day it was prayed).
+    if (answeredAt === null || !isValidAnsweredDate(input.answeredDate, entry.prayer.createdAt, new Date())) {
       return failure("INVALID", copy.prayers.errors.date);
     }
     const note = cleanNote(input.note);
@@ -524,7 +601,7 @@ export async function markPrayerAnswered(input: MarkAnsweredInput): Promise<Repo
 }
 
 // Back to Active. Unmarking an open prayer changes nothing and answers ok.
-export async function unmarkPrayerAnswered(prayerId: string): Promise<RepoResult<Prayer>> {
+export async function unmarkPrayerAnswered(prayerId: string): Promise<RepoResult<ListedPrayer>> {
   const result = await changePrayer(prayerId, (entry) => {
     if (entry.prayer === null) return failure("NOT_FOUND", copy.prayers.errors.save);
     return { ok: true, data: entry.prayer.isAnswered ? unanswerPatch() : {} };
@@ -532,10 +609,7 @@ export async function unmarkPrayerAnswered(prayerId: string): Promise<RepoResult
   return asPrayer(result);
 }
 
-export async function updateAnsweredNote(
-  prayerId: string,
-  note: string | null,
-): Promise<RepoResult<Prayer>> {
+export async function updateAnsweredNote(prayerId: string, note: string | null): Promise<RepoResult<ListedPrayer>> {
   const result = await changePrayer(prayerId, (entry) => {
     if (entry.prayer === null) return failure("NOT_FOUND", copy.prayers.errors.save);
     const cleaned = cleanNote(note);
@@ -701,7 +775,7 @@ export async function addAffirmation(entryId: string): Promise<RepoResult<Affirm
 }
 
 // What the mock database needs of an outbox item. It reads the words of a written entry and nothing else.
-function toMockRequest(item: OutboxItem): ProcessEntryRequest {
+function toMockRequest(item: OutboxItem): Extract<ProcessEntryRequest, { inputType: InputType }> {
   if (item.inputType === "text") {
     return { clientEntryId: item.clientEntryId, inputType: "text", text: item.text ?? "" };
   }
@@ -739,7 +813,12 @@ export async function processMock(
   switch (outcome) {
     case "ready":
     case "crisis": {
-      const entryId = addMockEntry(outcome, toMockRequest(item));
+      // A prayer of the person's own (prompt 42) is saved as it is when the run finishes like a normal one. The mock data writes
+      // no heavy prayer: a "crisis" run is a heavy reflection for either kind.
+      const entryId =
+        item.kind === "prayer" && outcome === "ready"
+          ? addMockPrayer(toMockRequest(item), item.name)
+          : addMockEntry(outcome, toMockRequest(item));
       const entry = readEntries().find((candidate) => candidate.id === entryId);
       if (entry === undefined) return { ok: false, code: "INTERNAL" };
       return { ok: true, entry, affirmations: readAffirmations(entryId) };

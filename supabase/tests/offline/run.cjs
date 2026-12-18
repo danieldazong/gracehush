@@ -62,15 +62,15 @@ const count = async (db, table = "outbox") => (await db.getFirstAsync(`SELECT CO
 
 // ================================================================== database
 async function databaseChecks() {
-  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 4, with a key in the keychain", async (w) => {
+  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 8, with a key in the keychain", async (w) => {
     const { db } = await openAs(w, "user_secret_id");
     const hash = sha16("user_secret_id");
     assert.deepEqual(w.sqlite.stats.opens, [`gracehush-${hash}.db`]);
     assert.ok(!w.sqlite.files().join(" ").includes("secret"));
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 4);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 8);
     assert.equal((await db.getFirstAsync("PRAGMA journal_mode")).journal_mode, "wal");
     const tables = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map((r) => r.name);
-    for (const name of ["outbox", "entries_cache", "affirmations_cache", "mutations", "word_calendar"]) assert.ok(tables.includes(name), name);
+    for (const name of ["outbox", "entries_cache", "affirmations_cache", "mutations", "word_calendar", "bible_chapters", "reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) assert.ok(tables.includes(name), name);
     assert.ok(w.secure.items.has(`gracehush.dbkey.${hash}`));
     assert.equal(w.secure.options.get(`gracehush.dbkey.${hash}`).keychainAccessible, "when-unlocked-this-device-only");
     assert.ok(!w.logs.some((line) => line.includes("secret")));
@@ -106,6 +106,68 @@ async function databaseChecks() {
     await assert.rejects(() => database.migrate(db, [["CREATE TABLE ok (a TEXT)", "THIS IS NOT SQL"]]));
     assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 0);
     assert.equal((await db.getAllAsync("SELECT name FROM sqlite_master WHERE name = 'ok'")).length, 0);
+    await db.closeAsync();
+  });
+
+  await test("version 5 (prompt 42): a database of version 4 keeps every item, each a reflection with no name, and kind takes no other value", async (w) => {
+    const database = w.use("@/db/database");
+    const { MIGRATIONS } = w.use("@/db/schema");
+    const db = await w.sqlite.module.openDatabaseAsync("version4.db");
+    await database.migrate(db, MIGRATIONS.slice(0, 4));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 4);
+    await db.runAsync(
+      "INSERT INTO outbox (client_entry_id, input_type, text, status, next_attempt_at, created_at, updated_at) VALUES (?, 'text', 'v1.sealed', 'needs_action', 1000, 1000, 1000)",
+      "kept",
+    );
+    await database.migrate(db, MIGRATIONS.slice(0, 5));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 5);
+    const kept = await db.getFirstAsync("SELECT client_entry_id, text, status, kind, name, server_entry_id FROM outbox");
+    assert.deepEqual({ ...kept }, { client_entry_id: "kept", text: "v1.sealed", status: "needs_action", kind: "reflection", name: null, server_entry_id: null });
+    await assert.rejects(() => db.runAsync("UPDATE outbox SET kind = 'note'"), /CHECK/);
+    await db.closeAsync();
+  });
+
+  await test("version 6 (prompt 43): a database of version 5 keeps every item and gains the Bible's kept chapters, one row a chapter", async (w) => {
+    const database = w.use("@/db/database");
+    const { MIGRATIONS } = w.use("@/db/schema");
+    const db = await w.sqlite.module.openDatabaseAsync("version5.db");
+    await database.migrate(db, MIGRATIONS.slice(0, 5));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 5);
+    await db.runAsync(
+      "INSERT INTO outbox (client_entry_id, input_type, text, status, next_attempt_at, created_at, updated_at, kind, name) VALUES (?, 'text', 'v1.sealed', 'queued', 1000, 1000, 1000, 'prayer', 'v1.name')",
+      "kept",
+    );
+    await database.migrate(db, MIGRATIONS.slice(0, 6));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 6);
+    const kept = await db.getFirstAsync("SELECT client_entry_id, text, kind, name FROM outbox");
+    assert.deepEqual({ ...kept }, { client_entry_id: "kept", text: "v1.sealed", kind: "prayer", name: "v1.name" });
+    await db.runAsync("INSERT INTO bible_chapters (book_id, chapter, blocks_json, read_at) VALUES ('JHN', 3, '[]', 1)");
+    await assert.rejects(() => db.runAsync("INSERT INTO bible_chapters (book_id, chapter, blocks_json, read_at) VALUES ('JHN', 3, '[]', 2)"), /UNIQUE|PRIMARY/);
+    await assert.rejects(() => db.runAsync("INSERT INTO bible_chapters (book_id, chapter, read_at) VALUES ('JHN', 4, 1)"), /NOT NULL/);
+    const indexes = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'bible_chapters'")).map((r) => r.name);
+    assert.ok(indexes.includes("bible_chapters_read"), indexes.join(", "));
+    await db.closeAsync();
+  });
+
+  // Prompt 44: where an entry of the person's own was saved from. An item from before the version has none, and reads as Prayers
+  // (toItem); a reflection never has one.
+  await test("version 7 (prompt 44): a database of version 6 keeps every item and gains the outbox's origin, null for what was there", async (w) => {
+    const database = w.use("@/db/database");
+    const { MIGRATIONS } = w.use("@/db/schema");
+    const db = await w.sqlite.module.openDatabaseAsync("version6.db");
+    await database.migrate(db, MIGRATIONS.slice(0, 6));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 6);
+    await db.runAsync(
+      "INSERT INTO outbox (client_entry_id, input_type, text, status, next_attempt_at, created_at, updated_at, kind, name) VALUES (?, 'text', 'v1.sealed', 'queued', 1000, 1000, 1000, 'prayer', 'v1.name')",
+      "kept",
+    );
+    await database.migrate(db);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 8);
+    assert.equal(MIGRATIONS.length, 8);
+    const kept = await db.getFirstAsync("SELECT client_entry_id, text, kind, name, origin FROM outbox");
+    assert.deepEqual({ ...kept }, { client_entry_id: "kept", text: "v1.sealed", kind: "prayer", name: "v1.name", origin: null });
+    await db.runAsync("UPDATE outbox SET origin = 'today' WHERE client_entry_id = 'kept'");
+    assert.equal((await db.getFirstAsync("SELECT origin FROM outbox")).origin, "today");
     await db.closeAsync();
   });
 
@@ -223,6 +285,60 @@ async function outboxChecks() {
     await outbox.enqueue(audio("b"), 3000);
     const item = await outbox.get("b");
     assert.deepEqual([item.inputType, item.text, item.durationMs, item.mimeType], ["audio", null, 20000, "audio/mp4"]);
+  });
+
+  await test("a prayer (prompt 42) waits like a reflection: its kind, its name sealed like its words, the prayer an edit names, where it came from (prompt 44), and each list its kinds", async (w) => {
+    const { db, outbox } = await openAs(w);
+    await outbox.enqueue({ ...text("p", "Lord, guide my sister at her new job"), kind: "prayer", name: "Her new job" }, 1000);
+    await outbox.enqueue({ ...text("e", "Lord, hold my sister close"), kind: "prayer", name: null, editOf: "server-e", origin: "today" }, 2000);
+    await outbox.enqueue({ ...audio("v"), kind: "prayer", name: "Spoken for her", origin: "prayers" }, 3000);
+    await outbox.enqueue({ ...text("r"), name: "a name on a reflection", editOf: "server-r", origin: "today" }, 4000);
+    const stored = await row(db, "p");
+    assert.equal(stored.kind, "prayer");
+    assert.ok(stored.name.startsWith("v1.") && !stored.name.includes("Her new job"), "the name is sealed");
+    const p = await outbox.get("p");
+    assert.deepEqual([p.kind, p.name, p.text, p.serverEntryId], ["prayer", "Her new job", "Lord, guide my sister at her new job", null]);
+    const e = await outbox.get("e");
+    assert.deepEqual([e.kind, e.name, e.serverEntryId], ["prayer", null, "server-e"], "an edit names the prayer it changes");
+    const v = await outbox.get("v");
+    assert.deepEqual([v.kind, v.name, v.text], ["prayer", "Spoken for her", null]);
+    const r = await outbox.get("r");
+    assert.deepEqual([r.kind, r.name, r.serverEntryId], ["reflection", null, null], "a reflection keeps no name and names no prayer");
+    // Prompt 44: an entry of the person's own says where it was saved from; one that does not say reads as Prayers; a reflection
+    // has no origin, whatever it was given.
+    assert.deepEqual([p.origin, e.origin, v.origin, r.origin], ["prayers", "today", "prayers", null]);
+    assert.deepEqual([(await row(db, "p")).origin, (await row(db, "r")).origin], ["prayers", null], "stored as given, none for a reflection");
+    await db.runAsync("UPDATE outbox SET origin = NULL WHERE client_entry_id = 'p'");
+    assert.equal((await outbox.get("p")).origin, "prayers", "an item from before prompt 44 reads as Prayers");
+    // Prompt 44: Today and Profile list every kind; Prayers reads the prayers.
+    assert.deepEqual((await outbox.listPending()).map((one) => one.clientEntryId), ["r", "v", "e", "p"], "every kind, newest first");
+    assert.deepEqual((await outbox.listPending("reflection")).map((one) => one.clientEntryId), ["r"]);
+    assert.deepEqual((await outbox.listPending("prayer")).map((one) => one.clientEntryId), ["v", "e", "p"], "newest first");
+    await db.execAsync("PRAGMA wal_checkpoint(TRUNCATE)");
+    for (const name of w.sqlite.files()) {
+      const bytes = fs.readFileSync(require("node:path").join(w.sqlite.dir, name));
+      assert.ok(!bytes.includes("new job") && !bytes.includes("Spoken for her"), name);
+    }
+  });
+
+  await test("a refused prayer (prompt 42) goes back with its new words and name, Try again moves only what needs the person, and a reflection's item never becomes a prayer's", async (w) => {
+    const { outbox } = await openAs(w);
+    await outbox.enqueue({ ...text("p"), kind: "prayer", name: "First name" }, 1000);
+    await outbox.markNeedsAction("p", "TOO_SHORT", 1500);
+    await outbox.enqueue({ ...text("p", "a longer prayer for my sister"), kind: "prayer", name: "Second name" }, 2000);
+    const again = await outbox.get("p");
+    assert.deepEqual([again.status, again.text, again.name, again.createdAt], ["queued", "a longer prayer for my sister", "Second name", 1000]);
+    assert.equal(await outbox.requeue("p", 3000), false, "a queued item is left as it is");
+    await outbox.markNeedsAction("p", "AI_UNAVAILABLE", 3500);
+    assert.equal(await outbox.requeue("p", 4000), true);
+    const moved = await outbox.get("p");
+    assert.deepEqual([moved.status, moved.attempts, moved.lastErrorCode, moved.nextAttemptAt], ["queued", 0, null, 4000]);
+    assert.equal(await outbox.requeue("missing", 4000), false);
+    await outbox.enqueue(text("r"), 5000);
+    await outbox.markNeedsAction("r", "TOO_SHORT", 5500);
+    await outbox.enqueue({ ...text("r", "now a prayer with other words"), kind: "prayer", name: "x" }, 6000);
+    const still = await outbox.get("r");
+    assert.deepEqual([still.kind, still.status, still.text, still.name], ["reflection", "needs_action", WORDS, null]);
   });
 
   await test("nothing the person wrote is readable in the database files", async (w) => {
@@ -436,13 +552,18 @@ async function pureChecks() {
 
   await test("an outbox item is listed as an entry-shaped card without its words, and a server copy of it never shows twice", async (w) => {
     const { toPendingEntry, mergePending } = w.use("@/data/pendingEntries");
-    const item = (id, status, createdAt, extra = {}) => ({ clientEntryId: id, inputType: "text", text: WORDS, durationMs: null, mimeType: null, status, attempts: 0, nextAttemptAt: 0, lastErrorCode: null, serverEntryId: null, limitResetsAt: null, createdAt, ...extra });
+    const item = (id, status, createdAt, extra = {}) => ({ clientEntryId: id, inputType: "text", text: WORDS, durationMs: null, mimeType: null, status, attempts: 0, nextAttemptAt: 0, lastErrorCode: null, serverEntryId: null, limitResetsAt: null, kind: "reflection", name: null, origin: null, createdAt, ...extra });
     const shown = (s) => toPendingEntry(item("a", s, 1_700_000_000_000));
     assert.deepEqual(["queued", "sending", "needs_action", "limit_reached", "paused_auth"].map((s) => shown(s).status), ["pending", "processing", "failed", "pending", "pending"]);
     const card = shown("queued");
     assert.deepEqual([card.id, card.clientEntryId, card.transcript, card.isLocalOnly, card.isCrisis, card.devotional, card.scripture, card.prayer], ["a", "a", null, true, false, null, null, null]);
     assert.ok(!JSON.stringify(card).includes("secret"));
     assert.equal(toPendingEntry(item("b", "limit_reached", 1_700_000_000_000, { limitResetsAt: Date.UTC(2026, 9, 26) })).pending.resetsAt, "2026-10-26T00:00:00.000Z");
+    // Prompt 44: an entry of the person's own is a card with its words, its name and its day (Prayers' waiting card on Today), and
+    // its pending part says which tab it came from; a reflection's card still shows no words.
+    const own = toPendingEntry(item("p", "queued", 1_700_000_000_000, { kind: "prayer", name: "Mum", origin: "today" }));
+    assert.deepEqual([own.prayedAt, own.name, own.transcript, own.pending.origin, own.status], ["2023-11-14T22:13:20.000Z", "Mum", WORDS, "today", "pending"]);
+    assert.deepEqual([card.prayedAt, card.name, card.pending.origin], [null, null, null], "a reflection's card has no day, no name and no origin");
     const server = (id, clientEntryId, at) => ({ id, clientEntryId, createdAt: new Date(at).toISOString() });
     const merged = mergePending([server("s1", null, 1000), server("s2", "a", 3000), server("s3", "z", 2000)], [toPendingEntry(item("a", "queued", 4000)), toPendingEntry(item("b", "queued", 500))]);
     assert.deepEqual(merged.map((e) => e.id), ["a", "s3", "s1", "b"]);
@@ -794,6 +915,8 @@ async function accountChecks() {
       "@/services/affirmationScheduler": { __esModule: true, clearAffirmations: async () => void order.push("affirmations") },
       // 2026-11-18: the trial-end reminder goes too (expo-notifications cannot load in plain Node).
       "@/services/trialReminder": { __esModule: true, clearTrialReminder: async () => void order.push("trial reminder") },
+      // Prompt 45: the reading plans daily reminder goes too (expo-notifications cannot load in plain Node).
+      "@/services/readingReminder": { __esModule: true, clearReadingReminder: async () => void order.push("reading reminder") },
       // Step 30: the plan watch stops and RevenueCat logs out (react-native-purchases and expo cannot load in plain Node).
       "@/services/subscriptionSync": { __esModule: true, stopPlanWatch: () => void order.push("plan watch") },
       "@/services/revenuecat": { __esModule: true, endRevenueCatSession: async () => void order.push("revenuecat") },
@@ -808,6 +931,8 @@ async function accountChecks() {
       "@/services/wordCardShare": { __esModule: true, deleteWordPictures: () => void order.push("word picture") },
       // Step 39: a live talk ends first, while the session still works (the talk service needs expo-keep-awake and expo-audio).
       "@/services/scholarTalk": { __esModule: true, endLiveTalk: async () => void order.push("talk ended") },
+      // Prompt 46: the day's readings stop and the parts downloaded to this phone go (expo-audio's playlist cannot load here).
+      "@/services/readingPlayer": { __esModule: true, clearReadingAudio: async () => void order.push("reading audio") },
     };
     const mod = makeWorld2(w, extra);
     const database = mod.use("@/db/database");
@@ -816,6 +941,9 @@ async function accountChecks() {
     await settle();
     await mod.use("@/db/outbox").enqueue(text("a"));
     w.recordings.files.set("a", clock.now);
+    // Prompt 43: the Bible tab's last chapter is this account's too (the real store, over the loader's AsyncStorage).
+    const bible = mod.use("@/store/bibleStore").useBibleStore;
+    bible.getState().setLast({ bookId: "JHN", chapter: 3 });
     const originalStop = engine.stopSyncEngine;
     engine.stopSyncEngine = () => {
       order.push("engine stopped");
@@ -842,14 +970,25 @@ async function accountChecks() {
       `Scholar's voice, its parts and its session go too: ${order.join(" > ")}`,
     );
     assert.equal(order.filter((step) => step === "word picture").length, 1, `the picture of the word card made for the last share goes too, once: ${order.join(" > ")}`);
+    assert.ok(
+      order.indexOf("devotional audio") < order.indexOf("reading audio"),
+      `the day's readings stop and their parts go after the devotional's files: ${order.join(" > ")}`,
+    );
+    assert.equal(order.filter((step) => step === "reading audio").length, 1, "the readings' parts go once");
     assert.equal(order.filter((step) => step === "affirmations").length, 1, "the affirmation notifications are cleared once");
     assert.equal(order.filter((step) => step === "trial reminder").length, 1, "the trial reminder is cleared once");
+    assert.equal(order.filter((step) => step === "reading reminder").length, 1, "the reading reminder is cleared once");
+    assert.ok(
+      order.indexOf("trial reminder") < order.indexOf("reading reminder") && order.indexOf("reading reminder") < order.indexOf("plan watch"),
+      `the reading reminder is cleared after the trial reminder and before the plan watch stops: ${order.join(" > ")}`,
+    );
     assert.ok(
       order.indexOf("affirmations") < order.indexOf("trial reminder") && order.indexOf("trial reminder") < order.indexOf("plan watch"),
       `the trial reminder is cleared after the affirmations and before the plan watch stops: ${order.join(" > ")}`,
     );
     assert.ok(order.indexOf("plan watch") >= 0 && order.indexOf("plan watch") < order.indexOf("revenuecat"), `the plan watch stops before RevenueCat logs out: ${order.join(" > ")}`);
     assert.equal(order[order.length - 1], "analytics reset", `analytics resets last: ${order.join(" > ")}`);
+    assert.equal(bible.getState().last, null, "the Bible's last chapter is forgotten, so the next account opens at the books");
     await mod.use("@/services/account").signOutCleanup();
   });
 }

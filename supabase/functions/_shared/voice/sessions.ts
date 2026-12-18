@@ -102,3 +102,11 @@ export async function markSessionHeavy(admin: SupabaseClient, userId: string, id
     .eq("user_id", userId).eq("id", id);
   if (error) throw dbFailure("voice_session_heavy", error);
 }
+
+// The talk's mark taken back with its conversation's (2026-11-27, pieces.ts): only scholar-turn's lift calls it, in the moment it
+// takes back a mark that a piece of the turn alone had set. The talk is an ordinary one again: counted, with its cap.
+export async function clearSessionHeavy(admin: SupabaseClient, userId: string, id: string): Promise<void> {
+  const { error } = await admin.from("scholar_voice_sessions").update({ is_heavy: false })
+    .eq("user_id", userId).eq("id", id);
+  if (error) throw dbFailure("voice_session_clear", error);
+}

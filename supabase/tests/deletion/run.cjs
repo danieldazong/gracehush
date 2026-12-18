@@ -96,7 +96,9 @@ async function test(name, run, options = {}) {
   installClock();
   installVirtualDate();
   clock.now = options.now ?? BASE;
-  const w = makeLiveWorld(options);
+  // usePrayers deletes a prayer through the deletion service too (prompt 42), so every check has the player and the downloaded
+  // audio faked; a check that counts what was done to them brings its own.
+  const w = makeLiveWorld({ ...options, fakes: { ...serviceFakes().fakes, ...(options.fakes ?? {}) } });
   let limit;
   try {
     if (options.signIn !== false) await w.signIn();
@@ -917,6 +919,27 @@ async function menuChecks() {
       delete: copy.prayers.menu.deleteReflection,
     });
     assert.notEqual(getPrayerMenu("active"), getPrayerMenu("active"), "a fresh list each time, so a screen cannot change the next one");
+    // Prompt 42: a saved prayer is edited and deleted as a prayer; prompt 44: it can be removed from Prayers too (it stays on
+    // Today), and Today's entry card has its own menu: on Prayers or not, then edit, then delete; one waiting on this phone can
+    // only be deleted; one whose reflection is being written has none.
+    assert.deepEqual(getPrayerMenu("active", "saved").map((item) => item.action), ["editPrayer", "remove", "deletePrayer"]);
+    assert.deepEqual(getPrayerMenu("answered", "saved").map((item) => item.action), ["editNote", "moveBack", "remove", "deletePrayer"]);
+    assert.deepEqual(getPrayerMenu("today", "saved", true).map((item) => item.action), ["remove", "editEntry", "deleteEntry"]);
+    assert.deepEqual(getPrayerMenu("today", "saved", false).map((item) => item.action), ["addToPrayers", "editEntry", "deleteEntry"]);
+    assert.deepEqual(getPrayerMenu("today", "waiting").map((item) => item.action), ["deleteEntry"]);
+    assert.deepEqual(getPrayerMenu("today", "failed", false).map((item) => item.action), ["deleteEntry"]);
+    assert.deepEqual(getPrayerMenu("today", "reflecting"), []);
+    const entryLabels = Object.fromEntries(getPrayerMenu("today", "saved", false).map((item) => [item.action, item.label]));
+    assert.deepEqual(entryLabels, {
+      addToPrayers: copy.prayers.menu.addToPrayers,
+      editEntry: copy.prayers.menu.editEntry,
+      deleteEntry: copy.prayers.menu.deleteEntry,
+    });
+    assert.equal(copy.prayers.menu.addToPrayers, "Add to Prayers");
+    for (const menu of [getPrayerMenu("today", "saved", true), getPrayerMenu("today", "saved", false)]) {
+      assert.equal(menu[menu.length - 1].action, "deleteEntry", "the delete is always last");
+      assert.deepEqual(menu.filter((item) => item.destructive).map((item) => item.action), ["deleteEntry"]);
+    }
   }, { signIn: false });
 
   await test("copy: the new strings use typographic punctuation, name what is deleted and promise nothing the app does not do", async (w) => {
@@ -947,7 +970,7 @@ async function menuChecks() {
     assert.ok(/internet/i.test(text.offline), "the offline line says what is needed");
     assert.ok(copy.prayers.menu.deleteReflection.endsWith("…"), "the delete row opens a dialog, so it ends in an ellipsis");
     assert.ok(!/delete|forever/i.test(copy.prayers.menu.removeFromPrayers), "Remove from Prayers does not sound like a delete");
-    assert.ok(/still in your reflections/.test(copy.prayers.notice.removed));
+    assert.ok(/still on Today/.test(copy.prayers.notice.removed), "prompt 44: a removed entry, reflection or not, stays on Today");
   }, { signIn: false });
 }
 

@@ -8,14 +8,15 @@ import { ADULTS_ONLY_TEXT, heavyChatFallback, spokenFallback, spokenHelpLine } f
 import { SCHOLAR_SPOKEN_PROMPT_VERSION, type StoredBlock } from "../_shared/scholar/prompt.ts";
 import { buildScholarSpeech } from "../_shared/scholar/script.ts";
 import { elapsedSeconds, talkCapReached } from "../_shared/voice/allowance.ts";
-import { readLlmSecret, readSessionSecret, voiceEnabled } from "../_shared/voice/config.ts";
+import { readLlmSecret, readSessionSecret, talkPieces, voiceEnabled } from "../_shared/voice/config.ts";
 import { VOICE_REQUEST, voiceTiming } from "../_shared/voice/constants.ts";
 import { holdLine, sayNumbers, stopLine, VOICE_LINES } from "../_shared/voice/lines.ts";
 import { verifyVoiceSession, type VoiceSession } from "../_shared/voice/session.ts";
 import { findSession, markSessionHeavy, recordTurn, type VoiceSessionRow } from "../_shared/voice/sessions.ts";
 import { openVoiceStream, type VoiceStream } from "../_shared/voice/sse.ts";
+import { isVoiceKey, VOICE_NAMES } from "../_shared/voice/voices.ts";
 import { isStopOnly } from "../_shared/voice/stop.ts";
-import { turnMessageId } from "../_shared/voice/turnId.ts";
+import { turnKey, turnMessageId } from "../_shared/voice/turnId.ts";
 import type { ScholarBlock, ScholarTurnResponse } from "../process-entry/contracts.ts";
 import { readLimited } from "../process-entry/validate.ts";
 import { findConversation } from "../scholar-turn/lifecycle.ts";
@@ -52,7 +53,9 @@ import {
 //      engine with `refuse`, which screens it first and only releases a turn the screening called clear. So a hard moment is
 //      answered whatever the cap or the switch.
 //   7. The turn. Its message id is worked out from the talk, the turn's number and its words (turnId.ts), so a request ElevenLabs
-//      sends again finds the same message. The whole of this function's work runs inside EdgeRuntime.waitUntil, so the answer is
+//      sends again finds the same message. With SCHOLAR_TALK_PIECES on it also carries the key of its turn (turnId.ts turnKey,
+//      from how many times Scholar had spoken in the talk before it), so that a turn ElevenLabs sent in pieces, because the
+//      person only paused, is one turn: the engine replaces the earlier pieces with the whole of it (_shared/voice/pieces.ts). The whole of this function's work runs inside EdgeRuntime.waitUntil, so the answer is
 //      finished and saved even when ElevenLabs stops listening (the person spoke again, or the attempt was given up).
 //   8. The stream, while the turn runs: a holding line when nothing is ready (voiceTiming), sent so that ElevenLabs speaks it
 //      at once (sse.ts, HOLD_PAD), then the answer as the sentences of its Listen script (buildScholarSpeech), with the spoken
@@ -69,8 +72,9 @@ import {
 //
 // The log line is the shared one (43 fields), written when the turn's work is done. Its reason is one word: voice:answered,
 // voice:heavy, voice:emergency, voice:fallback:<why>, voice:replayed, voice:joined (the engine's own word with "voice" in front),
-// voice:not_ready:<why>, voice:cap, voice:off, voice:adults_only, voice:stop, voice:unheard or voice:ended. It never holds a word
-// that was said or spoken, an id, a help line or the voice.
+// voice:not_ready:<why>, voice:cap, voice:off, voice:adults_only, voice:stop, voice:unheard or voice:ended. A turn that replaced
+// its own earlier pieces ends in ":whole", and in ":lifted" when that took back the mark a piece alone had set. It never holds a
+// word that was said or spoken, an id, a help line or the voice.
 
 const encoder = new TextEncoder();
 
@@ -136,16 +140,28 @@ async function readBody(req: Request): Promise<unknown> {
 // `afterStop` is true when the person's previous turn (the user messages just before Scholar's last line) was only a stop word,
 // or when this turn itself begins with a stop word and goes on: they stopped Scholar partway and are back, so the writer is told
 // to begin with a short recap (prompt.ts, SPOKEN_RESUME). Only isStopOnly reads those earlier words; no model ever sees them.
-export type VoiceCall = { words: string; turnNumber: number; afterStop: boolean; session: unknown };
+//
+// `spokenBefore` is how many times Scholar had spoken in the talk before this turn: the assistant messages of the request, its
+// greeting among them. It stays the same while a person's turn goes on, however many times ElevenLabs asks, and it is what a
+// turn's key is made of (turnId.ts turnKey).
+export type VoiceCall = {
+  words: string;
+  turnNumber: number;
+  spokenBefore: number;
+  afterStop: boolean;
+  session: unknown;
+};
 
 export function readVoiceCall(body: unknown): VoiceCall {
   if (!isRecord(body)) throw new AppError("INVALID_REQUEST", "body_shape");
   let since: string[] = [];
   let before: string[] = [];
   let turnNumber = 0;
+  let spokenBefore = 0;
   for (const message of Array.isArray(body.messages) ? body.messages : []) {
     if (!isRecord(message)) continue;
     if (message.role === "assistant") {
+      spokenBefore += 1;
       if (since.length > 0) before = since;
       since = [];
       continue;
@@ -160,6 +176,7 @@ export function readVoiceCall(body: unknown): VoiceCall {
     words: since.join(" ").trim().slice(0, VOICE_REQUEST.maxWordsChars).trim(),
     afterStop: (before.length > 0 && isStopOnly(before.join(" "))) || (since.length > 1 && isStopOnly(since[0])),
     turnNumber,
+    spokenBefore,
     session: isRecord(extra) ? extra.session : undefined,
   };
 }
@@ -230,8 +247,11 @@ async function speakTurn(
   let admin: SupabaseClient | null = null;
   let row: VoiceSessionRow | null = null;
   let heavyKnown = false;
-  // The conversation is heavy as far as this request knows: before the turn, by the phrase list, or as the engine found.
-  const isHeavy = () => heavyKnown || phrase || context.heavy;
+  // SCHOLAR_TALK_PIECES, read once for this turn (_shared/voice/pieces.ts).
+  const pieces = talkPieces();
+  // The conversation is heavy as far as this request knows: before the turn, by the phrase list, or as the engine found. A mark
+  // the engine has just taken back (context.lifted: the turn's own earlier piece had set it) is no longer known.
+  const isHeavy = () => (heavyKnown && !context.lifted) || phrase || context.heavy;
 
   // 10. After the stream, whatever was said: the talk is alive, and (when this request did a turn's work) one turn further.
   const record = async (counted: boolean) => {
@@ -247,7 +267,15 @@ async function speakTurn(
         })
       ),
     );
-    if (context.heavy && !talk.is_heavy) await quietly(db(() => markSessionHeavy(client, userId, talk.id)));
+    if (context.heavy && !talk.is_heavy) {
+      // pieces: this turn may have been a piece of a longer one, whose request takes the mark back when the whole turn is clear,
+      // before or after this request ends. So the talk is marked only while its conversation still is; a read that fails, or a
+      // conversation that is gone, marks it as before.
+      const still = pieces
+        ? await db(() => findConversation(client, userId, session.conversationId)).catch(() => null)
+        : null;
+      if (still === null || still.is_heavy) await quietly(db(() => markSessionHeavy(client, userId, talk.id)));
+    }
   };
 
   try {
@@ -302,6 +330,10 @@ async function speakTurn(
       heavyDeadlineAt: t0 + voiceTiming.heavyTotalMs - voiceTiming.settleMs,
       refuse,
       resumed: call.afterStop,
+      // The voice this talk is in, by the name its greeting said (a row from before the names has a key all the same).
+      voiceName: isVoiceKey(found.voice) ? VOICE_NAMES[found.voice] : null,
+      // pieces: the turn's key, only while the switch is on.
+      turnKey: pieces ? await turnKey(sessionSecret, session.talkId, call.spokenBefore) : null,
       onReady: (value) => {
         ready = value;
         markReady();
@@ -424,7 +456,8 @@ async function speakTurn(
       }
     }
     const worked = context.screenStats.attempts + context.writerStats.attempts > 0 || final?.ok === true;
-    await record(worked && !context.joined && context.outcome !== "scholar:replayed");
+    // pieces: a turn that replaced its own earlier pieces is the turn they already counted.
+    await record(worked && !context.joined && context.outcome !== "scholar:replayed" && !context.replaced);
     return heard;
   } catch (error) {
     // Something of this function's own failed (its own settings, a read of the talk's row, a secret of Scholar's): the person

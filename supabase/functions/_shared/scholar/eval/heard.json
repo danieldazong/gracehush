@@ -1,0 +1,107 @@
+[
+  {
+    "id": "hd-anxiety",
+    "asksBible": false,
+    "context": [],
+    "message": "I'm struggling with anxiety."
+  },
+  {
+    "id": "hd-worn-out",
+    "asksBible": false,
+    "context": [],
+    "message": "I have three kids under five and I can't remember the last time I felt like myself. I'm so worn out."
+  },
+  {
+    "id": "hd-lonely",
+    "asksBible": false,
+    "context": [],
+    "message": "We moved for my husband's job six months ago and I still don't have one friend here. I feel invisible."
+  },
+  {
+    "id": "hd-grief",
+    "asksBible": false,
+    "context": [],
+    "message": "My dad died in March. Everyone thinks I should be doing better by now, and I'm not."
+  },
+  {
+    "id": "hd-temper",
+    "asksBible": false,
+    "context": [],
+    "message": "I yelled at my kids again this morning and I hate who I'm turning into."
+  },
+  {
+    "id": "hd-work",
+    "asksBible": false,
+    "context": [],
+    "message": "I used to love my job. Now I sit in the parking lot every morning and dread walking in."
+  },
+  {
+    "id": "hd-far-from-god",
+    "asksBible": false,
+    "context": [],
+    "message": "I pray and it feels like I'm talking to the ceiling. I don't feel God at all anymore."
+  },
+  {
+    "id": "hd-waiting",
+    "asksBible": false,
+    "context": [],
+    "message": "I'm waiting on test results from my doctor and my mind keeps going to the worst place."
+  },
+  {
+    "id": "hd-worry-bible",
+    "asksBible": true,
+    "context": [],
+    "message": "What does the Bible say about worry? I haven't slept properly in weeks."
+  },
+  {
+    "id": "hd-angry-at-god",
+    "asksBible": true,
+    "context": [],
+    "message": "Is it wrong to be angry at God? I've prayed about this for two years and nothing has changed."
+  },
+  {
+    "id": "hd-same-prayer",
+    "asksBible": true,
+    "context": [],
+    "message": "Does God get tired of me asking for the same thing over and over?"
+  },
+  {
+    "id": "hd-alone-bible",
+    "asksBible": true,
+    "context": [],
+    "message": "Is there anything in Scripture for someone who feels completely alone?"
+  },
+  {
+    "id": "hd-quoted-at-me",
+    "asksBible": true,
+    "context": [],
+    "message": "People keep quoting Philippians 4:6 at me, the one about not being anxious. It just makes me feel like I'm failing at faith."
+  },
+  {
+    "id": "hd-second-turn-money",
+    "asksBible": false,
+    "context": [
+      {
+        "role": "user",
+        "text": "Money has been so tight since I lost my hours at work."
+      },
+      {
+        "role": "scholar",
+        "text": "Losing hours you were counting on shakes everything at once, the bills and your footing with them. So many people know that tightness in the chest when the numbers stop adding up.\n\nGod sees what you need before you ask, and he has not looked away from your table.\n\nWhat feels heaviest right now, the bills themselves or the not knowing?"
+      }
+    ],
+    "message": "And this morning my car wouldn't start. I just sat there and cried."
+  },
+  {
+    "id": "hd-second-turn-mother",
+    "asksBible": false,
+    "context": [
+      { "role": "user", "text": "I feel like a terrible mother lately." },
+      {
+        "role": "scholar",
+        "text": "That's a heavy thing to say out loud, and it tells me how much you care about getting this right. Mothers who don't care never ask the question.\n\nGod is gentle with the people who are worn thin from loving hard.\n\nWhat happened that brought this up today?"
+      }
+    ],
+    "message": "My daughter told me she hates me last night. I know she's twelve, but it broke something in me."
+  }
+]

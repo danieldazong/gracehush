@@ -13,6 +13,7 @@ import {
   type ElevenLabsConfig,
   readElevenLabsConfig,
   readSessionSecret,
+  talkHum,
   voiceEnabled,
 } from "../_shared/voice/config.ts";
 import { VOICE_SESSION_TTL_MS, VOICE_START } from "../_shared/voice/constants.ts";
@@ -294,6 +295,8 @@ async function run(req: Request, context: Context): Promise<Response> {
     voice,
     heavy,
     limits: allowance.limits,
+    // The wordless "mm" (2026-11-26): the switch's word, and never in a heavy conversation, whatever the switch says.
+    hum: heavy ? "off" : talkHum(),
   };
   return jsonResponse(200, body, corsHeaders);
 }

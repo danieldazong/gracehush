@@ -98,6 +98,16 @@ export function ReflectionFailed({ onReturn }: { onReturn: () => void }) {
   );
 }
 
+// A reflection asked of a saved prayer ("Reflect on this", prompt 42) that could not be made: the server put the prayer back as it
+// was, and it is on Prayers.
+export function ReflectionPrayerKept({ onReturn }: { onReturn: () => void }) {
+  return (
+    <MessageView title={states.prayerKept.title} body={states.prayerKept.body}>
+      <PrimaryButton label={states.prayerKept.back} onPress={onReturn} />
+    </MessageView>
+  );
+}
+
 export function ReflectionNotFound({ onReturn }: { onReturn: () => void }) {
   return (
     <MessageView title={states.notFound}>

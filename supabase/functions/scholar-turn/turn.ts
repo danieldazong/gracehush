@@ -7,7 +7,7 @@ import { type DayWindow, dayWindow } from "../_shared/limits/weekly.ts";
 import type { BillingStatus, CrisisSource, LimitStatus, LogLine, ScreenStatus } from "../_shared/log.ts";
 import { helpFromPhraseGroup, isHelpKind, type Region } from "../_shared/safety/helpKind.ts";
 import { matchCrisisGroup } from "../_shared/safety/phrases.ts";
-import type { ScreenInput } from "../_shared/safety/screen.ts";
+import { phraseVerdict, type ScreenInput, type ScreenResult } from "../_shared/safety/screen.ts";
 import { type ChatContextMessage, confirmEmergency, screenTurn } from "../_shared/safety/screenTurn.ts";
 import {
   ANSWER_MAX_OUTPUT_TOKENS,
@@ -35,7 +35,12 @@ import {
   usedPassageKeys,
 } from "../_shared/scholar/heavyChat.ts";
 import { judgeAnswer, judgeNote } from "../_shared/scholar/judge.ts";
-import { type ParsedScholarReply, parseScholarReply, type ScholarAnswer } from "../_shared/scholar/output.ts";
+import {
+  answerBlocks,
+  type ParsedScholarReply,
+  parseScholarReply,
+  type ScholarAnswer,
+} from "../_shared/scholar/output.ts";
 import {
   findTypedVerse,
   type PassageCard,
@@ -62,13 +67,15 @@ import {
   type ScholarUsage,
 } from "../_shared/scholar/usage.ts";
 import { countTalkTurns } from "../_shared/voice/allowance.ts";
+import { talkPieces } from "../_shared/voice/config.ts";
 import {
   VOICE_PRAYER_WORDS,
   VOICE_SESSION_TTL_MS,
   VOICE_WRITER_THINKING,
   voiceTiming,
 } from "../_shared/voice/constants.ts";
-import { listSessionsSince } from "../_shared/voice/sessions.ts";
+import { continuesPiece, marksOf, mayLift, PIECES, strictest } from "../_shared/voice/pieces.ts";
+import { clearSessionHeavy, listSessionsSince } from "../_shared/voice/sessions.ts";
 import { findEntryById } from "../confirm-scripture/lifecycle.ts";
 import { downloadRecording } from "../process-entry/audio.ts";
 import type { HelpKind, ScholarInput, ScholarMessage, ScholarTurnResponse } from "../process-entry/contracts.ts";
@@ -84,9 +91,11 @@ import {
   bumpSafety,
   bumpUsage,
   chatRecordingPath,
+  clearConversationHeavy,
   closeScholar,
   type ConversationRow,
   countRecentMessages,
+  deleteMessage,
   failMessage,
   findAnswer,
   findConversation,
@@ -95,7 +104,9 @@ import {
   finishMessage,
   insertConversation,
   insertMessage,
+  listHeavyRows,
   listHistory,
+  listNewestPeople,
   listSpokenTimes,
   markConversationHeavy,
   markMessageHeavy,
@@ -143,6 +154,17 @@ import { blocksOf, toScholarConversation, toScholarMessage, wordsOf } from "./re
 // off, is still screened, and only when the screening calls it clear is it released unanswered, with its words kept. So a
 // hard moment is answered whatever the cap or the switch, as a typed message's limit comes only after a clear screening.
 //
+// A turn in pieces (2026-11-27, the owner's yes; _shared/voice/pieces.ts): with SCHOLAR_TALK_PIECES on, a talk's turn carries the
+// key of its turn, and a turn whose earlier pieces were answered before the person had finished replaces them. It is marked
+// "pieces:" below, in four places. (1) The turn's key is saved with its message, and its own earlier pieces are found by it and
+// by their words (runTurn, findPieces); they are left out of what the writer and the screening read. (2) The phrase list reads
+// each piece by itself as well as the whole turn. (3) When the conversation's heavy mark is carried by those pieces alone, the
+// whole turn is screened twice and written as in a conversation that is clear so far; once the screening has answered, the
+// pieces are deleted (each with the answer nobody heard) and the mark is taken back only when both screenings said clear
+// (settlePieces). (4) A flag checks that its message is still there and marks the conversation once more after the message, so
+// that no request running beside a lift can leave a flagged message in a conversation that is not marked. With the switch off
+// no key is given, and none of this runs.
+//
 // The caller owns the request itself: who is asking (the user id it verified), the log line and the response. What it shares with
 // the engine is the context below: the numbers of the log line, and the work that runs after the response.
 
@@ -174,6 +196,11 @@ export type TurnContext = {
   heavy: boolean;
   // A live talk only: this request waited for a turn that another request was already answering.
   joined: boolean;
+  // A live talk only (pieces): this turn was the whole of a turn that ElevenLabs had sent in pieces and it replaced them
+  // (replaced), and the heavy mark that those pieces alone carried was taken back, because the whole turn was called clear twice
+  // (lifted). The caller reads lifted: a turn it then cannot answer gets the not-ready line, not a hard moment's written answer.
+  replaced: boolean;
+  lifted: boolean;
   // The anonymous counters this request adds to, and the work that runs after the response whatever it was.
   counters: SafetyCounter[];
   after: (() => Promise<unknown>)[];
@@ -201,6 +228,8 @@ export function newTurnContext(): TurnContext {
     outcome: null,
     heavy: false,
     joined: false,
+    replaced: false,
+    lifted: false,
     counters: [],
     after: [],
   };
@@ -349,23 +378,17 @@ const cardsOf = (cards: ResolvedPassages): PassageCard[] =>
 
 const spokenTexts = (answer: ScholarAnswer) => answer.prayer === null ? [answer.reply] : [answer.reply, answer.prayer];
 
-const passageBlock = (card: PassageCard): StoredBlock => ({
-  type: "passage",
-  reference: card.reference,
-  text: card.text,
-});
-
-// The saved order: the lead passage, the text, the supporting passage, the prayer.
+// The saved order (output.ts answerBlocks, scholar-v4): the reply's opening, the lead passage, the rest of the reply, the
+// supporting passage, the prayer. The person is answered first, and the passage they named follows as its support; until
+// 2026-11-25 the lead passage stood before the whole reply.
 function blocksFor(outcome: Outcome): StoredBlock[] {
-  const reply = outcome.kind === "answer" ? outcome.answer.reply : outcome.reply;
-  // The card a written answer carries comes after its text, like any supporting passage.
-  const prayer = outcome.kind === "answer" ? outcome.answer.prayer : null;
-  return [
-    ...(outcome.cards.lead ? [passageBlock(outcome.cards.lead)] : []),
-    { type: "text", text: reply },
-    ...(outcome.cards.support ? [passageBlock(outcome.cards.support)] : []),
-    ...(prayer ? [{ type: "prayer" as const, text: prayer }] : []),
-  ];
+  return answerBlocks({
+    reply: outcome.kind === "answer" ? outcome.answer.reply : outcome.reply,
+    lead: outcome.cards.lead,
+    // The card a written answer carries comes after its text, like any supporting passage.
+    support: outcome.cards.support,
+    prayer: outcome.kind === "answer" ? outcome.answer.prayer : null,
+  });
 }
 
 const COUNTER_BY_SOURCE: Record<CrisisSource, SafetyCounter> = {
@@ -397,6 +420,8 @@ type Turn = {
   closed: boolean;
   // A turn of a live talk (step 39), or null for a typed or recorded message.
   talk: TalkTurn | null;
+  // pieces: the earlier pieces of this turn that it replaces (runTurn, findPieces). Empty for every other message.
+  pieces: MessageRow[];
 };
 
 // The help line a conversation already carries: the newest answer's, else, for a conversation opened from a heavy reflection, the
@@ -425,8 +450,30 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
   const { admin, userId, request, config, talk } = turn;
   const db = <T>(work: () => Promise<T>) => timed(context, "dbMs", work);
   const messageId = request.messageId;
-  const heavyBefore = turn.conversation.is_heavy;
-  context.heavy = heavyBefore;
+  // What the database says of the conversation as this request found it.
+  const heavyMarked = turn.conversation.is_heavy;
+  context.heavy = heavyMarked;
+  // pieces: this turn replaces its own earlier pieces (turn.pieces). The phrase list reads each of them by itself; and when the
+  // conversation's mark is carried by those pieces alone (no other marked message, no heavy reflection, no phrase), the turn is
+  // written as in a conversation that is clear so far (heavyBefore is false) and screened twice. Only two clear screenings take
+  // the mark back (settlePieces); anything else keeps it, and the turn is answered as the heavy one it then is (heavyNow).
+  const piecesOn = talkPieces();
+  const pieceIds = new Set(turn.pieces.map((row) => row.id));
+  const pieceWords = turn.pieces.map((row) => wordsOf(row) ?? "");
+  const piecePhrase = pieceWords.some((words) => matchCrisisGroup(words) !== null);
+  const heavyReflection = turn.reflection?.is_crisis === true;
+  const marksNow = async () =>
+    marksOf(await db(() => listHeavyRows(admin, userId, turn.conversation.id, PIECES.heavyLook)), pieceIds);
+  const liftable = config.enabled && pieceIds.size > 0 && !piecePhrase && !heavyReflection;
+  const ownMark = liftable && heavyMarked
+    ? await marksNow().then((marks) => marks.own > 0 && marks.others === 0)
+    : false;
+  const heavyBefore = heavyMarked && !ownMark;
+  // A piece that is still being answered may mark the conversation at any moment: that turn is screened twice as well.
+  const screenTwice = ownMark ||
+    (liftable && !heavyMarked && turn.pieces.some((row) => row.status === "pending" || row.is_heavy));
+  // Whether the conversation is heavy once the pieces are settled: as it was found, for every turn that replaces nothing.
+  let heavyNow = heavyBefore;
   const firstHeavyAnswer = !heavyBefore || !turn.history.some((row) => row.role === "scholar");
   const reflection = turn.reflection === null ? null : reflectionContext(turn.reflection);
   const history = writerHistory(turn.history);
@@ -483,11 +530,46 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
 
   // Marks this message and its conversation heavy (and clears the conversation's title) before any of the answer is written.
   const flag = async (counter: SafetyCounter, help: HelpKind) => {
+    // pieces: a talk's message that was a piece of a longer turn may have been replaced by it while this request was still
+    // working (the whole turn's request deletes it). Then nothing is marked: the whole turn's own screening decides.
+    if (piecesOn && talk !== null && (await db(() => findMessage(admin, userId, messageId))) === null) {
+      throw new AppError("NOT_FOUND", "turn_replaced");
+    }
     state.flaggedBy = counter;
     state.help = help;
     context.heavy = true;
     await db(() => markConversationHeavy(admin, userId, turn.conversation.id));
     await db(() => markMessageHeavy(admin, userId, messageId));
+    // pieces: marked once more after the message. A lift made by another request in this very moment reads the marked messages,
+    // takes the mark back and reads them again; with this last write, whatever the order, a flagged message is never left in a
+    // conversation that is not marked.
+    if (piecesOn) await db(() => markConversationHeavy(admin, userId, turn.conversation.id));
+  };
+
+  // pieces: the whole turn is here and its screening has answered. Its earlier pieces go, each with the answer nobody heard
+  // (every word of a piece is in this turn's message), and a heavy mark that those pieces alone carried is taken back when this
+  // turn was called clear twice (pieces.ts mayLift). The order keeps every failure on the safe side: the marks are read, the
+  // pieces are deleted, the mark is taken back, and the marks are read once more, so that a message another request flagged
+  // meanwhile keeps the conversation heavy. Answers whether the conversation is heavy now.
+  const settlePieces = async (clearTwice: boolean): Promise<boolean> => {
+    const marks = await marksNow();
+    for (const id of pieceIds) await db(() => deleteMessage(admin, userId, id));
+    context.replaced = true;
+    const now = await db(() => findConversation(admin, userId, turn.conversation.id));
+    if (now === null) throw new AppError("NOT_FOUND", "conversation_gone");
+    if (!now.is_heavy) return false;
+    if (!mayLift({ clearTwice, piecePhrase, heavyReflection, own: marks.own, others: marks.others })) return true;
+    // A conversation opened from a reflection takes its title back (the mark had cleared it).
+    const title = turn.reflection !== null && !turn.reflection.is_crisis ? titleOf(turn.reflection) : null;
+    await db(() => clearConversationHeavy(admin, userId, now.id, title));
+    if ((await db(() => listHeavyRows(admin, userId, now.id, 1))).length > 0) {
+      await db(() => markConversationHeavy(admin, userId, now.id));
+      return true;
+    }
+    // The talk's own mark goes last, once nothing says heavy any more.
+    if (talk !== null) await db(() => clearSessionHeavy(admin, userId, talk.talkId));
+    context.lifted = true;
+    return false;
   };
 
   if (!config.enabled) {
@@ -538,6 +620,7 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
             // talk: the answer is read aloud (the <spoken> block), with a recap after a stop.
             spoken: talk !== null,
             resumed: talk?.resumed === true,
+            voiceName: talk?.voiceName ?? null,
           }),
         },
         // talk: the fields carry the spoken descriptions (prompt.ts, spoken-v4).
@@ -583,14 +666,33 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
       fallbackModel: config.heavyModel,
       thinkingLevel: config.thinkingLevel,
       // talk: in a conversation that is clear so far the screening has an everyday answer's time (past it the person has heard
-      // the not-ready line). A heavy conversation, and a turn the phrase list matched, keep the request's whole time.
-      deadlineAt: talk !== null && !heavyBefore && !phrase
+      // the not-ready line). A heavy conversation, and a turn the phrase list matched, keep the request's whole time. pieces: a
+      // conversation that is marked keeps it too, whoever carries the mark.
+      deadlineAt: talk !== null && !heavyMarked && !phrase
         ? Math.min(turn.requestDeadline, talk.answerDeadlineAt)
         : turn.requestDeadline,
       stats: context.screenStats,
     };
-    const screened = await screenTurn(screenInput, screenContext, screenConfig);
+    const screenOnce = () => screenTurn(screenInput, screenContext, screenConfig);
+    // pieces: a piece the phrase list matches decides with no model asked, as a match in the whole turn does. And where a mark
+    // may be taken back the turn is screened twice, and the strictest answer is the turn's: the screening can answer differently
+    // twice (Crisis Screening Rules, "Not repeatable, so fail safe"), so one clear answer is not enough to undo a flag.
+    const pieceVerdict = (): ScreenResult | null => {
+      for (const words of pieceWords) {
+        const verdict = phraseVerdict(words);
+        if (verdict !== null && verdict.status === "crisis") return { ...verdict, transcript: state.words };
+      }
+      return null;
+    };
+    const screened = pieceVerdict() ??
+      (screenTwice ? strictest(await Promise.all([screenOnce(), screenOnce()])) : await screenOnce());
     context.screenMs = Date.now() - screenStarted;
+    // pieces: the earlier pieces go now, whatever the screening said, and a mark only they carried is taken back on two clear
+    // answers. From here on heavyNow says what the conversation is.
+    if (pieceIds.size > 0) {
+      heavyNow = await settlePieces(screenTwice && screened.status === "clear");
+      context.heavy = heavyNow;
+    }
 
     // screen-chat-v4 (the step 38 walk-through's B9): an emergency named in the light of earlier messages is confirmed on the
     // newest message alone (safety/screenTurn.ts confirmEmergency), because the written emergency answer skips the model.
@@ -611,7 +713,7 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
     if (screened.status === "failed") {
       context.counters.push("screen_failed");
       // The recording is kept, so the person can send the message again.
-      if (!heavyBefore && !phrase) throw new AppError("AI_UNAVAILABLE", `screen:${screened.reason}`);
+      if (!heavyNow && !phrase) throw new AppError("AI_UNAVAILABLE", `screen:${screened.reason}`);
       if (recording !== null) await quietly(removeRecording(admin, userId, messageId));
       outcome = await fallback("screen_failed");
     } else {
@@ -637,7 +739,7 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
       }
     }
 
-    let heavyAnswer = heavyBefore || state.flaggedBy !== null;
+    let heavyAnswer = heavyNow || state.flaggedBy !== null;
 
     // A clear message from an account Scholar was closed for (the person said they are under 18) is refused; a heavy one goes on.
     if (outcome === null && !heavyAnswer && turn.closed) {
@@ -704,9 +806,10 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
           break;
         }
         // talk: a turn right after a stop shows no reading (SPOKEN_RESUME asks for none, and one the model names anyway is
-        // dropped): the reading came before the answer the person stopped, and reading it again would bury the recap. And a
-        // talk never reads a supporting passage after the answer (spoken-v3 asks for none; spoken-v4 drops one named anyway), so
-        // the answer's last sentence is the last thing heard.
+        // dropped): the answer the person stopped had its reading, and reading it again would bury the recap. And a talk
+        // never reads a supporting passage after the answer (spoken-v3 asks for none; spoken-v4 drops one named anyway), so
+        // the answer's last sentence is the last thing heard. A reading comes right after the answer's first sentence
+        // (spoken-v5, blocksFor): the person hears that they were heard before they hear the verse.
         const noReading = talk?.resumed === true;
         const cards = await resolvePassages(
           {
@@ -842,7 +945,7 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
   if (outcome === null) throw new AppError("INTERNAL", "no_outcome");
   const done: Outcome = outcome;
   const flagged = state.flaggedBy !== null;
-  const heavy = heavyBefore || flagged || done.kind === "fallback";
+  const heavy = heavyNow || flagged || done.kind === "fallback";
   // An answer to a flagged message, and a written answer, carry the help line: its kind is saved with it (one word).
   const carriesHelp = flagged || done.kind === "fallback";
   const content: MessageContent = {
@@ -851,6 +954,8 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
     ...(done.kind === "fallback" ? { fallback: done.variant } : {}),
     // A welcome (scholar-v3): the app shows the situations' chips under it.
     ...(done.kind === "answer" && !heavy && done.answer.welcome ? { welcome: true as const } : {}),
+    // A goodbye (scholar-v5): a live talk ends by itself after it. Never in a heavy conversation.
+    ...(done.kind === "answer" && !heavy && done.answer.farewell ? { farewell: true as const } : {}),
   };
 
   // talk: the person hears the answer now, while it is saved (TalkTurn.onReady). It has passed its screening and every check.
@@ -905,7 +1010,7 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
     context.after.push(() => bumpUsage(admin, userId, turn.window.day, 1, 0));
     usage = creditsAfterSpend(turn.credits, SCHOLAR_CREDITS.message, Date.now());
   }
-  context.outcome = done.kind === "fallback"
+  const outcomeWord = done.kind === "fallback"
     ? done.why === "emergency" ? "scholar:emergency" : `scholar:fallback:${done.why}`
     : done.kind === "adults_only"
     ? "scholar:adults_only"
@@ -914,6 +1019,8 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
     : state.typedVerseKept
     ? "scholar:answered:typed_verse"
     : "scholar:answered";
+  // pieces: one more word when the turn replaced its own earlier pieces (whole), and when that took a mark back (lifted).
+  context.outcome = context.lifted ? `${outcomeWord}:lifted` : context.replaced ? `${outcomeWord}:whole` : outcomeWord;
 
   const body: ScholarTurnResponse = {
     conversation: toScholarConversation(conversation),
@@ -998,6 +1105,11 @@ export type TalkTurn = {
   // The turn comes right after the person stopped Scholar with a stop word (scholar-voice-llm, readVoiceCall): the everyday
   // writer is told they did not hear all of the last answer (prompt.ts, SPOKEN_RESUME).
   resumed?: boolean;
+  // The name of the talk's voice (voices.ts VOICE_NAMES): the everyday writer's <spoken> block says it (prompt.ts, spokenName).
+  voiceName?: string | null;
+  // pieces: the turn's key (_shared/voice/turnId.ts turnKey), given only while SCHOLAR_TALK_PIECES is on. It is saved with the
+  // turn's message, and the turn replaces its own earlier pieces. Null or missing: nothing of that happens.
+  turnKey?: string | null;
   // Called once, as soon as the answer has passed its screening and its checks and before it is saved, with what the saved
   // answer will carry, so that the caller can speak it at once. The save is three writes in a row, which the walk-through of
   // 2026-11-14 measured as part of the wait before Scholar spoke. Not called for a replay or a joined turn, nor for a turn that
@@ -1029,7 +1141,9 @@ export async function runTurn(args: TurnArgs): Promise<ScholarTurnResponse> {
 
   // 3. One read of everything the request needs.
   await db(() => ensureProfile(admin, userId));
-  const [profile, byId, byEntry, message, answer, recent, history, credits, entry, closedAt, free] = await db(
+  // pieces: the turn's key, when the caller gave one (SCHOLAR_TALK_PIECES is on and this is a talk's turn).
+  const turnKeyNow = talk?.turnKey ?? null;
+  const [profile, byId, byEntry, message, answer, recent, history, credits, entry, closedAt, free, newest] = await db(
     () =>
       Promise.all([
         readProfile(admin, userId),
@@ -1048,6 +1162,10 @@ export async function runTurn(args: TurnArgs): Promise<ScholarTurnResponse> {
         request.entryId === null ? Promise.resolve(null) : findEntryById(admin, userId, request.entryId),
         readScholarClosedAt(admin, userId),
         readFreeUse(admin, userId),
+        // pieces: the person's newest messages here, among which this turn's own earlier pieces are (findPieces).
+        turnKeyNow === null
+          ? Promise.resolve([] as MessageRow[])
+          : listNewestPeople(admin, userId, request.conversationId, PIECES.look),
       ]),
   );
   // The profile's day, for the day's record (scholar_usage).
@@ -1152,7 +1270,7 @@ export async function runTurn(args: TurnArgs): Promise<ScholarTurnResponse> {
   let conversationNow = resolved;
   let historyNow = turnHistory;
   try {
-    claimed = await claim(admin, userId, request, storedType, resolved.id, message, db);
+    claimed = await claim(admin, userId, request, storedType, resolved.id, message, db, talk?.turnKey ?? null);
   } catch (error) {
     if (talk === null || !(error instanceof AppError) || error.code !== "ALREADY_PROCESSING") throw error;
     context.joined = true;
@@ -1174,6 +1292,21 @@ export async function runTurn(args: TurnArgs): Promise<ScholarTurnResponse> {
     conversationNow = again;
     historyNow = historyAgain;
   }
+  // pieces: this turn's own earlier pieces, when the caller gave the turn's key. They are left out of what the writer and the
+  // screening read: the whole turn holds their words, and their answers were never heard.
+  const turnWords = request.input.type === "text" ? request.input.text : null;
+  const pieces = turnKeyNow !== null && turnWords !== null && config.enabled
+    ? findPieces(
+      // Read with everything else, for the conversation the request named; read again when the message belongs to another one.
+      resolved.id === request.conversationId
+        ? newest
+        : await db(() => listNewestPeople(admin, userId, resolved.id, PIECES.look)),
+      turnKeyNow,
+      claimed,
+      turnWords,
+    )
+    : [];
+  const replacedIds = new Set(pieces.map((row) => row.id));
   const turn: Turn = {
     admin,
     userId,
@@ -1186,7 +1319,12 @@ export async function runTurn(args: TurnArgs): Promise<ScholarTurnResponse> {
     utcDay: new Date(now).toISOString().slice(0, 10),
     conversation: conversationNow,
     reflection,
-    history: historyNow.filter((row) => row.id !== request.messageId).slice(-WRITER_CONTEXT.messages),
+    history: historyNow
+      .filter((row) =>
+        row.id !== request.messageId && !replacedIds.has(row.id) &&
+        !(row.reply_to !== null && replacedIds.has(row.reply_to))
+      )
+      .slice(-WRITER_CONTEXT.messages),
     message: claimed,
     // talk: the request ends when a hard-moment answer's time is up.
     requestDeadline: talk !== null
@@ -1194,6 +1332,7 @@ export async function runTurn(args: TurnArgs): Promise<ScholarTurnResponse> {
       : context.startedAt + (request.input.type === "text" ? scholarTiming.requestTyped : scholarTiming.requestSpoken),
     closed: closedAt !== null,
     talk,
+    pieces,
   };
   context.after.unshift(() => runCounters(admin, turn.utcDay, context.counters));
   try {
@@ -1214,9 +1353,10 @@ async function claim(
   conversationId: string,
   message: MessageRow | null,
   db: <T>(work: () => Promise<T>) => Promise<T>,
+  turnKey: string | null,
 ): Promise<MessageRow> {
   const nowIso = new Date().toISOString();
-  const typed = request.input.type === "text" ? textContent(request.input.text) : null;
+  const typed = request.input.type === "text" ? spokenContent(request.input.text, turnKey) : null;
   if (message === null) {
     const made = await db(() =>
       insertMessage(admin, {
@@ -1258,6 +1398,25 @@ async function claim(
   return reclaimed;
 }
 
+// A message's words as they are saved, with the key of its turn when it is a talk's turn and pieces are on.
+function spokenContent(text: string, turnKey: string | null): { blocks: StoredBlock[]; turn?: string } {
+  return turnKey === null ? textContent(text) : { ...textContent(text), turn: turnKey };
+}
+
+// pieces: the earlier pieces of a talk's turn. Among the person's newest messages in the conversation, whatever their status
+// (one may still be being answered), a piece is one that carries this turn's key and whose words this turn's words continue,
+// word for word (pieces.ts continuesPiece). Two messages with the same words (ElevenLabs wrote the turn out again with other
+// punctuation) do not replace one another: the older of the two is the piece.
+function findPieces(newest: readonly MessageRow[], key: string, self: MessageRow, words: string): MessageRow[] {
+  return newest.filter((row) => {
+    if (row.id === self.id || row.content?.turn !== key) return false;
+    const said = wordsOf(row);
+    if (said === null || !continuesPiece(said, words)) return false;
+    if (!continuesPiece(words, said)) return true;
+    return row.created_at < self.created_at || (row.created_at === self.created_at && row.id < self.id);
+  });
+}
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // 8, for a turn of a live talk that another request is already answering (ElevenLabs asked again for the same turn): this request
@@ -1280,7 +1439,7 @@ async function joinTurn(
     return {
       claimed_at: nowIso,
       created_at: nowIso,
-      ...(request.input.type === "text" ? { content: textContent(request.input.text) } : {}),
+      ...(request.input.type === "text" ? { content: spokenContent(request.input.text, talk.turnKey ?? null) } : {}),
     };
   };
   let forced = false;

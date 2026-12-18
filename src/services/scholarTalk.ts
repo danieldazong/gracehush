@@ -12,8 +12,18 @@ import type { ScholarVoiceKey } from "@/constants/scholarVoices";
 import { finishTalk, getConversation, startTalk } from "@/data/scholarRepository";
 import { track } from "@/services/analytics";
 import { holdAwake, quietBeforeTalk, restorePlaybackMode } from "@/services/talkAudio";
-import type { HelpKind, ScholarUsage, ScholarVoiceLimits } from "@/types";
-import { isHeavyConversation, newestHelpLine } from "@/utils/scholarRows";
+import { playTalkHum, prepareTalkHum, releaseTalkHum, type TalkSound } from "@/services/talkHum";
+import type { HelpKind, ScholarTalkHum, ScholarUsage, ScholarVoiceLimits } from "@/types";
+import { endsWithGoodbye, isHeavyConversation, newestHelpLine } from "@/utils/scholarRows";
+import {
+  createHumTiming,
+  HUM_LEAD_MS,
+  HUM_MUTE_MS,
+  HUM_SPEAKING_LEVEL,
+  type HumGate,
+  type HumTiming,
+  LINE_MUTE_MS,
+} from "@/utils/talkHumTiming";
 
 // A live talk with Scholar (step 39), as the app sees it: one talk at a time, its phase, who is speaking, its cap and why it
 // ended. The Talk screen owns ElevenLabs' connection and hands this file its four controls (start, end, mute, a typed turn)
@@ -26,11 +36,22 @@ import { isHeavyConversation, newestHelpLine } from "@/utils/scholarRows";
 //   connection drops. Its end is told to the server at once, and tried twice more if that fails.
 // - After each of Scholar's answers the conversation is read again from the server: a talk that turns heavy keeps no countdown,
 //   is never cut, and is never counted or tracked.
+// - The hum (2026-11-26): with the server's switch on, Scholar makes a wordless "mm" in the person's pauses (talkHum.ts plays it,
+//   utils/talkHumTiming.ts times it), with the microphone off around it. Never in a heavy talk, never before the switch's turn,
+//   and never in a turn until the server's answer to every turn the person has finished has been read back and none is heavy:
+//   the phone hears the person's words only when a turn ends, so it waits for the server's screening instead of judging them.
+//   Since 2026-11-27 (the owner's request) two pauses in a row never sound alike: a talk's first sound is the "mm", and after it
+//   a spoken line (“I’m here.”, “I’m here with you.”) and the "mm" take turns. A line only says Scholar is there, and has the
+//   hum's whole guard.
+// - The goodbye (scholar-v5, 2026-11-26): when the person says they are finished for now, Scholar's answer is a goodbye (the
+//   server marks it, and never in a heavy conversation), and the talk ends by itself once the read-back after that answer has
+//   found the mark: about two seconds after Scholar's last word. Not when the person has spoken again since, or put the talk on
+//   hold. In a heavy talk Scholar never ends anything: the person does.
 // - Nothing of a talk is kept on the phone, and nothing is logged.
 
 export type TalkPhase = "idle" | "starting" | "connecting" | "live" | "ending" | "ended" | "failed";
 export type TalkMode = "listening" | "thinking" | "speaking";
-export type TalkEndedBy = "person" | "cap" | "left_app" | "dropped";
+export type TalkEndedBy = "person" | "cap" | "left_app" | "dropped" | "goodbye";
 
 // The last talk that ended, for the Conversation screen: which conversation it was started from (`requestedId`), the one its
 // turns were saved in (the server's), and what is left of the month once the server has said so. `seq` changes at each change.
@@ -46,6 +67,8 @@ export type TalkState = {
   talkId: string | null;
   voice: ScholarVoiceKey | null;
   heavy: boolean;
+  // The server's word for this talk's hum (2026-11-26): "off" in a heavy talk and when the server sent none.
+  hum: ScholarTalkHum;
   help: HelpKind | null;
   // The talk's own countdown in seconds, or null when it has none (a heavy conversation).
   secondsLeft: number | null;
@@ -82,6 +105,7 @@ const IDLE: TalkState = {
   talkId: null,
   voice: null,
   heavy: false,
+  hum: "off",
   help: null,
   secondsLeft: null,
   capReached: false,
@@ -104,8 +128,32 @@ let countdown: ReturnType<typeof setInterval> | null = null;
 let graceTimer: ReturnType<typeof setTimeout> | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let goodbyeTimer: ReturnType<typeof setTimeout> | null = null;
 let appState: NativeEventSubscription | null = null;
 let closing: Promise<void> = Promise.resolve();
+// The hum's count of the talk (2026-11-26): the person's finished turns, Scholar's finished answers, how many turns were finished
+// when the last answer ended, and the last answer the server's read-back found clear. The timing of this talk's hums, and whether
+// the microphone is off for one.
+let turnsEnded = 0;
+let answersEnded = 0;
+let turnsAtAnswer = 0;
+let clearedAnswer = 0;
+let humTiming: HumTiming | null = null;
+let humming = false;
+let humTimer: ReturnType<typeof setTimeout> | null = null;
+// How many sounds this talk's pauses have had: the first is the "mm", then a line and the "mm" in turn.
+let soundsPlayed = 0;
+// The goodbye (scholar-v5): when Scholar's last answer ended, and when the person's microphone last heard a voice. A voice heard
+// this long or more after the answer's end may be the person speaking again (before that it can be the room settling).
+let answerEndedAt = 0;
+let lastLoudAt = 0;
+const GOODBYE_SETTLE_MS = 400;
+// After such a voice the talk waits this long from the last one before it ends (2026-11-27). On the phone that day a sound in the
+// room (levels 0.40 to 0.75, no words ElevenLabs heard) kept two of five talks open for good. The phone cannot tell a cough from a
+// word, and a turn of the person's reaches it only with Scholar's first sound: ElevenLabs' wait for the end of the turn (about
+// 1.2 s) and the server's holding line at most 7 s after the request (_shared/voice/constants.ts voiceTiming.holdMs). So a voice
+// only delays the end, and the talk stays whenever the person finishes a turn or Scholar begins to speak in that time.
+const GOODBYE_AFTER_SOUND_MS = 9_000;
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<TalkState>) {
@@ -141,6 +189,27 @@ function clearTimers() {
   connectTimer = null;
   if (refreshTimer !== null) clearTimeout(refreshTimer);
   refreshTimer = null;
+  if (goodbyeTimer !== null) clearTimeout(goodbyeTimer);
+  goodbyeTimer = null;
+  if (humTimer !== null) clearTimeout(humTimer);
+  humTimer = null;
+  humming = false;
+}
+
+// A new talk's hum starts from nothing: no turn, no answer, nothing read back.
+function resetHumCount() {
+  turnsEnded = 0;
+  answersEnded = 0;
+  turnsAtAnswer = 0;
+  clearedAnswer = 0;
+  humTiming = null;
+  soundsPlayed = 0;
+  answerEndedAt = 0;
+  lastLoudAt = 0;
+}
+
+function humOf(value: unknown): ScholarTalkHum {
+  return value === "second_turn" || value === "first_turn" ? value : "off";
 }
 
 function watchAppState() {
@@ -176,6 +245,7 @@ export async function beginTalk(input: {
   if (active() || state.phase === "ending") return;
   const gen = ++generation;
   clearTimers();
+  resetHumCount();
   pending = null;
   startedAt = null;
   talkSeconds = null;
@@ -215,6 +285,7 @@ export async function beginTalk(input: {
     conversationId: start.conversationId,
     voice: start.voice,
     heavy,
+    hum: heavy ? "off" : humOf(start.hum),
     secondsLeft: talkSeconds,
   });
   connectTimer = setTimeout(() => {
@@ -257,6 +328,11 @@ export function talkEvent(event: TalkEvent): void {
       set({ phase: "live", mode: "listening" });
       startCountdown();
       if (!state.heavy && state.voice !== null) track("scholar_talk_started", { voice: state.voice });
+      // The hum's takes are ready before the person first speaks. A phone that cannot play one in a talk (an iPhone build
+      // without the mixer) has no timing, so its microphone is never switched off for a hum nobody would hear.
+      if (state.hum !== "off" && !state.heavy && state.voice !== null && prepareTalkHum(state.voice)) {
+        humTiming = createHumTiming();
+      }
       return;
     case "mode":
       if (state.phase !== "live") return;
@@ -265,7 +341,11 @@ export function talkEvent(event: TalkEvent): void {
         return;
       }
       if (state.mode === "speaking") {
-        // Scholar finished speaking: an answer was saved. The conversation is read again, and a talk at its cap ends now.
+        // Scholar finished speaking: an answer was saved. The conversation is read again, and a talk at its cap ends now. Until
+        // that read-back finds it clear, no hum.
+        answersEnded += 1;
+        turnsAtAnswer = turnsEnded;
+        answerEndedAt = Date.now();
         set({ mode: "listening" });
         scheduleRefresh();
         if (state.capReached) void finish("cap");
@@ -274,6 +354,8 @@ export function talkEvent(event: TalkEvent): void {
       if (state.mode !== "thinking") set({ mode: "listening" });
       return;
     case "user_spoke":
+      // A finished turn of the person's: no hum until the server's answer to it has been read back clear.
+      if (state.phase === "live") turnsEnded += 1;
       if (state.phase === "live" && state.mode === "listening") set({ mode: "thinking" });
       return;
     case "disconnected":
@@ -314,26 +396,58 @@ function tick() {
 function scheduleRefresh() {
   if (refreshTimer !== null) clearTimeout(refreshTimer);
   const gen = generation;
+  // The answer this read-back speaks for: a later answer needs a read-back of its own.
+  const answer = answersEnded;
   refreshTimer = setTimeout(() => {
     refreshTimer = null;
-    void refresh(gen);
+    void refresh(gen, answer);
   }, SCHOLAR_TALK_REFRESH_MS);
 }
 
 // The conversation as the server now has it: a talk that turned heavy keeps no countdown and is never cut, and the help line on
-// the screen follows the newest answer that carries one.
-async function refresh(gen: number) {
+// the screen follows the newest answer that carries one. A read-back after an answer that finds nothing heavy (or no
+// conversation yet: the first turn makes it) is the hum's all-clear for that answer; one that fails clears nothing.
+async function refresh(gen: number, answer: number | null = null) {
   const id = state.conversationId;
   if (id === null) return;
   const result = await getConversation(id);
-  if (gen !== generation || !result.ok || result.data.conversation === null) return;
-  const heavy = isHeavyConversation(result.data.conversation, result.data.messages);
-  if (!heavy) return;
+  if (gen !== generation || !result.ok) return;
+  const heavy =
+    result.data.conversation !== null && isHeavyConversation(result.data.conversation, result.data.messages);
+  if (!heavy) {
+    if (answer === null || answer !== answersEnded) return;
+    clearedAnswer = answer;
+    if (endsWithGoodbye(result.data.messages)) closeAfterGoodbye(gen, answer);
+    return;
+  }
   if (!state.heavy) {
     stopCountdown();
     talkSeconds = null;
   }
   set({ heavy: true, help: newestHelpLine(result.data.messages, state.help), secondsLeft: null, capReached: false });
+}
+
+// The goodbye: Scholar's newest answer let the person go. In a quiet room the talk ends at that answer's read-back. After a voice
+// on the microphone it ends GOODBYE_AFTER_SOUND_MS after the last one, and is asked again whenever that time comes: never once
+// the person has finished another turn (their turn puts the talk in "thinking" until Scholar's answer, a later one, ends) or
+// Scholar has spoken again, never on hold, and never a talk this phone already holds as heavy, whatever the rows say: that one is
+// the person's to end.
+function closeAfterGoodbye(gen: number, answer: number) {
+  if (goodbyeTimer !== null) clearTimeout(goodbyeTimer);
+  goodbyeTimer = null;
+  if (
+    gen !== generation || answer !== answersEnded || state.phase !== "live" || state.heavy || state.mode !== "listening" ||
+    state.held
+  ) {
+    return;
+  }
+  const due = lastLoudAt > answerEndedAt + GOODBYE_SETTLE_MS ? lastLoudAt + GOODBYE_AFTER_SOUND_MS : 0;
+  const wait = due - Date.now();
+  if (wait <= 0) {
+    void finish("goodbye");
+    return;
+  }
+  goodbyeTimer = setTimeout(() => closeAfterGoodbye(gen, answer), wait);
 }
 
 // Ends the talk for the given reason. `closed` says ElevenLabs' connection is already gone.
@@ -355,6 +469,11 @@ async function finish(reason: TalkEndedBy, closed = false): Promise<void> {
     }
   }
   await releaseLocal();
+  // The hum's takes go only now, when the talk's audio session has been released: letting go of them switches the session off.
+  if (humTiming !== null) {
+    releaseTalkHum();
+    humTiming = null;
+  }
   // Nothing about a heavy talk is tracked, nor a talk that never went live.
   if (phase === "live" && !heavy && voice !== null) {
     track("scholar_talk_ended", { length: lengthBucket(seconds), ended_by: reason });
@@ -409,6 +528,51 @@ export function setTalkHeld(held: boolean): void {
   } catch {
     // The talk goes on.
   }
+}
+
+// Whether a hum may come now (2026-11-26). Allowed only in a live talk that is not heavy, with the server's switch on, from the
+// switch's turn ("second_turn": after the person has finished a turn), and only while the server's answer to every turn the
+// person has finished has been read back clear: a turn they finish closes the hum until its answer has been read back.
+export function humGate(): HumGate {
+  const cleared = clearedAnswer === answersEnded && turnsAtAnswer === turnsEnded;
+  const fromTurn = state.hum === "first_turn" || (state.hum === "second_turn" && turnsEnded >= 1);
+  return {
+    allowed: state.phase === "live" && !state.heavy && state.hum !== "off" && fromTurn && cleared,
+    listening: state.mode === "listening",
+    micOpen: !state.muted && !state.held && !humming,
+    turn: turnsEnded + answersEnded,
+  };
+}
+
+// The microphone off for a hum, so Scholar never hears its own "mm", and back on after `ms`: unless the person muted it, held the
+// talk, or the talk ended meanwhile. False when it is not the moment (the talk is not live, or the microphone is already off).
+export function muteForHum(ms: number = HUM_MUTE_MS): boolean {
+  if (state.phase !== "live" || controls === null || state.muted || state.held || humming) return false;
+  humming = true;
+  controls.setMuted(true);
+  const gen = generation;
+  humTimer = setTimeout(() => {
+    humTimer = null;
+    humming = false;
+    if (gen !== generation || state.phase !== "live" || controls === null || state.muted || state.held) return;
+    controls.setMuted(false);
+  }, ms);
+  return true;
+}
+
+// One report of the person's microphone level (the Talk screen hands on what the voice orb hears): when a voice was last heard
+// (the goodbye asks), and a sound when the timing says so and the microphone could be switched off for it: the "mm" first,
+// then a spoken line and the "mm" in turn.
+export function talkMicLevel(level: number, at: number = Date.now()): void {
+  if (Number.isFinite(level) && level >= HUM_SPEAKING_LEVEL) lastLoudAt = at;
+  if (humTiming === null || !humTiming.report(at, level, humGate())) return;
+  const sound: TalkSound = soundsPlayed % 2 === 1 ? "line" : "hum";
+  if (!muteForHum(sound === "line" ? LINE_MUTE_MS : HUM_MUTE_MS)) return;
+  soundsPlayed += 1;
+  const gen = generation;
+  setTimeout(() => {
+    if (gen === generation && humming) void playTalkHum(sound);
+  }, HUM_LEAD_MS);
 }
 
 // The Talk screen has gone: an ended or failed talk goes back to idle, and the last talk stays for the Conversation screen.

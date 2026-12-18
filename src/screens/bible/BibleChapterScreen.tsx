@@ -1,0 +1,189 @@
+import { useRef, useState } from "react";
+import { Pressable, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { VerseSheet } from "@/components/bible/VerseSheet";
+import { Icon } from "@/components/Icon";
+import { PrimaryButton } from "@/components/PrimaryButton";
+import { Skeleton } from "@/components/Skeleton";
+import { copy } from "@/constants/copy";
+import { colors } from "@/constants/theme";
+import { useBibleChapter } from "@/hooks/useBibleChapter";
+import { useVerseSheet } from "@/hooks/useVerseSheet";
+import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
+import { useBibleStore } from "@/store/bibleStore";
+import { bibleBook, isChapterPlace, type ChapterPlace } from "@/utils/bible";
+
+import { BiblePicker, type PickerStep } from "./BiblePicker";
+import { BibleReader } from "./BibleReader";
+
+const { bible: words } = copy;
+const icons = {
+  down: { android: "keyboard_arrow_down", ios: "chevron.down" },
+  back: { android: "chevron_left", ios: "chevron.left" },
+} as const;
+// The air under the last control: this screen has no tab bar, so the content clears the bottom inset alone.
+const BOTTOM_AIR = 36;
+
+// A chapter the params name: the picker's and the reader's choices are kept there, so the params say what is open.
+function placeIn(params: RootStackParamList["BibleChapter"]): ChapterPlace | null {
+  if (params === undefined) return null;
+  const { bookId, chapter } = params;
+  return bookId !== undefined && chapter !== undefined && isChapterPlace(bookId, chapter) ? { bookId, chapter } : null;
+}
+
+// The Berean Standard Bible, chapter by chapter (prompt 43; a screen pushed on the root stack since prompt 45, with a back
+// chevron and no tab bar). It opens the chapter a reflection sent ("Read the whole chapter", by its reference, with the passage
+// marked), otherwise the chapter in its params, otherwise the last chapter read, otherwise the books. The header's book and
+// chapter open the picker; a tapped verse offers "Ask Scholar about this". Every word of scripture comes from the server
+// (read-bible) or from the chapters kept on the phone, which the server sent. No event says what anyone reads. One chevron: in
+// the picker's chapters it goes back to the books, in the books with a chapter open it goes back to the chapter, and otherwise
+// it closes the screen.
+export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"BibleChapter">) {
+  const params = route.params;
+  const last = useBibleStore((state) => state.last);
+  const reference = params?.reference ?? null;
+  const place = reference === null ? (placeIn(params) ?? last) : null;
+  const { state, retry } = useBibleChapter(place?.bookId ?? null, place?.chapter ?? null, reference);
+  const [picker, setPicker] = useState<PickerStep | null>(null);
+  const sheet = useVerseSheet();
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const insets = useSafeAreaInsets();
+  const paddingBottom = insets.bottom + BOTTOM_AIR;
+
+  const ready = state.phase === "ready" ? state.chapter : null;
+  // The chapter that is open: the one shown, or the one asked for while it loads.
+  const current: ChapterPlace | null = ready !== null ? { bookId: ready.bookId, chapter: ready.chapter } : place;
+  // The books show the first time (nothing read yet), for a chapter the Bible does not have, and while the picker is open.
+  const nothingOpen = state.phase === "idle" || state.phase === "notFound";
+  const step: PickerStep | null = picker ?? (nothingOpen ? { step: "books" } : null);
+  const bookName = ready?.bookName ?? (current !== null ? bibleBook(current.bookId)?.name : undefined);
+  const placeName = current !== null && bookName !== undefined ? words.place(bookName, current.chapter) : null;
+
+  function open(target: ChapterPlace) {
+    setPicker(null);
+    navigation.setParams({ bookId: target.bookId, chapter: target.chapter, reference: undefined });
+  }
+
+  // A book of one chapter (Obadiah, Philemon, 2 and 3 John, Jude) opens at once.
+  function chooseBook(bookId: string) {
+    if (bibleBook(bookId)?.chapters === 1) open({ bookId, chapter: 1 });
+    else setPicker({ step: "chapters", bookId });
+  }
+
+  // Back to the chapter that is open, when the person opened the picker from it.
+  const backToChapter = step?.step === "books" && picker !== null && !nothingOpen && placeName !== null;
+  const backLabel =
+    step?.step === "chapters"
+      ? words.a11y.backToBooks
+      : backToChapter
+        ? words.a11y.backToReading(placeName ?? "")
+        : copy.reading.a11y.back;
+
+  function back() {
+    if (step?.step === "chapters") setPicker({ step: "books" });
+    else if (backToChapter) setPicker(null);
+    else navigation.goBack();
+  }
+
+  const title = step?.step === "chapters" ? (bibleBook(step.bookId)?.name ?? "") : step?.step === "books" ? words.pickerTitle : null;
+
+  let body;
+  if (step !== null) {
+    body = (
+      <BiblePicker
+        step={step}
+        current={nothingOpen ? null : current}
+        scrollRef={scrollRef}
+        paddingBottom={paddingBottom}
+        indicatorBottom={insets.bottom}
+        onBook={chooseBook}
+        onChapter={open}
+      />
+    );
+  } else if (state.phase === "ready") {
+    body = (
+      <BibleReader
+        // A new chapter, or the same one sent again with a passage to mark, starts at its top.
+        key={`${state.chapter.bookId}/${state.chapter.chapter}/${reference ?? ""}`}
+        chapter={state.chapter}
+        scrollRef={scrollRef}
+        paddingBottom={paddingBottom}
+        indicatorBottom={insets.bottom}
+        onVerse={(verse) => sheet.openVerse(state.chapter.bookId, state.chapter.chapter, verse)}
+        onMove={open}
+      />
+    );
+  } else if (state.phase === "offline" || state.phase === "unavailable") {
+    body = (
+      <View className="screen__content flex-1 items-center justify-center gap-4 pb-24">
+        <Text className="text-center text-body text-mauve">
+          {state.phase === "offline" ? words.offline : words.unavailable}
+        </Text>
+        <PrimaryButton label={words.tryAgain} onPress={retry} />
+      </View>
+    );
+  } else {
+    body = <ChapterLoading />;
+  }
+
+  return (
+    <SafeAreaView edges={["top"]} style={styles.screen}>
+      <View className="border-b border-petal bg-linen">
+        <View className="screen__content h-16 flex-row items-center gap-1">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={backLabel}
+            onPress={back}
+            style={({ pressed }) => pressed && styles.pressed}
+          >
+            <View className="-ml-3 size-11 items-center justify-center">
+              <Icon name={icons.back} size={22} color={colors.ink} />
+            </View>
+          </Pressable>
+          {title !== null ? (
+            <Text accessibilityRole="header" numberOfLines={1} className="shrink text-section text-plum-deep">
+              {title}
+            </Text>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={placeName ?? copy.tabs.bible}
+              accessibilityHint={words.a11y.pickerHint}
+              onPress={() => setPicker({ step: "books" })}
+              style={({ pressed }) => [styles.leading, pressed && styles.pressed]}
+            >
+              <View className="min-h-11 flex-row items-center gap-1">
+                <Text numberOfLines={1} className="shrink text-section text-plum-deep">
+                  {placeName ?? copy.tabs.bible}
+                </Text>
+                <Icon name={icons.down} size={18} color={colors.plum} />
+              </View>
+            </Pressable>
+          )}
+        </View>
+      </View>
+      {body}
+      <VerseSheet visible={sheet.visible} content={sheet.content} onClose={sheet.close} onAskScholar={sheet.askScholar} />
+    </SafeAreaView>
+  );
+}
+
+// A skeleton of lines while a chapter opens: its title, then the lines of a paragraph.
+function ChapterLoading() {
+  return (
+    <View accessible accessibilityLabel={words.a11y.loading} className="screen__content gap-3 pt-6">
+      <Skeleton height={30} width="45%" radius={8} />
+      <Skeleton height={12} width="35%" radius={6} />
+      {[100, 94, 98, 90, 96, 72, 100, 88, 93].map((width, index) => (
+        <Skeleton key={index} height={18} width={`${width}%`} radius={6} />
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.linen },
+  leading: { flexShrink: 1 },
+  pressed: { opacity: 0.6 },
+});

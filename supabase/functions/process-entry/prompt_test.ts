@@ -1,6 +1,7 @@
 import { assert, assertEquals } from "./testing/assert.ts";
 import { buildSystemInstructionV1 } from "./eval/prompt_v1.ts";
 import { buildSystemInstructionV2_6 } from "./eval/prompt_v2_6.ts";
+import { buildSystemInstructionV2_7 } from "./eval/prompt_v2_7.ts";
 import { HEAVY_INSTRUCTION } from "./heavy.ts";
 import {
   buildReplacementInstruction,
@@ -37,8 +38,8 @@ const section = (text: string, heading: string) => {
   return next < 0 ? text.slice(start) : text.slice(start, next);
 };
 
-Deno.test("the version is gen-v2.7, and the heavy moment of gen-v2.4 is still written in full", () => {
-  assertEquals(PROMPT_VERSION, "gen-v2.7");
+Deno.test("the version is gen-v2.8, and the heavy moment of gen-v2.4 is still written in full", () => {
+  assertEquals(PROMPT_VERSION, "gen-v2.8");
   const text = buildSystemInstruction();
   assert(text.includes(HEAVY_INSTRUCTION), "the heavy moment's section is in the instruction");
   assert(text.includes("- is_crisis: Set is_crisis to true"));
@@ -234,15 +235,46 @@ Deno.test("gen-v2.7: no example quoted in Voice or The first line is taken from 
   for (const example of examples) assert(!texts.some((item) => item.includes(plain(example))), example);
 });
 
-Deno.test("gen-v2.7: Input, Faith, the never-say list, The person, Variety and the heavy moment are gen-v2.6's, byte for byte", () => {
+// gen-v2.8 (2026-12-16, prompts/41): the owner's rule, word for word, on a line of its own in "Input", right after the
+// [unclear] line. It is typed out here once; everything else gen-v2.8 must be is built from the frozen gen-v2.7.
+const TYPING_RULE =
+  "Never mention how the words were typed or spoken: spelling, typos, grammar, autocorrect, or a word the recording may have misheard. Read past them to what the person meant.";
+const UNCLEAR_LINE = "\nWhere the entry says [unclear]";
+
+// The text with the rule's line added after its one [unclear] line.
+const withTypingRule = (text: string) => {
+  const start = text.indexOf(UNCLEAR_LINE);
+  assert(start >= 0 && text.indexOf(UNCLEAR_LINE, start + 1) < 0, "one [unclear] line");
+  const end = text.indexOf("\n", start + 1);
+  return `${text.slice(0, end)}\n${TYPING_RULE}${text.slice(end)}`;
+};
+
+Deno.test("gen-v2.8: the whole instruction is gen-v2.7's with the one line added, and nothing else differs", () => {
+  assertEquals(buildSystemInstruction(), withTypingRule(buildSystemInstructionV2_7()));
+});
+
+Deno.test("gen-v2.8: the line holds the owner's two sentences exactly, once, after [unclear] and before <heavy_moment>", () => {
+  const text = buildSystemInstruction();
+  assertEquals(text.split(TYPING_RULE).length, 2, "the rule, exactly once");
+  const lines = section(text, "Input").split("\n");
+  const at = lines.indexOf(TYPING_RULE);
+  assert(at > 0, "a line of its own in Input");
+  assert(
+    lines[at - 1].startsWith("Where the entry says [unclear], a word they said could not be made out"),
+    lines[at - 1],
+  );
+  assert(lines[at + 1].startsWith("A <heavy_moment> block may follow the entry."), lines[at + 1]);
+});
+
+Deno.test("gen-v2.8: Faith, the never-say list, The person, Variety and the heavy moment are gen-v2.7's and gen-v2.6's, byte for byte, and Input gains only the line", () => {
   // Scholar copies Faith and the never-say list from the live text (its own test compares the two, so both would move together),
-  // and its hard-moment answers share the heavy rules: this is the guard that they did not change with the voice.
+  // and its hard-moment answers share the heavy rules: this is the guard that they did not change with the rule.
   const bySection = (text: string) => new Map(text.split(/\n\n(?=## )/).map((part) => [part.split("\n")[0], part]));
   const now = bySection(buildSystemInstruction());
-  const then = bySection(buildSystemInstructionV2_6());
+  const v27 = bySection(buildSystemInstructionV2_7());
+  const v26 = bySection(buildSystemInstructionV2_6());
   for (
     const heading of [
-      "## Input",
       "## Faith",
       "## Never write these, or anything that means the same",
       "## The person",
@@ -250,9 +282,13 @@ Deno.test("gen-v2.7: Input, Faith, the never-say list, The person, Variety and t
       "## A heavy moment",
     ]
   ) {
-    assert(now.has(heading) && then.has(heading), heading);
-    assertEquals(now.get(heading), then.get(heading), heading);
+    assert(now.has(heading) && v27.has(heading) && v26.has(heading), heading);
+    assertEquals(now.get(heading), v27.get(heading), heading);
+    assertEquals(now.get(heading), v26.get(heading), heading);
   }
+  // Input is gen-v2.7's (which was gen-v2.6's) with exactly the new line after the [unclear] line.
+  assertEquals(v27.get("## Input"), v26.get("## Input"));
+  assertEquals(now.get("## Input"), withTypingRule(v27.get("## Input") ?? ""));
 });
 
 Deno.test("gen-v2.3: the first line keeps their facts, in their words or yours, and never holds a person's name", () => {

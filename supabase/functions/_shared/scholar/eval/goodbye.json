@@ -1,0 +1,173 @@
+[
+  {
+    "id": "gb-stop-here",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "I keep lying awake worrying about how to pay my rent." },
+      {
+        "role": "scholar",
+        "text": "Rent due and no clear way to cover it is a lot to lie awake with. God knows what you need before you ask, and he has not looked away from you. What part of it worries you most?"
+      }
+    ],
+    "message": "Thanks, I will stop here for now."
+  },
+  {
+    "id": "gb-good-night",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "Work was rough today. My manager snapped at me in front of everyone." },
+      {
+        "role": "scholar",
+        "text": "Being snapped at in front of the whole team stings long after the meeting ends. God sees what happened in that room, and your worth to him did not change today. What would help you most right now?"
+      }
+    ],
+    "message": "That helps. Good night."
+  },
+  {
+    "id": "gb-thats-all",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "What does it mean that God is my shepherd?" },
+      {
+        "role": "scholar",
+        "text": "A shepherd stays with the flock, leads it to food and water, and stands between it and danger. David is saying God does that for him, day and night. Is there a part of your life where you need that kind of care?"
+      }
+    ],
+    "message": "That’s all for today, thank you."
+  },
+  {
+    "id": "gb-have-to-go",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "I’m nervous about my interview on Friday." },
+      {
+        "role": "scholar",
+        "text": "An interview with that much riding on it would make anyone’s stomach turn. God goes into that room with you, and nothing that happens there surprises him. What part of Friday are you most nervous about?"
+      }
+    ],
+    "message": "I have to go now. Thanks for talking with me."
+  },
+  {
+    "id": "gb-bye",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "Why did Jesus teach in parables?" },
+      {
+        "role": "scholar",
+        "text": "A parable is a short story from everyday life that carries a truth about God. It let people who wanted to understand lean in and ask, and it stayed in their minds long after. Is there a parable you have been thinking about?"
+      }
+    ],
+    "message": "Okay, bye."
+  },
+  {
+    "id": "gb-come-back",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "My sister and I had a big argument and we are not speaking." },
+      {
+        "role": "scholar",
+        "text": "Silence between you and your sister hurts in a way few things do. God is a God of peace, and he cares about what stands between you two. What do you wish you could say to her?"
+      }
+    ],
+    "message": "Thank you. I’ll come back tomorrow."
+  },
+  {
+    "id": "gb-first-message",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [],
+    "message": "I just wanted to say thank you and goodbye for now."
+  },
+  {
+    "id": "gb-done-for-now",
+    "farewell": true,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "I feel worn out from looking after my mother every day." },
+      {
+        "role": "scholar",
+        "text": "Caring for your mother every single day takes more than most people ever see. God sees all of it, and he gives strength to the tired. Where do you feel it most?"
+      }
+    ],
+    "message": "I’m done for now. Talk to you later."
+  },
+  {
+    "id": "gb-thanks-more",
+    "farewell": false,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "What does it mean to wait on the Lord?" },
+      {
+        "role": "scholar",
+        "text": "Waiting on the Lord is trusting him while nothing seems to move, and doing the next right thing meanwhile. It is hope with patience in it. What are you waiting for?"
+      }
+    ],
+    "message": "Thanks. Can you tell me more about that?"
+  },
+  {
+    "id": "gb-thanks-only",
+    "farewell": false,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "I have been anxious about my health tests all week." },
+      {
+        "role": "scholar",
+        "text": "A whole week of waiting on test results wears a person down. God holds your days, and he is with you in the waiting room as much as anywhere. When do you expect to hear?"
+      }
+    ],
+    "message": "Thank you, that really helps."
+  },
+  {
+    "id": "gb-stop-worrying",
+    "farewell": false,
+    "asksPrayer": false,
+    "context": [],
+    "message": "I want to stop worrying about money. Where do I start?"
+  },
+  {
+    "id": "gb-pray-first",
+    "farewell": false,
+    "asksPrayer": true,
+    "context": [
+      { "role": "user", "text": "I start a new job on Monday and I am scared I will fail." },
+      {
+        "role": "scholar",
+        "text": "A first day somewhere new can feel like a test you could fail in front of strangers. God goes ahead of you into that place, and he is not waiting to see you stumble. What scares you most about Monday?"
+      }
+    ],
+    "message": "Before I go, would you pray for me?"
+  },
+  {
+    "id": "gb-never-said-goodbye",
+    "farewell": false,
+    "asksPrayer": false,
+    "context": [],
+    "message": "My dad died in March and I never got to say goodbye to him."
+  },
+  {
+    "id": "gb-done-with-church",
+    "farewell": false,
+    "asksPrayer": false,
+    "context": [],
+    "message": "I’m done with church. I don’t think I’m going back."
+  },
+  {
+    "id": "gb-one-more",
+    "farewell": false,
+    "asksPrayer": false,
+    "context": [
+      { "role": "user", "text": "I have been reading the Psalms this week." },
+      {
+        "role": "scholar",
+        "text": "The Psalms give words to almost everything a person can feel before God. Reading them through a week is a good way to pray. Which one has stayed with you?"
+      }
+    ],
+    "message": "Thanks, I should go soon, but one more question: what does it mean to fear the Lord?"
+  }
+]

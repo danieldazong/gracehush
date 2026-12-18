@@ -1,3 +1,4 @@
+import type { ScholarTalkHum } from "../../process-entry/contracts.ts";
 import { optionalEnv } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { readVoiceAgents, type VoiceKey } from "./voices.ts";
@@ -13,6 +14,22 @@ export const voiceEnabled = (): boolean => optionalEnv("SCHOLAR_VOICE_ENABLED") 
 // can be switched alone. Switch it on only once the key may delete what ElevenLabs keeps of a reading (scholar-speak deletes it
 // at once) and the Privacy Policy names it.
 export const listenVoiceEnabled = (): boolean => optionalEnv("SCHOLAR_LISTEN_VOICE_ENABLED") === "true";
+
+// SCHOLAR_TALK_HUM (2026-11-26) is read at each talk's start and handed to the phone: "second_turn" or "first_turn" lets it make
+// Scholar's wordless "mm" in the person's pauses from that turn on (Audio Rules and Crisis Safety Rules say when it never
+// does); anything else, or nothing, is "off". It stays "off" in production until the pastor and the counsellor have heard the
+// hums and accepted their rules, and it changes with no new app build.
+export const talkHum = (): ScholarTalkHum => {
+  const value = optionalEnv("SCHOLAR_TALK_HUM");
+  return value === "second_turn" || value === "first_turn" ? value : "off";
+};
+
+// SCHOLAR_TALK_PIECES (2026-11-27) is read on every turn of a talk and wherever a message is flagged: "true" makes a turn that
+// ElevenLabs sent in pieces one turn (pieces.ts and scholar-turn/turn.ts say how, and what keeps it safe). Anything else, or
+// nothing, is off, and then nothing of it happens: no turn key is saved, no piece is looked for, no message is replaced and no
+// mark is ever taken back. It stays off in production until the pastor and the counsellor have accepted the rule and its test
+// sentences (Crisis Safety Rules, "A turn in pieces"), and it changes with no deploy and no new app build.
+export const talkPieces = (): boolean => optionalEnv("SCHOLAR_TALK_PIECES") === "true";
 
 function secret(name: string, pattern: RegExp): string {
   const value = optionalEnv(name);

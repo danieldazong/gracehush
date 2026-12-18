@@ -1683,7 +1683,9 @@ function sourceChecks() {
     assert.ok(!/BLOCK_DELAY_MS/.test(answer), "no block-by-block stagger inside the bubble");
     const scripture = read("src/components/ScriptureCard.tsx");
     assert.match(scripture, /tone === "white" \? "card" : "card card--blush"/, "the card is blush unless asked to be white");
-    assert.match(scripture, /\{ scripture, tone = "blush" \}: ScriptureCardProps/, "Reflection's card stays blush: the default is blush");
+    // Prompt 43 added `onReadChapter` (Reflection's "Read the whole chapter"); Scholar's answers never pass it.
+    assert.match(scripture, /\{ scripture, tone = "blush", onReadChapter \}: ScriptureCardProps/, "Reflection's card stays blush: the default is blush");
+    assert.ok(!/onReadChapter/.test(answer), "an answer's verse card has no link to the Bible tab");
     assert.match(answer, /text-label-md text-plum-deep">\{copy\.scholar\.name\}/, "the name in sentence case");
     assert.ok(!/eyebrow|copy\.scholar\.listen\./.test(answer), "no uppercase eyebrow, no word label on Listen");
     const screen = read("src/screens/scholar/ConversationScreen.tsx");
@@ -2763,6 +2765,596 @@ function loadPure(rel) {
   return module.exports;
 }
 
+// ================================================================== the hum (2026-11-26)
+// Scholar's wordless "mm" in a live talk: the server's switch, the server's all-clear for every turn the person finished, the
+// microphone off around each hum, and the timing from the microphone's level. The player is a stand-in that records into
+// w.talkAudio.calls ("hum takes <voice>", "hum", "hum takes released"); the real player has a check of its own.
+async function humChecks() {
+  const humCalls = (w) => w.talkAudio.calls.filter((call) => call.startsWith("hum"));
+  const answer = (talk) => {
+    talk.talkEvent({ type: "mode", mode: "speaking" });
+    talk.talkEvent({ type: "mode", mode: "listening" });
+  };
+
+  await test("talk hum: off unless the server says so, never in a heavy talk; the takes come when the talk is live and go after its end", async (w) => {
+    paid(w);
+    allowTalk(w);
+    const talk = talkOf(w);
+    fakeControls(talk);
+    // A server before the hum sends no switch: off, and no takes.
+    await liveTalk(w, talk);
+    assert.equal(talk.getTalkState().hum, "off");
+    assert.equal(talk.humGate().allowed, false);
+    await talk.endTalk();
+    talk.resetTalk();
+    assert.deepEqual(humCalls(w), [], "no takes without the switch");
+    // The switch on: the takes of the talk's own voice come when it is live, and go only after the talk's own release.
+    w.server.state.talkHum = "second_turn";
+    allowTalk(w, { voiceKey: "deep" });
+    await liveTalk(w, talk);
+    assert.equal(talk.getTalkState().hum, "second_turn");
+    assert.deepEqual(humCalls(w), ["hum takes deep"]);
+    await talk.endTalk();
+    talk.resetTalk();
+    const calls = w.talkAudio.calls;
+    assert.equal(calls.at(-1), "hum takes released");
+    assert.ok(calls.lastIndexOf("playback mode") < calls.lastIndexOf("hum takes released"), "after the talk's own release");
+    assert.equal(talk.getTalkState().hum, "off", "an idle talk has no hum");
+    // A heavy conversation: off whatever the switch says, and no takes.
+    w.server.state.talkHum = "first_turn";
+    seedConversation(w, { id: mid(70), heavy: true });
+    const before = humCalls(w).length;
+    await talk.beginTalk({ conversationId: mid(70), entryId: null });
+    await settle(3);
+    talk.talkEvent({ type: "connected" });
+    await settle(2);
+    assert.equal(talk.getTalkState().heavy, true);
+    assert.equal(talk.getTalkState().hum, "off");
+    assert.equal(talk.humGate().allowed, false);
+    assert.equal(humCalls(w).length, before, "no takes in a heavy talk");
+    await talk.endTalk();
+  }, { permission: true });
+
+  await test("talk hum: from the second turn, only once the server's answer to every turn the person finished is read back clear; a failed read-back clears nothing; a heavy one closes it for good", async (w) => {
+    paid(w);
+    allowTalk(w);
+    w.server.state.talkHum = "second_turn";
+    seedConversation(w, { messages: [userRow(1, "A question"), answerRow(2, 1)] });
+    const talk = talkOf(w);
+    fakeControls(talk);
+    await liveTalk(w, talk);
+    const allowed = () => talk.humGate().allowed;
+    assert.equal(allowed(), false, "not before the person has finished a turn");
+    // The opening line, read back clear: still the person's first turn.
+    answer(talk);
+    await advance(2_000);
+    assert.equal(allowed(), false, "never in the first turn at second_turn");
+    // The person finishes a turn: closed until its answer has been read back.
+    talk.talkEvent({ type: "user_spoke" });
+    assert.equal(allowed(), false);
+    answer(talk);
+    assert.equal(allowed(), false, "the answer is not read back yet");
+    await advance(2_000);
+    assert.equal(allowed(), true, "every finished turn read back clear: the second turn may hum");
+    assert.deepEqual(talk.humGate(), { allowed: true, listening: true, micOpen: true, turn: 3 });
+    // The second turn ends, and its answer's read-back fails (the network): nothing is cleared.
+    talk.talkEvent({ type: "user_spoke" });
+    assert.equal(allowed(), false);
+    w.server.state.offline = true;
+    answer(talk);
+    await advance(2_000);
+    assert.equal(allowed(), false, "a read-back that fails clears nothing");
+    w.server.state.offline = false;
+    talk.talkEvent({ type: "user_spoke" });
+    answer(talk);
+    await advance(2_000);
+    assert.equal(allowed(), true, "the next answer's read-back clears every turn so far");
+    // A turn the server screened heavy: its read-back finds it, and the hum is closed for the rest of the talk.
+    talk.talkEvent({ type: "user_spoke" });
+    w.server.state.scholarConversations.find((row) => row.id === CONV).is_heavy = true;
+    answer(talk);
+    await advance(2_000);
+    assert.equal(talk.getTalkState().heavy, true);
+    assert.equal(allowed(), false);
+    talk.talkEvent({ type: "user_spoke" });
+    answer(talk);
+    await advance(2_000);
+    assert.equal(allowed(), false, "never again in that talk");
+    await talk.endTalk();
+  }, { permission: true });
+
+  await test("talk hum: from the first turn when the switch says so, never while Scholar speaks, and each answer is read back first", async (w) => {
+    paid(w);
+    allowTalk(w);
+    w.server.state.talkHum = "first_turn";
+    const talk = talkOf(w);
+    fakeControls(talk);
+    await liveTalk(w, talk);
+    assert.equal(talk.humGate().allowed, true, "nothing said yet, so nothing to wait for");
+    talk.talkEvent({ type: "mode", mode: "speaking" });
+    assert.equal(talk.humGate().listening, false, "never while Scholar speaks");
+    talk.talkEvent({ type: "mode", mode: "listening" });
+    assert.equal(talk.humGate().allowed, false, "the opening line is read back first");
+    await advance(2_000);
+    assert.equal(talk.humGate().allowed, true, "no conversation yet is nothing heavy");
+    await talk.endTalk();
+  }, { permission: true });
+
+  await test("talk hum: the microphone goes off around a hum and comes back after it, never against the person's mute or hold", async (w) => {
+    paid(w);
+    allowTalk(w);
+    w.server.state.talkHum = "first_turn";
+    const talk = talkOf(w);
+    const controls = fakeControls(talk);
+    await liveTalk(w, talk);
+    assert.equal(talk.muteForHum(900), true);
+    assert.deepEqual(controls.mutes, [true]);
+    assert.equal(talk.humGate().micOpen, false, "no second hum while the microphone is off for one");
+    assert.equal(talk.muteForHum(900), false);
+    await advance(900);
+    assert.deepEqual(controls.mutes, [true, false], "back on after the hum");
+    assert.equal(talk.getTalkState().muted, false, "the person's own mute is untouched");
+    // The person mutes during a hum: it stays muted.
+    assert.equal(talk.muteForHum(900), true);
+    talk.setTalkMuted(true);
+    await advance(900);
+    assert.deepEqual(controls.mutes.slice(2), [true, true], "never unmuted against the person's mute");
+    assert.equal(talk.muteForHum(900), false, "not while the person has muted");
+    talk.setTalkMuted(false);
+    // Hold during a hum: the talk stays held, the microphone off.
+    assert.equal(talk.muteForHum(900), true);
+    talk.setTalkHeld(true);
+    await advance(900);
+    assert.equal(controls.mutes.at(-1), true);
+    assert.equal(talk.getTalkState().held, true);
+    assert.equal(talk.muteForHum(900), false, "not while held");
+    talk.setTalkHeld(false);
+    // A talk that ends during a hum is never unmuted after its end.
+    assert.equal(talk.muteForHum(900), true);
+    const count = controls.mutes.length;
+    await talk.endTalk();
+    await advance(900);
+    assert.equal(controls.mutes.length, count, "nothing after the end");
+    assert.equal(talk.muteForHum(900), false, "not once the talk is over");
+  }, { permission: true });
+
+  await test("talk hum: after six seconds of speech a pause of 0.8 seconds brings one sound, the microphone off first; one a pause, ten seconds apart, never while Scholar speaks; the first is the mm, then a line and the mm in turn", async (w) => {
+    paid(w);
+    allowTalk(w);
+    w.server.state.talkHum = "first_turn";
+    const talk = talkOf(w);
+    const controls = fakeControls(talk);
+    await liveTalk(w, talk);
+    answer(talk);
+    await advance(2_000);
+    assert.equal(talk.humGate().allowed, true);
+    let at = 5_000_000;
+    const say = (ms, level) => {
+      for (let t = 0; t < ms; t += 40) {
+        at += 40;
+        talk.talkMicLevel(level, at);
+      }
+    };
+    const sounds = () => w.talkAudio.calls.filter((call) => call === "hum" || call === "line");
+    const hums = () => sounds().length;
+    say(5_000, 0.4);
+    say(2_000, 0);
+    await advance(50);
+    assert.equal(hums(), 0, "five seconds of speech is not enough");
+    say(1_200, 0.4);
+    say(760, 0);
+    assert.deepEqual(controls.mutes, [], "a pause under 0.8 seconds brings nothing");
+    say(80, 0);
+    assert.deepEqual(controls.mutes, [true], "at 0.8 seconds the microphone goes off first");
+    assert.equal(hums(), 0);
+    await advance(40);
+    assert.deepEqual(sounds(), ["hum"], "then the take plays, and a talk's first sound is the wordless mm");
+    say(2_000, 0);
+    await advance(900);
+    assert.deepEqual(controls.mutes, [true, false], "the microphone comes back");
+    say(2_000, 0);
+    assert.equal(hums(), 1, "one sound a pause");
+    say(1_000, 0.4);
+    say(1_300, 0);
+    await advance(50);
+    assert.equal(hums(), 1, "never within ten seconds of the last");
+    say(3_500, 0.4);
+    say(1_300, 0);
+    await advance(50);
+    assert.deepEqual(sounds(), ["hum", "line"], "after ten seconds, speech and a pause bring the next: a spoken line, never a second mm");
+    // The microphone stays off for the whole line, which is longer than a hum.
+    await advance(900);
+    assert.equal(controls.mutes.at(-1), true, "still off 0.9 seconds into a line");
+    await advance(500);
+    assert.equal(controls.mutes.at(-1), false, "back on after 1.4 seconds");
+    // Scholar speaks: nothing; its answer ends: a new turn, closed until the answer is read back, and its speech counts anew.
+    talk.talkEvent({ type: "mode", mode: "speaking" });
+    say(7_000, 0.4);
+    say(1_300, 0);
+    talk.talkEvent({ type: "mode", mode: "listening" });
+    say(7_000, 0.4);
+    say(1_300, 0);
+    await advance(50);
+    assert.equal(hums(), 2, "never while Scholar speaks, nor before its answer is read back");
+    await advance(2_000);
+    say(3_000, 0.4);
+    say(1_300, 0);
+    await advance(50);
+    assert.equal(hums(), 2, "three seconds of speech in the new turn is not enough");
+    say(3_400, 0.4);
+    say(1_300, 0);
+    await advance(50);
+    assert.deepEqual(sounds(), ["hum", "line", "hum"], "after a line, the mm again");
+    await advance(900);
+    // The next pause that qualifies, in the same turn: the other kind again.
+    say(11_000, 0.4);
+    say(1_300, 0);
+    await advance(50);
+    assert.deepEqual(sounds(), ["hum", "line", "hum", "line"], "the two kinds take turns");
+    await advance(1_400);
+    await talk.endTalk();
+    assert.equal(w.talkAudio.calls.at(-1), "hum takes released");
+    // A new talk starts with the mm again.
+    talk.resetTalk();
+    await liveTalk(w, talk);
+    answer(talk);
+    await advance(2_000);
+    const before = sounds().length;
+    say(6_400, 0.4);
+    say(900, 0);
+    await advance(50);
+    assert.deepEqual(sounds().slice(before), ["hum"], "every talk's first sound is the mm");
+    await advance(900);
+    await talk.endTalk();
+  }, { permission: true });
+
+  await test("talk hum timing: a new turn starts the count again, a shut gate stops it, a level that is not a number is silence, a gap counts 200 ms", async () => {
+    const { createHumTiming, HUM_MIN_SPEECH_MS, HUM_PAUSE_MS } = W.makeEnv().use("@/utils/talkHumTiming");
+    const open = (turn = 0) => ({ allowed: true, listening: true, micOpen: true, turn });
+    const run = (timing, gate, ms, level, from) => {
+      let hum = false;
+      for (let t = 0; t < ms; t += 40) if (timing.report(from + t, level, gate)) hum = true;
+      return hum;
+    };
+    let timing = createHumTiming();
+    run(timing, open(0), 6_400, 0.5, 0);
+    assert.equal(run(timing, open(1), 1_400, 0, 6_400), false, "speech of an earlier turn does not count");
+    for (const shut of [{ allowed: false }, { listening: false }, { micOpen: false }]) {
+      timing = createHumTiming();
+      run(timing, { ...open(), ...shut }, 6_400, 0.5, 0);
+      assert.equal(run(timing, { ...open(), ...shut }, 1_400, 0, 6_400), false, JSON.stringify(shut));
+    }
+    timing = createHumTiming();
+    timing.report(0, 0.5, open());
+    timing.report(60_000, 0.5, open());
+    assert.equal(run(timing, open(), 1_400, Number.NaN, 60_040), false, "a minute's gap counts 200 ms of speech");
+    timing = createHumTiming();
+    run(timing, open(), HUM_MIN_SPEECH_MS + 400, 0.5, 0);
+    assert.equal(run(timing, open(), HUM_PAUSE_MS + 80, Number.NaN, HUM_MIN_SPEECH_MS + 400), true, "NaN is silence");
+  });
+
+  await test("talk hum player: three hums and two lines of the voice that keep the session on, played from the start; a hum is never the same twice running and the lines take turns; letting go releases them all", async () => {
+    const created = [];
+    const played = [];
+    const audio = {
+      createAudioPlayer: (source, options) => {
+        const player = {
+          source,
+          options,
+          volume: null,
+          seeks: [],
+          pauses: 0,
+          released: false,
+          seekTo: async (seconds) => void player.seeks.push(seconds),
+          play: () => void played.push({ source, seeks: player.seeks.length }),
+          pause: () => void (player.pauses += 1),
+          release: () => void (player.released = true),
+        };
+        created.push(player);
+        return player;
+      },
+    };
+    const env = W.makeEnv({
+      fakes: { ...humPhone("android", null), "expo-audio": audio },
+    });
+    const hum = env.use("@/services/talkHum");
+    assert.equal(await hum.playTalkHum(), false, "nothing to play before the takes are loaded");
+    assert.equal(hum.prepareTalkHum("warm"), true);
+    assert.deepEqual(created.map((player) => player.source), [11, 12, 13, 14, 15], "the hums first, then the lines");
+    for (const player of created) {
+      assert.deepEqual(player.options, { keepAudioSessionActive: true }, "the talk's session stays on when a take ends");
+      assert.equal(player.volume, hum.HUM_VOLUME);
+    }
+    hum.prepareTalkHum("warm");
+    assert.equal(created.length, 5, "loaded once per talk");
+    for (let index = 0; index < 40; index += 1) assert.equal(await hum.playTalkHum(), true);
+    assert.equal(played.length, 40);
+    assert.ok(played.every((play) => [11, 12, 13].includes(play.source)), "a hum is never a line");
+    for (let index = 1; index < played.length; index += 1) {
+      assert.notEqual(played[index].source, played[index - 1].source, "never the same take twice running");
+    }
+    assert.ok(played.every((play) => play.seeks > 0), "each from its start");
+    // The lines: “I’m here.” first, then “I’m here with you.”, in turn; a hum between them changes nothing.
+    played.length = 0;
+    for (const sound of ["line", "line", "hum", "line", "line"]) assert.equal(await hum.playTalkHum(sound), true);
+    assert.deepEqual(played.filter((play) => play.source > 13).map((play) => play.source), [14, 15, 14, 15]);
+    assert.ok([11, 12, 13].includes(played[2].source));
+    assert.ok(created.every((player) => player.seeks.every((seconds) => seconds === 0)));
+    hum.releaseTalkHum();
+    assert.ok(created.every((player) => player.released && player.pauses === 1));
+    assert.equal(await hum.playTalkHum(), false, "nothing after the takes are let go of");
+    assert.equal(await hum.playTalkHum("line"), false);
+    hum.prepareTalkHum("deep");
+    assert.deepEqual(created.slice(5).map((player) => player.source), [21, 22, 23, 24, 25]);
+    // A new talk's lines start with the first again.
+    played.length = 0;
+    await hum.playTalkHum("line");
+    assert.deepEqual(played.map((play) => play.source), [24]);
+    hum.releaseTalkHum();
+  });
+
+  await test("talk hum on an iPhone: the takes go into the call's own playout through the native mixer, never through a player", async () => {
+    const mixer = { prepared: [], plays: [], releases: 0, ready: true };
+    const native = {
+      prepare: async (uris) => {
+        mixer.prepared.push(uris);
+        if (mixer.hold) await mixer.hold;
+        return uris.length;
+      },
+      play: (take, gain) => {
+        mixer.plays.push({ take, gain });
+        return mixer.ready;
+      },
+      release: () => void (mixer.releases += 1),
+    };
+    const created = [];
+    const audio = { createAudioPlayer: (source) => void created.push(source) };
+    const env = W.makeEnv({ fakes: { ...humPhone("ios", native), "expo-audio": audio } });
+    const hum = env.use("@/services/talkHum");
+    assert.equal(await hum.playTalkHum(), false, "nothing to play before the takes are loaded");
+    assert.equal(hum.prepareTalkHum("warm"), true);
+    assert.equal(await hum.playTalkHum(), false, "nothing while the takes are still loading");
+    await settle();
+    assert.deepEqual(
+      mixer.prepared,
+      [["file:///takes/11.wav", "file:///takes/12.wav", "file:///takes/13.wav", "file:///takes/14.wav", "file:///takes/15.wav"]],
+      "files on the phone, the hums first and the lines after them",
+    );
+    assert.equal(hum.prepareTalkHum("warm"), true);
+    await settle();
+    assert.equal(mixer.prepared.length, 1, "loaded once per talk");
+    for (let index = 0; index < 40; index += 1) assert.equal(await hum.playTalkHum(), true);
+    assert.equal(mixer.plays.length, 40);
+    assert.ok(mixer.plays.every((play) => play.gain === hum.HUM_VOLUME && [0, 1, 2].includes(play.take)));
+    for (let index = 1; index < mixer.plays.length; index += 1) {
+      assert.notEqual(mixer.plays[index].take, mixer.plays[index - 1].take, "never the same take twice running");
+    }
+    // The lines are takes 3 and 4, in turn.
+    mixer.plays.length = 0;
+    for (const sound of ["line", "hum", "line", "line"]) assert.equal(await hum.playTalkHum(sound), true);
+    assert.deepEqual(mixer.plays.filter((play) => play.take > 2).map((play) => play.take), [3, 4, 3]);
+    assert.ok([0, 1, 2].includes(mixer.plays[1].take));
+    // The call's playout has not run yet: the mixer says no, and so does the player.
+    mixer.ready = false;
+    assert.equal(await hum.playTalkHum(), false);
+    mixer.ready = true;
+    hum.releaseTalkHum();
+    assert.equal(mixer.releases, 1, "the mixer leaves the call's playout");
+    assert.equal(await hum.playTalkHum(), false, "nothing after the takes are let go of");
+    // Let go of while the takes were still loading: the late load is dropped and the mixer leaves the playout.
+    hum.prepareTalkHum("deep");
+    hum.releaseTalkHum();
+    await settle();
+    assert.equal(await hum.playTalkHum(), false);
+    assert.equal(mixer.releases, mixer.prepared.length, "every load that reached the mixer was let go of");
+    // Let go of while the mixer itself was still loading them: it leaves the playout as soon as it has finished.
+    let finish = () => undefined;
+    mixer.hold = new Promise((resolve) => void (finish = resolve));
+    hum.prepareTalkHum("deep");
+    await settle();
+    assert.equal(mixer.prepared.length, 2, "the load reached the mixer");
+    hum.releaseTalkHum();
+    finish();
+    await settle();
+    assert.equal(await hum.playTalkHum(), false);
+    assert.equal(mixer.releases, 2, "the late load was let go of");
+    // A take the mixer could not read would move the others' places: the talk then has no sound, and the mixer leaves the playout.
+    mixer.hold = undefined;
+    const prepare = native.prepare;
+    native.prepare = async (uris) => (await prepare(uris)) - 1;
+    hum.prepareTalkHum("warm");
+    await settle();
+    assert.equal(await hum.playTalkHum(), false, "four of five takes is none");
+    assert.equal(await hum.playTalkHum("line"), false);
+    assert.equal(mixer.releases, 3);
+    hum.releaseTalkHum();
+    assert.equal(mixer.releases, 3, "not let go of twice");
+    native.prepare = prepare;
+    assert.deepEqual(created, [], "no player is made on an iPhone");
+  });
+
+  await test("talk hum on an iPhone build without the mixer: no hum, and no player in its place", async () => {
+    const created = [];
+    const audio = { createAudioPlayer: (source) => void created.push(source) };
+    const env = W.makeEnv({ fakes: { ...humPhone("ios", null), "expo-audio": audio } });
+    const hum = env.use("@/services/talkHum");
+    assert.equal(hum.prepareTalkHum("warm"), false, "this phone cannot play a hum in a talk");
+    await settle();
+    assert.equal(await hum.playTalkHum(), false);
+    hum.releaseTalkHum();
+    assert.deepEqual(created, [], "an ordinary player is not heard in a call on an iPhone");
+  });
+
+  await test("talk hum: a phone that cannot play one keeps the talk as it was, and its microphone is never switched off for a hum", async (w) => {
+    paid(w);
+    allowTalk(w);
+    w.server.state.talkHum = "first_turn";
+    w.talkAudio.noHum = true;
+    const talk = talkOf(w);
+    const controls = fakeControls(talk);
+    await liveTalk(w, talk);
+    assert.equal(talk.getTalkState().hum, "first_turn", "the server's word is kept");
+    answer(talk);
+    await advance(2_000);
+    let at = 5_000_000;
+    const say = (ms, level) => {
+      for (let t = 0; t < ms; t += 40) {
+        at += 40;
+        talk.talkMicLevel(level, at);
+      }
+    };
+    say(8_000, 0.5);
+    say(2_000, 0);
+    await advance(100);
+    assert.deepEqual(controls.mutes, [], "the microphone stays on");
+    assert.deepEqual(humCalls(w), [], "no takes, no hum");
+    await talk.endTalk();
+    assert.deepEqual(humCalls(w), [], "and nothing to let go of");
+  }, { permission: true });
+}
+
+// The modules the hum's player loads besides expo-audio: the phone's platform, the native mixer (or none) and the takes as files.
+function humPhone(os, mixer) {
+  return {
+    "react-native": { Platform: { OS: os } },
+    expo: { requireOptionalNativeModule: (name) => (name === "TalkHumMixer" ? mixer : null) },
+    "expo-asset": { Asset: { fromModule: (source) => ({ downloadAsync: async () => ({ localUri: `file:///takes/${source}.wav` }) }) } },
+    "@/constants/sounds": {
+      scholarHums: { warm: [11, 12, 13], deep: [21, 22, 23] },
+      scholarLines: { warm: [14, 15], deep: [24, 25] },
+    },
+  };
+}
+
+function humSourceChecks() {
+  sourceCheck("talk hum: the player never sets a session mode and keeps the talk's session on; the takes go after the talk's release; no event", () => {
+    const code = (rel) => read(rel).replace(/^\s*\/\/.*$/gm, "");
+    const player = code("src/services/talkHum.ts");
+    assert.ok(!/audioSession|setAudioModeAsync|setSessionMode/.test(player), "no session mode");
+    assert.match(player, /createAudioPlayer\(sound, \{ keepAudioSessionActive: true \}\)/);
+    const talk = code("src/services/scholarTalk.ts");
+    const finish = talk.slice(talk.indexOf("async function finish("));
+    assert.ok(finish.indexOf("await releaseLocal();") < finish.indexOf("releaseTalkHum();"), "after the talk's own release");
+    assert.ok(!/track\([^)]*hum/i.test(talk), "the hum sends no event");
+    assert.match(read("src/screens/scholar/ScholarTalkScreen.tsx"), /subscribeMicLevel\(talkMicLevel\)/);
+  });
+
+  sourceCheck("talk hum: three short mono takes for each voice in the app's assets, and only the hum's player plays them", () => {
+    const sounds = read("src/constants/sounds.ts");
+    const keys = /SCHOLAR_VOICE_KEYS = \[([^\]]+)\]/.exec(read("src/constants/scholarVoices.ts"))[1].match(/"(\w+)"/g)
+      .map((key) => key.slice(1, -1));
+    assert.equal(keys.length, 8);
+    for (const key of keys) {
+      for (const take of [1, 2, 3]) {
+        const rel = `assets/audio/scholar-hums/${key}-${take}.wav`;
+        assert.ok(sounds.includes(`"@/${rel}"`), rel);
+        const bytes = fs.readFileSync(path.join(REPO, rel));
+        assert.equal(bytes.toString("ascii", 0, 4), "RIFF", rel);
+        assert.equal(bytes.toString("ascii", 8, 12), "WAVE", rel);
+        assert.deepEqual([bytes.readUInt16LE(22), bytes.readUInt32LE(24), bytes.readUInt16LE(34)], [1, 24_000, 16], rel);
+        const seconds = (bytes.length - 44) / (24_000 * 2);
+        assert.ok(seconds > 0.3 && seconds < 0.8, `${rel}: ${seconds} s`);
+        // Heard in a talk (2026-11-26): at -27 dBFS the phone's microphone measured a take 12 dB under Scholar's voice, and the
+        // call's ducking took it to the room's own level. Each take is -18 dBFS RMS with its peak at or under -1 dBFS.
+        let sum = 0;
+        let peak = 0;
+        const count = (bytes.length - 44) / 2;
+        for (let i = 0; i < count; i += 1) {
+          const sample = bytes.readInt16LE(44 + i * 2) / 32768;
+          sum += sample * sample;
+          peak = Math.max(peak, Math.abs(sample));
+        }
+        const rmsDb = 20 * Math.log10(Math.sqrt(sum / count));
+        assert.ok(rmsDb > -18.5 && rmsDb < -17.5, `${rel}: ${rmsDb.toFixed(1)} dBFS RMS`);
+        assert.ok(20 * Math.log10(peak) <= -0.99, `${rel}: peak ${(20 * Math.log10(peak)).toFixed(1)} dBFS`);
+      }
+    }
+    // The spoken lines (2026-11-27): two for each voice and no third kind, each shorter than the microphone's time off around
+    // it, softer than a hum's level and never clipped.
+    const { HUM_LEAD_MS, HUM_MUTE_MS, LINE_MUTE_MS, HUM_PAUSE_MS } = W.makeEnv().use("@/utils/talkHumTiming");
+    assert.deepEqual([HUM_PAUSE_MS, HUM_MUTE_MS, LINE_MUTE_MS], [800, 900, 1_400]);
+    assert.deepEqual(
+      fs.readdirSync(path.join(REPO, "assets/audio/scholar-lines")).sort(),
+      keys.flatMap((key) => [`${key}-here.wav`, `${key}-with.wav`]).sort(),
+      "“I’m here.” and “I’m here with you.” for each voice, and nothing else",
+    );
+    for (const key of keys) {
+      for (const line of ["here", "with"]) {
+        const rel = `assets/audio/scholar-lines/${key}-${line}.wav`;
+        assert.ok(sounds.includes(`"@/${rel}"`), rel);
+        const bytes = fs.readFileSync(path.join(REPO, rel));
+        assert.equal(bytes.toString("ascii", 0, 4), "RIFF", rel);
+        assert.deepEqual([bytes.readUInt16LE(22), bytes.readUInt32LE(24), bytes.readUInt16LE(34)], [1, 24_000, 16], rel);
+        const seconds = (bytes.length - 44) / (24_000 * 2);
+        assert.ok(seconds > 0.4 && seconds * 1000 < LINE_MUTE_MS - HUM_LEAD_MS - 150, `${rel}: ${seconds} s`);
+        let sum = 0;
+        let peak = 0;
+        const count = (bytes.length - 44) / 2;
+        for (let i = 0; i < count; i += 1) {
+          const sample = bytes.readInt16LE(44 + i * 2) / 32768;
+          sum += sample * sample;
+          peak = Math.max(peak, Math.abs(sample));
+        }
+        const rmsDb = 20 * Math.log10(Math.sqrt(sum / count));
+        assert.ok(rmsDb > -32 && rmsDb < -19, `${rel}: ${rmsDb.toFixed(1)} dBFS RMS`);
+        assert.ok(20 * Math.log10(peak) <= -3, `${rel}: peak ${(20 * Math.log10(peak)).toFixed(1)} dBFS`);
+      }
+    }
+    assert.match(sounds, /warm: \[lineWarmHere, lineWarmWith\],/, "“I’m here.” is the first line and “I’m here with you.” the second");
+    const files = [];
+    const walk = (dir) => {
+      for (const name of fs.readdirSync(path.join(REPO, dir))) {
+        const rel = `${dir}/${name}`;
+        if (fs.statSync(path.join(REPO, rel)).isDirectory()) walk(rel);
+        else if (/\.(ts|tsx)$/.test(name)) files.push(rel);
+      }
+    };
+    walk("src");
+    const users = files.filter((rel) => /\bscholarHums\b/.test(read(rel)));
+    assert.deepEqual(users.sort(), ["src/constants/sounds.ts", "src/services/talkHum.ts"]);
+    const lineUsers = files.filter((rel) => /\bscholarLines\b/.test(read(rel)));
+    assert.deepEqual(lineUsers.sort(), ["src/constants/sounds.ts", "src/services/talkHum.ts"], "only the hum's player plays a line");
+    const players = files.filter((rel) => /from "@\/services\/talkHum"/.test(read(rel)));
+    assert.deepEqual(players, ["src/services/scholarTalk.ts"], "only the talk service plays the hum");
+  });
+
+  sourceCheck("talk hum on an iPhone: the native mixer joins the call's own playout, never waits on the audio thread, and only the hum's player uses it", () => {
+    const config = JSON.parse(read("modules/talk-hum/expo-module.config.json"));
+    assert.deepEqual(config, { platforms: ["apple"], apple: { modules: ["TalkHumMixerModule"] } });
+    assert.match(read("modules/talk-hum/ios/GracehushTalkHum.podspec"), /s\.dependency 'livekit-react-native'/, "LiveKit's hook comes with its pod");
+    const mixer = read("modules/talk-hum/ios/TalkHumMixer.m");
+    assert.match(mixer, /\[\[LKAudioProcessingManager sharedInstance\] addRenderPreProcessor:self\];/, "the call's playout, before it is played");
+    assert.match(mixer, /\[\[LKAudioProcessingManager sharedInstance\] removeRenderPreProcessor:self\];/);
+    assert.ok(!/addCapturePostProcessor/.test(mixer), "never the microphone's side: Scholar must not hear a hum as the person");
+    const process = /- \(void\)audioProcessingProcess:[^{]*\{([\s\S]*?)\n\}/.exec(mixer);
+    assert.ok(process, "the mixer is handed every piece of the playout");
+    assert.match(process[1], /if \(!os_unfair_lock_trylock\(&_lock\)\) return;/, "the audio thread never waits");
+    assert.ok(!/malloc|free\(|NSLog|dispatch_|os_unfair_lock_lock\(/.test(process[1]), "and it makes, frees, logs and queues nothing");
+    assert.match(process[1], /32767\.0f/, "the sum stays inside the playout's range");
+    // The settings the phone test of 2026-11-26 proved useless are gone: no ducking level, no bypass.
+    const session = read("src/services/voiceSession.ts");
+    assert.ok(!/setDuckingLevel|setAdvancedDuckingEnabled|setVoiceProcessingBypassed/.test(session));
+    const swift = read("modules/talk-hum/ios/TalkHumMixerModule.swift");
+    assert.match(swift, /Name\("TalkHumMixer"\)/);
+    for (const name of ["prepare", "play", "release", "stats"]) assert.match(swift, new RegExp(`Function\\("${name}"\\)`), name);
+    assert.match(swift, /url\.isFileURL/, "the takes are files on the phone: the mixer fetches nothing");
+    const files = [];
+    const walk = (dir) => {
+      for (const name of fs.readdirSync(path.join(REPO, dir))) {
+        const rel = `${dir}/${name}`;
+        if (fs.statSync(path.join(REPO, rel)).isDirectory()) walk(rel);
+        else if (/\.(ts|tsx)$/.test(name)) files.push(rel);
+      }
+    };
+    walk("src");
+    assert.deepEqual(files.filter((rel) => /TalkHumMixer/.test(read(rel))), ["src/services/talkHum.ts"]);
+    const player = read("src/services/talkHum.ts");
+    assert.match(player, /Platform\.OS === "ios" \? requireOptionalNativeModule<Mixer>\("TalkHumMixer"\) : null/, "a build without it is not an error");
+    assert.match(player, /if \(mixer === null\) return false;/, "and then there is no hum");
+    assert.match(read("src/services/scholarTalk.ts"), /state\.voice !== null && prepareTalkHum\(state\.voice\)\) \{\s*humTiming = createHumTiming\(\);/, "no timing, so no muted microphone, on a phone that cannot play one");
+  });
+}
+
 function talkSourceChecks() {
   sourceCheck("talk: the phone's voice keys equal the server's, and the default is the same", () => {
     const app = read("src/constants/scholarVoices.ts");
@@ -2778,6 +3370,19 @@ function talkSourceChecks() {
     }
     const sounds = read("src/constants/sounds.ts");
     for (const key of appKeys) assert.match(sounds, new RegExp(`\\b${key}:`), `a preview for ${key}`);
+  });
+
+  // 2026-11-26 (the owner's request): a talk's greeting says the voice's name, so the server holds the names too.
+  sourceCheck("talk: the name each voice says in its greeting is the one the app shows for it", () => {
+    const server = read("supabase/functions/_shared/voice/voices.ts");
+    const serverNames = Object.fromEntries([...server.matchAll(/\{ key: "(\w+)", name: "(\w+)"/g)].map((match) => [match[1], match[2]]));
+    const copyText = read("src/constants/copy.ts");
+    const appNames = Object.fromEntries([...copyText.matchAll(/^ {6}(\w+): \{ name: "(\w+)", description: "A (?:woman|man)’s voice/gm)].map((match) => [match[1], match[2]]));
+    assert.equal(Object.keys(serverNames).length, 8, "eight names on the server");
+    assert.deepEqual(serverNames, appNames);
+    const lines = read("supabase/functions/_shared/voice/lines.ts");
+    assert.match(lines, /return `Hi, I’m \$\{name\}, GraceHush’s AI Bible companion\. What’s on your heart today\?`;/, "the greeting says the name and that it is AI");
+    assert.ok(!/I’m Scholar/.test(lines), "no line says I’m Scholar any more");
   });
 
   sourceCheck("talk: only the Talk screen loads ElevenLabs, and only once its route opens; Talk shows only where a talk can run", () => {
@@ -3151,6 +3756,246 @@ async function heroCopyChecks() {
   });
 }
 
+// The goodbye (scholar-v5, 2026-11-26, the owner's report): when the person says they are finished, Scholar's answer is a goodbye
+// (the server marks it, never in a heavy conversation), and the talk ends by itself once the read-back after that answer finds
+// the mark. Never in a hard moment, and not when the person has spoken again, finished another turn or put the talk on hold.
+async function goodbyeChecks() {
+  const answer = (talk) => {
+    talk.talkEvent({ type: "mode", mode: "speaking" });
+    talk.talkEvent({ type: "mode", mode: "listening" });
+  };
+  // The person's turn and Scholar's answer to it, as the server saves them during a talk.
+  const pushTurn = (w, n, content, extra = {}) => {
+    const row = (id, role, replyTo, body, at) => ({
+      id: mid(id), conversation_id: CONV, user_id: "user_a", role, reply_to: replyTo, input_type: role === "user" ? "audio" : null,
+      status: "ready", error_code: null, is_heavy: false, claimed_at: null, created_at: stamp(clock.now + 1_000 + at), content: body, ...extra,
+    });
+    w.server.state.scholarMessages.push(
+      row(n, "user", null, { blocks: [{ type: "text", text: "WORDS" }] }, n * 10),
+      row(n + 1, "scholar", mid(n), content, n * 10 + 1),
+    );
+  };
+  const GOODBYE = { blocks: [{ type: "text", text: "A goodbye." }], farewell: true };
+  const begin = async (w) => {
+    paid(w);
+    allowTalk(w);
+    seedConversation(w, { messages: [userRow(1, "A question"), answerRow(2, 1)] });
+    const talk = talkOf(w);
+    const controls = fakeControls(talk);
+    await liveTalk(w, talk);
+    // The greeting, read back: an ordinary line, and the talk goes on.
+    talk.talkEvent({ type: "mode", mode: "speaking" });
+    talk.talkEvent({ type: "mode", mode: "listening" });
+    await advance(2_000);
+    assert.equal(talk.getTalkState().phase, "live");
+    return { talk, controls };
+  };
+
+  await test("talk goodbye: after Scholar's goodbye the talk ends by itself, once the read-back has found it, and is tracked as one", async (w) => {
+    const { talk, controls } = await begin(w);
+    // An ordinary answer is read back, and the talk goes on.
+    answer(talk);
+    await advance(2_000);
+    assert.equal(talk.getTalkState().phase, "live");
+    // The person says they are finished, and the server saves Scholar's goodbye.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 3, GOODBYE);
+    answer(talk);
+    assert.equal(talk.getTalkState().phase, "live", "not before the read-back");
+    await advance(1_400);
+    assert.equal(talk.getTalkState().phase, "live", "the read-back comes 1.5 s after Scholar's last word");
+    await advance(600);
+    await settle(4);
+    const state = talk.getTalkState();
+    assert.deepEqual([state.phase, state.endedBy], ["ended", "goodbye"]);
+    assert.equal(controls.ends, 1, "ElevenLabs' connection is closed, as for every end");
+    assert.deepEqual(events(w, "scholar_talk_ended").map((props) => props.ended_by), ["goodbye"]);
+    assert.equal(state.last.conversationId, CONV, "the conversation screen reads the talk's turns");
+    // The room settling right after Scholar's last word is not the person speaking: the talk still ends.
+    talk.resetTalk();
+    await liveTalk(w, talk);
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 5, GOODBYE);
+    answer(talk);
+    await advance(200);
+    talk.talkMicLevel(0.9);
+    await advance(2_000);
+    await settle(4);
+    assert.deepEqual([talk.getTalkState().phase, talk.getTalkState().endedBy], ["ended", "goodbye"]);
+  }, { permission: true });
+
+  await test("talk goodbye: the talk stays when the person speaks again, finishes another turn, or holds it; an answer that is no goodbye ends nothing", async (w) => {
+    const { talk } = await begin(w);
+    const live = async (why) => {
+      await advance(2_500);
+      await settle(4);
+      assert.equal(talk.getTalkState().phase, "live", why);
+    };
+    // They speak again after the goodbye, before the read-back: one more thing to say. The talk waits for their turn.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 3, GOODBYE);
+    answer(talk);
+    await advance(700);
+    talk.talkMicLevel(0.9);
+    await live("a voice after the goodbye: the talk waits");
+    // They finish another turn before the read-back.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 5, GOODBYE);
+    answer(talk);
+    talk.talkEvent({ type: "user_spoke" });
+    await live("a new turn keeps the talk");
+    // That turn's answer is an ordinary one: the goodbye is no longer the newest thing said.
+    pushTurn(w, 7, { blocks: [{ type: "text", text: "An answer." }] });
+    answer(talk);
+    await live("an ordinary answer after an earlier goodbye ends nothing");
+    // They put the talk on hold right after a goodbye.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 9, GOODBYE);
+    answer(talk);
+    talk.setTalkHeld(true);
+    await live("a held talk waits");
+    talk.setTalkHeld(false);
+    // A mark that is not exactly true is no goodbye.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 11, { blocks: [{ type: "text", text: "An answer." }], farewell: "true" });
+    answer(talk);
+    await live("only true is a goodbye");
+    assert.deepEqual(events(w, "scholar_talk_ended"), []);
+    await talk.endTalk();
+    assert.deepEqual(events(w, "scholar_talk_ended").map((props) => props.ended_by), ["person"]);
+  }, { permission: true });
+
+  // 2026-11-27, the phone: a sound in the room after Scholar's goodbye kept two of five talks open for good. A voice now only
+  // delays the end, by 9 s from the last one, because the person's next turn reaches the phone only with Scholar's first sound.
+  await test("talk goodbye: a sound after the goodbye only delays the end, 9 s from the last one; a turn or an answer in that time keeps the talk", async (w) => {
+    const { talk, controls } = await begin(w);
+    const phaseAfter = async (ms) => {
+      await advance(ms);
+      await settle(4);
+      return talk.getTalkState().phase;
+    };
+    // A sound 0.7 s after Scholar's goodbye, and another 2.5 s later: the wait runs from the last one.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 3, GOODBYE);
+    answer(talk);
+    await advance(700);
+    talk.talkMicLevel(0.9);
+    assert.equal(await phaseAfter(2_500), "live", "not at the read-back");
+    talk.talkMicLevel(0.9);
+    assert.equal(await phaseAfter(8_900), "live", "9 s from the last sound, not from the first");
+    assert.equal(await phaseAfter(200), "ended");
+    assert.equal(talk.getTalkState().endedBy, "goodbye");
+    assert.equal(controls.ends, 1);
+    // A sound, then the person's finished turn and Scholar's ordinary answer to it, both within the wait: they had more to say.
+    // The talk stays, and the goodbye's earlier wait, still running when that answer ends, ends nothing.
+    talk.resetTalk();
+    await liveTalk(w, talk);
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 5, GOODBYE);
+    answer(talk);
+    await advance(700);
+    talk.talkMicLevel(0.9);
+    assert.equal(await phaseAfter(2_000), "live", "the read-back found the goodbye, and the wait began");
+    talk.talkEvent({ type: "user_spoke" });
+    assert.equal(await phaseAfter(1_000), "live", "a finished turn keeps the talk");
+    pushTurn(w, 7, { blocks: [{ type: "text", text: "An answer." }] });
+    answer(talk);
+    assert.equal(await phaseAfter(12_000), "live", "an ordinary answer after the goodbye ends nothing, nor does the earlier wait");
+    // A sound, then Scholar begins to speak within the wait (a holding line on the way to an answer): the talk stays.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 9, GOODBYE);
+    answer(talk);
+    await advance(700);
+    talk.talkMicLevel(0.9);
+    await advance(7_000);
+    talk.talkEvent({ type: "mode", mode: "speaking" });
+    assert.equal(await phaseAfter(4_000), "live", "Scholar speaking keeps the talk");
+    await talk.endTalk();
+    assert.deepEqual(events(w, "scholar_talk_ended").map((props) => props.ended_by), ["goodbye", "person"]);
+  }, { permission: true });
+
+  await test("talk goodbye: never in a hard moment, whatever a row says, and not when the read-back fails", async (w) => {
+    const { talk } = await begin(w);
+    // A read-back that fails ends nothing.
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 3, GOODBYE);
+    w.server.state.offline = true;
+    answer(talk);
+    await advance(2_500);
+    await settle(4);
+    assert.equal(talk.getTalkState().phase, "live", "a failed read-back ends nothing");
+    w.server.state.offline = false;
+    // The conversation turns heavy: a goodbye mark in it is never acted on, and the talk is never ended for the person.
+    const conversation = w.server.state.scholarConversations.find((row) => row.id === CONV);
+    conversation.is_heavy = true;
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 5, GOODBYE);
+    answer(talk);
+    await advance(2_500);
+    await settle(4);
+    const state = talk.getTalkState();
+    assert.deepEqual([state.phase, state.heavy], ["live", true]);
+    await advance(700_000);
+    assert.equal(talk.getTalkState().phase, "live", "a heavy talk is the person's to end");
+    await talk.endTalk();
+    assert.deepEqual(events(w, "scholar_talk_ended"), [], "a talk that ended heavy is not tracked");
+    // A talk the phone already holds as heavy (the screen it was opened from knew), in a conversation whose rows do not say so:
+    // the phone's own word is enough, and a goodbye mark ends nothing.
+    talk.resetTalk();
+    conversation.is_heavy = false;
+    w.server.state.scholarMessages.length = 0;
+    await talk.beginTalk({ conversationId: CONV, entryId: null, heavy: true, help: "crisis" });
+    await settle(3);
+    talk.talkEvent({ type: "connected" });
+    await settle(2);
+    assert.deepEqual([talk.getTalkState().phase, talk.getTalkState().heavy], ["live", true]);
+    talk.talkEvent({ type: "user_spoke" });
+    pushTurn(w, 21, GOODBYE);
+    answer(talk);
+    await advance(2_500);
+    await settle(4);
+    assert.equal(talk.getTalkState().phase, "live", "the phone's own heavy mark is enough");
+    await talk.endTalk();
+  }, { permission: true });
+
+  await test("talk goodbye: the newest ready message decides, and a heavy conversation's rows never carry the mark to the app", async (w) => {
+    const { endsWithGoodbye } = w.use("@/utils/scholarRows");
+    const message = (id, role, over = {}) => ({
+      id: mid(id), conversationId: CONV, role, replyTo: null, inputType: null, status: "ready", errorCode: null, blocks: [],
+      isHeavy: false, helpLine: null, welcome: false, farewell: false, createdAt: stamp(clock.now + id), ...over,
+    });
+    const bye = (id, to, over = {}) => message(id, "scholar", { replyTo: mid(to), farewell: true, ...over });
+    assert.equal(endsWithGoodbye([]), false);
+    assert.equal(endsWithGoodbye([message(1, "user"), bye(2, 1)]), true);
+    assert.equal(endsWithGoodbye([bye(2, 1), message(1, "user")]), true, "in the conversation's order, not the list's");
+    assert.equal(endsWithGoodbye([message(1, "user"), bye(2, 1), message(3, "user")]), false, "the person spoke after it");
+    assert.equal(
+      endsWithGoodbye([message(1, "user"), bye(2, 1), message(3, "user"), message(4, "scholar", { replyTo: mid(3) })]),
+      false,
+      "an ordinary answer came after it",
+    );
+    assert.equal(endsWithGoodbye([message(1, "user"), message(2, "scholar", { replyTo: mid(1) })]), false);
+    assert.equal(endsWithGoodbye([message(1, "user", { farewell: true })]), false, "only Scholar says goodbye");
+    assert.equal(endsWithGoodbye([message(1, "user"), bye(2, 1, { status: "pending" })]), false);
+    // A piece of a turn got a goodbye nobody heard, and the whole turn an ordinary answer: the talk goes on.
+    assert.equal(
+      endsWithGoodbye([message(1, "user"), bye(2, 1), message(3, "user"), message(4, "scholar", { replyTo: mid(3) })].reverse()),
+      false,
+    );
+    // The mapper: the mark is read from the row's content, only when exactly true, and never from a heavy answer.
+    const { toScholarMessage } = w.use("@/data/mappers");
+    const row = (content, over = {}) => ({
+      id: mid(9), conversation_id: CONV, role: "scholar", reply_to: mid(8), input_type: null, status: "ready", error_code: null,
+      is_heavy: false, created_at: stamp(clock.now), content, ...over,
+    });
+    assert.equal(toScholarMessage(row({ blocks: [], farewell: true })).farewell, true);
+    assert.equal(toScholarMessage(row({ blocks: [], farewell: "true" })).farewell, false);
+    assert.equal(toScholarMessage(row({ blocks: [] })).farewell, false);
+    assert.equal(toScholarMessage(row({ blocks: [], farewell: true }, { is_heavy: true })).farewell, false);
+    assert.equal(toScholarMessage(row({ blocks: [], farewell: true }, { role: "user", reply_to: null })).farewell, false);
+  });
+}
+
 // The voices' Christian names and portraits, and the chat's voice sheet (2026-11-19, the owner's request).
 async function voiceNameChecks() {
   await test("voices: a Christian name for each voice, no two alike, none sacred, and every voice still Scholar, an AI", async (w) => {
@@ -3256,6 +4101,31 @@ function voiceAvatarSourceChecks() {
       /onPress=\{\(\) => \{\s+if \(previewing\) stopSample\(\);\s+else void playSample\(scholarVoicePreviews\[key\]\);\s+\}\}/,
       "the preview plays for every voice: hearing one is free",
     );
+  });
+
+  sourceCheck("voices: every voice has its preview, a short mono MP3 with no tag, and the folder holds nothing else", () => {
+    const keys = /SCHOLAR_VOICE_KEYS = \[([^\]]+)\]/.exec(read("src/constants/scholarVoices.ts"))[1].match(/"(\w+)"/g).map((key) => key.slice(1, -1));
+    const sounds = read("src/constants/sounds.ts");
+    assert.match(sounds, /export const scholarVoicePreviews: Record<ScholarVoiceKey, number> = \{/);
+    assert.deepEqual(
+      fs.readdirSync(path.join(REPO, "assets/audio/scholar-voices")).sort(),
+      keys.map((key) => `${key}.mp3`).sort(),
+      "one preview for each voice, and nothing else",
+    );
+    for (const key of keys) {
+      const rel = `assets/audio/scholar-voices/${key}.mp3`;
+      assert.ok(sounds.includes(`"@/${rel}"`), `${key}'s preview is imported`);
+      const bytes = fs.readFileSync(path.join(REPO, rel));
+      // The file starts with a sound frame, not an "ID3" tag: MPEG-1 Layer III at 128 kbps and 44.1 kHz, mono.
+      assert.deepEqual(
+        [bytes[0], bytes[1] & 0xfe, bytes[2] & 0xfc, bytes[3] >> 6],
+        [0xff, 0xfa, 0x90, 3],
+        `${key}: an MPEG-1 Layer III frame first (128 kbps, 44.1 kHz, mono), with no tag before it`,
+      );
+      assert.notEqual(bytes.toString("latin1", bytes.length - 128, bytes.length - 125), "TAG", `${key}: no tag at the end`);
+      const seconds = (bytes.length * 8) / 128_000;
+      assert.ok(seconds > 4 && seconds < 8, `${key}: the greeting's length (${seconds.toFixed(1)} s)`);
+    }
   });
 
   sourceCheck("voices: the chat's header portrait opens the voice sheet where a talk can run, never in a heavy conversation", () => {
@@ -3596,6 +4466,9 @@ async function freeChecks() {
   await copyChecks();
   await heroCopyChecks();
   await talkChecks();
+  await humChecks();
+  await goodbyeChecks();
+  humSourceChecks();
   talkSourceChecks();
   await talkCopyChecks();
   await voiceNameChecks();

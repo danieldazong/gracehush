@@ -66,18 +66,22 @@ function loadedInPlayer(entryId: string): boolean {
   }
 }
 
-// The sync engine writes the server's answer for an entry it is sending itself, so a read here could only race it.
+// The sync engine writes the server's answer for an entry it is sending itself, so a read here could only race it. A prayer is
+// read all the same (prompt 42): the heavy flag the server saves on it before its reflection is written reaches New Prayer's wait
+// through the read cache, and the engine's answer, which comes later, is the newer write.
 async function isBeingSent(entry: JournalEntry): Promise<boolean> {
   if (entry.clientEntryId === null) return false;
   try {
-    return (await outbox.get(entry.clientEntryId))?.status === "sending";
+    const item = await outbox.get(entry.clientEntryId);
+    return item?.status === "sending" && item.kind !== "prayer";
   } catch {
     return false;
   }
 }
 
 // A reflection this phone stopped waiting for (its outbox item is queued, with a retry far off) has finished on the server: the
-// item is sent again now, and the server answers the finished row with no model call, so the waiting card turns into it.
+// item is sent again now, and the server answers the finished row with no model call, so the waiting card turns into it. A
+// prayer the server has saved (prompt 42) is finished too.
 async function wakeQueued(clientEntryId: string | null): Promise<void> {
   if (clientEntryId === null) return;
   let moved = false;
@@ -117,9 +121,9 @@ async function reactToEntry(entryId: string, slot: EntrySlot): Promise<void> {
   if (cached !== null) {
     const cachedAt = Date.parse(normalizeTimestamp(cached.updatedAt));
     if (Number.isFinite(cachedAt) && cachedAt >= slot.newest) {
-      // Nothing newer than what the phone holds (often this phone's own change coming back). A finished reflection whose outbox
-      // item still waits is sent again all the same.
-      if (cached.status === "ready") await wakeQueued(cached.clientEntryId);
+      // Nothing newer than what the phone holds (often this phone's own change coming back). A finished reflection or a saved
+      // prayer whose outbox item still waits is sent again all the same.
+      if (cached.status === "ready" || cached.status === "prayer") await wakeQueued(cached.clientEntryId);
       return;
     }
     if (await isBeingSent(cached)) return;
@@ -137,9 +141,9 @@ async function reactToEntry(entryId: string, slot: EntrySlot): Promise<void> {
     if (held) await forget(entryId, context);
     return;
   }
-  if (entry.status === "ready" && cached?.status !== "ready") {
+  if (entry.status === "ready" && entry.devotional !== null && cached?.status !== "ready") {
     // Newly finished. Its affirmations come before the notifications are planned again, because the two kinds of message can
-    // arrive in either order.
+    // arrive in either order. A saved prayer (prompt 42) has none: it plans nothing.
     try {
       await fetchAffirmations(entryId, context.isCurrent);
     } catch {
@@ -147,6 +151,8 @@ async function reactToEntry(entryId: string, slot: EntrySlot): Promise<void> {
     }
     if (!context.isCurrent()) return;
     requestAffirmationReschedule();
+  }
+  if ((entry.status === "ready" || entry.status === "prayer") && cached?.status !== entry.status) {
     await wakeQueued(entry.clientEntryId);
     if (!context.isCurrent()) return;
   }

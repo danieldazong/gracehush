@@ -52,6 +52,7 @@ function entryRow(id: string, createdAt: Date, fields: Partial<JournalEntryRow>)
     prayer_category: null,
     prayer_summary: null,
     answered_notes: null,
+    prayed_at: null,
     updated_at: fields.answered_at ?? created,
     ...fields,
   };

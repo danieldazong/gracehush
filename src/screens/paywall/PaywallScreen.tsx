@@ -306,7 +306,7 @@ function PaywallReady({
 }
 
 export function PaywallScreen({ navigation, route }: RootStackScreenProps<"Paywall">) {
-  const { source, entryId, reason } = route.params;
+  const { source, entryId, reason, returnTo } = route.params;
   const state = usePaywall(entryId);
   const { height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -333,10 +333,11 @@ export function PaywallScreen({ navigation, route }: RootStackScreenProps<"Paywa
   }, [state.status, source]);
 
   // The one way out: the X, "Maybe later", Continue and Close. The Paywall opened from the limit replaced New Entry,
-  // so it lands on Journal. popTo, never navigate("MainTabs"): that would push a second copy of the tabs. From Scholar it
-  // goes back to the conversation, where "Try again" sends the held message after a purchase.
+  // so it lands on Journal; from "Reflect on this" (prompt 42) it lands on Prayers. popTo, never navigate("MainTabs"): that would push a second copy of the tabs. From Scholar it
+  // goes back to the conversation, where "Try again" sends the held message after a purchase. From an entry card on Today or
+  // Your Entries (`returnTo: "back"`, 2026-12-18) it goes back to that screen, at the place the person was.
   function close() {
-    if (source === "limit") navigation.popTo("MainTabs", { screen: "Journal" });
+    if (source === "limit" && returnTo !== "back") navigation.popTo("MainTabs", { screen: returnTo ?? "Journal" });
     else navigation.goBack();
   }
 

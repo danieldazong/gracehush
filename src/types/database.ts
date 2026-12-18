@@ -12,6 +12,8 @@ export type ScholarConversationRow = GeneratedTables["scholar_conversations"]["R
 export type ScholarMessageRow = GeneratedTables["scholar_messages"]["Row"];
 export type ScholarCreditsRow = GeneratedTables["scholar_credits"]["Row"];
 export type ScholarFreeUseRow = GeneratedTables["scholar_free_use"]["Row"];
+export type ReadingJourneyRow = GeneratedTables["reading_journeys"]["Row"];
+export type ReadingProgressRow = GeneratedTables["reading_progress"]["Row"];
 
 // The columns the `authenticated` role is granted (supabase/migrations/20261022120100_gracehush_v1_schema.sql, section 6).
 // subscription_tier, created_at, updated_at and last_active_at are not here on purpose: only the server writes them.
@@ -34,6 +36,16 @@ export type JournalEntryUpdate = Pick<
   "is_active_prayer" | "is_answered" | "answered_at" | "answered_notes" | "prayer_category"
 >;
 export type DailyAffirmationUpdate = Pick<GeneratedTables["daily_affirmations"]["Update"], "is_favorite">;
+
+// Reading plans (prompt 45, supabase/migrations/20261217130000_reading_plans.sql): the app starts a journey with the id the phone
+// made (user_id is the token's, by default), finishes it (finished_at alone), and ticks and unticks readings; it never updates a
+// tick. The catalog table (reading_plans) is not here: the app holds the same list in its code and has no grant on it.
+export type ReadingJourneyInsert = Pick<GeneratedTables["reading_journeys"]["Insert"], "id" | "plan_id" | "starts_on">;
+export type ReadingJourneyUpdate = Pick<GeneratedTables["reading_journeys"]["Update"], "finished_at">;
+export type ReadingProgressInsert = Pick<
+  GeneratedTables["reading_progress"]["Insert"],
+  "journey_id" | "day" | "position" | "read_at"
+>;
 
 // The shape supabase-js wants: the generated database with the app's five tables narrowed. `Insert: never` makes
 // `.insert()` and `.upsert()` on a table the app may not insert into a type error. Scholar's two tables (step 38) are the
@@ -70,6 +82,14 @@ export type Database = Omit<GeneratedDatabase, "public"> & {
       };
       scholar_free_use: Omit<GeneratedTables["scholar_free_use"], "Insert" | "Update"> & {
         Insert: never;
+        Update: never;
+      };
+      reading_journeys: Omit<GeneratedTables["reading_journeys"], "Insert" | "Update"> & {
+        Insert: ReadingJourneyInsert;
+        Update: ReadingJourneyUpdate;
+      };
+      reading_progress: Omit<GeneratedTables["reading_progress"], "Insert" | "Update"> & {
+        Insert: ReadingProgressInsert;
         Update: never;
       };
     };

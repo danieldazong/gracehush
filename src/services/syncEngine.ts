@@ -3,10 +3,12 @@ import { AppState } from "react-native";
 import { NEW_ENTRY_WAIT_MS } from "@/constants/app";
 import { dropPrayerChange, sendPrayerChange } from "@/data/entriesLive";
 import { getKnownTier } from "@/data/journalRepository";
+import { dropReadingChange, sendReadingChange } from "@/data/readingSync";
 import * as cache from "@/db/cache";
 import { isDatabaseOpen } from "@/db/database";
 import * as mutations from "@/db/mutations";
 import * as outbox from "@/db/outbox";
+import * as readingChanges from "@/db/readingChanges";
 import { hasAiPermission } from "@/services/aiPermission";
 import { isProcessorMock, processItem } from "@/services/entryProcessor";
 import { cleanOldRecordings } from "@/services/recordingCleanup";
@@ -15,7 +17,15 @@ import { markReachable, markUnreachable } from "@/services/connectivity";
 import { classify, classifyPrayerFailure, retryDelayMs } from "@/services/syncPolicy";
 import { useNoticeStore } from "@/store/noticeStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { InputType, OutboxItem, OutboxStatus, ProcessingStage, ProcessOutcome } from "@/types";
+import type {
+  EntryOrigin,
+  InputType,
+  OutboxItem,
+  OutboxStatus,
+  ProcessingStage,
+  ProcessingStatus,
+  ProcessOutcome,
+} from "@/types";
 
 // The sync engine (step 24): it sends what is in the outbox, one reflection at a time, oldest first, whenever the app is in
 // front, the phone can send and the database is open. It never runs in the background and it uses no background task.
@@ -32,6 +42,10 @@ import type { InputType, OutboxItem, OutboxStatus, ProcessingStage, ProcessOutco
 //   person is looking at them.
 // - Nothing in the outbox leaves this phone until the account has allowed Google's AI (Apple's guideline 5.1.2(i)): the outbox is
 //   the only way a person's words reach process-entry, so this is the one gate. Prayer changes still go: they go to no AI.
+// - Reading-plan changes (prompt 45, db/readingChanges.ts) go first of all, before the prayer changes, one at a time: a plan
+//   started, a reading ticked or taken back, a plan finished or stopped. They hold plan ids, days and dates, go to no AI, and
+//   are never held for the AI permission. A journey's start goes before its ticks (the queue holds them back), and a refusal
+//   the server will never take back drops the journey from the phone and tells the person (store/noticeStore.ts).
 // "permission": the person has just allowed it, so what was held is sent now.
 // "realtime" (step 33): a reflection this phone stopped waiting for has finished on the server, so its item is sent again now.
 export type SyncReason =
@@ -53,16 +67,26 @@ export type SyncEvent =
   | { type: "prayer"; entryId: string; saved: boolean }
   // A reflection was deleted for good (step 29b): the lists that are on screen drop it at once.
   | { type: "deleted"; entryId: string }
+  // A reading-plan change was settled (prompt 45): the server took it, or refused it for good and it was dropped. The phone's
+  // copy of the plans holds the result either way (data/readingRepository.ts listens and tells its screens).
+  | { type: "reading" }
   | { type: "stage"; clientEntryId: string; stage: ProcessingStage }
   // Step 34: two facts analytics may send about a reflection that is not a crisis (services/analytics.ts). The audio is no
-  // fact of the answer since 2026-11-09: the server makes it behind the answer.
+  // fact of the answer since 2026-11-09: the server makes it behind the answer. Prompt 42: `status` is the entry's as answered
+  // ("ready" for a reflection, a heavy prayer's included; "prayer" for a saved prayer), and `sent` what this phone sent: an
+  // entry, a new prayer, or an edit of a saved one. Prompt 44: `origin` is the tab an entry of the person's own was saved from
+  // (null for a reflection), and `tracked` whether the server placed it on Prayers.
   | {
       type: "finished";
       clientEntryId: string;
       entryId: string;
+      status: ProcessingStatus;
+      sent: "entry" | "prayer" | "edit";
       isCrisis: boolean;
       inputType: InputType;
       scriptureVerified: boolean;
+      origin: EntryOrigin | null;
+      tracked: boolean;
     }
   | {
       type: "settled";
@@ -72,9 +96,12 @@ export type SyncEvent =
       entryId: string | null;
     };
 
-// What a screen that waits for one item gets back.
+// What a screen that waits for one item gets back. Prompt 42: "saved" is a prayer the server saved as it is, and "heavy" a
+// prayer the server found heavy while the screen waited (its flag is on the row before its reflection is written).
 export type WaitResult =
   | { kind: "ready"; entryId: string; isCrisis: boolean }
+  | { kind: "saved"; entryId: string }
+  | { kind: "heavy"; entryId: string }
   | { kind: "limit"; entryId: string | null }
   | { kind: "needs_action"; code: string }
   | { kind: "later" };
@@ -86,6 +113,8 @@ export const MAX_PROCESS_MS = 200_000;
 // then Journal's card shows the progress; it was 90 seconds, a wait that held the person on a screen).
 export const WAIT_MS = NEW_ENTRY_WAIT_MS;
 const MIN_TIMER_MS = 1_000;
+// How often New Prayer's wait looks at its entry in the read cache, which Realtime fills, for the early heavy flag.
+const HEAVY_POLL_MS = 250;
 const MAX_TIMER_MS = 6 * 60 * 60 * 1000;
 
 let started = false;
@@ -147,13 +176,14 @@ async function arm(gen: number): Promise<void> {
   try {
     // A reflection that is held for the person's permission wakes nothing: it would find itself still held, every second.
     const allowed = hasAiPermission();
-    const [retryAt, resetAt, changeAt] = await Promise.all([
+    const [retryAt, resetAt, changeAt, readingAt] = await Promise.all([
       allowed ? outbox.nextAttemptAt() : null,
       allowed ? outbox.earliestLimitReset() : null,
       mutations.nextMutationAt(),
+      readingChanges.nextReadingChangeAt(),
     ]);
     if (gen !== generation) return;
-    const times = [retryAt, resetAt, changeAt].filter((time): time is number => time !== null);
+    const times = [retryAt, resetAt, changeAt, readingAt].filter((time): time is number => time !== null);
     if (times.length === 0) return;
     const wait = Math.min(Math.max(Math.min(...times) - Date.now(), MIN_TIMER_MS), MAX_TIMER_MS);
     timer = setTimeout(() => {
@@ -181,7 +211,11 @@ async function resumeHeld(withAuth: boolean): Promise<void> {
     const now = Date.now();
     const tier = getKnownTier();
     const paid = tier === "trial" || tier === "pro";
-    let resumed = withAuth ? (await outbox.resumePausedAuth(now)) + (await mutations.resumePausedMutations(now)) : 0;
+    let resumed = withAuth
+      ? (await outbox.resumePausedAuth(now)) +
+        (await mutations.resumePausedMutations(now)) +
+        (await readingChanges.resumePausedReadingChanges(now))
+      : 0;
     resumed += paid ? await outbox.resumeLimitReached(now) : await outbox.resumeLimitReachedDue(now);
     if (resumed > 0) emit({ type: "changed" });
   } catch {
@@ -216,13 +250,27 @@ async function applySuccess(item: OutboxItem, outcome: Extract<ProcessOutcome, {
   if (item.inputType === "audio") await deleteRecording(id);
   markReachable();
   log("finished");
+  const sent = item.kind !== "prayer" ? "entry" : item.serverEntryId !== null ? "edit" : "prayer";
+  const origin = item.kind === "prayer" ? (item.origin ?? "prayers") : null;
+  const tracked = outcome.entry.prayer !== null;
+  // An entry of the person's own the server has just saved as it is (prompt 42; prompt 44: from Today or from Prayers): the tab it
+  // came from says so ("Saved.", "Saved and added to Prayers.", "Saved to your prayers."), whether the answer came inside New
+  // Entry's three-second handoff or after it (the screening and the server's one question often take longer). An edit and a
+  // reflection say nothing here.
+  if (sent === "prayer" && outcome.entry.status === "prayer") {
+    useNoticeStore.getState().setEntrySaved({ origin: origin ?? "prayers", tracked });
+  }
   emit({
     type: "finished",
     clientEntryId: id,
     entryId: outcome.entry.id,
+    status: outcome.entry.status,
+    sent,
     isCrisis: outcome.entry.isCrisis,
     inputType: outcome.entry.inputType,
     scriptureVerified: outcome.entry.scripture?.verified === true,
+    origin,
+    tracked,
   });
   emit({ type: "changed" });
 }
@@ -343,17 +391,68 @@ async function sendChange(change: mutations.PendingChange, gen: number): Promise
   }
 }
 
+// One reading-plan change (prompt 45). It goes to no AI, so the AI permission never holds it. Nothing about it is logged but a
+// state and a code: never a plan, a day or an id.
+async function sendReading(change: readingChanges.PendingReadingChange, gen: number): Promise<void> {
+  try {
+    const outcome = await sendReadingChange(change);
+    if (gen !== generation) return;
+    if (outcome.kind === "saved") {
+      markReachable();
+      log("reading change saved");
+      emit({ type: "reading" });
+      return;
+    }
+    const { status, code } = outcome;
+    if (status === 0) markUnreachable();
+    else markReachable();
+    switch (classifyPrayerFailure(status, code)) {
+      case "retry": {
+        const reason = status === 0 ? "NETWORK" : code || `HTTP_${status}`;
+        const delay = retryDelayMs(reason, change.attempts + 1);
+        await readingChanges.markReadingRetry(change.key, change.revision, Date.now() + delay, reason);
+        log(`reading change retry ${reason}, attempt ${change.attempts + 1}, in ${Math.round(delay / 1000)} s`);
+        break;
+      }
+      case "pause_auth":
+        await readingChanges.markReadingPausedAuth();
+        log("reading changes paused until the next sign-in");
+        break;
+      case "drop": {
+        const refusal = await dropReadingChange(change, outcome);
+        log(`reading change refused: ${code || status}`);
+        if (refusal !== null) useNoticeStore.getState().setReadingRefused(refusal);
+        emit({ type: "reading" });
+        break;
+      }
+    }
+  } catch {
+    // The database closed (sign-out), or a write failed with it still open: the change stays in the queue and goes again.
+    if (gen === generation && isDatabaseOpen()) {
+      try {
+        const delay = retryDelayMs("UNKNOWN", change.attempts + 1);
+        await readingChanges.markReadingRetry(change.key, change.revision, Date.now() + delay, "UNKNOWN");
+      } catch {
+        // Nothing more can be done: the next start sends it.
+      }
+    }
+  }
+}
+
 async function drain(gen: number): Promise<void> {
   while (gen === generation && canRun()) {
-    let change: mutations.PendingChange | null;
+    let reading: readingChanges.PendingReadingChange | null;
+    let change: mutations.PendingChange | null = null;
     let item: OutboxItem | null = null;
     try {
-      change = await mutations.nextDueMutation(Date.now());
-      if (change === null && hasAiPermission()) item = await outbox.nextDue(Date.now());
+      reading = await readingChanges.nextDueReadingChange(Date.now());
+      if (reading === null) change = await mutations.nextDueMutation(Date.now());
+      if (reading === null && change === null && hasAiPermission()) item = await outbox.nextDue(Date.now());
     } catch {
       return;
     }
-    if (change !== null) await sendChange(change, gen);
+    if (reading !== null) await sendReading(reading, gen);
+    else if (change !== null) await sendChange(change, gen);
     else if (item !== null) await sendOne(item, gen);
     else return;
   }
@@ -423,8 +522,8 @@ export function startSyncEngine(): void {
   void begin(gen);
 }
 
-// Sign-out, or the user changed. Whatever is in the air is ignored when it lands, and a notice about a refused prayer change
-// goes with the session.
+// Sign-out, or the user changed. Whatever is in the air is ignored when it lands, and a notice about a refused prayer change,
+// a saved prayer or a refused reading plan goes with the session.
 export function stopSyncEngine(): void {
   started = false;
   generation += 1;
@@ -432,6 +531,8 @@ export function stopSyncEngine(): void {
   stopListening?.();
   stopListening = null;
   useNoticeStore.getState().clearPrayerChangeFailed();
+  useNoticeStore.getState().setEntrySaved(null);
+  useNoticeStore.getState().setReadingRefused(null);
 }
 
 // The person deleted a refused reflection (Journal's Review), or chose to record it again: the item and its recording
@@ -454,29 +555,62 @@ export async function resumeAfterUpgrade(): Promise<void> {
   await syncNow("upgrade");
 }
 
+// The entry this phone gave `clientEntryId`, when the read cache holds it as a heavy moment: Realtime wrote it there.
+async function heavyEntryId(clientEntryId: string): Promise<string | null> {
+  if (!isDatabaseOpen()) return null;
+  try {
+    const entry = await cache.getEntryByClientId(clientEntryId);
+    return entry?.isCrisis === true ? entry.id : null;
+  } catch {
+    return null;
+  }
+}
+
 // New Entry: runs the queue and waits for what happens to this one item. It resolves when the item is finished or has
 // stopped (a retry later, the free limit, a refused session, or something only the person can fix), or after WAIT_MS:
-// then the engine goes on by itself and the screen lets go.
+// then the engine goes on by itself and the screen lets go. Prompt 42: New Prayer also watches for its entry turning heavy
+// (`watchHeavy`), so a heavy prayer lands on Reflection within the wait, as a heavy entry does.
 export function syncAndWait(
   clientEntryId: string,
-  options: { onStage?: (stage: ProcessingStage) => void; waitMs?: number } = {},
+  options: {
+    onStage?: (stage: ProcessingStage) => void;
+    waitMs?: number;
+    watchHeavy?: boolean;
+  } = {},
 ): Promise<WaitResult> {
   return new Promise((resolve) => {
     let done = false;
     let stopWaiting: () => void = () => undefined;
+    let poll: ReturnType<typeof setInterval> | null = null;
     const finish = (result: WaitResult) => {
       if (done) return;
       done = true;
       clearTimeout(limit);
+      if (poll !== null) clearInterval(poll);
       stopWaiting();
       resolve(result);
     };
     const limit = setTimeout(() => finish({ kind: "later" }), options.waitMs ?? WAIT_MS);
+    if (options.watchHeavy) {
+      poll = setInterval(() => {
+        void heavyEntryId(clientEntryId).then((entryId) => {
+          if (entryId !== null) finish({ kind: "heavy", entryId });
+        });
+      }, HEAVY_POLL_MS);
+    }
     stopWaiting = subscribe((event) => {
       if (event.type === "stage" && event.clientEntryId === clientEntryId) {
         options.onStage?.(event.stage);
       } else if (event.type === "finished" && event.clientEntryId === clientEntryId) {
-        finish({ kind: "ready", entryId: event.entryId, isCrisis: event.isCrisis });
+        finish(
+          event.status === "prayer"
+            ? { kind: "saved", entryId: event.entryId }
+            : {
+                kind: "ready",
+                entryId: event.entryId,
+                isCrisis: event.isCrisis,
+              },
+        );
       } else if (event.type === "settled" && event.clientEntryId === clientEntryId) {
         if (event.status === "needs_action") finish({ kind: "needs_action", code: event.code ?? "UNKNOWN" });
         else if (event.status === "limit_reached") finish({ kind: "limit", entryId: event.entryId });

@@ -1,5 +1,5 @@
 import { useAuth, useUser } from "@clerk/expo";
-import { useFocusEffect, useScrollToTop } from "@react-navigation/native";
+import { useFocusEffect } from "@react-navigation/native";
 import Constants from "expo-constants";
 import type { SymbolViewProps } from "expo-symbols";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
@@ -10,7 +10,6 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  type ScrollViewInstance,
   StyleSheet,
   Switch,
   Text,
@@ -29,7 +28,6 @@ import { RemindersPanel } from "@/components/profile/RemindersPanel";
 import { SettingsGroup } from "@/components/profile/SettingsGroup";
 import { SettingsRow } from "@/components/profile/SettingsRow";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
-import { ScreenHeader } from "@/components/ScreenHeader";
 import { Skeleton } from "@/components/Skeleton";
 import { UserAvatar } from "@/components/UserAvatar";
 import { PRIVACY_POLICY_URL, SUPPORT_EMAIL, TERMS_URL } from "@/constants/app";
@@ -41,8 +39,7 @@ import { useAnnounce } from "@/hooks/useAnnounce";
 import { useEntitlement } from "@/hooks/useEntitlement";
 import { useProfileSettings } from "@/hooks/useProfileSettings";
 import { usePulse } from "@/hooks/usePulse";
-import { useTabBarClearance, useTabScreenBottomPadding } from "@/hooks/useTabScreenBottomPadding";
-import type { MainTabScreenProps } from "@/navigation/types";
+import type { RootStackScreenProps } from "@/navigation/types";
 import { countPendingPrayerChanges, countUnsentItems } from "@/data/journalRepository";
 import { deleteAccount, requestDataExport, signOutCleanup } from "@/services/account";
 import { requestAffirmationReschedule } from "@/services/affirmationScheduler";
@@ -71,6 +68,7 @@ const { rhythm } = copy.onboarding;
 const SLOTS: readonly TimeSlot[] = ["morning", "afternoon", "evening"];
 
 const icons = {
+  back: { android: "chevron_left", ios: "chevron.left" },
   reminders: { android: "schedule", ios: "clock" },
   ambient: { android: "graphic_eq", ios: "waveform" },
   affirmations: { android: "notifications", ios: "bell" },
@@ -103,7 +101,7 @@ const chevron = <Icon name={icons.chevron} size={20} color={colors.mauve} />;
 const externalMark = <Icon name={icons.external} size={20} color={colors.mauve} />;
 
 // The Export Journal row's trailing picture while the export is ready (step 31): a plum disc with a download arrow in the
-// chevron's place, and a soft halo that grows and fades every 2 seconds until the person taps the row (or leaves the tab).
+// chevron's place, and a soft halo that grows and fades every 2 seconds until the person taps the row (or leaves Profile).
 // Under Reduce Motion it never moves (usePulse rests at 1).
 function DownloadBadge() {
   const scale = usePulse(1.45, true);
@@ -138,7 +136,7 @@ const DIALOGS: Record<
   delete2: { strings: text.dialogs.deleteFinal, icon: icons.delete, destructive: true },
 };
 
-// A calm line under the group it belongs to. It stays until the next action or until the user leaves the tab,
+// A calm line under the group it belongs to. It stays until the next action or until the user leaves Profile,
 // never on a timer.
 type NoticeKind =
   | "saveAmbient"
@@ -342,7 +340,9 @@ function Footer() {
   );
 }
 
-export function ProfileScreen({ navigation }: MainTabScreenProps<"Profile">) {
+// Profile and settings: since prompt 43 a screen pushed on the root stack from the profile picture on every tab, with a back
+// button, in place of the fourth tab. Everything in it stayed: the plan card, the settings, sign out, the export and the deletion.
+export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
   const state = useProfileSettings();
   // RevenueCat's own link to this customer's subscription page, when it has one (step 30).
   const { managementUrl } = useEntitlement();
@@ -351,10 +351,6 @@ export function ProfileScreen({ navigation }: MainTabScreenProps<"Profile">) {
   // The person's Apple user id when they signed in with Apple (step 35): deleting the account asks Apple's sheet first. clerk-js
   // strips `oauth_` from an external account's provider.
   const appleUserId = user?.externalAccounts.find((account) => account.provider === "apple")?.providerUserId ?? null;
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  useScrollToTop(scrollRef);
-  const paddingBottom = useTabScreenBottomPadding();
-  const barClearance = useTabBarClearance();
   const reminders = useOnboardingStore((store) => store.reminders);
   const setReminder = useOnboardingStore((store) => store.setReminder);
   // Share Usage Data (step 34): the device's answer, kept on the phone only, so it never fails.
@@ -383,7 +379,7 @@ export function ProfileScreen({ navigation }: MainTabScreenProps<"Profile">) {
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   // The finished export (step 31): its one-hour link, when that link stops working, and whether audio was left out. While
-  // it is set the Export Journal row is the download. It goes with the notices when the tab loses focus, so the row never
+  // it is set the Export Journal row is the download. It goes with the notices when Profile loses focus, so the row never
   // offers an export older than what the person has just written (a new one within 10 minutes is the same file anyway).
   const [exportLink, setExportLink] = useState<{ url: string; expiresAt: string; partial: boolean } | null>(null);
   // What this phone holds that the server has never been given, which signing out deletes: reflections (step 24) and prayers
@@ -398,7 +394,7 @@ export function ProfileScreen({ navigation }: MainTabScreenProps<"Profile">) {
   const previewing = useSyncExternalStore(subscribePreview, isPreviewing);
   const devotionalPlaying = usePlayerStore((store) => store.status === "playing");
 
-  // Leaving the tab (or opening a screen over it) clears every notice and the finished export, and stops a preview.
+  // Leaving Profile (or opening a screen over it) clears every notice and the finished export, and stops a preview.
   useFocusEffect(
     useCallback(
       () => () => {
@@ -625,14 +621,26 @@ export function ProfileScreen({ navigation }: MainTabScreenProps<"Profile">) {
     : "";
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
-      <ScreenHeader title={copy.tabs.profile} avatar="static" />
+    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+      {/* The back chevron and the title, as the Conversations screen draws them; no picture here, this is where it leads. */}
+      <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={text.back}
+          onPress={() => navigation.goBack()}
+          style={({ pressed }) => pressed && styles.pressed}
+        >
+          <View className="size-11 items-center justify-center">
+            <Icon name={icons.back} size={22} color={colors.ink} />
+          </View>
+        </Pressable>
+        <Text accessibilityRole="header" className="flex-1 text-section text-plum-deep">
+          {copy.tabs.profile}
+        </Text>
+      </View>
       <ScrollView
-        ref={scrollRef}
         scrollEnabled={!isSeeking}
-        // The content runs under the floating tab bar; the indicator stops above it.
-        scrollIndicatorInsets={{ bottom: barClearance }}
-        contentContainerStyle={{ paddingBottom }}
+        contentContainerStyle={styles.content}
         refreshControl={
           ready ? (
             <RefreshControl
@@ -1009,7 +1017,7 @@ export function ProfileScreen({ navigation }: MainTabScreenProps<"Profile">) {
       </ScrollView>
 
       <ReminderTimePicker
-        slot={editingSlot}
+        visible={editingSlot !== null}
         value={reminders[editingSlot ?? "morning"]}
         onChange={changeReminder}
         onClose={() => setEditingSlot(null)}
@@ -1048,6 +1056,8 @@ export function ProfileScreen({ navigation }: MainTabScreenProps<"Profile">) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.linen },
+  // A pushed screen: no tab bar to clear, only the home indicator (the bottom edge) and a little air.
+  content: { paddingBottom: 32 },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.5 },
 });

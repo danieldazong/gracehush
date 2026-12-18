@@ -6,7 +6,7 @@ import { TYPED_VERSE_NOTE } from "../_shared/scholar/passages.ts";
 import { buildScholarSchema, SPOKEN_BLOCK, SPOKEN_RESUME } from "../_shared/scholar/prompt.ts";
 import { VOICE_WRITER_THINKING, voiceTiming } from "../_shared/voice/constants.ts";
 import type { ScholarTurnResponse } from "../process-entry/contracts.ts";
-import { MAX_ATTEMPTS, timing } from "../process-entry/gemini.ts";
+import { backoffMs, MAX_ATTEMPTS, timing } from "../process-entry/gemini.ts";
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import {
   geminiError,
@@ -31,6 +31,17 @@ import {
 
 // The engine in a live talk (step 39, step 3 of the plan): what `talk` changes in runTurn, each thing with its test. Everything
 // else is the code path of a typed message, which handler_test.ts covers through scholar-turn's handler, unchanged.
+
+Deno.test("a typed answer's budget gives a first attempt that timed out a second one", () => {
+  // scholar-v4's writer thinks longer (measured 2026-11-25: a median of 5.7 s against 3.6 s on scholar-v3, the slowest tenth
+  // past 9.4 s, and 1 of 105 answers lost when its one attempt ran the full 15 s with 20 s in all). After a timed-out attempt the
+  // transport pauses (backoffMs) and starts another only while timing.minAttemptMs is left.
+  const { attemptMs, totalMs } = scholarTiming.answer;
+  const left = totalMs - attemptMs - backoffMs(1, 1);
+  assert(left >= timing.minAttemptMs, `${left} ms left for a second attempt`);
+  assert(left >= 10_000, `${left} ms: about the slowest tenth of answers`);
+  assert(totalMs < scholarTiming.requestTyped, "the request's own budget still ends the call");
+});
 
 type Row = Record<string, unknown>;
 
@@ -198,8 +209,14 @@ const counted = (world: World, counter: string) =>
   world.rpcCalls.filter((call) => call.name === "bump_scholar_safety" && call.args.p_counter === counter).length;
 const usageBumps = (world: World) => world.rpcCalls.filter((call) => call.name === "bump_scholar_usage");
 const spends = (world: World) => world.rpcCalls.filter((call) => call.name === "spend_scholar_credits");
-const textBlock = (body: { blocks: { type: string }[] }) =>
-  (body.blocks.find((block) => block.type === "text") as { text: string } | undefined)?.text;
+// An answer's reply: its text blocks, in order. A lead passage stands between the reply's opening and its rest (scholar-v4), and
+// these fixtures are one paragraph, cut after its first sentence, so a space puts the reply back together.
+const textBlock = (body: { blocks: { type: string }[] }) => {
+  const texts = body.blocks.flatMap((block) =>
+    block.type === "text" ? [(block as { type: string; text: string }).text] : []
+  );
+  return texts.length === 0 ? undefined : texts.join(" ");
+};
 const messageRow = (world: World, id = MESSAGE) => world.messages.find((row) => row.id === id);
 const answerRows = (world: World, replyTo = MESSAGE) => world.messages.filter((row) => row.reply_to === replyTo);
 const storageRequests = (world: World) =>
@@ -291,8 +308,8 @@ Deno.test(
     assertEquals(row.content, { blocks: [{ type: "text", text: ASK }] });
     assertEquals(body.message.inputType, "audio");
     assertEquals(body.message.blocks, [{ type: "text", text: ASK }]);
-    // The answer is a typed answer's: the lead reading, then the text.
-    assertEquals(body.answer.blocks.map((block) => block.type), ["passage", "text"]);
+    // The answer is a typed answer's: the reply's first sentence, the lead reading, then the rest (scholar-v4).
+    assertEquals(body.answer.blocks.map((block) => block.type), ["text", "passage", "text"]);
     assertEquals(textBlock(body.answer), REPLY);
     assertEquals(first.context.outcome, "scholar:answered");
 
@@ -469,7 +486,7 @@ Deno.test(
     assertEquals(back.answer.blocks.map((block) => block.type), ["text"]);
     world.geminiQueue.push(geminiOk(answerOutput()));
     const plain = answered(await run({ messageId: FIFTH, words: "Tell me more." }));
-    assertEquals(plain.answer.blocks.map((block) => block.type), ["passage", "text"]);
+    assertEquals(plain.answer.blocks.map((block) => block.type), ["text", "passage", "text"]);
 
     // spoken-v4: a talk's writer gets the spoken field descriptions, and a supporting passage it names anyway is never read
     // after the answer; a typed message's writer gets the written schema and keeps it.
@@ -478,7 +495,7 @@ Deno.test(
     assertEquals(schemaOf(world.geminiCalls[1]), buildScholarSchema());
     world.geminiQueue.push(geminiOk(answerOutput({ passage: PSA_46_1 })));
     const supported = answered(await run({ messageId: SIXTH, words: "Tell me why." }));
-    assertEquals(supported.answer.blocks.map((block) => block.type), ["passage", "text"]);
+    assertEquals(supported.answer.blocks.map((block) => block.type), ["text", "passage", "text"]);
     assert(
       supported.answer.blocks.every((block) =>
         block.type !== "passage" || block.scripture.reference.startsWith("Psalm 23")

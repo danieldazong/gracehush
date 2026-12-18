@@ -185,7 +185,8 @@ function makeNavigation() {
     },
     signedIn() {
       state.ready = true;
-      state.routeNames = ["MainTabs", "NewEntry", "Reflection", "NowPlaying", "Paywall"];
+      // Prompt 45 added the chapter screen and the reading plans’ three screens to the root stack.
+      state.routeNames = ["MainTabs", "NewEntry", "Reflection", "NowPlaying", "Paywall", "Profile", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay"];
     },
     signedOut() {
       state.ready = true;

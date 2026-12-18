@@ -2,9 +2,11 @@
 // and records how many there are in PRAGMA user_version. A migration that has shipped is never edited: a change is a new
 // entry at the end of the list. Each entry is a list of fixed statements, so no value is ever put into SQL text.
 //
-// What is encrypted is the words. The columns outbox.text, entries_cache.row_json, affirmations_cache.row_json and
-// mutations.patch_json hold a token made by fieldCrypto.ts, never plain text. Everything else is bookkeeping: ids, statuses,
-// counts, flags and times (word_calendar holds ids, a slot and times, and no words).
+// What is encrypted is the words. The columns outbox.text, outbox.name (version 5), entries_cache.row_json,
+// affirmations_cache.row_json and mutations.patch_json hold a token made by fieldCrypto.ts, never plain text. Everything else is bookkeeping: ids, statuses,
+// counts, flags and times (word_calendar holds ids, a slot and times, and no words). bible_chapters (version 6) holds the
+// Berean Standard Bible as the server read it: public text, so it is not sealed; nor are the reading plans' tables (version 8),
+// which hold plan ids, days, positions and dates.
 export const MIGRATIONS: readonly (readonly string[])[] = [
   // Version 1.
   [
@@ -79,5 +81,71 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (day, slot)
     )`,
     "CREATE INDEX word_calendar_fire ON word_calendar (fire_at)",
+  ],
+  // Version 5 (prompt 42): a prayer of the person's own waits here like a reflection. `kind` says which it is ('reflection' for
+  // every item saved before), and `name` is a prayer's name, a token like `text` (null for a reflection and for a prayer with
+  // none). An edit of a saved prayer is an item too, under the prayer's own id, with server_entry_id naming the prayer. Two added
+  // columns, so every item stays as it was: SQLite tests a new column's check against the rows already there.
+  [
+    "ALTER TABLE outbox ADD COLUMN kind TEXT NOT NULL DEFAULT 'reflection' CHECK (kind IN ('reflection', 'prayer'))",
+    "ALTER TABLE outbox ADD COLUMN name TEXT",
+  ],
+  // Version 6 (prompt 43): the Bible tab's chapters, so a chapter read once opens again offline (db/bibleChapters.ts). One row
+  // per chapter: its blocks as the server sent them (headings, paragraph breaks and verses, as JSON) and when it was last read;
+  // the one read longest ago goes past BIBLE_CHAPTERS_KEPT. The text is public and never changes, so it is not sealed.
+  [
+    `CREATE TABLE bible_chapters (
+      book_id TEXT NOT NULL,
+      chapter INTEGER NOT NULL,
+      blocks_json TEXT NOT NULL,
+      read_at INTEGER NOT NULL,
+      PRIMARY KEY (book_id, chapter)
+    )`,
+    "CREATE INDEX bible_chapters_read ON bible_chapters (read_at)",
+  ],
+  // Version 7 (prompt 44): where an entry of the person's own was saved from, 'today' or 'prayers' (null for a reflection, and
+  // for a prayer saved before this version, which reads as Prayers). One added column, so every item stays as it was.
+  ["ALTER TABLE outbox ADD COLUMN origin TEXT"],
+  // Version 8 (prompt 45, reading plans). reading_plans: a plan's file as read-plan sent it (its days and their readings, as
+  // JSON), kept so a plan opens offline and is asked for again only when the kept copy is a week old (db/readingDb.ts).
+  // reading_journeys and reading_progress: the person's plans and the readings they marked as read, as the server has them with
+  // this phone's unsent changes on top. reading_changes: the changes made on this phone that the server has not confirmed yet
+  // (db/readingChanges.ts), one row per journey for its start, finish or stop and one per reading for its tick or untick, with
+  // the queue's bookkeeping. Plan ids, days, positions and dates only, no words: nothing here is sealed.
+  [
+    `CREATE TABLE reading_plans (
+      plan_id TEXT PRIMARY KEY NOT NULL,
+      version TEXT NOT NULL,
+      days_json TEXT NOT NULL,
+      fetched_at INTEGER NOT NULL
+    )`,
+    `CREATE TABLE reading_journeys (
+      id TEXT PRIMARY KEY NOT NULL,
+      plan_id TEXT NOT NULL,
+      starts_on TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      finished_at TEXT
+    )`,
+    `CREATE TABLE reading_progress (
+      journey_id TEXT NOT NULL,
+      day INTEGER NOT NULL,
+      position INTEGER NOT NULL,
+      read_at TEXT NOT NULL,
+      PRIMARY KEY (journey_id, day, position)
+    )`,
+    `CREATE TABLE reading_changes (
+      key TEXT PRIMARY KEY NOT NULL,
+      journey_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('start', 'finish', 'stop', 'tick', 'untick')),
+      day INTEGER,
+      position INTEGER,
+      value_json TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at INTEGER NOT NULL,
+      last_error_code TEXT,
+      updated_at INTEGER NOT NULL
+    )`,
+    "CREATE INDEX reading_changes_journey ON reading_changes (journey_id, kind)",
   ],
 ];

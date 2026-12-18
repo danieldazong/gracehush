@@ -21,6 +21,8 @@ export const ISSUER = "https://clerk.test";
 export const SUPABASE_URL = "https://project.supabase.test";
 export const GEMINI_HOST = "generativelanguage.googleapis.com";
 export const BIBLE_HOST = "bible.helloao.org";
+// The Bible service's recorded narrations (prompt 46): the host its chapter answers link to.
+export const NARRATION_HOST = "audio.bible.helloao.org";
 export const GOOGLE_TOKEN_HOST = "oauth2.googleapis.com";
 export const GOOGLE_TTS_HOST = "texttospeech.googleapis.com";
 export const REVENUECAT_HOST = "api.revenuecat.com";
@@ -103,6 +105,11 @@ export const SPEECH_VOICE = "en-US-Chirp3-HD-Aoede";
 export const SPEECH_EMAIL = SPEECH_ACCOUNT.account.clientEmail;
 const SPEECH_NAMES = ["GOOGLE_TTS_CREDENTIALS_B64", "TTS_VOICE_NAME", "TTS_SPEAKING_RATE"];
 
+// Listening to a plan's readings (prompt 46): off in a fresh world; bibleAudioOn() turns it on, with or without the recorded
+// narration. The names are cleared with the speech secrets and put back with them. The bible-audio bucket takes 25 MiB a file.
+const AUDIO_NAMES = ["BIBLE_AUDIO_ENABLED", "BIBLE_AUDIO_RECORDED", "BIBLE_AUDIO_NARRATOR"];
+export const BIBLE_AUDIO_MAX_BYTES = 26_214_400;
+
 // The Sign in with Apple secrets of the test world (step 35). They are off in a fresh world: appleOn(world) sets them. The two
 // ids are made up, in the shape Apple's are.
 const APPLE_NAMES = ["APPLE_TEAM_ID", "APPLE_SIWA_KEY_ID", "APPLE_SIWA_PRIVATE_KEY_B64"];
@@ -117,6 +124,8 @@ const APPLE_TEST_CLIENT_ID = "com.gracehush.app";
 const VOICE_NAMES = [
   "SCHOLAR_VOICE_ENABLED",
   "SCHOLAR_LISTEN_VOICE_ENABLED",
+  // 2026-11-27: off in a fresh world, so every test that does not turn it on runs as before the rule.
+  "SCHOLAR_TALK_PIECES",
   "ELEVENLABS_API_KEY",
   "ELEVENLABS_AGENTS",
   "SCHOLAR_VOICE_SESSION_SECRET",
@@ -185,6 +194,8 @@ const ENTRY_DEFAULTS = (): Row => ({
   validation_line: null,
   // 2026-11-11 (migration 13): the help line a heavy moment shows, one of four words, null on every other entry.
   help_line: null,
+  // Prompt 42 (supabase/migrations/20261216120000_prayers_of_their_own.sql): when a prayer was saved, null on every other entry.
+  prayed_at: null,
 });
 
 const COLUMNS: Record<string, string[]> = {
@@ -217,6 +228,9 @@ const COLUMNS: Record<string, string[]> = {
     "position",
   ],
   deleted_devotionals: ["entry_id", "user_id", "made_at", "deleted_at"],
+  // Prompt 45 (supabase/migrations/20261217130000_reading_plans.sql): a person's reading plans and their ticks.
+  reading_journeys: ["id", "user_id", "plan_id", "starts_on", "created_at", "finished_at"],
+  reading_progress: ["journey_id", "user_id", "day", "position", "read_at"],
   // Step 38 (supabase/migrations/20261111120000_scholar_conversations.sql).
   scholar_conversations: ["id", "user_id", "entry_id", "title", "is_heavy", "last_message_at", "created_at"],
   scholar_messages: [
@@ -302,8 +316,13 @@ export type World = {
   // answer responded to what was asked, so a test only queues a judgment it is about.
   judgeCalls: Recorded[];
   judgeQueue: GeminiReply[];
-  // Every model request in the order it was made: "screening", "judge" or "reflection" (a replacement passage is a reflection).
-  callOrder: ("screening" | "reflection" | "judge")[];
+  // The request judge (prompt 44, process-entry/request.ts), told apart by the `request` in its schema. When requestQueue is
+  // empty it answers that the entry is a request, so a test only queues a judgment it is about.
+  requestCalls: Recorded[];
+  requestQueue: GeminiReply[];
+  // Every model request in the order it was made: "screening", "judge", "request" or "reflection" (a replacement passage is a
+  // reflection).
+  callOrder: ("screening" | "reflection" | "judge" | "request")[];
   bible: Map<string, BibleReply>;
   bibleCalls: Recorded[];
   // Google, for the speech step (step 22). A token request is answered with a fresh token ("ya29.test-1", "-2"...) unless
@@ -390,6 +409,20 @@ export type World = {
   // Live talk (step 39): the server's record of each talk. Its conversation_id has no foreign key, so a row outlives its
   // conversation, and it goes with its account.
   voiceSessions: Row[];
+  // Reading plans (prompt 45): a person's journeys and ticks (export-data reads them, delete-account deletes them, both go
+  // with the account), and the private reading-plans bucket: the files by name, and every file read-plan asked for.
+  journeys: Row[];
+  readingTicks: Row[];
+  plans: Map<string, Uint8Array>;
+  planDownloads: string[];
+  // Listening (prompt 46): the private bible-audio bucket (the files by path, and every file read-bible-audio stored, as
+  // storage-js sent it), and the Bible service's recorded narrations: the MP3 bytes by the link's path, every request for one,
+  // and queued replies that answer first (a 503, a network failure, a hang).
+  bibleAudio: Map<string, Uint8Array>;
+  bibleAudioUploads: { path: string; contentType: string; upsert: boolean }[];
+  narrations: Map<string, Uint8Array>;
+  narrationCalls: Recorded[];
+  narrationQueue: GeminiReply[];
   // ElevenLabs (step 39): the three calls the voice functions make, each with the workspace's API key in xi-api-key (anything
   // else is a 401). GET /v1/convai/conversation/token?agent_id= answers a fresh one-time token for an agent the workspace has
   // (elevenAgents) and 404 for any other; GET /v1/convai/conversations?agent_id= lists that agent's talks from elevenTalks, in
@@ -419,6 +452,9 @@ export type World = {
   rpcCalls: { name: string; args: Row }[];
   storageTimes: Map<string, string>;
   beforeReply: (() => void) | null;
+  // Runs after each database request has been applied (2026-11-27), with its table and the request: a test can change the world
+  // between two writes of the function, as another request of the same person would (a turn in pieces: _shared/voice/pieces.ts).
+  afterRest: ((table: string, request: Recorded) => void) | null;
   // A table whose inserts are answered only after a delay (POST /rest/v1/<table>), so a test can hold a save open: what a caller
   // does before the save has ended (a talk speaks its answer while it is saved, step 39) can then be seen.
   slowInsert: { table: string; ms: number } | null;
@@ -434,6 +470,8 @@ export type World = {
   now(): string;
   token(claims?: Row, options?: { expiresIn?: number; kid?: string }): Promise<string>;
   seedUser(id: string): void;
+  // Returns the stored row itself, which a request changes in place: a test that compares a row after a request with what it
+  // seeded copies the values first (prayer_test.ts's seedPrayer does).
   seedEntry(fields: Row): EntryRow;
   restore(): void;
 };
@@ -455,8 +493,16 @@ function check(table: string, row: Row, world: World, inserting = true): void {
   };
   if (table === "journal_entries") {
     if (!["text", "audio"].includes(String(row.input_type))) fail("23514", "journal_entries_input_type_check");
-    if (!["pending", "uploading", "processing", "ready", "failed"].includes(String(row.processing_status))) {
+    if (!["pending", "uploading", "processing", "ready", "failed", "prayer"].includes(String(row.processing_status))) {
       fail("23514", "journal_entries_status_check");
+    }
+    // Prompt 42: a saved prayer has its day and its words and holds no devotional. Prompt 44 (the migration of 2026-12-17)
+    // dropped "tracked or answered" from the rule: a saved entry may be on no list.
+    if (
+      row.processing_status === "prayer" &&
+      (row.prayed_at === null || row.transcript === null || row.devotional_script !== null)
+    ) {
+      fail("23514", "prayer_row_shape");
     }
     if (row.prayer_category !== null && !CATEGORIES.includes(String(row.prayer_category))) {
       fail("23514", "journal_entries_prayer_category_check");
@@ -821,6 +867,10 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.safetyDaily
     : table === "scholar_voice_sessions"
     ? world.voiceSessions
+    : table === "reading_journeys"
+    ? world.journeys
+    : table === "reading_progress"
+    ? world.readingTicks
     : world.affirmations;
   const filters = filtersOf(request.url);
   const wants = prefer(request);
@@ -908,6 +958,10 @@ function rest(world: World, table: string, request: Recorded): Response {
         row = { deleted_at: now, ...record };
       } else if (table === "scholar_conversations") {
         row = { entry_id: null, title: null, is_heavy: false, last_message_at: now, created_at: now, ...record };
+      } else if (table === "reading_journeys") {
+        row = { created_at: now, finished_at: null, ...record };
+      } else if (table === "reading_progress") {
+        row = { read_at: now, ...record };
       } else if (table === "scholar_messages") {
         row = {
           reply_to: null,
@@ -998,6 +1052,12 @@ function rest(world: World, table: string, request: Recorded): Response {
     }
     // A conversation's messages go with it, and an answer goes with its question (step 38).
     if (table === "scholar_conversations") dropConversations(world, removed);
+    // A reading plan's ticks go with it (prompt 45, the composite foreign key's on delete cascade).
+    if (table === "reading_journeys") {
+      const gone = new Set(removed.map((row) => row.id));
+      const kept = world.readingTicks.filter((tick) => !gone.has(tick.journey_id));
+      world.readingTicks.splice(0, world.readingTicks.length, ...kept);
+    }
     if (table === "scholar_messages") dropAnswers(world, removed);
     // A deleted profile takes everything of its user with it (each table's user_id foreign key, on delete cascade): the
     // entries, the affirmations and the records of deleted devotionals. world.cascade false is a cascade that did not happen.
@@ -1014,6 +1074,8 @@ function rest(world: World, table: string, request: Recorded): Response {
           world.scholarCredits,
           world.scholarFree,
           world.voiceSessions,
+          world.journeys,
+          world.readingTicks,
         ]
       ) {
         const kept = list.filter((row) => !gone.has(row.user_id));
@@ -1069,6 +1131,13 @@ function isJudgeRequest(json: unknown): boolean {
   const body = json as { response_format?: { schema?: { properties?: Record<string, unknown> } } } | null;
   const properties = body?.response_format?.schema?.properties;
   return properties !== undefined && "addressed" in properties;
+}
+
+// The request judge (process-entry/request.ts) is the only request whose schema has a `request`.
+function isRequestJudgment(json: unknown): boolean {
+  const body = json as { response_format?: { schema?: { properties?: Record<string, unknown> } } } | null;
+  const properties = body?.response_format?.schema?.properties;
+  return properties !== undefined && "request" in properties;
 }
 
 // A judgment (the judge's reply). With no arguments: nothing was asked, and nothing was missed.
@@ -1221,6 +1290,33 @@ function upload(world: World, path: string, headers: Headers, bytes: Uint8Array)
   return jsonResponse(200, { Id: crypto.randomUUID(), Key: `journal_media/${path}` });
 }
 
+// A file sent to the bible-audio bucket (prompt 46): a WAV or an MP3, up to BIBLE_AUDIO_MAX_BYTES, and never over a file that
+// is there unless the upload says it may replace it (the real answer for a duplicate: a 400 whose body says 409).
+function uploadBibleAudio(world: World, path: string, headers: Headers, bytes: Uint8Array): Response {
+  const contentType = headers.get("content-type") ?? "";
+  if (!["audio/wav", "audio/mpeg"].includes(contentType)) {
+    return jsonResponse(415, {
+      statusCode: "415",
+      error: "invalid_mime_type",
+      message: `mime type ${contentType} is not supported`,
+    });
+  }
+  if (bytes.length > BIBLE_AUDIO_MAX_BYTES) {
+    return jsonResponse(413, {
+      statusCode: "413",
+      error: "Payload too large",
+      message: "The object exceeded the maximum allowed size",
+    });
+  }
+  const upsert = headers.get("x-upsert") === "true";
+  if (world.bibleAudio.has(path) && !upsert) {
+    return jsonResponse(400, { statusCode: "409", error: "Duplicate", message: "The resource already exists" });
+  }
+  world.bibleAudio.set(path, bytes);
+  world.bibleAudioUploads.push({ path, contentType, upsert });
+  return jsonResponse(200, { Id: crypto.randomUUID(), Key: `bible-audio/${path}` });
+}
+
 // The real chapter from _shared/bible/fixtures, or a 404 when there is none (the API answers 404 for a chapter it lacks).
 function bibleFixture(key: string): BibleReply {
   try {
@@ -1259,6 +1355,11 @@ function bucketFiles(world: World, bucket: string): Map<string, { size: number; 
   if (bucket === "exports") {
     for (const [path, file] of world.exports) {
       files.set(path, { size: file.bytes.length, mimetype: "application/zip", createdAt: file.createdAt });
+    }
+  } else if (bucket === "bible-audio") {
+    for (const [path, bytes] of world.bibleAudio) {
+      const mimetype = path.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
+      files.set(path, { size: bytes.length, mimetype, createdAt: MEDIA_CREATED_AT });
     }
   } else {
     for (const [path, bytes] of world.storage) {
@@ -1320,7 +1421,11 @@ function signObject(world: World, bucket: string, path: string, json: unknown): 
     world.fail.storageSign -= 1;
     return jsonResponse(500, { statusCode: "500", error: "Internal", message: "the link could not be made" });
   }
-  const exists = bucket === "exports" ? world.exports.has(path) : world.storage.has(path);
+  const exists = bucket === "exports"
+    ? world.exports.has(path)
+    : bucket === "bible-audio"
+    ? world.bibleAudio.has(path)
+    : world.storage.has(path);
   if (!exists) return jsonResponse(400, { statusCode: "404", error: "not_found", message: "Object not found" });
   const expiresIn = Number((json as { expiresIn?: unknown } | null)?.expiresIn);
   world.signs.push({ bucket, path, expiresIn });
@@ -1442,7 +1547,7 @@ export function installWorld(): World {
   }
   // Speech is off in a fresh world, whatever the shell running the tests holds: speechOn(world) turns it on. So are Sign in
   // with Apple (appleOn) and live talk (voiceOn).
-  for (const name of [...SPEECH_NAMES, ...APPLE_NAMES, ...VOICE_NAMES]) {
+  for (const name of [...SPEECH_NAMES, ...APPLE_NAMES, ...VOICE_NAMES, ...AUDIO_NAMES]) {
     saved[name] = Deno.env.get(name);
     Deno.env.delete(name);
   }
@@ -1475,6 +1580,8 @@ export function installWorld(): World {
     screenQueue: [],
     judgeCalls: [],
     judgeQueue: [],
+    requestCalls: [],
+    requestQueue: [],
     callOrder: [],
     bible: new Map(),
     bibleCalls: [],
@@ -1527,6 +1634,15 @@ export function installWorld(): World {
     scholarCredits: [],
     scholarFree: [],
     voiceSessions: [],
+    journeys: [],
+    readingTicks: [],
+    plans: new Map(),
+    planDownloads: [],
+    bibleAudio: new Map(),
+    bibleAudioUploads: [],
+    narrations: new Map(),
+    narrationCalls: [],
+    narrationQueue: [],
     elevenAgents: new Set(),
     elevenTalks: [],
     elevenDeleteFails: new Set(),
@@ -1543,6 +1659,7 @@ export function installWorld(): World {
     rpcCalls: [],
     storageTimes: new Map(),
     beforeReply: null,
+    afterRest: null,
     slowInsert: null,
     cascade: true,
     logs: [],
@@ -1616,7 +1733,8 @@ export function installWorld(): World {
     // A file sent to Storage is binary, so it is read as bytes and never as text.
     const isUpload = url.origin === SUPABASE_URL && request.method === "POST" &&
       (url.pathname.startsWith("/storage/v1/object/journal_media/") ||
-        url.pathname.startsWith("/storage/v1/object/exports/"));
+        url.pathname.startsWith("/storage/v1/object/exports/") ||
+        url.pathname.startsWith("/storage/v1/object/bible-audio/"));
     const bytes = isUpload ? new Uint8Array(await request.arrayBuffer()) : null;
     const text = bytes !== null || request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
     let json: unknown = null;
@@ -1633,6 +1751,12 @@ export function installWorld(): World {
       world.judgeCalls.push(recorded);
       world.callOrder.push("judge");
       return await play(world.judgeQueue.shift() ?? geminiOk(judgeOutput()), request);
+    }
+
+    if (url.host === GEMINI_HOST && isRequestJudgment(json)) {
+      world.requestCalls.push(recorded);
+      world.callOrder.push("request");
+      return await play(world.requestQueue.shift() ?? geminiOk({ request: true }), request);
     }
 
     if (url.host === GEMINI_HOST) {
@@ -1689,6 +1813,17 @@ export function installWorld(): World {
       });
     }
 
+    // A chapter's recorded narration (prompt 46): the MP3 at the link the chapter answer gave, or 404.
+    if (url.host === NARRATION_HOST) {
+      world.narrationCalls.push(recorded);
+      const queued = world.narrationQueue.shift();
+      if (queued) return await play(queued, request);
+      const bytes = world.narrations.get(url.pathname);
+      return bytes
+        ? new Response(new Uint8Array(bytes), { status: 200, headers: { "Content-Type": "audio/mpeg" } })
+        : new Response("not found", { status: 404 });
+    }
+
     if (url.host === BIBLE_HOST) {
       world.bibleCalls.push(recorded);
       const key = url.pathname.slice("/api/BSB/".length, -".simple.json".length);
@@ -1719,19 +1854,35 @@ export function installWorld(): World {
           if (slow !== null && slow.table === table && request.method === "POST") {
             await new Promise((resolve) => setTimeout(resolve, slow.ms));
           }
-          return rest(world, table, recorded);
+          const answered = rest(world, table, recorded);
+          world.afterRest?.(table, recorded);
+          return answered;
         }
-        const removal = /^\/storage\/v1\/object\/(journal_media|exports)$/.exec(url.pathname);
+        const removal = /^\/storage\/v1\/object\/(journal_media|exports|bible-audio)$/.exec(url.pathname);
         if (removal && request.method === "DELETE") return removeObjects(world, removal[1], recorded);
-        const listing = /^\/storage\/v1\/object\/list\/(journal_media|exports)$/.exec(url.pathname);
+        const listing = /^\/storage\/v1\/object\/list\/(journal_media|exports|bible-audio)$/.exec(url.pathname);
         if (listing && request.method === "POST") return listObjects(world, listing[1], json);
-        const signing = /^\/storage\/v1\/object\/sign\/(journal_media|exports)\/(.+)$/.exec(url.pathname);
+        const signing = /^\/storage\/v1\/object\/sign\/(journal_media|exports|bible-audio)\/(.+)$/.exec(url.pathname);
         if (signing && request.method === "POST") {
           return signObject(world, signing[1], decodeURIComponent(signing[2]), json);
+        }
+        // The private bible-audio bucket (prompt 46): read-bible-audio stores a part it made, or a recording it copied, once.
+        if (url.pathname.startsWith("/storage/v1/object/bible-audio/") && bytes !== null) {
+          const path = decodeURIComponent(url.pathname.slice("/storage/v1/object/bible-audio/".length));
+          return uploadBibleAudio(world, path, request.headers, bytes);
         }
         if (url.pathname.startsWith("/storage/v1/object/exports/") && bytes !== null) {
           const path = decodeURIComponent(url.pathname.slice("/storage/v1/object/exports/".length));
           return uploadExport(world, path, request.headers, bytes);
+        }
+        // The private reading-plans bucket (prompt 45): read-plan downloads a plan's file with the service role.
+        if (url.pathname.startsWith("/storage/v1/object/reading-plans/") && request.method === "GET") {
+          const path = decodeURIComponent(url.pathname.slice("/storage/v1/object/reading-plans/".length));
+          world.planDownloads.push(path);
+          const stored = world.plans.get(path);
+          return stored
+            ? new Response(new Uint8Array(stored), { status: 200, headers: { "Content-Type": "application/json" } })
+            : jsonResponse(400, { statusCode: "404", error: "not_found", message: "Object not found" });
         }
         if (url.pathname.startsWith("/storage/v1/object/journal_media/")) {
           const path = decodeURIComponent(url.pathname.slice("/storage/v1/object/journal_media/".length));
@@ -1878,6 +2029,15 @@ export function speechOn(world: World): void {
   world.tokenCalls.length = 0;
   world.ttsCalls.length = 0;
   clearTokenCache();
+}
+
+// Listening to a plan's readings (prompt 46): the server's switch on, and the recorded narration on with its narrator when asked.
+export function bibleAudioOn(options: { recorded?: boolean; narrator?: string } = {}): void {
+  Deno.env.set("BIBLE_AUDIO_ENABLED", "true");
+  if (options.recorded) Deno.env.set("BIBLE_AUDIO_RECORDED", "true");
+  else Deno.env.delete("BIBLE_AUDIO_RECORDED");
+  if (options.narrator !== undefined) Deno.env.set("BIBLE_AUDIO_NARRATOR", options.narrator);
+  else Deno.env.delete("BIBLE_AUDIO_NARRATOR");
 }
 
 // A finished reflection of this user, as process-entry leaves one: ready, with its devotional and no audio. Pass fields to

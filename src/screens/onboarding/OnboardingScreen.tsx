@@ -486,7 +486,7 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
       ) : null}
 
       <ReminderTimePicker
-        slot={editingSlot}
+        visible={editingSlot !== null}
         value={reminders[editingSlot ?? "morning"]}
         onChange={(hhmm) => {
           if (editingSlot) setReminder(editingSlot, hhmm);

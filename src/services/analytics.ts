@@ -147,11 +147,22 @@ export function startAnalytics(): void {
   });
   subscribeToSync((event) => {
     if (event.type === "finished" && !event.isCrisis) {
-      // Since 2026-11-09 the audio is made behind the answer, so whether it came is no fact of this moment.
-      track("reflection_ready", {
-        input: event.inputType === "audio" ? "voice" : "text",
-        scripture_verified: event.scriptureVerified,
-      });
+      const input = event.inputType === "audio" ? "voice" : "text";
+      // Since 2026-11-09 the audio is made behind the answer, so whether it came is no fact of this moment. Prompt 42: an entry of
+      // the person's own the server saved as it is sends entry_saved, once (an edit sends nothing), and never reflection_ready;
+      // prompt 44: with the tab it came from and whether it was placed on Prayers.
+      if (event.status === "ready") {
+        track("reflection_ready", {
+          input,
+          scripture_verified: event.scriptureVerified,
+        });
+      } else if (event.status === "prayer" && event.sent === "prayer") {
+        track("entry_saved", {
+          input,
+          source: event.origin ?? "prayers",
+          tracked: event.tracked,
+        });
+      }
     } else if (event.type === "settled" && event.status === "needs_action") {
       track("entry_failed", { code: toEntryFailedCode(event.code) });
     }

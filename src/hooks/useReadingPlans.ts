@@ -1,0 +1,500 @@
+import { useFocusEffect } from "@react-navigation/native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
+
+import { READING_PASSAGES_AT_ONCE, READING_PLANS_MAX_OPEN } from "@/constants/app";
+import { planById, type ReadingPlanInfo } from "@/constants/readingPlans";
+import { readChapter } from "@/data/bibleRepository";
+import { getDeviceTimezone } from "@/data/mappers";
+import {
+  completeReadingDay,
+  loadPlanFile,
+  readJourneys,
+  readTicks,
+  refreshReading,
+  setReadingRead,
+  subscribeReading,
+} from "@/data/readingRepository";
+import { track } from "@/services/analytics";
+import { haptics } from "@/services/haptics";
+import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
+import { useReadingStore } from "@/store/readingStore";
+import type { BibleBlock, PlanDay, PlanReading, ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
+import { dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
+import { planName } from "@/utils/planName";
+import { passageBlocks } from "@/utils/planPassage";
+import { completedDays, percentRead, ticksByDay } from "@/utils/planProgress";
+import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
+
+// The reading plans' hooks (prompt 45). Everything shown comes from the phone (data/readingRepository.ts): the journeys and
+// ticks are read when a screen takes focus, when the app returns to the front and whenever the repository says they changed; the
+// server's rows are asked for on those moments too, at most once a minute, and laid under the phone's unsent changes. A plan's
+// file is loaded once per plan and kept; while it cannot be had the plan shows as offline or unavailable, with a way to try again.
+
+// Today on the phone's calendar.
+export function todayCalendar(): CalendarDay {
+  return calendarDayIn(new Date(), getDeviceTimezone());
+}
+
+// ---------------------------------------------------------------------------------------------------------------- plan files
+
+export type PlanFileState =
+  | { status: "loading" }
+  | { status: "ready"; file: ReadPlanResponse }
+  | { status: "offline" }
+  | { status: "unavailable" };
+
+const LOADING: PlanFileState = { status: "loading" };
+
+// The files of the plans named, each loaded once (again on "Try again", and by itself when a plan that was offline can be asked
+// for). A plan with no answer yet is loading. An answer for a plan no longer named is kept: it costs nothing and saves the next
+// ask.
+function usePlanFiles(planIds: readonly string[]): {
+  files: ReadonlyMap<string, PlanFileState>;
+  retry: (planId: string) => void;
+} {
+  const dbReady = useOfflineStore((state) => state.dbReady);
+  const canSend = useOfflineStore(selectCanSend);
+  // True while mounted: an answer that arrives after the component is gone is dropped.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [files, setFiles] = useState<Map<string, PlanFileState>>(() => new Map());
+  const [attempts, setAttempts] = useState<Map<string, number>>(() => new Map());
+  // What was asked, so one ask per plan and attempt, and one more when the connection returns to a plan that was offline.
+  const asked = useRef(new Map<string, string>());
+  const key = planIds.join(",");
+
+  useEffect(() => {
+    if (!dbReady) return;
+    for (const planId of key === "" ? [] : key.split(",")) {
+      const state = files.get(planId);
+      const stamp = `${attempts.get(planId) ?? 0}:${state?.status === "offline" && canSend ? "online" : ""}`;
+      if (asked.current.get(planId) === stamp) continue;
+      asked.current.set(planId, stamp);
+      void loadPlanFile(planId).then((result) => {
+        if (!mounted.current) return;
+        const next: PlanFileState = result.ok
+          ? { status: "ready", file: result.data }
+          : result.code === "NETWORK"
+            ? { status: "offline" }
+            : { status: "unavailable" };
+        setFiles((shown) => new Map(shown).set(planId, next));
+      });
+    }
+  }, [key, attempts, canSend, dbReady, files]);
+
+  const retry = useCallback((planId: string) => {
+    setFiles((shown) => {
+      const state = shown.get(planId);
+      if (state === undefined || state.status === "ready") return shown;
+      const next = new Map(shown);
+      next.delete(planId);
+      return next;
+    });
+    setAttempts((shown) => new Map(shown).set(planId, (shown.get(planId) ?? 0) + 1));
+  }, []);
+
+  return { files, retry };
+}
+
+// One plan's file: the wizard's last step shows today's title and the first day's from it.
+export function usePlanFile(planId: string | null): { state: PlanFileState; retry: () => void } {
+  const ids = useMemo(() => (planId === null ? [] : [planId]), [planId]);
+  const { files, retry } = usePlanFiles(ids);
+  const state = planId === null ? LOADING : (files.get(planId) ?? LOADING);
+  return { state, retry: useCallback(() => (planId === null ? undefined : retry(planId)), [planId, retry]) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the plans
+
+export type JourneyView = {
+  journey: ReadingJourney;
+  plan: ReadingPlanInfo;
+  // "Traditional order · 1 year".
+  name: string;
+  file: ReadPlanResponse | null;
+  fileStatus: PlanFileState["status"];
+  // What today is on this plan's calendar.
+  today: PlanDayState;
+  // Today's day's title, when today has a reading and the file is here.
+  todayTitle: string | null;
+  daysComplete: number;
+  percent: number;
+  todayComplete: boolean;
+  finished: boolean;
+  ticks: ReadingTick[];
+};
+
+type Loaded = { journeys: ReadingJourney[]; ticks: Map<string, ReadingTick[]> };
+
+function viewOf(
+  journey: ReadingJourney,
+  ticks: ReadingTick[],
+  fileState: PlanFileState | undefined,
+  today: CalendarDay,
+): JourneyView | null {
+  const plan = planById(journey.planId);
+  if (plan === null) return null;
+  const startsOn = parseIsoDate(journey.startsOn);
+  const todayState = dayOn(plan, startsOn, today);
+  const file = fileState?.status === "ready" ? fileState.file : null;
+  const complete = file === null ? new Set<number>() : completedDays(file, ticks);
+  const todayDay = todayState.kind === "day" ? (file?.days[todayState.day - 1] ?? null) : null;
+  return {
+    journey,
+    plan,
+    name: planName(plan),
+    file,
+    fileStatus: fileState?.status ?? "loading",
+    today: todayState,
+    todayTitle: todayDay === null ? null : dayTitle(todayDay),
+    daysComplete: complete.size,
+    percent: percentRead(complete.size, plan.totalDays),
+    todayComplete: todayState.kind === "day" && complete.has(todayState.day),
+    finished: journey.finishedAt !== null,
+    ticks,
+  };
+}
+
+// The hero's state, from a plan's view: what the Bible tab's hero, Today's card and the plan screen's card say.
+export type HeroState =
+  | { kind: "reading"; day: number; title: string }
+  | { kind: "done"; day: number }
+  | { kind: "rest" }
+  | { kind: "notYet"; title: string }
+  | { kind: "finished" }
+  | { kind: "loading" }
+  | { kind: "offline" }
+  | { kind: "unavailable" };
+
+export function heroStateOf(view: JourneyView): HeroState {
+  if (view.finished) return { kind: "finished" };
+  if (view.today.kind === "rest") return { kind: "rest" };
+  if (view.file === null) {
+    if (view.fileStatus === "offline") return { kind: "offline" };
+    return view.fileStatus === "unavailable" ? { kind: "unavailable" } : { kind: "loading" };
+  }
+  if (view.today.kind === "notYet") {
+    const startsOn = parseIsoDate(view.journey.startsOn);
+    const first = dayOn(view.plan, startsOn, startsOn);
+    const day = view.file.days[(first.kind === "day" ? first.day : 1) - 1];
+    return { kind: "notYet", title: day === undefined ? "" : dayTitle(day) };
+  }
+  if (view.todayComplete) return { kind: "done", day: view.today.day };
+  return { kind: "reading", day: view.today.day, title: view.todayTitle ?? "" };
+}
+
+export type ReadingPlansState = {
+  loading: boolean;
+  // Every journey on this phone, the oldest first, finished ones included.
+  journeys: JourneyView[];
+  // The plan opened last (the hero's, Today's and the reminder's), or the newest when none was.
+  lead: JourneyView | null;
+  // Whether one more plan may be started: at most READING_PLANS_MAX_OPEN unfinished at a time.
+  canStart: boolean;
+  today: CalendarDay;
+  setLead: (journeyId: string) => void;
+  retryFile: (planId: string) => void;
+};
+
+// The person's plans, for the Bible tab's home, Today's card, the wizard and the plan screen.
+export function useReadingPlans(): ReadingPlansState {
+  const dbReady = useOfflineStore((state) => state.dbReady);
+  const dbFailed = useOfflineStore((state) => state.dbFailed);
+  const leadId = useReadingStore((state) => state.leadJourneyId);
+  const setLead = useReadingStore((state) => state.setLead);
+  // True while mounted: an answer that arrives after the component is gone is dropped.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [today, setToday] = useState<CalendarDay>(todayCalendar);
+
+  const load = useCallback(async () => {
+    if (!dbReady) return;
+    const journeys = await readJourneys();
+    const ticks = new Map(
+      await Promise.all(journeys.map(async (journey) => [journey.id, await readTicks(journey.id)] as const)),
+    );
+    if (!mounted.current) return;
+    setLoaded({ journeys, ticks });
+    setToday(todayCalendar());
+  }, [dbReady]);
+
+  // Whatever the repository says changed (a change made on this phone, a refresh from the server, a change the engine settled)
+  // is read again.
+  useEffect(() => subscribeReading(() => void load()), [load]);
+
+  // In focus (the first time too, and again once the database opens): read, and ask the server (at most once a minute), now and
+  // whenever the app returns to the front.
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      void refreshReading();
+      const appState = AppState.addEventListener("change", (status) => {
+        if (status === "active") {
+          void load();
+          void refreshReading();
+        }
+      });
+      return () => appState.remove();
+    }, [load]),
+  );
+
+  const planIds = useMemo(() => [...new Set((loaded?.journeys ?? []).map((journey) => journey.planId))], [loaded]);
+  const { files, retry } = usePlanFiles(planIds);
+
+  const journeys = useMemo(
+    () =>
+      (loaded?.journeys ?? [])
+        .map((journey) => viewOf(journey, loaded?.ticks.get(journey.id) ?? [], files.get(journey.planId), today))
+        .filter((view): view is JourneyView => view !== null),
+    [loaded, files, today],
+  );
+
+  // The lead: the one the store names while it is here; otherwise the newest unfinished plan, then the newest of all.
+  const lead = useMemo(() => {
+    const named = journeys.find((view) => view.journey.id === leadId);
+    if (named !== undefined) return named;
+    const newest = [...journeys].sort((a, b) => b.journey.createdAt.localeCompare(a.journey.createdAt));
+    return newest.find((view) => !view.finished) ?? newest[0] ?? null;
+  }, [journeys, leadId]);
+
+  useEffect(() => {
+    if (loaded !== null && lead !== null && lead.journey.id !== leadId) setLead(lead.journey.id);
+  }, [loaded, lead, leadId, setLead]);
+
+  const open = journeys.filter((view) => !view.finished).length;
+  return {
+    loading: loaded === null && !dbFailed,
+    journeys,
+    lead,
+    canStart: open < READING_PLANS_MAX_OPEN,
+    today,
+    setLead,
+    retryFile: retry,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- one day
+
+export type PassageState =
+  | { status: "loading" }
+  | { status: "ready"; bookName: string; chapters: number; blocks: BibleBlock[] }
+  | { status: "offline" }
+  | { status: "unavailable" };
+
+export type ReadingView = { position: number; reading: PlanReading; read: boolean; passage: PassageState };
+
+export type ReadingDayView = {
+  journey: ReadingJourney;
+  plan: ReadingPlanInfo;
+  name: string;
+  planDay: PlanDay;
+  title: string;
+  // The calendar date this day falls on for the journey.
+  date: CalendarDay;
+  readings: ReadingView[];
+  complete: boolean;
+  finished: boolean;
+  percent: number;
+};
+
+export type ReadingDayState =
+  | { status: "loading" }
+  // The journey is gone from this phone, or the plan has no such day.
+  | { status: "missing" }
+  | { status: "offline"; retry: () => void }
+  | { status: "unavailable"; retry: () => void }
+  | {
+      status: "ready";
+      view: ReadingDayView;
+      setRead: (position: number, read: boolean) => void;
+      completeDay: () => void;
+      retryPassage: (position: number) => void;
+    };
+
+type Wanted = { reading: PlanReading; position: number };
+const NO_TICKS: ReadonlySet<number> = new Set();
+
+// One day of a plan: its readings with their passages (loaded a few at a time, the first ones first) and their ticks. A tick
+// shows at once and is saved on the phone; the day is complete when every reading is ticked, and "Mark as complete" ticks the
+// rest. A changed tick is one selection haptic; a day that becomes complete here is one `reading_day_completed` event, with
+// nothing about the plan or the day.
+export function useReadingDay(journeyId: string, day: number): ReadingDayState {
+  const plans = useReadingPlans();
+  const view = plans.journeys.find((item) => item.journey.id === journeyId) ?? null;
+  const planDay = view?.file?.days[day - 1] ?? null;
+  const canSend = useOfflineStore(selectCanSend);
+  // True while mounted: an answer that arrives after the component is gone is dropped.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [passages, setPassages] = useState<Map<number, PassageState>>(() => new Map());
+  const [attempts, setAttempts] = useState<Map<number, number>>(() => new Map());
+  // This day's ticks as the phone holds them, read here so a change made here can be let go the moment the phone has it.
+  const [ticked, setTicked] = useState<ReadonlySet<number> | null>(null);
+  // The ticks the person changed here, laid over the phone's until the phone agrees.
+  const [local, setLocal] = useState<Map<number, boolean>>(() => new Map());
+
+  const reloadTicks = useCallback(async () => {
+    const ticks = await readTicks(journeyId);
+    if (mounted.current) setTicked(ticksByDay(ticks).get(day) ?? NO_TICKS);
+  }, [journeyId, day]);
+  useEffect(() => subscribeReading(() => void reloadTicks()), [reloadTicks]);
+  useFocusEffect(
+    useCallback(() => {
+      void reloadTicks();
+    }, [reloadTicks]),
+  );
+
+  // The passages, READING_PASSAGES_AT_ONCE at a time, in the day's order; a passage with no answer yet is loading. One that
+  // failed is asked again on "Try again" and, when it was offline, by itself when the connection returns. An ask is never
+  // cancelled: its answer is kept by position.
+  const asked = useRef(new Map<number, string>());
+  useEffect(() => {
+    if (planDay === null) return;
+    const wanted: Wanted[] = [];
+    planDay.readings.forEach((reading, position) => {
+      const state = passages.get(position);
+      const stamp = `${attempts.get(position) ?? 0}:${state?.status === "offline" && canSend ? "online" : ""}`;
+      if (asked.current.get(position) === stamp) return;
+      asked.current.set(position, stamp);
+      wanted.push({ reading, position });
+    });
+    if (wanted.length === 0) return;
+    const queue = [...wanted];
+    const work = async (): Promise<void> => {
+      const item = queue.shift();
+      if (item === undefined) return;
+      const result = await readChapter(item.reading.book, item.reading.chapter);
+      if (!mounted.current) return;
+      const state: PassageState = result.ok
+        ? {
+            status: "ready",
+            bookName: result.data.bookName,
+            chapters: result.data.chapters,
+            blocks: passageBlocks(result.data.blocks, item.reading.verses),
+          }
+        : result.code === "NETWORK"
+          ? { status: "offline" }
+          : { status: "unavailable" };
+      setPassages((shown) => new Map(shown).set(item.position, state));
+      await work();
+    };
+    for (let lane = 0; lane < READING_PASSAGES_AT_ONCE; lane += 1) void work();
+  }, [planDay, attempts, canSend, passages]);
+
+  const retryPassage = useCallback((position: number) => {
+    setPassages((shown) => {
+      if (!shown.has(position)) return shown;
+      const next = new Map(shown);
+      next.delete(position);
+      return next;
+    });
+    setAttempts((shown) => new Map(shown).set(position, (shown.get(position) ?? 0) + 1));
+  }, []);
+
+  // Until this day's ticks are read here, the plans' ticks stand in.
+  const phoneTicks = useMemo(
+    () => ticked ?? (view === null ? NO_TICKS : (ticksByDay(view.ticks).get(day) ?? NO_TICKS)),
+    [ticked, view, day],
+  );
+  const isRead = useCallback((position: number) => local.get(position) ?? phoneTicks.has(position), [local, phoneTicks]);
+
+  const completeWith = useCallback(
+    (reads: (position: number) => boolean) =>
+      planDay !== null && planDay.readings.length > 0 && planDay.readings.every((_, position) => reads(position)),
+    [planDay],
+  );
+
+  // A change: shown at once, written to the phone, and let go once the phone's ticks have been read again with it.
+  const change = useCallback(
+    (positions: readonly number[], read: boolean, write: () => Promise<void>) => {
+      setLocal((shown) => {
+        const next = new Map(shown);
+        for (const position of positions) next.set(position, read);
+        return next;
+      });
+      void write()
+        .then(reloadTicks)
+        .then(() => {
+          if (!mounted.current) return;
+          setLocal((shown) => {
+            const next = new Map(shown);
+            for (const position of positions) next.delete(position);
+            return next;
+          });
+        });
+    },
+    [reloadTicks],
+  );
+
+  const setRead = useCallback(
+    (position: number, read: boolean) => {
+      if (view === null || view.finished || planDay === null || isRead(position) === read) return;
+      const wasComplete = completeWith(isRead);
+      haptics.selection();
+      change([position], read, () => setReadingRead(journeyId, day, position, read));
+      if (!wasComplete && completeWith((other) => (other === position ? read : isRead(other)))) {
+        track("reading_day_completed", {});
+      }
+    },
+    [view, planDay, isRead, completeWith, change, journeyId, day],
+  );
+
+  const completeDay = useCallback(() => {
+    if (view === null || view.finished || planDay === null || completeWith(isRead)) return;
+    const positions = planDay.readings.map((_, position) => position);
+    haptics.selection();
+    change(positions, true, () => completeReadingDay(journeyId, day, positions));
+    track("reading_day_completed", {});
+  }, [view, planDay, completeWith, isRead, change, journeyId, day]);
+
+  if (view === null) return plans.loading ? { status: "loading" } : { status: "missing" };
+  if (view.file === null) {
+    const retry = () => plans.retryFile(view.plan.id);
+    if (view.fileStatus === "loading") return { status: "loading" };
+    return view.fileStatus === "offline" ? { status: "offline", retry } : { status: "unavailable", retry };
+  }
+  if (planDay === null) return { status: "missing" };
+  const readings: ReadingView[] = planDay.readings.map((reading, position) => ({
+    position,
+    reading,
+    read: isRead(position),
+    passage: passages.get(position) ?? LOADING_PASSAGE,
+  }));
+  return {
+    status: "ready",
+    view: {
+      journey: view.journey,
+      plan: view.plan,
+      name: view.name,
+      planDay,
+      title: dayTitle(planDay),
+      date: dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day),
+      readings,
+      complete: completeWith(isRead),
+      finished: view.finished,
+      percent: view.percent,
+    },
+    setRead,
+    completeDay,
+    retryPassage,
+  };
+}
+
+const LOADING_PASSAGE: PassageState = { status: "loading" };

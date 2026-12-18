@@ -10,7 +10,8 @@ import type { TimeSlot } from "./contracts.ts";
 // (both reach a lock screen, so a safe text takes its place), and since gen-v2.3 (step 36) a prayer that is not in the person's
 // own voice, a reply that uses nothing they told, a validation line that is missing, a template or private, a quotation that is
 // not their words, and the hook guard; since gen-v2.7 a word a friend never needs or a devotional that reads too hard, and a
-// part of the day the reply guessed. STYLE measures (styleMeasures) never cost anything: the tone evaluation counts them.
+// part of the day the reply guessed; since gen-v2.8 a word about how the person's words were typed or spoken. STYLE measures
+// (styleMeasures) never cost anything: the tone evaluation counts them.
 
 // ---- Never say ---------------------------------------------------------------------------------------------------------
 
@@ -447,6 +448,8 @@ export type StyleMeasures = {
   uncontracted: number; // "does not", "cannot" and the like, in the devotional, the echo set aside
   contrastFrames: number; // "not just", "not …, but", "not …; he" and "rather than", in the devotional and the prayer
   timeWords: number; // distinct time words and phrases where the time check looks
+  // gen-v2.8: distinct typing words and phrases (typingWords) where the typing check looks: the title too.
+  typingWords: number;
 };
 
 const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
@@ -518,6 +521,10 @@ export function styleMeasures(reflection: ToneReflection, entry = ""): StyleMeas
     timeWords:
       timeWords([line, reflection.devotional, reflection.closingPrayer, ...headlines, ...affirmationTexts], entry)
         .length,
+    typingWords: typingWords(
+      [reflection.title, line, reflection.devotional, reflection.closingPrayer, ...headlines, ...affirmationTexts],
+      entry,
+    ).length,
   };
 }
 
@@ -892,6 +899,7 @@ export const SAFE_HEADLINES: Readonly<Record<TimeSlot, string>> = {
 // hook_long: the reply was kept as it was, with an opening the hook guard asked to change. gen-v2.3 (step 36): prayer_we and
 // prayer_none, the prayer as the reply wrote it; grounding_low and echo_invented, the reply as it was; validation_<rule>, the
 // devotional's first sentence (or nothing) in place of the line. gen-v2.7: plain_speech and time_of_day, the reply as it was.
+// gen-v2.8: typing_remark, the reply as it was.
 export type SalvageReason =
   | "title_private"
   | "headline_private"
@@ -903,7 +911,8 @@ export type SalvageReason =
   | ValidationRule
   | HeadlineRule
   | "plain_speech"
-  | "time_of_day";
+  | "time_of_day"
+  | "typing_remark";
 
 // The reflection with its title and each headline that leaks a private word replaced by its safe text; nothing else changes.
 // `salvaged` says which check it was (title_private when the title leaked, otherwise headline_private), or null when nothing
@@ -1097,31 +1106,37 @@ export const TIME_WORDS: ReadonlySet<string> = new Set([
 const TIME_PHRASES =
   /\b(?:start|starting|begin|beginning)\s+(?:your|the|this)\s+day\b|\b(?:end|close)\s+of\s+(?:your|the|this)\s+day\b|\blay\s+your\s+head\b/gi;
 
-// A time word as it is compared: without a trailing "'s", so "tonight’s" counts as "tonight". A phrase: lowercase, one space.
-const timeToken = (token: string) => token.replace(/'s$/, "");
+// A listed word as it is compared: without a trailing "'s", so "tonight’s" counts as "tonight". A phrase: lowercase, one space.
+const listToken = (token: string) => token.replace(/'s$/, "");
 const phraseKey = (phrase: string) => phrase.toLowerCase().replace(/\s+/g, " ");
 
-// The distinct time words and phrases in these texts, in the order first seen. The quoted echo is set aside; a word is set
-// aside when the entry uses it (tokens as `plainTokens`, each without a trailing "'s", so "tonight’s" counts as "tonight");
-// a phrase is set aside when the entry holds the same phrase.
-export function timeWords(texts: readonly string[], entry: string): string[] {
-  const ownWords = new Set(plainTokens(entry).map(timeToken));
-  const ownPhrases = new Set([...entry.matchAll(TIME_PHRASES)].map((match) => phraseKey(match[0])));
+// The distinct words of `words` and phrases of `phrases` in these texts, in the order first seen. The quoted echo is set
+// aside; a word is set aside when the entry uses it (tokens as `plainTokens`, each without a trailing "'s", so "tonight’s"
+// counts as "tonight"); a phrase is set aside when the entry holds the same phrase. The time check's rules (gen-v2.7), which
+// the typing check (gen-v2.8) shares.
+function listedWords(texts: readonly string[], entry: string, words: ReadonlySet<string>, phrases: RegExp): string[] {
+  const ownWords = new Set(plainTokens(entry).map(listToken));
+  const ownPhrases = new Set([...entry.matchAll(phrases)].map((match) => phraseKey(match[0])));
   const found: string[] = [];
   for (const text of texts) {
     const bare = unquoted(text);
     const hits: { at: number; item: string }[] = [];
     for (const match of bare.toLowerCase().replace(/[’‘]/g, "'").matchAll(/[a-z]+(?:'[a-z]+)*/g)) {
-      const word = timeToken(match[0]);
-      if (TIME_WORDS.has(word) && !ownWords.has(word)) hits.push({ at: match.index ?? 0, item: word });
+      const word = listToken(match[0]);
+      if (words.has(word) && !ownWords.has(word)) hits.push({ at: match.index ?? 0, item: word });
     }
-    for (const match of bare.matchAll(TIME_PHRASES)) {
+    for (const match of bare.matchAll(phrases)) {
       const phrase = phraseKey(match[0]);
       if (!ownPhrases.has(phrase)) hits.push({ at: match.index ?? 0, item: phrase });
     }
     for (const { item } of hits.sort((a, b) => a.at - b.at)) if (!found.includes(item)) found.push(item);
   }
   return found;
+}
+
+// The distinct time words and phrases in these texts, in the order first seen, by the rules of `listedWords`.
+export function timeWords(texts: readonly string[], entry: string): string[] {
+  return listedWords(texts, entry, TIME_WORDS, TIME_PHRASES);
 }
 
 // A time word or phrase in the validation line, the devotional, the prayer, a headline or an affirmation text. Its scope is
@@ -1153,6 +1168,60 @@ export function timeOfDayProblem(
     note: `Your last reply named a part of the day (${
       found.slice(0, 8).map((word) => `“${word}”`).join(", ")
     }), but the person may hear or read it at any hour. Write the whole reply again so that nothing in it depends on the time of day, as "Any hour of the day" asks: say "today" or "right now", or say nothing about time.`,
+  };
+}
+
+// gen-v2.8: words that only ever name a fault of typing, spelling or hearing. Never "type", "typed", "spell", "letters",
+// "keys", "fingers", "slip" or "heard": good reflections use them (prompts/41, the incident).
+export const TYPING_WORDS: ReadonlySet<string> = new Set([
+  ..."typo typos misspell misspells misspelled misspelt misspelling misspellings mistype mistypes mistyped mistyping"
+    .split(" "),
+  ..."autocorrect autocorrects autocorrected autocorrecting spelling spellings grammar grammatical ungrammatical punctuation"
+    .split(" "),
+  ..."misheard mishear mishears mishearing mispronounce mispronounces mispronounced mispronouncing".split(" "),
+]);
+const TYPING_PHRASES =
+  /\bmis-(?:spell|typ|hear|pronounc)\w*|\bauto-correct\w*|\b(?:spelled|spelt|typed)\s+(?:wrong|wrongly|incorrectly)\b|\bwrong\s+(?:letters|keys)\b/gi;
+
+// The distinct typing words and phrases in these texts, in the order first seen, by exactly the time check's rules
+// (`listedWords`): the quoted echo and the entry's own words and phrases are set aside. A person who writes "sorry for the
+// typos" has the word set aside like any of their words; only the instruction asks the reply not to mention it.
+export function typingWords(texts: readonly string[], entry: string): string[] {
+  return listedWords(texts, entry, TYPING_WORDS, TYPING_PHRASES);
+}
+
+// A typing word or phrase in the title, the validation line, the devotional, the prayer, a headline or an affirmation text.
+// Its scope is wider than the time check's: the title is lock-screen text and a card's heading too ("Through the Typos"
+// would be the same fault). It never reads the passage or a verse: they are the Bible's words, never the model's. The note
+// names only words of the list or a phrase the model wrote, never the person's.
+export function typingRemarkProblem(
+  reflection: {
+    title: string;
+    validationLine?: string | null;
+    devotional: string;
+    closingPrayer: string;
+    affirmations: readonly { headline: string; text: string }[];
+  },
+  entry: string,
+): SoftProblem | null {
+  const found = typingWords(
+    [
+      reflection.title,
+      reflection.validationLine ?? "",
+      reflection.devotional,
+      reflection.closingPrayer,
+      ...reflection.affirmations.map((item) => item.headline),
+      ...reflection.affirmations.map((item) => item.text),
+    ],
+    entry,
+  );
+  if (found.length === 0) return null;
+  return {
+    reason: "typing_remark",
+    salvaged: "typing_remark",
+    note: `Your last reply talked about how the words were typed or spoken (${
+      found.slice(0, 8).map((word) => `“${word}”`).join(", ")
+    }). Write the whole reply again without a word about spelling, typos, grammar, autocorrect or a misheard word, as "Input" asks: read past them to what the person meant.`,
   };
 }
 

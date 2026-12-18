@@ -8,9 +8,9 @@ import { AppError } from "../_shared/errors.ts";
 // person's own folder ({userId}/) of a bucket.
 
 const BUCKETS = ["journal_media", "exports"] as const;
-// Deleted one by one when the profile's cascade left rows behind. A Scholar message goes before its conversation (step 38), and
-// an affirmation before its entry. The credits (2026-11-18), the free conversation (2026-11-20) and the record of live talks
-// (step 39) depend on nothing but the profile.
+// Deleted one by one when the profile's cascade left rows behind. A Scholar message goes before its conversation (step 38), a
+// reading plan's ticks before the plan itself (prompt 45), and an affirmation before its entry. The credits (2026-11-18), the
+// free conversation (2026-11-20) and the record of live talks (step 39) depend on nothing but the profile.
 const TABLES = [
   "scholar_messages",
   "scholar_conversations",
@@ -18,6 +18,8 @@ const TABLES = [
   "scholar_credits",
   "scholar_free_use",
   "scholar_voice_sessions",
+  "reading_progress",
+  "reading_journeys",
   "daily_affirmations",
   "journal_entries",
   "deleted_devotionals",
@@ -34,7 +36,8 @@ export async function removeUserFiles(admin: SupabaseClient, userId: string): Pr
 }
 
 // The profile row, and with it (each table's user_id foreign key, on delete cascade) every entry, affirmation, record of a
-// deleted devotional, and Scholar conversation, message, day of usage, row of credits and record of a live talk. Then each table
+// deleted devotional, Scholar conversation, message, day of usage, row of credits and record of a live talk, and every reading
+// plan with its ticks (prompt 45). Then each table
 // is counted for this user, and anything left is deleted by hand: a cascade that did not happen is reported (`leftover`), never
 // hidden.
 // `profiles` is how many profile rows went: 1 the first time, 0 after.

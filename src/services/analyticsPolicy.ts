@@ -1,9 +1,11 @@
 import { ACQUISITION_SOURCES, AMBIENT_SOUNDS, PLAYBACK_RATES } from "@/constants/app";
+import { PLAN_ARRANGEMENTS, PLAN_SPANS, type PlanArrangement, type PlanSpan } from "@/constants/readingPlans";
 import { SCHOLAR_VOICE_KEYS, type ScholarVoiceKey } from "@/constants/scholarVoices";
 import type { MainTabParamList, RootStackParamList } from "@/navigation/types";
 import type {
   AcquisitionSource,
   AmbientSound,
+  EntryOrigin,
   PackageKind,
   PlaybackRate,
   PurchaseErrorCode,
@@ -24,12 +26,28 @@ export type AddedPosition = 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export type AnalyticsEvent =
   | { name: "onboarding_completed"; props: { permissions_prompted: boolean } }
   // 2026-11-20: onboarding's "How did you hear about GraceHush?", sent once, after the person said yes to sharing.
-  | { name: "acquisition_source_answered"; props: { source: AcquisitionSource } }
-  | { name: "reflection_ready"; props: { input: "text" | "voice"; scripture_verified: boolean } }
+  | {
+      name: "acquisition_source_answered";
+      props: { source: AcquisitionSource };
+    }
+  | {
+      name: "reflection_ready";
+      props: { input: "text" | "voice"; scripture_verified: boolean };
+    }
+  // Prompt 42: the server saved an entry of the person's own as it is. Once per entry, never for an edit or a heavy one. Prompt
+  // 44: the tab it was saved from, and whether it was placed on Prayers (the person's choice from Prayers, the server's one
+  // question from Today).
+  | {
+      name: "entry_saved";
+      props: { input: "text" | "voice"; source: EntryOrigin; tracked: boolean };
+    }
   | { name: "entry_failed"; props: { code: EntryFailedCode } }
   | { name: "devotional_played"; props: { rate: PlaybackRate } }
   | { name: "devotional_completed"; props: { rate: PlaybackRate } }
-  | { name: "ambient_changed"; props: { sound: AmbientSound; source: "now_playing" | "profile" } }
+  | {
+      name: "ambient_changed";
+      props: { sound: AmbientSound; source: "now_playing" | "profile" };
+    }
   | { name: "affirmation_favorited"; props: { favorited: boolean } }
   | { name: "affirmation_added"; props: { position: AddedPosition } }
   | { name: "affirmation_notification_opened"; props: { slot: TimeSlot } }
@@ -37,39 +55,65 @@ export type AnalyticsEvent =
   | { name: "prayer_marked_answered"; props: { has_note: boolean } }
   | { name: "prayer_removed"; props: { was_answered: boolean } }
   | { name: "reflection_deleted"; props: { source: "reflection" | "prayers" } }
-  | { name: "paywall_viewed"; props: { source: "profile" | "limit" | "scholar" } }
+  | {
+      name: "paywall_viewed";
+      props: { source: "profile" | "limit" | "scholar" };
+    }
   | { name: "purchase_completed"; props: { plan: PackageKind; trial: boolean } }
   | { name: "purchase_failed"; props: { code: PurchaseErrorCode } }
   | { name: "restore_completed"; props: { found: boolean } }
   | { name: "data_export_requested"; props: Record<string, never> }
   // Scholar (step 38): with the first answered message of a conversation, and after each answer. Never in a heavy conversation.
-  | { name: "scholar_conversation_started"; props: { source: "tab" | "starter" | "reflection" } }
-  | { name: "scholar_message_sent"; props: { mode: "text" | "voice"; turn: "first" | "follow_up" } }
+  | {
+      name: "scholar_conversation_started";
+      props: { source: "tab" | "starter" | "reflection" };
+    }
+  | {
+      name: "scholar_message_sent";
+      props: { mode: "text" | "voice"; turn: "first" | "follow_up" };
+    }
   // Step 39: a live talk, never about a heavy one. The voice is one of the eight keys, the length a bucket, the end a reason.
   | { name: "scholar_talk_started"; props: { voice: ScholarVoiceKey } }
   | {
       name: "scholar_talk_ended";
-      props: { length: "under_1" | "1_to_5" | "over_5"; ended_by: "person" | "cap" | "left_app" | "dropped" };
-    };
+      props: {
+        length: "under_1" | "1_to_5" | "over_5";
+        ended_by: "person" | "cap" | "left_app" | "dropped" | "goodbye";
+      };
+    }
+  // The reading plans (prompt 45, Decision 22): a plan started (its arrangement, its span and whether it began today or at the
+  // plan's own beginning) and a day marked complete (nothing more). No event names a book, a chapter, a verse, a day or a plan id.
+  | {
+      name: "reading_plan_started";
+      props: { arrangement: PlanArrangement; span: PlanSpan; start: "today" | "beginning" };
+    }
+  | { name: "reading_day_completed"; props: Record<string, never> }
+  // Prompt 46: a day's readings read aloud, once when the voice first starts (not on a resume), with the kind of voice alone:
+  // never the plan, the day or the reading.
+  | { name: "reading_listen_started"; props: { voice: "google" | "recorded" } };
 
 export type AnalyticsEventName = AnalyticsEvent["name"];
 export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEvent, { name: N }>["props"];
 
 // The screens a $screen event may name (route names, never params). Reflection is not one: the same route shows the crisis
 // view, and the navigator cannot tell them apart. Support Resources, Onboarding and Sign In are not either, and neither is a
-// Scholar conversation (step 38: it can be a heavy one); the Scholar tab is.
+// Scholar conversation (step 38: it can be a heavy one); the Scholar tab is. The Bible tab (prompt 43) is named and nothing more:
+// no event says which book, chapter or verse anyone reads. Profile keeps its name as a screen on the root stack.
+// The reading plans (prompt 45) add the chapter screen, the wizard, a plan and a day: names alone, never which plan or day.
 export const TRACKED_SCREENS = [
   "Journal",
   "Scholar",
   "Prayers",
+  "Bible",
   "Profile",
   "NewEntry",
   "NowPlaying",
   "Paywall",
-] as const satisfies readonly (
-  | keyof RootStackParamList
-  | keyof MainTabParamList
-)[];
+  "BibleChapter",
+  "ReadingPlanStart",
+  "ReadingPlan",
+  "ReadingDay",
+] as const satisfies readonly (keyof RootStackParamList | keyof MainTabParamList)[];
 export type TrackedScreen = (typeof TRACKED_SCREENS)[number];
 
 // The SDK's own events that may leave the phone, with no property of their own but $screen's name. Application Installed and
@@ -119,10 +163,17 @@ const PLANS = everyKey<PackageKind>({ annual: true, monthly: true });
 const ADDED_POSITIONS: readonly AddedPosition[] = [4, 5, 6, 7, 8, 9, 10];
 
 // Each event's own properties: all of them must be there and valid, or the event is dropped.
-const EVENT_PROPS: { [N in AnalyticsEventName]: { [K in keyof AnalyticsProps<N>]-?: Check } } = {
+const EVENT_PROPS: {
+  [N in AnalyticsEventName]: { [K in keyof AnalyticsProps<N>]-?: Check };
+} = {
   onboarding_completed: { permissions_prompted: bool },
   acquisition_source_answered: { source: oneOf(ACQUISITION_SOURCES) },
   reflection_ready: { input: oneOf(["text", "voice"]), scripture_verified: bool },
+  entry_saved: {
+    input: oneOf(["text", "voice"]),
+    source: oneOf(["today", "prayers"]),
+    tracked: bool,
+  },
   entry_failed: { code: oneOf(ENTRY_FAILED_CODES) },
   devotional_played: { rate: oneOf(PLAYBACK_RATES) },
   devotional_completed: { rate: oneOf(PLAYBACK_RATES) },
@@ -144,8 +195,15 @@ const EVENT_PROPS: { [N in AnalyticsEventName]: { [K in keyof AnalyticsProps<N>]
   scholar_talk_started: { voice: oneOf(SCHOLAR_VOICE_KEYS) },
   scholar_talk_ended: {
     length: oneOf(["under_1", "1_to_5", "over_5"]),
-    ended_by: oneOf(["person", "cap", "left_app", "dropped"]),
+    ended_by: oneOf(["person", "cap", "left_app", "dropped", "goodbye"]),
   },
+  reading_plan_started: {
+    arrangement: oneOf(PLAN_ARRANGEMENTS),
+    span: oneOf(PLAN_SPANS),
+    start: oneOf(["today", "beginning"]),
+  },
+  reading_day_completed: {},
+  reading_listen_started: { voice: oneOf(["google", "recorded"]) },
 };
 
 const SYSTEM_PROPS: Record<(typeof SYSTEM_EVENTS)[number], Record<string, Check>> = {

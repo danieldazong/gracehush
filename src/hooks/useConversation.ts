@@ -110,6 +110,7 @@ function localMessage(request: Request, previous: ScholarMessage | undefined, cr
     isHeavy: previous?.isHeavy ?? false,
     helpLine: null,
     welcome: false,
+    farewell: false,
     createdAt,
   };
 }

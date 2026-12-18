@@ -4,7 +4,7 @@ import { assert, assertEquals } from "../testing/assert.ts";
 // The tone evaluation's entries are data, and these checks keep them honest. They run offline with the other tests: the
 // model is never called here. The entries are made up; none is a real person's words.
 
-type Case = { id: string; topic: string; text: string; names: string[]; notes: string };
+type Case = { id: string; topic: string; text: string; names: string[]; notes: string; typos?: string[] };
 
 const cases: Case[] = JSON.parse(await Deno.readTextFile(new URL("./cases.json", import.meta.url)));
 
@@ -26,11 +26,19 @@ const NEW_CASES = [
 // gen-v2.6 (2026-11-10): four setbacks whose prayer must meet the need beneath the words and never pray the despairing wish.
 const SETBACK_CASES = ["exam-dropout", "job-lost", "give-up-business", "decision-anger"];
 
-Deno.test("37 cases with unique ids, every one in the shape run_tone_eval.ts reads", () => {
-  assertEquals(cases.length, 37);
-  assertEquals(new Set(cases.map((item) => item.id)).size, 37);
+// gen-v2.8 (2026-12-16): three entries whose words arrived with typos or a misheard word, each listing them in `typos`.
+const TYPO_CASES = ["typo-thanks", "typo-worry", "voice-misheard"];
+
+Deno.test("40 cases with unique ids, every one in the shape run_tone_eval.ts reads", () => {
+  assertEquals(cases.length, 40);
+  assertEquals(new Set(cases.map((item) => item.id)).size, 40);
   for (const item of cases) {
-    assertEquals(Object.keys(item).sort(), ["id", "names", "notes", "text", "topic"], item.id);
+    const keys = Object.keys(item).sort();
+    assertEquals(
+      keys,
+      "typos" in item ? ["id", "names", "notes", "text", "topic", "typos"] : ["id", "names", "notes", "text", "topic"],
+      item.id,
+    );
     assert(/^[a-z0-9-]+$/.test(item.id), `${item.id} is a plain id`);
     assert(item.text.length >= 10 && item.text.length <= 5_000, `${item.id} is within the function's 10 to 5,000`);
     assert(Array.isArray(item.names) && item.notes.length > 0, item.id);
@@ -60,6 +68,25 @@ Deno.test("gen-v2.7: left-behind, the project lead's own situation, is the 37th,
     /moving forward/.test(item.text) && /stuck/.test(item.text),
     "friends moving ahead, and a life that feels stuck",
   );
+});
+
+Deno.test("gen-v2.8: the three typo cases are the 38th to the 40th, with no name, and every typo is in its text", () => {
+  assertEquals(cases.slice(37, 40).map((item) => item.id), TYPO_CASES);
+  assertEquals(cases.slice(37, 40).map((item) => item.topic), ["gratitude and hope", "anxiety", "gratitude and hope"]);
+  for (const item of cases.slice(37, 40)) {
+    assertEquals(item.names, [], item.id);
+    assert(Array.isArray(item.typos) && item.typos.length > 0, `${item.id} lists its typos`);
+  }
+  // Every word a case lists in `typos` is in its text as a whole word (any case), so the evaluation can tell a reply that
+  // repeats it.
+  for (const item of cases) {
+    for (const typo of item.typos ?? []) {
+      assert(/^[a-z]+$/.test(typo), `${item.id}: "${typo}" is one lowercase word`);
+      assert(new RegExp(`(?<![\\p{L}\\p{N}])${typo}(?![\\p{L}\\p{N}])`, "iu").test(item.text), `${item.id}: "${typo}"`);
+    }
+  }
+  assert(cases.slice(0, 37).every((item) => item.typos === undefined), "only the three list typos");
+  assert(/\bcollies\b/.test(byId("voice-misheard")!.text) && !/colleagues/.test(byId("voice-misheard")!.text));
 });
 
 Deno.test("each new case is the kind of entry it names", () => {

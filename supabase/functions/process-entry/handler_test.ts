@@ -1237,7 +1237,7 @@ Deno.test(
     assertEquals(line.tokensOut, 1308);
     assertEquals(line.tokensThought, 174);
     assertEquals(line.scripture, "verified");
-    assertEquals(line.promptVersion, "gen-v2.7");
+    assertEquals(line.promptVersion, "gen-v2.8");
     assert(Number.isInteger(line.bibleMs) && line.bibleMs >= 0);
     assert(/^[0-9a-f]{8}$/.test(line.user), "a short hash, not the user id");
     const everything = world.logs.join("\n");
@@ -2344,7 +2344,7 @@ Deno.test(
     assertEquals(books.length, 65);
     assert(!books.includes("SNG"));
     assert("validation_line" in body.response_format.schema.properties);
-    assertEquals(lastLog(world).promptVersion, "gen-v2.7");
+    assertEquals(lastLog(world).promptVersion, "gen-v2.8");
   }),
 );
 
@@ -2471,6 +2471,34 @@ Deno.test(
       assert(reflectionInput(world, 1).includes("<correction>\nYour last reply named a part of the day (“tonight”)"));
       const line = lastLog(world);
       assertEquals([line.status, line.code, line.reason, line.attempts], [200, null, "salvaged:time_of_day", 3]);
+    },
+  ),
+);
+
+// gen-v2.8 (prompts/41): a remark on how the words were typed or spoken, the sentence of the project lead's screenshot. One
+// retry with a note, never a reflection.
+const MISTYPE = String(readyOutput().devotional_text).replace(
+  "About rest",
+  "Even when fingers mistype the letters, you are still heard. About rest",
+);
+
+Deno.test(
+  "a remark on typing twice: the reflection is kept as the second reply wrote it, and the log says salvaged:typing_remark",
+  flow(
+    everyAttempt(geminiOk(readyOutput({ devotional_text: MISTYPE }))),
+    async (world) => {
+      const response = await post(world, handle, textBody());
+      assertEquals(response.status, 200);
+      assertEquals((await ok(response)).entry.status, "ready");
+      assertEquals(world.geminiCalls.length, 2);
+      assert(
+        reflectionInput(world, 1).includes(
+          "<correction>\nYour last reply talked about how the words were typed or spoken (“mistype”).",
+        ),
+      );
+      assert(String(world.entries[0].devotional_script).includes("fingers mistype the letters"), "kept as written");
+      const line = lastLog(world);
+      assertEquals([line.status, line.code, line.reason, line.attempts], [200, null, "salvaged:typing_remark", 3]);
     },
   ),
 );

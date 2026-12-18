@@ -274,6 +274,34 @@ Deno.test(
 );
 
 Deno.test(
+  "start: the hum is the switch's word, off when it is unset or unknown, and never in a heavy conversation",
+  flow(async (world) => {
+    const saved = Deno.env.get("SCHOLAR_TALK_HUM");
+    try {
+      Deno.env.delete("SCHOLAR_TALK_HUM");
+      assertEquals((await ok(await send(world, start()))).hum, "off", "unset: off");
+      for (const word of ["second_turn", "first_turn"] as const) {
+        Deno.env.set("SCHOLAR_TALK_HUM", word);
+        assertEquals((await ok(await send(world, start()))).hum, word);
+      }
+      for (const word of ["on", "true", "FIRST_TURN", ""]) {
+        Deno.env.set("SCHOLAR_TALK_HUM", word);
+        assertEquals((await ok(await send(world, start()))).hum, "off", `"${word}" is not a position: off`);
+      }
+      // A heavy conversation never hums, even with the switch at its widest.
+      Deno.env.set("SCHOLAR_TALK_HUM", "first_turn");
+      seedConversation(world, { id: SECOND, is_heavy: true });
+      const heavy = await ok(await send(world, start({ conversationId: SECOND })));
+      assertEquals(heavy.heavy, true);
+      assertEquals(heavy.hum, "off");
+    } finally {
+      if (saved === undefined) Deno.env.delete("SCHOLAR_TALK_HUM");
+      else Deno.env.set("SCHOLAR_TALK_HUM", saved);
+    }
+  }),
+);
+
+Deno.test(
   "start: the server decides the voice: one of the eight, or the default for a key it does not know",
   flow(async (world) => {
     assertEquals((await ok(await send(world, start({ voice: "storyteller" })))).voice, "storyteller");

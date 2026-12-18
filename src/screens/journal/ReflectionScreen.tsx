@@ -54,6 +54,7 @@ import {
   ReflectionFailed,
   ReflectionLoading,
   ReflectionNotFound,
+  ReflectionPrayerKept,
   ReflectionPreparing,
   ReflectionRefused,
 } from "./ReflectionStateViews";
@@ -229,6 +230,8 @@ type ReadyViewProps = {
   addAffirmation: AddAffirmationFooter;
   // Talk it through with Scholar (step 38): this reflection's conversation, or a new one about it.
   onOpenScholar: () => void;
+  // "Read the whole chapter" (prompt 43): the Bible tab at the passage's chapter, with the passage marked.
+  onReadChapter: (reference: string) => void;
 };
 
 // A finished entry with a devotional. The screen keys it by the entry and the tab it was opened on, so another
@@ -249,6 +252,7 @@ function ReadyView({
   deleteOffline,
   addAffirmation,
   onOpenScholar,
+  onReadChapter,
 }: ReadyViewProps) {
   const { width } = useWindowDimensions();
   const { scripture } = entry;
@@ -303,7 +307,7 @@ function ReadyView({
       </FadeIn>
       {scripture ? (
         <FadeIn {...arrive(2)}>
-          <ScriptureCard scripture={scripture} />
+          <ScriptureCard scripture={scripture} onReadChapter={() => onReadChapter(scripture.reference)} />
         </FadeIn>
       ) : null}
       <FadeIn {...arrive(3)}>
@@ -483,6 +487,16 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
     navigation.popTo("MainTabs", { screen: "Journal" });
   }
 
+  function returnToPrayers() {
+    navigation.popTo("MainTabs", { screen: "Prayers" });
+  }
+
+  // The chapter of the passage (prompt 43; since prompt 45 BibleChapter, a screen pushed over this one, so its back chevron
+  // returns here): the stored reference as it is, which the server reads and marks.
+  function readChapter(reference: string) {
+    navigation.navigate("BibleChapter", { reference });
+  }
+
   let body: ReactElement;
   if (state.status === "loading") {
     body = <ReflectionLoading />;
@@ -518,6 +532,10 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
         deleteOffline={deleteOffline}
       />
     );
+  } else if (state.entry.status === "prayer") {
+    // A saved prayer (prompt 42): Reflection opens on one only after "Reflect on this", so the reflection could not be made, and
+    // the server put the prayer back as it was.
+    body = <ReflectionPrayerKept onReturn={returnToPrayers} />;
   } else if (state.entry.status === "failed" || state.entry.devotional === null) {
     body = <ReflectionFailed onReturn={returnToJournal} />;
   } else {
@@ -532,6 +550,7 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
         initialTab={route.params.tab}
         onOpenPlayer={() => navigation.navigate("NowPlaying", { entryId: state.entry.id })}
         onOpenScholar={() => navigation.navigate("Conversation", { entryId: state.entry.id })}
+        onReadChapter={readChapter}
         onReturn={returnToJournal}
         onSetTracked={state.setTracked}
         onDelete={() => {

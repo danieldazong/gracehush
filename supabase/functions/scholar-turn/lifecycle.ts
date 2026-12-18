@@ -27,7 +27,18 @@ export type ConversationRow = {
 // line's kind (one word, helpKind.ts) and, on a written answer, which one it was (so a second written answer in the conversation
 // is the shorter one). Nothing else: no category, reason or phrase is ever saved.
 // welcome (scholar-v3): the answer is a welcome, and the app shows the situations' chips under it.
-export type MessageContent = { blocks: StoredBlock[]; help?: HelpKind; fallback?: FallbackVariant; welcome?: true };
+// farewell (scholar-v5): the answer is a goodbye, and a live talk ends by itself once it has been spoken.
+// turn (2026-11-27, with SCHOLAR_TALK_PIECES on): on a person's message spoken in a live talk, the key of its turn
+// (_shared/voice/turnId.ts turnKey), the same for every piece of a turn that ElevenLabs sent in pieces. It is an HMAC that says
+// nothing by itself, and the app never reads it.
+export type MessageContent = {
+  blocks: StoredBlock[];
+  help?: HelpKind;
+  fallback?: FallbackVariant;
+  welcome?: true;
+  farewell?: true;
+  turn?: string;
+};
 
 export type MessageRow = {
   id: string;
@@ -136,6 +147,36 @@ export async function listHistory(
   return (data as MessageRow[]).reverse();
 }
 
+// The person's newest messages in a conversation, whatever their status, newest first (2026-11-27): a turn of a live talk looks
+// among them for its own earlier pieces (turn.ts, findPieces). One still being answered is among them: listHistory holds only
+// the ready ones.
+export async function listNewestPeople(
+  admin: SupabaseClient,
+  userId: string,
+  conversationId: string,
+  limit: number,
+): Promise<MessageRow[]> {
+  const { data, error } = await admin.from("scholar_messages").select("*")
+    .eq("user_id", userId).eq("conversation_id", conversationId).eq("role", "user")
+    .order("created_at", { ascending: false }).limit(limit);
+  if (error) throw dbFailure("scholar_newest", error);
+  return data as MessageRow[];
+}
+
+// The messages of a conversation that are marked heavy, whatever their status (2026-11-27): each one's id and the message it
+// answers. The lift reads them to see whose the conversation's mark is (turn.ts, settlePieces).
+export async function listHeavyRows(
+  admin: SupabaseClient,
+  userId: string,
+  conversationId: string,
+  limit: number,
+): Promise<{ id: string; reply_to: string | null }[]> {
+  const { data, error } = await admin.from("scholar_messages").select("id, reply_to")
+    .eq("user_id", userId).eq("conversation_id", conversationId).eq("is_heavy", true).limit(limit);
+  if (error) throw dbFailure("scholar_heavy_rows", error);
+  return (data as { id: string; reply_to: string | null }[]).map((row) => ({ id: row.id, reply_to: row.reply_to }));
+}
+
 // The person's row of Scholar credits (2026-11-18), or null when they have never spent one. A Pro account spends from it; the
 // caller works out what is left (usage.ts, creditsUsage), because a window that has ended counts as a whole allowance.
 export async function readCredits(admin: SupabaseClient, userId: string): Promise<CreditsRow> {
@@ -200,6 +241,21 @@ export async function markConversationHeavy(admin: SupabaseClient, userId: strin
   if (error) throw dbFailure("scholar_conversation_heavy", error);
 }
 
+// The mark taken back (2026-11-27, pieces.ts): only the lift calls it, for a mark that a piece of the turn alone had set and that
+// the whole turn's two screenings called clear. A conversation opened from a reflection gets its title back (the mark had
+// cleared it); any other is given one by its next everyday answer.
+export async function clearConversationHeavy(
+  admin: SupabaseClient,
+  userId: string,
+  id: string,
+  title: string | null,
+): Promise<void> {
+  const { error } = await admin.from("scholar_conversations")
+    .update(title === null ? { is_heavy: false } : { is_heavy: false, title })
+    .eq("user_id", userId).eq("id", id);
+  if (error) throw dbFailure("scholar_conversation_clear", error);
+}
+
 // After an answer: the conversation's last message time, and its title when this answer brought one. Answers the row, or null
 // when the conversation was deleted meanwhile.
 export async function touchConversation(
@@ -248,7 +304,7 @@ export async function reclaimMessage(
   userId: string,
   id: string,
   from: { status: "pending" | "failed" | "ready"; staleBefore: string | null },
-  fields: { claimed_at: string; created_at: string; content?: { blocks: StoredBlock[] } },
+  fields: { claimed_at: string; created_at: string; content?: { blocks: StoredBlock[]; turn?: string } },
 ): Promise<MessageRow | null> {
   let query = admin.from("scholar_messages").update({ status: "pending", error_code: null, ...fields })
     .eq("user_id", userId).eq("id", id).eq("status", from.status);
@@ -278,6 +334,14 @@ export async function closeScholar(admin: SupabaseClient, userId: string, atIso:
 export async function markMessageHeavy(admin: SupabaseClient, userId: string, id: string): Promise<void> {
   const { error } = await admin.from("scholar_messages").update({ is_heavy: true }).eq("user_id", userId).eq("id", id);
   if (error) throw dbFailure("scholar_message_heavy", error);
+}
+
+// Removes one message of the person's, and with it the answer to it (the table's own rule: an answer goes with its question).
+// Only a turn of a live talk calls it, for an earlier piece of itself (2026-11-27, turn.ts settlePieces): every word of the piece
+// is in the whole turn's message, and its answer was never heard.
+export async function deleteMessage(admin: SupabaseClient, userId: string, id: string): Promise<void> {
+  const { error } = await admin.from("scholar_messages").delete().eq("user_id", userId).eq("id", id).eq("role", "user");
+  if (error) throw dbFailure("scholar_message_delete", error);
 }
 
 // Releases a claimed message that got no answer, with the code the person was told. Its words stay.

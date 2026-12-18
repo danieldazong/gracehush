@@ -55,6 +55,7 @@ export type Database = {
           verse_reference: string | null
           verse_text: string | null
         }
+        ComputedFields: never
         Insert: {
           affirmation_text: string
           created_at?: string
@@ -109,6 +110,7 @@ export type Database = {
           made_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           deleted_at?: string
           entry_id: string
@@ -151,6 +153,7 @@ export type Database = {
           is_active_prayer: boolean
           is_answered: boolean
           is_crisis: boolean
+          prayed_at: string | null
           prayer_category: string | null
           prayer_summary: string | null
           prayer_title: string | null
@@ -163,6 +166,7 @@ export type Database = {
           user_id: string
           validation_line: string | null
         }
+        ComputedFields: never
         Insert: {
           answered_at?: string | null
           answered_notes?: string | null
@@ -182,6 +186,7 @@ export type Database = {
           is_active_prayer?: boolean
           is_answered?: boolean
           is_crisis?: boolean
+          prayed_at?: string | null
           prayer_category?: string | null
           prayer_summary?: string | null
           prayer_title?: string | null
@@ -213,6 +218,7 @@ export type Database = {
           is_active_prayer?: boolean
           is_answered?: boolean
           is_crisis?: boolean
+          prayed_at?: string | null
           prayer_category?: string | null
           prayer_summary?: string | null
           prayer_title?: string | null
@@ -235,6 +241,104 @@ export type Database = {
           },
         ]
       }
+      reading_journeys: {
+        Row: {
+          created_at: string
+          finished_at: string | null
+          id: string
+          plan_id: string
+          starts_on: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          finished_at?: string | null
+          id: string
+          plan_id: string
+          starts_on: string
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          finished_at?: string | null
+          id?: string
+          plan_id?: string
+          starts_on?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_journeys_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "reading_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_journeys_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_plans: {
+        Row: {
+          arrangement: string
+          id: string
+          span: string
+          total_days: number
+        }
+        ComputedFields: never
+        Insert: {
+          arrangement: string
+          id: string
+          span: string
+          total_days: number
+        }
+        Update: {
+          arrangement?: string
+          id?: string
+          span?: string
+          total_days?: number
+        }
+        Relationships: []
+      }
+      reading_progress: {
+        Row: {
+          day: number
+          journey_id: string
+          position: number
+          read_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          day: number
+          journey_id: string
+          position: number
+          read_at?: string
+          user_id?: string
+        }
+        Update: {
+          day?: number
+          journey_id?: string
+          position?: number
+          read_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_progress_journey_user_fkey"
+            columns: ["journey_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "reading_journeys"
+            referencedColumns: ["id", "user_id"]
+          },
+        ]
+      }
       scholar_conversations: {
         Row: {
           created_at: string
@@ -245,6 +349,7 @@ export type Database = {
           title: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           entry_id?: string | null
@@ -288,6 +393,7 @@ export type Database = {
           used: number
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           allowance: number
           renews_at: string
@@ -320,6 +426,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           conversation_id: string
           created_at?: string
@@ -359,6 +466,7 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           claimed_at?: string | null
           content?: Json | null
@@ -424,6 +532,7 @@ export type Database = {
           screen_failed: number
           screened: number
         }
+        ComputedFields: never
         Insert: {
           day: string
           fallbacks?: number
@@ -457,6 +566,7 @@ export type Database = {
           messages: number
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           day: string
           listens?: number
@@ -493,6 +603,7 @@ export type Database = {
           user_id: string
           voice: string
         }
+        ComputedFields: never
         Insert: {
           cap_seconds?: number | null
           conversation_id: string
@@ -547,6 +658,7 @@ export type Database = {
           timezone: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           affirmations_enabled?: boolean
           ambient_sound?: string
@@ -610,7 +722,7 @@ export type Database = {
         Returns: undefined
       }
       reflection_streak_days: { Args: { tz: string }; Returns: number }
-      requesting_user_id: { Args: never; Returns: string }
+      requesting_user_id: { Args: Record<PropertyKey, never>; Returns: string }
       spend_scholar_credits: {
         Args: {
           p_allowance: number

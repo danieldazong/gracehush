@@ -113,6 +113,14 @@ export function newestHelpLine(messages: ScholarMessage[], fallback: HelpKind | 
   return fallback ?? "crisis";
 }
 
+// The newest thing in the conversation is Scholar's goodbye (scholar-v5): the person said they were finished, Scholar let them
+// go, and nothing has been said since. A live talk ends by itself then (services/scholarTalk.ts). Never in a heavy conversation:
+// the server marks no goodbye there, and the talk service does not ask.
+export function endsWithGoodbye(messages: ScholarMessage[]): boolean {
+  const newest = orderMessages(messages).at(-1);
+  return newest !== undefined && newest.role === "scholar" && newest.status === "ready" && newest.farewell;
+}
+
 // How many answers the conversation holds, for the break note.
 export function answerCount(messages: ScholarMessage[]): number {
   return messages.filter((message) => message.role === "scholar" && message.status === "ready").length;

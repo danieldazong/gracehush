@@ -498,7 +498,7 @@ async function serviceChecks() {
 
 // ================================================================== the tap
 async function tapChecks() {
-  await test("tap: a trial reminder opens the Profile tab (popping back to the tabs), held until the signed-in screens are up, and acted on once", async () => {
+  await test("tap: a trial reminder opens Profile on the root stack (prompt 43: back to one already open, else pushed), held until the signed-in screens are up, and acted on once", async () => {
     const w = tw();
     const routing = w.routing();
     routing.startNotificationRouting();
@@ -506,7 +506,7 @@ async function tapChecks() {
     assert.deepEqual(w.navigation.navigations, [], "signed out: nothing opens yet");
     w.navigation.signedIn();
     routing.openPendingTap();
-    assert.deepEqual(w.navigation.navigations, [{ name: "MainTabs", params: { screen: "Profile" }, options: { pop: true } }]);
+    assert.deepEqual(w.navigation.navigations, [{ name: "Profile", params: undefined, options: { pop: true } }]);
     routing.openPendingTap();
     routing.openPendingTap();
     assert.equal(w.navigation.navigations.length, 1, "once");
@@ -531,7 +531,7 @@ async function tapChecks() {
     assert.deepEqual(w.navigation.navigations, [], "the sign-in screen has no Profile to open");
     w.navigation.signedIn();
     routing.openPendingTap();
-    assert.deepEqual(w.navigation.navigations, [{ name: "MainTabs", params: { screen: "Profile" }, options: { pop: true } }]);
+    assert.deepEqual(w.navigation.navigations, [{ name: "Profile", params: undefined, options: { pop: true } }]);
     assert.equal(w.notifications.state.lastResponse, null, "the last response is taken");
   });
 

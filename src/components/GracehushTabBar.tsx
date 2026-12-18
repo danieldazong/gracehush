@@ -48,7 +48,9 @@ const LENS_SQUASH = 0.95;
 const LENS_SQUASH_PER_TAB = 0.03;
 const LENS_STRETCH_MS = 160;
 
-const TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Scholar"];
+// The dock opens New Entry from Prayers (prompt 42; prompt 44: the same screen Today's orb and pen open), so it shows on Prayers
+// alone: Today and Scholar have their own ways in, and reading the Bible needs the whole screen (prompt 43).
+const TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Bible", "Scholar"];
 
 type TabConfig = {
   label: string;
@@ -58,12 +60,20 @@ type TabConfig = {
   activeIcon: SymbolViewProps["name"];
 };
 
+// In the tabs' order (MainTabs, the owner's since 2026-12-17): Today, Bible, Scholar, Prayers. The bar itself follows the
+// navigator's routes, so the order lives there alone.
 const tabs: Record<keyof MainTabParamList, TabConfig> = {
   // The first tab, route "Journal", is Today (2026-11-16): a sun for the day.
   Journal: {
     label: copy.tabs.today,
     icon: { android: "wb_sunny", ios: "sun.max" },
     activeIcon: { android: "wb_sunny", ios: "sun.max.fill" },
+  },
+  // The book pair the app already uses (prompt 43). Material Symbols are outline only, so Android changes the color alone.
+  Bible: {
+    label: copy.tabs.bible,
+    icon: { android: "menu_book", ios: "book" },
+    activeIcon: { android: "menu_book", ios: "book.fill" },
   },
   Scholar: {
     label: copy.tabs.scholar,
@@ -74,11 +84,6 @@ const tabs: Record<keyof MainTabParamList, TabConfig> = {
     label: copy.tabs.prayers,
     icon: { android: "volunteer_activism", ios: "hands.sparkles" },
     activeIcon: { android: "volunteer_activism", ios: "hands.sparkles.fill" },
-  },
-  Profile: {
-    label: copy.tabs.profile,
-    icon: { android: "person", ios: "person" },
-    activeIcon: { android: "person", ios: "person.fill" },
   },
 };
 

@@ -1,0 +1,260 @@
+import type { SymbolViewProps } from "expo-symbols";
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
+import { VerseSheet } from "@/components/bible/VerseSheet";
+import { Icon } from "@/components/Icon";
+import { PrimaryButton } from "@/components/PrimaryButton";
+import { ProgressBar } from "@/components/reading/ProgressBar";
+import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
+import { Skeleton } from "@/components/Skeleton";
+import { copy } from "@/constants/copy";
+import { colors } from "@/constants/theme";
+import { useReadingDay, type ReadingView } from "@/hooks/useReadingPlans";
+import { useVerseSheet } from "@/hooks/useVerseSheet";
+import type { RootStackScreenProps } from "@/navigation/types";
+import { useReadingStore } from "@/store/readingStore";
+import { formatCalendarDayLong } from "@/utils/format";
+
+const words = copy.reading;
+const icons = {
+  back: { android: "chevron_left", ios: "chevron.left" },
+  unread: { android: "radio_button_unchecked", ios: "circle" },
+  read: { android: "check_circle", ios: "checkmark.circle.fill" },
+  check: { android: "check", ios: "checkmark" },
+} satisfies Record<string, SymbolViewProps["name"]>;
+const BOTTOM_AIR = 36;
+
+// One day of a reading plan (prompt 45): the date, the day's title, and each reading with its tick and its passage from the
+// Berean Standard Bible as the server read it (the chapter, or the verses of a range with "Read the whole chapter" under it). A
+// verse opens "Ask Scholar about this", as in the Bible. "Mark as complete" ticks every reading; a finished plan's days are read
+// only. Opening a day makes its plan the plan opened last. Nothing here is sent anywhere but the ticks, which say a day and a
+// position, never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard
+// to its end is ticked as a tap would tick it.
+export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"ReadingDay">) {
+  const { journeyId, day } = route.params;
+  const state = useReadingDay(journeyId, day);
+  const setLead = useReadingStore((state) => state.setLead);
+  const sheet = useVerseSheet();
+  const insets = useSafeAreaInsets();
+  // The finger is on the player's scrubber: the list holds still until it lifts.
+  const [touching, setTouching] = useState(false);
+
+  useEffect(() => {
+    setLead(journeyId);
+  }, [journeyId, setLead]);
+
+  // The plan is gone from this phone, or the day is not one of its: back.
+  useEffect(() => {
+    if (state.status === "missing") navigation.goBack();
+  }, [state.status, navigation]);
+
+  const view = state.status === "ready" ? state.view : null;
+  const total = view?.plan.totalDays ?? null;
+
+  let body;
+  if (state.status === "offline" || state.status === "unavailable") {
+    body = (
+      <View className="screen__content flex-1 items-center justify-center gap-4 pb-24">
+        <Text className="text-center text-body text-mauve">
+          {state.status === "offline" ? words.state.offlinePlan : words.state.unavailablePlan}
+        </Text>
+        <PrimaryButton label={words.state.tryAgain} onPress={state.retry} />
+      </View>
+    );
+  } else if (state.status !== "ready") {
+    body = (
+      <View accessible accessibilityLabel={copy.bible.a11y.loading} className="screen__content gap-3 pt-6">
+        <Skeleton height={12} width="45%" radius={6} />
+        <Skeleton height={28} width="70%" radius={8} />
+        {[100, 94, 98, 90, 96].map((width, index) => (
+          <Skeleton key={index} height={18} width={`${width}%`} radius={6} />
+        ))}
+      </View>
+    );
+  } else {
+    const { view: shown, setRead, completeDay, retryPassage } = state;
+    const eyebrow = shown.planDay.era === null
+      ? formatCalendarDayLong(shown.date)
+      : `${formatCalendarDayLong(shown.date)} · ${shown.planDay.era}`;
+    const dayToPlay = {
+      journeyId,
+      planId: shown.plan.id,
+      planName: shown.name,
+      day,
+      finished: shown.finished,
+      readings: shown.readings.map((reading) => ({ position: reading.position, label: reading.reading.label, read: reading.read })),
+    };
+    body = (
+      <ScrollView
+        scrollEnabled={!touching}
+        scrollIndicatorInsets={{ bottom: insets.bottom }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + BOTTOM_AIR }}
+      >
+        <View className="screen__content pt-5">
+          <Text className="eyebrow">{eyebrow}</Text>
+          <Text accessibilityRole="header" className="mt-2 text-headline text-plum-deep">
+            {shown.title}
+          </Text>
+          <Text className="mb-2 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-mauve">
+            {words.day.translation}
+          </Text>
+          <View className="mt-3">
+            <ReadingPlayerCard day={dayToPlay} onTouchingChange={setTouching} />
+          </View>
+          {shown.readings.map((reading) => (
+            <Reading
+              key={reading.position}
+              reading={reading}
+              readOnly={shown.finished}
+              onToggle={() => setRead(reading.position, !reading.read)}
+              onVerse={(verse) => sheet.openVerse(reading.reading.book, reading.reading.chapter, verse)}
+              onWholeChapter={() =>
+                navigation.navigate("BibleChapter", { bookId: reading.reading.book, chapter: reading.reading.chapter })
+              }
+              onRetry={() => retryPassage(reading.position)}
+            />
+          ))}
+          <View className="mt-10 gap-4">
+            {shown.complete ? (
+              <View
+                accessible
+                accessibilityLabel={words.day.complete}
+                className="min-h-12 flex-row items-center justify-center gap-2 rounded-full bg-blush px-6"
+              >
+                <Icon name={icons.check} size={18} color={colors.plum} />
+                <Text className="text-label-lg text-plum">{words.day.complete}</Text>
+              </View>
+            ) : !shown.finished ? (
+              <View className="gap-3">
+                <PrimaryButton label={words.day.markComplete} onPress={completeDay} />
+                <Text className="text-center text-body-sm text-mauve">{words.listen.ticks}</Text>
+              </View>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={words.day.writeAbout}
+              onPress={() =>
+                navigation.navigate("NewEntry", { mode: "write", origin: "today", title: shown.title, returnTo: "back" })
+              }
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <View className="min-h-11 items-center justify-center">
+                <Text className="text-label-lg text-plum underline">{words.day.writeAbout}</Text>
+              </View>
+            </Pressable>
+          </View>
+        </View>
+      </ScrollView>
+    );
+  }
+
+  return (
+    <SafeAreaView edges={["top"]} style={styles.screen}>
+      <View className="border-b border-petal bg-linen">
+        <View className="screen__content gap-2 pb-3">
+          <View className="h-14 flex-row items-center">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={words.a11y.back}
+              onPress={() => navigation.goBack()}
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <View className="-ml-3 size-11 items-center justify-center">
+                <Icon name={icons.back} size={22} color={colors.ink} />
+              </View>
+            </Pressable>
+            <View className="shrink">
+              {view !== null ? (
+                <Text numberOfLines={1} className="text-label-md text-mauve">
+                  {view.name}
+                </Text>
+              ) : null}
+              <Text accessibilityRole="header" numberOfLines={1} className="text-section text-plum-deep">
+                {total === null ? "" : words.numbers.dayOf(day, total)}
+              </Text>
+            </View>
+          </View>
+          {view !== null ? <ProgressBar percent={view.percent} /> : null}
+        </View>
+      </View>
+      {body}
+      <VerseSheet visible={sheet.visible} content={sheet.content} onClose={sheet.close} onAskScholar={sheet.askScholar} />
+    </SafeAreaView>
+  );
+}
+
+type ReadingProps = {
+  reading: ReadingView;
+  readOnly: boolean;
+  onToggle: () => void;
+  onVerse: (verse: number) => void;
+  onWholeChapter: () => void;
+  onRetry: () => void;
+};
+
+// One reading of the day: its label as a heading with the tick beside it, then its passage.
+function Reading({ reading, readOnly, onToggle, onVerse, onWholeChapter, onRetry }: ReadingProps) {
+  const { label, verses } = reading.reading;
+  const { passage } = reading;
+  return (
+    <View className="mt-6">
+      <View className="flex-row items-center gap-2">
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: reading.read, disabled: readOnly }}
+          accessibilityLabel={words.a11y.tick(label, reading.read)}
+          disabled={readOnly}
+          onPress={onToggle}
+          style={({ pressed }) => pressed && styles.pressed}
+        >
+          <View className="-ml-2 size-11 items-center justify-center">
+            <Icon name={reading.read ? icons.read : icons.unread} size={26} color={reading.read ? colors.plum : colors.mauve} />
+          </View>
+        </Pressable>
+        <Text accessibilityRole="header" className="shrink text-section text-plum-deep">
+          {label}
+        </Text>
+      </View>
+      {passage.status === "ready" ? (
+        <View className="mt-2">
+          <ChapterBlocks blocks={passage.blocks} highlight={null} onVerse={onVerse} />
+          {verses !== null ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={words.day.wholeChapter}
+              onPress={onWholeChapter}
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <View className="min-h-11 justify-center">
+                <Text className="text-label-lg text-plum underline">{words.day.wholeChapter}</Text>
+              </View>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : passage.status === "loading" ? (
+        <View accessible accessibilityLabel={copy.bible.a11y.loading} className="mt-3 gap-3">
+          {[100, 94, 98, 72].map((width, index) => (
+            <Skeleton key={index} height={18} width={`${width}%`} radius={6} />
+          ))}
+        </View>
+      ) : (
+        <View className="mt-3 gap-3">
+          <Text className="text-body text-mauve">
+            {passage.status === "offline" ? words.state.offlinePassage : words.state.unavailablePassage}
+          </Text>
+          <View className="self-start">
+            <PrimaryButton label={words.state.tryAgain} tone="ghost" onPress={onRetry} />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.linen },
+  pressed: { opacity: 0.6 },
+});

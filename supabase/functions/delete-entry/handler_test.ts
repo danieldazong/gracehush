@@ -133,6 +133,42 @@ Deno.test(
   }),
 );
 
+// Prompt 42: a prayer of the person's own with no reflection (status prayer) holds no devotional, so it never counted toward the
+// week and deleting it records nothing; its recording goes with it, as a reflection's does.
+Deno.test(
+  "c2) a saved prayer is deleted with its recording and gets no record: it never counted toward the week",
+  flow(async (world) => {
+    const prayer = (voice: boolean) => {
+      const clientEntryId = crypto.randomUUID();
+      const audioPath = voice ? `${USER}/raw/${clientEntryId}.m4a` : null;
+      if (audioPath !== null) world.storage.set(audioPath, new Uint8Array([4, 5, 6]));
+      return world.seedEntry({
+        user_id: USER,
+        client_entry_id: clientEntryId,
+        input_type: voice ? "audio" : "text",
+        transcript: "Lord, guide me in my new job.",
+        audio_path: audioPath,
+        processing_status: "prayer",
+        prayed_at: minutesAgo(30),
+        is_active_prayer: true,
+        prayer_title: voice ? null : "My new job",
+      });
+    };
+    const spoken = prayer(true);
+    const typed = prayer(false);
+    assertEquals(world.storage.size, 1);
+    for (const entry of [spoken, typed]) {
+      const response = await ask(world, entry.id);
+      assertEquals(response.status, 200);
+      assertEquals(await answer(response), { deleted: true });
+    }
+    assertEquals(world.entries.length, 0);
+    assertEquals([...world.storage.keys()], [], "the recording is removed");
+    assertEquals(world.deletedDevotionals, [], "a saved prayer never counted, so nothing keeps its week");
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
 Deno.test(
   "d) another person's reflection answers the same 404 as one that does not exist, and nothing is removed anywhere",
   flow(async (world) => {

@@ -1,15 +1,32 @@
 import { getDb } from "@/db/database";
 import { decryptText, encryptText } from "@/db/fieldCrypto";
-import type { AudioMimeType, InputType, OutboxItem, OutboxStatus } from "@/types";
+import type { AudioMimeType, EntryKind, EntryOrigin, InputType, OutboxItem, OutboxStatus } from "@/types";
 
 // The queue of reflections that are saved on this phone and not prepared yet (step 24). Every query binds its values
 // (`?`): no value is ever put into SQL text. The words of a text entry are stored encrypted (fieldCrypto.ts).
 //
 // A voice entry's recording is not in the database. It is the file recordings/{clientEntryId}.m4a (step 23, recordingUri()).
+//
+// Prompt 42: a prayer of the person's own waits here too (`kind: "prayer"`), with its name encrypted like the words. An edit of a
+// saved prayer is an item under the prayer's own id, written text, with `editOf` naming the prayer (kept as server_entry_id).
+// Prompt 44: an entry of the person's own also keeps where it was saved from (`origin`, version 7: Today or Prayers; a prayer
+// item from before reads as Prayers), which the server is told.
+
+type ItemKind = {
+  kind?: EntryKind;
+  name?: string | null;
+  editOf?: string | null;
+  origin?: EntryOrigin;
+};
 
 export type NewOutboxItem =
-  | { clientEntryId: string; inputType: "text"; text: string }
-  | { clientEntryId: string; inputType: "audio"; durationMs: number; mimeType: AudioMimeType };
+  | ({ clientEntryId: string; inputType: "text"; text: string } & ItemKind)
+  | ({
+      clientEntryId: string;
+      inputType: "audio";
+      durationMs: number;
+      mimeType: AudioMimeType;
+    } & ItemKind);
 
 type Row = {
   client_entry_id: string;
@@ -25,10 +42,13 @@ type Row = {
   limit_resets_at: number | null;
   created_at: number;
   uploaded: number;
+  kind: string;
+  name: string | null;
+  origin: string | null;
 };
 
 const COLUMNS = `client_entry_id, input_type, text, duration_ms, mime_type, status, attempts, next_attempt_at,
-  last_error_code, server_entry_id, limit_resets_at, created_at, uploaded`;
+  last_error_code, server_entry_id, limit_resets_at, created_at, uploaded, kind, name, origin`;
 
 const MIME_TYPES: readonly string[] = ["audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac"];
 
@@ -52,21 +72,28 @@ async function toItem(row: Row): Promise<OutboxItem> {
     limitResetsAt: row.limit_resets_at,
     createdAt: row.created_at,
     uploaded: row.uploaded === 1,
+    kind: row.kind === "prayer" ? "prayer" : "reflection",
+    // A name that cannot be read is no name: the words decide whether the item can be sent.
+    name: row.name === null ? null : await decryptText(row.name),
+    origin: row.kind === "prayer" ? (row.origin === "today" ? "today" : "prayers") : null,
   };
 }
 
 // Saves a new item, queued for now. The same id again changes nothing (a double tap), with one exception: a text entry that
-// needs the person is queued again with its new words (the "Edit and resend" path).
+// needs the person is queued again with its new words (the "Edit and resend" path), and a prayer's with its new name too.
 export async function enqueue(item: NewOutboxItem, now: number = Date.now()): Promise<void> {
   const isText = item.inputType === "text";
+  const kind = item.kind ?? "reflection";
+  const name = kind === "prayer" && item.name ? await encryptText(item.name) : null;
   await getDb().runAsync(
     `INSERT INTO outbox (client_entry_id, input_type, text, duration_ms, mime_type, status, attempts, next_attempt_at,
-       created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?)
+       created_at, updated_at, kind, name, server_entry_id, origin)
+     VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (client_entry_id) DO UPDATE SET
-       text = excluded.text, status = 'queued', attempts = 0, next_attempt_at = excluded.next_attempt_at,
-       last_error_code = NULL, updated_at = excluded.updated_at
-     WHERE outbox.status = 'needs_action' AND outbox.input_type = 'text' AND excluded.input_type = 'text'`,
+       text = excluded.text, name = excluded.name, origin = excluded.origin, status = 'queued', attempts = 0,
+       next_attempt_at = excluded.next_attempt_at, last_error_code = NULL, updated_at = excluded.updated_at
+     WHERE outbox.status = 'needs_action' AND outbox.input_type = 'text' AND excluded.input_type = 'text'
+       AND outbox.kind = excluded.kind`,
     item.clientEntryId,
     item.inputType,
     isText ? await encryptText(item.text) : null,
@@ -75,6 +102,10 @@ export async function enqueue(item: NewOutboxItem, now: number = Date.now()): Pr
     now,
     now,
     now,
+    kind,
+    name,
+    kind === "prayer" ? (item.editOf ?? null) : null,
+    kind === "prayer" ? (item.origin ?? "prayers") : null,
   );
 }
 
@@ -94,11 +125,15 @@ export async function exists(clientEntryId: string): Promise<boolean> {
   return row !== null;
 }
 
-// Newest first, for the Journal.
-export async function listPending(): Promise<OutboxItem[]> {
-  const rows = await getDb().getAllAsync<Row>(
-    `SELECT ${COLUMNS} FROM outbox ORDER BY created_at DESC, client_entry_id DESC`,
-  );
+// Newest first: every kind (Today and Profile list every entry, prompt 44), or one kind (Prayers reads the prayers).
+export async function listPending(kind?: EntryKind): Promise<OutboxItem[]> {
+  const rows =
+    kind === undefined
+      ? await getDb().getAllAsync<Row>(`SELECT ${COLUMNS} FROM outbox ORDER BY created_at DESC, client_entry_id DESC`)
+      : await getDb().getAllAsync<Row>(
+          `SELECT ${COLUMNS} FROM outbox WHERE kind = ? ORDER BY created_at DESC, client_entry_id DESC`,
+          kind,
+        );
   return Promise.all(rows.map(toItem));
 }
 
@@ -166,6 +201,19 @@ export async function markQueued(
 export async function makeDue(clientEntryId: string, now: number): Promise<boolean> {
   const result = await getDb().runAsync(
     "UPDATE outbox SET next_attempt_at = ?, updated_at = ? WHERE client_entry_id = ? AND status = 'queued'",
+    now,
+    now,
+    clientEntryId,
+  );
+  return result.changes > 0;
+}
+
+// Prompt 42: a prayer the server refused, sent again from its card ("Try again"): queued now, its count started over. Only an item
+// that needs the person moves. True when it moved.
+export async function requeue(clientEntryId: string, now: number): Promise<boolean> {
+  const result = await getDb().runAsync(
+    `UPDATE outbox SET status = 'queued', attempts = 0, next_attempt_at = ?, last_error_code = NULL, updated_at = ?
+     WHERE client_entry_id = ? AND status = 'needs_action'`,
     now,
     now,
     clientEntryId,
@@ -252,8 +300,8 @@ export async function resumeLimitReachedDue(now: number): Promise<number> {
   return result.changes;
 }
 
-// The reflections the server has never been given: everything in the outbox except what the free limit holds back (the
-// server saved those, and has their words). Signing out would lose these.
+// The reflections and prayers the server has never been given: everything in the outbox except what the free limit holds back
+// (the server saved those, and has their words). Signing out would lose these.
 export async function countUnsent(): Promise<number> {
   const row = await getDb().getFirstAsync<{ n: number }>(
     "SELECT COUNT(*) AS n FROM outbox WHERE status != 'limit_reached'",

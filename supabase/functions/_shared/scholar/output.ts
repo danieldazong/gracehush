@@ -1,4 +1,4 @@
-import { isUsfmBookId } from "../bible/books.ts";
+import { BSB_BOOKS, isUsfmBookId } from "../bible/books.ts";
 import type { ScriptureRef } from "../bible/reference.ts";
 import { SCRIPTURE_NUMBER_LIMITS } from "../../process-entry/constants.ts";
 import {
@@ -32,6 +32,7 @@ import {
   plainNamingPhrases,
   STOCK_PHRASES,
 } from "./heavyChat.ts";
+import type { StoredBlock } from "./prompt.ts";
 
 // Reads, cleans and checks one Scholar reply (step 38). The schema guarantees the shape, not the meaning: everything is checked
 // again here, and nothing is truncated (a reply out of range is asked for again; gemini.ts makes the one more attempt).
@@ -40,6 +41,10 @@ import {
 //   the reflection's never-say     the reply and the prayer       asked again once, with a note
 //   an echo that is not the        an everyday reply              asked again once, with a note
 //     person's newest words
+//   a statistic about people, or   an everyday reply and its      asked again once, with a note (scholar-v4)
+//     what studies or experts say    prayer
+//   a prayer about the person      an everyday prayer             asked again once, with a note; then kept as it is (a soft
+//     and not their own                                             check: scholar-v4)
 //   any quotation, the heavy list  a heavy reply and its prayer   asked again once, with a note; then the written fallback
 //   naming it beyond what the      a heavy reply and its prayer   the same (scholar-v2)
 //     <heavy_moment> block allows
@@ -75,9 +80,15 @@ export type ScholarAnswer = {
   // It has no title, no passage and no prayer, so the next answer titles the conversation; the app shows the situations' chips
   // under it. Never in a heavy answer.
   welcome: boolean;
+  // A goodbye (scholar-v5): the message said the person is finished for now, and the reply lets them go. It has no title, no
+  // passage and no prayer, and it asks nothing: a reply with a question in it is never one, so a live talk, which ends by
+  // itself after a goodbye, never ends on a question. Never in a heavy answer.
+  farewell: boolean;
 };
 
-export type ParsedScholarReply = { kind: "flagged" } | ({ kind: "answer" } & ScholarAnswer);
+export type ParsedScholarReply =
+  | { kind: "flagged" }
+  | ({ kind: "answer" } & ScholarAnswer);
 
 export type ScholarParseContext = {
   // Written under the heavy rules (the heavy model's call): no quotation, the heavy list, and the reply is used even if it does
@@ -141,6 +152,10 @@ function readTitle(value: unknown, context: ScholarParseContext): string | null 
 // The notes of the checks this module owns. Each names a rule and never a word of the person's.
 const NOTE_ECHO =
   "Your last reply put words in quotation marks that are not a short phrase from the person’s newest message. Write the whole reply again: quote only a phrase they just wrote, at most eight words, once, or quote nothing, and never put Bible words in quotation marks.";
+const NOTE_STATISTIC =
+  "Your last reply gave a number or a statistic about people, or said what studies, research or experts say. You cannot check them. Write the whole reply again without any of it.";
+const NOTE_PRAYER_VOICE =
+  "Your last reply wrote the prayer about the person, as someone else praying for them. Write the whole reply again, and write the prayer as the person’s own, the words they would say to God themselves: “I”, “my” and “me” are the person.";
 const NOTE_HEAVY_QUOTE =
   "This is a heavy moment, and your last reply quoted words. Write the whole reply again with no quotation marks at all, in the reply or the prayer, and never repeat what they wrote about dying or harm, by “A heavy moment”.";
 const NOTE_NAMING =
@@ -155,6 +170,99 @@ const NOTE_REPEAT =
   "Your last reply repeated words from an earlier answer in this conversation. Do not repeat it: answer what they ask now, in fresh words and more briefly, by “A heavy moment”.";
 const NOTE_LENGTH =
   "Your last reply was not 50 to 110 words. Write the whole reply again in two or three short paragraphs, by “A heavy moment”.";
+
+// ---- A statistic the model cannot check (scholar-v4) ------------------------------------------------------------------------
+
+// The instruction asks an everyday answer to say that many people carry what the person carries, and never with a number: a
+// model's figure about people ("about 30% of adults") is a fact nobody checked, said to someone who may lean on it. Refused here:
+// a percentage of people, a share of them counted out ("one in five adults"), and an appeal to studies, research, statistics,
+// surveys, polls or psychologists. Kept narrow on purpose, so that what the Bible itself counts passes: "a tenth of all he had",
+// "half of the people followed Tibni", "thousands of people", "forty days", a word study, and a percentage that is not about
+// people ("ten percent of his income").
+const PEOPLE =
+  "(?:people|adults|americans|christians|believers|women|men|teens|teenagers|children|kids|couples|marriages|families|parents|mothers|fathers|workers|students|pastors|us|the\\s+population)";
+const COUNT = "(?:one|two|three|four|five|six|seven|eight|nine|ten|\\d+)";
+const PERCENT =
+  "(?:\\d{1,3}(?:[.,]\\d+)?\\s?(?:%|percent|per\\s+cent)|(?:ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\\s+(?:percent|per\\s+cent))";
+const SOURCES = "(?:studies|research|statistics?|surveys?|polls?|psychologists?)";
+const STATISTIC = new RegExp(
+  [
+    String
+      .raw`\b${PERCENT}\s+of\s+(?:(?:all|the|u\.s\.|american|adult|young|older)\s+)*${PEOPLE}\b`,
+    String
+      .raw`\b${COUNT}\s+(?:in|out\s+of)\s+(?:every\s+)?${COUNT}\s+(?:of\s+)?(?:[\w.]+\s+){0,2}?${PEOPLE}\b`,
+    String
+      .raw`\b${SOURCES}\s+(?:has\s+|have\s+)?(?:show|shows|showed|shown|say|says|said|suggest|suggests|suggested|find|finds|found|indicate|indicates|reveal|reveals|estimate|estimates|tell|tells)\b`,
+    String
+      .raw`\baccording\s+to\s+(?:(?:a|the|recent|some|many|one)\s+)*(?:study|${SOURCES})\b`,
+  ].join("|"),
+  "i",
+);
+
+export function statisticProblem(texts: readonly string[]): boolean {
+  return texts.some((text) => STATISTIC.test(flat(text)));
+}
+
+// ---- A prayer about the person (scholar-v4) ----------------------------------------------------------------------------------
+
+// The prayer is the person's own (the instruction's Prayer section). Told to talk like a friend and asked to “pray for me”, the
+// everyday writer sometimes prays about them instead: “I bring my friend’s heart to you”, “this test my friend faces” (one prayer
+// of three in the measured runs of 2026-11-25). Found here: a prayer that speaks of “my friend” when nothing the person said in
+// the conversation names a friend, and a prayer with fewer than two first-person words (the reflection's measure, tone.ts
+// prayerVoice). God called a friend (“you are my friend”) is not it. A soft check: it is asked for again once, and the reply
+// is kept when no better one comes, so a prayer for a friend the person named long ago is never refused.
+const MY_FRIEND = /(?<!\b(?:are|be|been|is|as|remain)\s)\bmy\s+(?:dear\s+|good\s+)?friend\b/i;
+const SAID_FRIEND = /\bfriends?\b/i;
+
+export function prayerAboutThem(prayer: string, said: string): boolean {
+  return (MY_FRIEND.test(flat(prayer)) && !SAID_FRIEND.test(said)) ||
+    prayerVoice(prayer, said) === "none";
+}
+
+// ---- The saved blocks (scholar-v4) ----------------------------------------------------------------------------------------------
+
+// A reply's opening and what follows it: its first paragraph, or the first sentence of a reply that is one paragraph (a talk's
+// answer is). A reply of one sentence is all opening.
+export function splitOpening(reply: string): [opening: string, rest: string] {
+  const paragraphs = reply.split(/\n\s*\n/).map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph !== "");
+  if (paragraphs.length > 1) {
+    return [paragraphs[0], paragraphs.slice(1).join("\n\n")];
+  }
+  const only = paragraphs[0] ?? "";
+  const sentences = only.split(/(?<=[.!?][”’"')]*)\s+/);
+  return sentences.length > 1 ? [sentences[0], sentences.slice(1).join(" ")] : [only, ""];
+}
+
+type Card = { reference: string; text: string };
+const passageBlock = (card: Card): StoredBlock => ({
+  type: "passage",
+  reference: card.reference,
+  text: card.text,
+});
+
+// An answer as it is saved, shown, read aloud by Listen and spoken in a talk, in this order: the reply's opening, the lead
+// passage, the rest of the reply, the supporting passage, the prayer. Until scholar-v4 the lead passage stood before the whole
+// reply, so an answer began with the verse; now the person is answered first and the passage they named follows as its support.
+// With no lead passage the reply is one block, as before: the card a hard-moment answer or a written answer carries is a
+// supporting one, so their order does not change.
+export function answerBlocks(
+  answer: {
+    reply: string;
+    lead: Card | null;
+    support: Card | null;
+    prayer: string | null;
+  },
+): StoredBlock[] {
+  const [opening, rest] = answer.lead === null ? [answer.reply, ""] : splitOpening(answer.reply);
+  return [
+    { type: "text", text: opening },
+    ...(answer.lead ? [passageBlock(answer.lead)] : []),
+    ...(rest !== "" ? [{ type: "text" as const, text: rest }] : []),
+    ...(answer.support ? [passageBlock(answer.support)] : []),
+    ...(answer.prayer ? [{ type: "prayer" as const, text: answer.prayer }] : []),
+  ];
+}
 
 // ---- The scholar-v2 checks of a heavy reply -----------------------------------------------------------------------------------
 
@@ -309,6 +417,8 @@ export function parseScholarReply(text: string, context: ScholarParseContext): P
   const saysUnder18 = data.says_under_18 === true;
   // A reply that also prays is not a welcome: the person asked for prayer, and the prayer stands.
   const welcome = !context.heavy && data.welcome === true && prayer === null;
+  // A goodbye asks nothing and prays nothing (scholar-v5); a reply that greets is a welcome, never both.
+  const farewell = !context.heavy && data.farewell === true && prayer === null && !welcome && !reply.includes("?");
 
   const spoken = prayer === null ? [reply] : [reply, prayer];
   for (const part of spoken) {
@@ -318,15 +428,17 @@ export function parseScholarReply(text: string, context: ScholarParseContext): P
   const answer: ParsedScholarReply = {
     kind: "answer",
     isHeavy: data.is_heavy || context.heavy,
-    title: welcome ? null : title,
+    title: welcome || farewell ? null : title,
     reply,
-    // A heavy answer has no lead passage and names its one passage by key (scholar-v2); a welcome names none (scholar-v3).
-    leadPassage: context.heavy || welcome ? null : leadPassage,
-    passage: context.heavy || welcome ? null : passage,
+    // A heavy answer has no lead passage and names its one passage by key (scholar-v2); a welcome names none (scholar-v3), and
+    // neither does a goodbye (scholar-v5).
+    leadPassage: context.heavy || welcome || farewell ? null : leadPassage,
+    passage: context.heavy || welcome || farewell ? null : passage,
     passageKey,
     prayer,
     saysUnder18,
     welcome,
+    farewell,
   };
   if (context.heavy) {
     if (spoken.some(hasQuotation)) fail("heavy_quote", NOTE_HEAVY_QUOTE);
@@ -351,8 +463,14 @@ export function parseScholarReply(text: string, context: ScholarParseContext): P
     if (repeatedStock(spoken.join("\n"), earlier) !== null) soft("heavy_stock", NOTE_STOCK);
     if (repeatsEarlier(spoken.join("\n"), earlier)) soft("heavy_repeat", NOTE_REPEAT);
     if (replyWords < HEAVY_ANSWER_WORDS.min || replyWords > HEAVY_ANSWER_WORDS.max) soft("heavy_length", NOTE_LENGTH);
-  } else if (echoProblem(spoken, context.message) !== null) {
-    fail("echo_invented", NOTE_ECHO);
+  } else {
+    if (echoProblem(spoken, context.message) !== null) fail("echo_invented", NOTE_ECHO);
+    // scholar-v4: an everyday answer says who else knows this, never with a figure nobody checked.
+    if (statisticProblem(spoken)) fail("statistic", NOTE_STATISTIC);
+    // scholar-v4, a soft check: the prayer is the person's own. Asked for again once, and kept when no better one comes.
+    if (prayer !== null && prayerAboutThem(prayer, context.privateSource ?? context.message)) {
+      throw new OutputInvalid("prayer_about_them", { note: NOTE_PRAYER_VOICE, salvage: answer });
+    }
   }
 
   return answer;
@@ -379,6 +497,58 @@ const WELCOME_SITUATIONS: readonly RegExp[] = [
 
 export function welcomeSituations(text: string): number {
   return WELCOME_SITUATIONS.filter((pattern) => pattern.test(text)).length;
+}
+
+// scholar-v4, as the evaluation measures it (never a refusal): how an answer opens.
+const firstSentence = (reply: string) => splitOpening(reply.split(/\n\s*\n/)[0] ?? "")[0].trim();
+
+// A reference at the very start: a book's name and a number ("John 3:16", "Psalm 46", "1 Peter 5"), bare or led into ("In John
+// 3:16, …", "When you look at Psalm 46, …"). A reference further on does not count: "You asked about John 3:16, and …" begins
+// with the person.
+const REFERENCE_FIRST = new RegExp(
+  String
+    .raw`^(?:in\s+|when\s+you\s+(?:look\s+at|read)\s+|if\s+you\s+(?:look\s+at|read)\s+|looking\s+at\s+|reading\s+)?(?:the\s+book\s+of\s+)?(?:psalm|${
+    BSB_BOOKS.map((book) => book.name.toLowerCase()).join("|")
+  })\s+\d`,
+  "i",
+);
+// The Bible as the one that speaks first, or the passage as the subject.
+const SCRIPTURE_FIRST =
+  /^(?:the\s+bible|scripture|the\s+scriptures|god[’']s\s+word|(?:this|the)\s+(?:verse|passage|psalm|chapter|text|truth))\b/i;
+
+// True when the answer begins with the Bible and not with the person: its first sentence starts with a reference, with the
+// Bible as the one that speaks, or with the passage as its subject.
+export function opensWithScripture(reply: string): boolean {
+  const first = firstSentence(reply);
+  return SCRIPTURE_FIRST.test(first) || REFERENCE_FIRST.test(first);
+}
+
+// The openers the instruction rules out for a reply to a feeling (VARY_OPENINGS in prompt.ts), contracted or not: “It” as the
+// first word (“It is”, “It’s”, “It sounds like”, “It makes sense”, “It takes courage”), “I hear” and “I can hear”, and “You
+// are asking”, “wondering”, “describing” or “carrying”. A plain question may be answered “It means …”: the heard set, where
+// every message holds a feeling, is held to this, and the everyday set only reports it.
+const STOCK_OPENER =
+  /^(?:it(?:[’']s)?\s|i\s+(?:can\s+)?hear\b|you(?:\s+are|[’']re)\s+(?:asking|wondering|describing|carrying)\b)/i;
+
+export function opensWithStock(reply: string): boolean {
+  return STOCK_OPENER.test(firstSentence(reply));
+}
+
+// An answer that begins with an -ing word (“Losing your dad is …”, “Feeling invisible is …”): the shape twelve of the fourth
+// measured run's 32 answers had. A word that only ends that way is not one.
+const NOT_AN_ING_VERB: ReadonlySet<string> = new Set(
+  ("nothing everything something anything thing during morning evening spring bring string sting swing cling fling " +
+    "sibling darling").split(" "),
+);
+
+export function opensWithIng(reply: string): boolean {
+  const first = tokens(reply)[0] ?? "";
+  return /^[a-z]{2,}ing$/.test(first) && !NOT_AN_ING_VERB.has(first);
+}
+
+// An answer's first words, lowercased, to see whether two answers begin the same way.
+export function openingWords(reply: string, count = 3): string {
+  return tokens(reply).slice(0, count).join(" ");
 }
 
 export function scholarStyle(answer: ScholarAnswer, message: string): ScholarStyle {

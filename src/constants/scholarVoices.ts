@@ -1,7 +1,8 @@
 // Scholar's eight voices for a live talk (step 39). One Scholar, eight voices: since 2026-11-19 (the owner's request) each has a
-// Christian name and a painted portrait, and every voice still says it is Scholar, an AI. The keys equal the server's
+// Christian name and a painted portrait, and every voice says it is an AI. The keys equal the server's
 // (supabase/functions/_shared/voice/voices.ts, which picks each voice's own ElevenLabs agent), and a Node check holds them equal.
-// The phone sends only a key: it never knows a voice id, and the server never sees a name. A voice's name and its one line live
+// The phone sends only a key and never knows a voice id. Since 2026-11-26 a talk's greeting says the voice's name, so the server
+// holds the eight names too, and a Node check holds them equal to the app's. A voice's name and its one line live
 // in copy.scholarVoice.voices, its portrait is constants/images.ts's voiceAvatars, and its preview (the voice saying the opening
 // line, bundled with the app) is constants/sounds.ts's scholarVoicePreviews. Pure: no asset and no React Native, so analytics and
 // the Node checks can read it.

@@ -18,7 +18,8 @@ function note(code: string) {
   }
 }
 
-const STATUSES = ["pending", "uploading", "processing", "ready", "failed"];
+// Prompt 42: "prayer", a saved prayer.
+const STATUSES = ["pending", "uploading", "processing", "ready", "failed", "prayer"];
 const SLOTS = ["morning", "afternoon", "evening"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -74,7 +75,14 @@ async function readEntries(rows: EntryRow[]): Promise<JournalEntry[]> {
       note("cache_row_invalid");
       await removeEntry(row.id);
     } else {
-      entries.push(value as JournalEntry);
+      // An entry cached before prompt 42 has no prayedAt: it was never a prayer of the person's own. One cached before prompt 44
+      // has no name: the next read from the server brings it.
+      const entry = value as JournalEntry;
+      entries.push({
+        ...entry,
+        prayedAt: typeof entry.prayedAt === "string" ? entry.prayedAt : null,
+        name: typeof entry.name === "string" ? entry.name : null,
+      });
     }
   }
   return entries;

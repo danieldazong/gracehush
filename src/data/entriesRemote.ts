@@ -18,8 +18,13 @@ import { normalizeTimestamp } from "@/utils/timestamp";
 // Nothing here logs more than a table and an error code.
 
 // The statuses the Journal lists. A failed entry is not listed: the phone that made it keeps it as a card of its own until it
-// is prepared, and a refused or deleted one is no reflection (step 25).
-const LISTED_STATUSES = ["ready", "processing"];
+// is prepared, and a refused or deleted one is no reflection (step 25). Prompt 44 (one entry, two views): a saved entry of the
+// person's own (`prayer`) is listed with the reflections, on Prayers or not, and so is one being saved or reflected.
+const LISTED_STATUSES = ["ready", "processing", "prayer"];
+
+// The statuses a prayer can be listed in (prompt 42): a reflection, a saved prayer, and one being saved or reflected (the
+// mapper's toPrayer keeps a processing row only when it has its day).
+const PRAYER_STATUSES = ["ready", "prayer", "processing"];
 
 let lastError: string | null = null;
 
@@ -63,6 +68,7 @@ function withCanonicalTimes(row: EntryRow): EntryRow {
     ...row,
     created_at: normalizeTimestamp(row.created_at),
     updated_at: normalizeTimestamp(row.updated_at),
+    prayed_at: row.prayed_at === null ? null : normalizeTimestamp(row.prayed_at),
     answered_at: row.answered_at === null ? null : normalizeTimestamp(row.answered_at),
   };
 }
@@ -161,8 +167,9 @@ export async function selectReflectionStreak(tz: string): Promise<RepoResult<num
   return { ok: true, data };
 }
 
-// The entries that are prayers, tracked or answered, newest first, at most PRAYERS_LIMIT (step 29). An unfinished entry never is.
-// A heavy moment is when its person marked it (since 2026-11-08: the server never makes one a prayer by itself).
+// The entries that are prayers, tracked or answered, newest first, at most PRAYERS_LIMIT (step 29): reflections, and (prompt 42)
+// saved prayers and prayers being saved or reflected. Any other unfinished entry never is. A heavy moment is when its person
+// marked it (since 2026-11-08: the server never makes one a prayer by itself), or when it was written from a prayer.
 // TODO: paginate if a user passes 300 prayers.
 export async function selectPrayerRows(): Promise<RepoResult<EntryRow[]>> {
   const supabase = getSupabase();
@@ -172,7 +179,7 @@ export async function selectPrayerRows(): Promise<RepoResult<EntryRow[]>> {
     .from("journal_entries")
     .select(ENTRY_COLUMNS)
     .eq("user_id", userId)
-    .eq("processing_status", "ready")
+    .in("processing_status", PRAYER_STATUSES)
     .or("is_active_prayer.eq.true,is_answered.eq.true")
     .order("created_at", { ascending: false })
     .limit(PRAYERS_LIMIT);

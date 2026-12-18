@@ -16,6 +16,7 @@ const W = require("../journal-data/world.cjs");
 const {
   makeLiveWorld,
   serverRow,
+  fnError,
   settle,
   advance,
   clock,
@@ -153,6 +154,40 @@ async function main() {
     // Allowed, the same words go.
     allow(w);
     assert.equal(service(w).hasAiPermission(), true);
+  });
+
+  // Prompt 42: "Reflect on this" asks process-entry directly, outside the outbox, so it carries the gate itself. Its request names
+  // the saved prayer by its id and holds none of its words: the server reads them from the row.
+  await test("reflect (prompt 42): with no permission Reflect on this sends nothing; allowed, it asks by the prayer's id alone", async (w) => {
+    const row = serverRow(1, {
+      processing_status: "prayer",
+      prayed_at: "2026-12-14T09:00:00.000Z",
+      is_active_prayer: true,
+      prayer_title: "My new job",
+      transcript: WORDS,
+      dominant_emotion: null,
+      scripture_reference: null,
+      scripture_text: null,
+      scripture_verified: false,
+      devotional_title: null,
+      validation_line: null,
+      devotional_script: null,
+      closing_prayer: null,
+    });
+    w.server.state.entries.push(row);
+    const repo = w.use("@/data/journalRepository");
+    const prayer = { id: row.id, clientEntryId: row.client_entry_id };
+    assert.deepEqual(await repo.reflectOnPrayer(prayer), { kind: "failed" });
+    assert.equal(processCalls(w).length, 0, "no request to process-entry without the permission");
+    allow(w);
+    w.server.state.functions["process-entry"].push(() => fnError(409, "ALREADY_PROCESSING"));
+    assert.deepEqual(await repo.reflectOnPrayer(prayer), { kind: "running", entryId: row.id });
+    assert.equal(processCalls(w).length, 1, "allowed, it goes once");
+    const sent = w.server.state.functionCalls.filter((call) => call.name === "process-entry");
+    assert.deepEqual(sent[0].body, { clientEntryId: row.client_entry_id, kind: "reflect" }, "by its id, with none of its words");
+    withdraw(w);
+    assert.deepEqual(await repo.reflectOnPrayer(prayer), { kind: "failed" });
+    assert.equal(processCalls(w).length, 1, "taken back, nothing more goes");
   });
 
   await test("engine: allowing it sends what was waiting, once, with the same id", async (w) => {
@@ -294,20 +329,24 @@ async function main() {
   });
 
   // ---------------------------------------------------------------- what plain Node cannot draw
-  sourceCheck("New Entry: nothing can be said or written until the person has answered", () => {
+  // Prompt 42: an entry of the person's own (New Entry with an origin, prompt 44) lets the person write or speak first; its sheet
+  // asks after Save, with the entry already on the phone.
+  sourceCheck("New Entry: nothing can be said or written until the person has answered; an entry of the person's own asks after Save", () => {
     const screen = read("src/screens/journal/NewEntryScreen.tsx");
     assert.ok(!screen.includes("if (!allowed) {"), "no early return: the screen is drawn and the sheet covers it");
-    assert.match(screen, /\{allowed \? null : \(\s*<AiPermissionSheet/, "the sheet covers the screen until the person has answered");
+    assert.match(screen, /const showPermission = isPrayer \? asking : !allowed;/, "a reflection asks first, a prayer after Save");
+    assert.match(screen, /\{showPermission \? \(\s*<AiPermissionSheet/, "the sheet covers the screen until the person has answered");
     assert.ok(
       screen.indexOf("<AiPermissionSheet") > screen.lastIndexOf("<ConfirmDialog"),
       "the last thing the screen draws, so above all of it",
     );
-    assert.match(screen, /accessibilityElementsHidden=\{!editing \|\| !allowed\}/, "screen readers cannot reach the editor behind it");
-    assert.match(screen, /usePreventRemove\(allowed && \(/, "leaving the sheet never asks to discard");
+    assert.match(screen, /accessibilityElementsHidden=\{!editing \|\| showPermission\}/, "screen readers cannot reach the editor behind it");
+    assert.match(screen, /usePreventRemove\(\(allowed \|\| isPrayer\) && !asking && \(/, "leaving the sheet never asks to discard");
     assert.match(screen, /leaveToJournal\("permission"\)/, "Not now returns to Journal with the calm note");
+    assert.match(screen, /isPrayer \? leaveToOrigin\(\) : leaveToJournal\("permission"\)/, "and an entry of the person's own to the tab it came from, where it waits");
     assert.ok(!screen.includes("CrisisResources") && !screen.includes("onOpenSupport"), "Support Resources was removed (2026-11-08)");
-    assert.match(screen, /route\.params\.mode !== "write" \|\| !allowed/, "the keyboard waits for the answer");
-    assert.match(screen, /\[route\.params\.mode, allowed\]/, "and comes up after it");
+    assert.match(screen, /const focusField = route\.params\.mode === "write" && \(isPrayer \|\| allowed\);/, "the keyboard waits for the answer (a prayer's does not)");
+    assert.match(screen, /\[focusField\]/, "and comes up after it");
   });
 
   sourceCheck("the sheet: every way out is a button, it covers the screen as a modal view, and it has no haptic, event, log or crisis colour", () => {
@@ -362,7 +401,8 @@ async function main() {
 
   sourceCheck("the engine: the gate is on the outbox, in the run and in the timer, and not on prayer changes", () => {
     const source = read("src/services/syncEngine.ts");
-    assert.match(source, /if \(change === null && hasAiPermission\(\)\) item = await outbox\.nextDue/);
+    // Prompt 45: the reading-plan changes go first of all and never wait for the permission; the gate stays on the outbox alone.
+    assert.match(source, /if \(reading === null && change === null && hasAiPermission\(\)\) item = await outbox\.nextDue/);
     assert.match(source, /allowed \? outbox\.nextAttemptAt\(\) : null/);
     assert.match(source, /allowed \? outbox\.earliestLimitReset\(\) : null/);
     assert.match(source, /\| "permission"/);
@@ -379,8 +419,28 @@ async function main() {
     };
     walk("src");
     assert.deepEqual(callers.sort(), ["src/services/entryProcessor.ts", "src/services/syncEngine.ts"], "only the engine calls the processor");
+    // Prompt 42: process-entry is asked by the processor and by "Reflect on this" alone, and the second checks the answer first.
+    const askers = [];
+    const look = (dir) => {
+      for (const entry of fs.readdirSync(path.join(REPO, dir), { withFileTypes: true })) {
+        const rel = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) look(rel);
+        else if (/\.tsx?$/.test(entry.name) && /\bawait processEntry\(|\(await processEntry\(/.test(read(rel))) askers.push(rel);
+      }
+    };
+    look("src");
+    assert.deepEqual(askers.sort(), ["src/data/journalRepository.ts", "src/services/entryProcessor.ts"], "only these ask process-entry");
+    const repository = read("src/data/journalRepository.ts");
+    const reflect = repository.slice(repository.indexOf("export async function reflectOnPrayer("));
+    assert.ok(
+      reflect.indexOf("if (!hasAiPermission()") > 0 && reflect.indexOf("if (!hasAiPermission()") < reflect.indexOf("await processEntry("),
+      "Reflect on this checks the permission before it asks",
+    );
     const journal = read("src/screens/journal/JournalFeedScreen.tsx");
-    assert.match(journal, /heldForPermission=\{!aiAllowed\}/);
+    // 2026-12-18: Today's and Your Entries' cards are EntryCard, which tells a Journal card the permission is not given.
+    assert.match(journal, /allowed=\{aiAllowed\}/);
+    assert.match(read("src/screens/journal/EntriesScreen.tsx"), /allowed=\{aiAllowed\}/);
+    assert.match(read("src/components/today/EntryCard.tsx"), /heldForPermission=\{!allowed\}/);
     assert.match(journal, /unsyncedCount=\{aiAllowed \? unsentCount : 0\}/, "the offline banner promises no send that is held");
     const card = read("src/components/JournalCard.tsx");
     assert.match(card, /status === "queued" && online !== false && !heldForPermission/, "no endless spinner on a held card");

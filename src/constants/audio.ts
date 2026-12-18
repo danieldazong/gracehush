@@ -103,3 +103,16 @@ export const AMBIENT_UPDATE_MS = 1_000;
 // A start or a stop of the ambient player that comes this long after the app's own last call to it was made by something
 // else: the system around a call, or a headset or car button on Android (services/ambientPlayer.ts).
 export const AMBIENT_REMOTE_GRACE_MS = 1_500;
+
+// ---- Listening to a plan's readings (prompt 46)
+
+// The parts of a day's readings downloaded to the phone live in this cache folder (services/readingPlayer.ts): kept until
+// another day plays, and deleted at sign-out.
+export const READING_AUDIO_FOLDER = "reading";
+
+// A download under this is not audio (a WAV header alone is 44 bytes).
+export const MIN_READING_PART_BYTES = 1_024;
+
+// A part's download that failed (a dropped connection, most often) is tried once more after this wait, while the phone is
+// still online (services/readingPlayer.ts).
+export const READING_DOWNLOAD_RETRY_MS = 1_500;

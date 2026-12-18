@@ -158,6 +158,7 @@ function personMessage(request: ScholarTurnRequest, conversationId: string, at: 
     isHeavy: false,
     helpLine: null,
     welcome: false,
+    farewell: false,
     createdAt: at,
   };
 }
@@ -230,6 +231,7 @@ export function mockTurn(
       isHeavy: outcome === "heavy",
       helpLine: outcome === "heavy" ? "crisis" : null,
       welcome: false,
+      farewell: false,
       createdAt: nowIso(now + 1),
     }
     : {
@@ -256,6 +258,7 @@ export function mockTurn(
       isHeavy: false,
       helpLine: null,
       welcome: false,
+      farewell: false,
       createdAt: nowIso(now + 1),
     };
   let usage: ScholarUsage | null = null;

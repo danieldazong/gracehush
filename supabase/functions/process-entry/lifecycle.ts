@@ -44,7 +44,13 @@ export type EntryRow = {
   prayer_title: string | null;
   prayer_category: string | null;
   prayer_summary: string | null;
+  // Prompt 42: when a prayer of the person's own was saved; null on every entry that was never one. Optional: a row made by a
+  // test may not name it.
+  prayed_at?: string | null;
 };
+
+// A request that carries words or a recording: an entry or a prayer, not "Reflect on this" (prompt 42).
+export type InputRequest = Extract<ProcessEntryRequest, { inputType: InputType }>;
 
 export type AffirmationRow = {
   id: string;
@@ -113,7 +119,9 @@ export async function findEntry(
   return data as EntryRow | null;
 }
 
-// How many entries this user started since `sinceIso`, not counting `excludeId` (the entry being retried).
+// How many entries this user started since `sinceIso`, not counting `excludeId` (the entry being retried). A saved prayer is
+// not one (prompt 42): a long prayer list never blocks a reflection. A reflection made from a prayer is, from the moment it is
+// claimed (claimReflect moves its created_at then).
 export async function countRecentEntries(
   admin: SupabaseClient,
   userId: string,
@@ -121,7 +129,7 @@ export async function countRecentEntries(
   excludeId: string | null,
 ): Promise<number> {
   let query = admin.from("journal_entries").select("id", { count: "exact", head: true })
-    .eq("user_id", userId).gte("created_at", sinceIso);
+    .eq("user_id", userId).gte("created_at", sinceIso).neq("processing_status", "prayer");
   if (excludeId) query = query.neq("id", excludeId);
   const { count, error } = await query;
   if (error) throw dbFailure("count", error);
@@ -165,7 +173,7 @@ function sameKind(existing: EntryRow, inputType: InputType): void {
 export async function claimEntry(
   admin: SupabaseClient,
   userId: string,
-  request: ProcessEntryRequest,
+  request: InputRequest,
   existing: EntryRow | null,
   nowMs: number,
 ): Promise<ClaimResult> {
@@ -204,6 +212,175 @@ export async function claimEntry(
   if (error) throw dbFailure("reclaim", error);
   const won = data as EntryRow[];
   return won.length === 1 ? { kind: "claimed", row: won[0] } : { kind: "busy" };
+}
+
+// ---- Prompt 42: a prayer of the person's own -------------------------------------------------------------------------------
+
+export type PrayerClaim =
+  | { kind: "claimed"; row: EntryRow; edit: boolean }
+  | { kind: "ready"; row: EntryRow }
+  | { kind: "busy" };
+
+// Takes the right to save one prayer. A new one is inserted with its day and its name, and with no words: the words are
+// written only once the screening has answered (savePrayer), so a prayer is never saved unscreened. Prompt 44: one from the
+// Prayers tab is tracked at once (a request by the person's choice); one from Today is not, until the server's one question has
+// been asked of its screened words (handler.ts, request.ts). A saved prayer (an edit, or
+// the same prayer sent again) is taken by compare-and-set from 'prayer', and its words and name stay as they were until the
+// screening has answered (`edit`). A prayer that has its reflection (ready) is answered as it is, and a row that was never a
+// prayer (a reflection's client id) is refused. A failed new prayer, or a claim that lapsed, is taken again like an entry's.
+export async function claimPrayer(
+  admin: SupabaseClient,
+  userId: string,
+  request: InputRequest,
+  existing: EntryRow | null,
+  nowMs: number,
+): Promise<PrayerClaim> {
+  let row = existing;
+  if (row === null) {
+    // INSERT ... ON CONFLICT (user_id, client_entry_id) DO NOTHING, as claimEntry does.
+    const { data, error } = await admin.from("journal_entries").upsert({
+      user_id: userId,
+      client_entry_id: request.clientEntryId,
+      input_type: request.inputType,
+      transcript: null,
+      audio_path: request.inputType === "audio" ? request.audioPath : null,
+      processing_status: "processing",
+      prayed_at: new Date(nowMs).toISOString(),
+      is_active_prayer: request.origin !== "today",
+      prayer_title: request.name ?? null,
+    }, { onConflict: "user_id,client_entry_id", ignoreDuplicates: true }).select();
+    if (error) throw dbFailure("claim_prayer", error);
+    const inserted = data as EntryRow[];
+    if (inserted.length === 1) return { kind: "claimed", row: inserted[0], edit: false };
+    row = await findEntry(admin, userId, request.clientEntryId);
+    if (row === null) throw new AppError("INTERNAL", "db:claim_prayer:vanished");
+  }
+
+  // One client id is one prayer: a reflection's is never made a prayer.
+  if (!row.prayed_at) throw new AppError("INVALID_REQUEST", "not_a_prayer");
+  if (row.processing_status === "ready") return { kind: "ready", row };
+  const edit = row.processing_status === "prayer";
+  let fromStatus = row.processing_status;
+  let staleBefore: string | null = null;
+  if (!edit) {
+    const decision = decideClaim(row, nowMs);
+    if (decision.kind === "ready") return { kind: "ready", row };
+    if (decision.kind === "busy") return { kind: "busy" };
+    fromStatus = decision.fromStatus;
+    staleBefore = decision.staleBefore;
+  }
+  let query = admin.from("journal_entries")
+    .update({ processing_status: "processing", error_code: null })
+    .eq("id", row.id).eq("user_id", userId).eq("processing_status", fromStatus);
+  if (staleBefore) query = query.lt("updated_at", staleBefore);
+  const { data, error } = await query.select();
+  if (error) throw dbFailure("reclaim_prayer", error);
+  const won = data as EntryRow[];
+  return won.length === 1 ? { kind: "claimed", row: won[0], edit } : { kind: "busy" };
+}
+
+// A clear entry is saved: its words and its name, status 'prayer', and nothing else is made. The table's prayer_row_shape holds
+// it to its day, its words and no devotional. Prompt 44: `tracked` is whether it is a prayer request, once known for a new entry
+// (the Prayers tab's choice, or the server's answer for Today's); null keeps the row's own (an edit). Only the row this request
+// claimed changes.
+export async function savePrayer(
+  admin: SupabaseClient,
+  userId: string,
+  entryId: string,
+  words: string,
+  name: string | null,
+  tracked: boolean | null,
+): Promise<EntryRow> {
+  const { data, error } = await admin.from("journal_entries").update({
+    transcript: words,
+    prayer_title: name,
+    processing_status: "prayer",
+    is_crisis: false,
+    help_line: null,
+    error_code: null,
+    ...(tracked === null ? {} : { is_active_prayer: tracked }),
+  }).eq("id", entryId).eq("user_id", userId).eq("processing_status", "processing").select();
+  if (error) throw dbFailure("save_prayer", error);
+  const rows = data as EntryRow[];
+  if (rows.length !== 1) throw new AppError("INTERNAL", "db:save_prayer:no_row");
+  return rows[0];
+}
+
+// A heavy prayer's flag and help line, saved right after the screening and before its reflection is written (Decision 10), so
+// that New Prayer, watching its entry for three seconds, can land on the Reflection screen. Only the claimed row changes.
+export async function markHeavy(
+  admin: SupabaseClient,
+  userId: string,
+  entryId: string,
+  helpLine: HelpKind,
+): Promise<void> {
+  const { error } = await admin.from("journal_entries").update({ is_crisis: true, help_line: helpLine })
+    .eq("id", entryId).eq("user_id", userId).eq("processing_status", "processing");
+  if (error) throw dbFailure("mark_heavy", error);
+}
+
+// A saved prayer whose request failed (an edit, or "Reflect on this") goes back to what it was: 'prayer', with its words, its
+// name and its created_at as they were, and clear (a saved prayer is never a heavy moment: a heavy one is a whole reflection).
+// Never throws: the error being handled is the one that matters, and the claim lapses after CLAIM_LEASE_MS.
+export async function restorePrayer(
+  admin: SupabaseClient,
+  userId: string,
+  entryId: string,
+  createdAt: string,
+): Promise<void> {
+  try {
+    await admin.from("journal_entries").update({
+      processing_status: "prayer",
+      created_at: createdAt,
+      is_crisis: false,
+      help_line: null,
+      error_code: null,
+    }).eq("id", entryId).eq("user_id", userId).eq("processing_status", "processing");
+  } catch {
+    // Nothing more can be done.
+  }
+}
+
+export type ReflectClaim = { kind: "claimed"; row: EntryRow } | { kind: "busy" };
+
+// "Reflect on this" takes a saved prayer for its reflection, by compare-and-set from 'prayer' (or from a claim of its own that
+// lapsed), and moves its created_at to now: the week's limit, the streak, the week dots and Today count a reflection when it is
+// made, and a reflection in flight is counted as one from the start (checkDevotionalLimit). prayed_at keeps the prayer's day.
+export async function claimReflect(
+  admin: SupabaseClient,
+  userId: string,
+  existing: EntryRow,
+  nowMs: number,
+): Promise<ReflectClaim> {
+  let staleBefore: string | null = null;
+  if (existing.processing_status === "processing") {
+    const decision = decideClaim(existing, nowMs);
+    if (decision.kind !== "reclaim") return { kind: "busy" };
+    staleBefore = decision.staleBefore;
+  }
+  let query = admin.from("journal_entries")
+    .update({ processing_status: "processing", created_at: new Date(nowMs).toISOString(), error_code: null })
+    .eq("id", existing.id).eq("user_id", userId).eq("processing_status", existing.processing_status);
+  if (staleBefore) query = query.lt("updated_at", staleBefore);
+  const { data, error } = await query.select();
+  if (error) throw dbFailure("claim_reflect", error);
+  const won = data as EntryRow[];
+  return won.length === 1 ? { kind: "claimed", row: won[0] } : { kind: "busy" };
+}
+
+// How many prayers this person saved in [startIso, endIso) (the daily ceiling, on their own clock), not counting `excludeId`
+// (the prayer being saved). Read through the partial index on (user_id, prayed_at).
+export async function countPrayersBetween(
+  admin: SupabaseClient,
+  userId: string,
+  startIso: string,
+  endIso: string,
+  excludeId: string,
+): Promise<number> {
+  const { count, error } = await admin.from("journal_entries").select("id", { count: "exact", head: true })
+    .eq("user_id", userId).gte("prayed_at", startIso).lt("prayed_at", endIso).neq("id", excludeId);
+  if (error) throw dbFailure("count_prayers", error);
+  return count ?? 0;
 }
 
 // A recording that the free limit holds back keeps the words the screening heard (step 22), so that sending it again after
@@ -345,10 +522,12 @@ export type ReadyFields = {
   scripture_reference: string | null;
   scripture_text: string | null;
   scripture_verified: boolean;
-  is_active_prayer: boolean;
-  prayer_title: string | null;
-  prayer_category: string | null;
-  prayer_summary: string | null;
+  // The prayer columns the save writes. One left out keeps the row's own (prompt 42: a reflection made from a prayer keeps its
+  // tracking and its name).
+  is_active_prayer?: boolean;
+  prayer_title?: string | null;
+  prayer_category?: string | null;
+  prayer_summary?: string | null;
 };
 
 // The last write of a good run is the status change: until it lands the entry is still "processing", so an entry is

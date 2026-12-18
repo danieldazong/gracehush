@@ -17,6 +17,7 @@ import {
   setMockSubscriptionTier,
 } from "@/data/journalRepository";
 import { runProcessEntryCheck } from "@/components/dev/processEntryCheck";
+import { countPendingReadingChanges } from "@/data/readingRepository";
 import { currentRevenueCatKey } from "@/services/revenuecat";
 import { syncPlanNow } from "@/services/subscriptionSync";
 import { useEntitlementStore } from "@/store/entitlementStore";
@@ -44,7 +45,7 @@ import {
 } from "@/data/selectors";
 import { isDatabaseOpen } from "@/db/database";
 import * as outbox from "@/db/outbox";
-import type { MainTabScreenProps, RootStackParamList } from "@/navigation/types";
+import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
 import { signOutCleanup } from "@/services/account";
 import { flushAnalytics, getAnalyticsSummary, type AnalyticsSummary } from "@/services/analytics";
 import {
@@ -108,9 +109,9 @@ async function outboxLine(): Promise<string> {
   }
 }
 
-// How many prayer changes wait on this phone to be sent (step 29): a count only.
+// How many prayer changes (step 29) and reading changes (prompt 45) wait on this phone to be sent: counts only.
 async function pendingChangesLine(): Promise<string> {
-  return `Pending changes: ${await countPendingPrayerChanges()}`;
+  return `Pending changes: ${await countPendingPrayerChanges()} · reading: ${await countPendingReadingChanges()}`;
 }
 
 // Check 8 of the step 29 walk-through: a prayer change the database refuses for good ("answered" with no date breaks the
@@ -341,7 +342,8 @@ function TalkLine() {
 function DevToolsContent() {
   const { signOut } = useAuth();
   const { user } = useUser();
-  const navigation = useNavigation<MainTabScreenProps<"Profile">["navigation"]>();
+  // The panel sits in Profile, a screen on the root stack since prompt 43.
+  const navigation = useNavigation<RootStackScreenProps<"Profile">["navigation"]>();
   const resetOnboarding = useOnboardingStore((state) => state.resetOnboarding);
   const scenario = useDevStore((state) => state.scenario);
   const setScenario = useDevStore((state) => state.setScenario);

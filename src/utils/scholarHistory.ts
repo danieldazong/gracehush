@@ -22,9 +22,10 @@ export type HistoryItem =
   | { kind: "header"; key: string; title: string }
   | { kind: "row"; key: string; conversation: ScholarConversation; time: string; label: string };
 
-type Bucket = { key: string; title: string; daysAgo: number };
+export type Bucket = { key: string; title: string; daysAgo: number };
 
-function bucketOf(iso: string, now: Date): Bucket {
+// The heading a moment goes under. Your Entries (2026-12-18) groups its entries under the same ones.
+export function bucketOf(iso: string, now: Date): Bucket {
   const date = new Date(iso);
   const daysAgo = calendarDaysBetween(date, now);
   const { sections } = copy.scholar.history;

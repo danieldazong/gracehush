@@ -1,5 +1,5 @@
 import { assert, assertEquals, expectAppError } from "../../process-entry/testing/assert.ts";
-import { DEFAULT_VOICE, isVoiceKey, readVoiceAgents, VOICE_KEYS, voiceKeyOf, VOICES } from "./voices.ts";
+import { DEFAULT_VOICE, isVoiceKey, readVoiceAgents, VOICE_KEYS, VOICE_NAMES, voiceKeyOf, VOICES } from "./voices.ts";
 
 // Scholar's eight voices (step 39): the list, the default, and the agents secret.
 
@@ -17,6 +17,29 @@ Deno.test("voices: eight of them, each with its own key and its own ElevenLabs v
   }
   assertEquals(DEFAULT_VOICE, "warm");
   assert(isVoiceKey(DEFAULT_VOICE));
+});
+
+Deno.test("voices: each has the name it says in a talk: one plain name, no two alike, and none Scholar may not speak as", () => {
+  assertEquals(VOICE_NAMES, {
+    warm: "Hannah",
+    bright: "Phoebe",
+    clear: "Lydia",
+    soft: "Selah",
+    storyteller: "Nathan",
+    deep: "Gideon",
+    steady: "Caleb",
+    wise: "Ezra",
+  });
+  const names = Object.values(VOICE_NAMES);
+  assertEquals(new Set(names).size, 8);
+  // Scholar never speaks as God, as Jesus, as an angel or as a central figure of the Bible, so no voice carries such a name
+  // (the app's own check holds the same list: supabase/tests/scholar).
+  const sacred =
+    /^(?:God|Jesus|Christ|Lord|Yahweh|Jehovah|Spirit|Messiah|Mary|Joseph|Moses|Abraham|David|Solomon|Elijah|Paul|Peter|John|Michael|Gabriel|Raphael|Lucifer)$/;
+  for (const name of names) {
+    assert(/^[A-Z][a-z]+$/.test(name), `one plain name: ${name}`);
+    assert(!sacred.test(name), `not a name Scholar may not speak as: ${name}`);
+  }
 });
 
 Deno.test("voices: a key the server does not know becomes the default, so the phone cannot name a voice outside the eight", () => {

@@ -5,7 +5,8 @@
 
 export type TimeSlot = "morning" | "afternoon" | "evening";
 export type InputType = "text" | "audio";
-export type ProcessingStatus = "pending" | "uploading" | "processing" | "ready" | "failed";
+// "prayer" (prompt 42): a saved prayer, the person's words and no reflection.
+export type ProcessingStatus = "pending" | "uploading" | "processing" | "ready" | "failed" | "prayer";
 export type EmotionKey = "anxious" | "weary" | "grateful" | "grieving" | "hopeful";
 export type PrayerCategory =
   | "FAMILY & HEALING"
@@ -17,15 +18,34 @@ export type PrayerCategory =
 
 export type AudioMimeType = "audio/mp4" | "audio/m4a" | "audio/x-m4a" | "audio/aac";
 
+// What a request makes (prompt 42). No kind is a 1.0 app: today's reflection, the model's tracking of a prayer included.
+// "reflection" is an entry from 1.1 (never tracked by the server), "prayer" saves or edits a prayer of the person's own, and
+// "reflect" makes a reflection from a saved prayer, whose words are read from its row.
+export type EntryKind = "reflection" | "prayer";
+// Where an entry of the person's own was saved from (prompt 44, one entry, two views): from the Prayers tab it is a prayer
+// request by the person's choice; from Today the server's one question decides (request.ts). Absent means Prayers (a 1.1 phone
+// before prompt 44). Only with `kind: "prayer"`.
+export type EntryOrigin = "today" | "prayers";
 export type ProcessEntryRequest =
-  | { clientEntryId: string; inputType: "text"; text: string }
+  | {
+    clientEntryId: string;
+    inputType: "text";
+    text: string;
+    kind?: EntryKind;
+    name?: string | null;
+    origin?: EntryOrigin;
+  }
   | {
     clientEntryId: string;
     inputType: "audio";
     audioPath: string;
     durationMs: number;
     mimeType: AudioMimeType;
-  };
+    kind?: EntryKind;
+    name?: string | null;
+    origin?: EntryOrigin;
+  }
+  | { clientEntryId: string; kind: "reflect" };
 
 export type ProcessEntryErrorCode =
   | "INVALID_REQUEST"
@@ -39,7 +59,9 @@ export type ProcessEntryErrorCode =
   | "NO_SPEECH"
   | "RATE_LIMITED"
   | "INTERNAL"
-  | "AI_UNAVAILABLE";
+  | "AI_UNAVAILABLE"
+  // Prompt 42: "reflect" on a row that is not this person's saved prayer.
+  | "NOT_FOUND";
 
 export type StoredErrorCode = ProcessEntryErrorCode | "TTS_FAILED";
 
@@ -106,6 +128,7 @@ export interface Prayer {
   category: PrayerCategory | null;
   summary: string;
   scriptureReference: string | null;
+  // The prayer's date (prompt 42): when it was saved (prayed_at), or the entry's created_at for a reflection tracked before 1.1.
   createdAt: string;
   isAnswered: boolean;
   answeredAt: string | null;
@@ -122,6 +145,12 @@ export interface JournalEntry {
   clientEntryId: string | null;
   createdAt: string;
   updatedAt: string;
+  // When the prayer was saved (prompt 42), null on an entry that was never a prayer. A reflection made from a prayer keeps it,
+  // and its createdAt is the moment the reflection was made.
+  prayedAt: string | null;
+  // The entry's name (prompt 44): prayer_title on an entry of the person's own (one with its day), on Prayers or not; null on a
+  // reflection, whose prayer title is the model's and travels in `prayer`.
+  name: string | null;
   inputType: InputType;
   transcript: string | null;
   dominantEmotion: string | null;
@@ -273,6 +302,9 @@ export interface ScholarMessage {
   // A welcome (scholar-v3): the answer to a greeting, or to an opening that says nothing of what the person needs. The app
   // shows the situations' chips under it. False for every other message, and in a heavy conversation.
   welcome: boolean;
+  // A goodbye (scholar-v5): the answer to a message that says the person is finished for now. A live talk ends by itself once
+  // it has been spoken. False for every other message, and in a heavy conversation.
+  farewell: boolean;
   createdAt: string;
 }
 
@@ -357,6 +389,10 @@ export interface ScholarSpeakError {
 // returns. Both numbers are null in a heavy conversation, which is never counted and never cut.
 export type ScholarVoiceLimits = { talkSeconds: number | null; monthSecondsLeft: number | null; resetsAt: string };
 
+// Whether the phone may make Scholar's wordless "mm" while the person talks (2026-11-26, the server's switch
+// SCHOLAR_TALK_HUM): never, from the person's second turn, or from their first. Always "off" in a heavy conversation.
+export type ScholarTalkHum = "off" | "second_turn" | "first_turn";
+
 export type ScholarVoiceStartRequest = {
   conversationId: string; // a lowercase UUID v4 made on the phone, as for a message
   entryId?: string; // only when the conversation is opened from a reflection
@@ -371,6 +407,7 @@ export type ScholarVoiceStartResponse = {
   voice: string; // the voice the talk uses
   heavy: boolean;
   limits: ScholarVoiceLimits;
+  hum?: ScholarTalkHum; // always sent since 2026-11-26; a server before it sends none, which the phone reads as "off"
 };
 export type ScholarVoiceStartErrorCode =
   | "INVALID_REQUEST"
@@ -403,4 +440,114 @@ export type ScholarVoiceEndErrorCode =
   | "INTERNAL";
 export interface ScholarVoiceEndError {
   error: { code: ScholarVoiceEndErrorCode; message: string; requestId: string };
+}
+
+// read-bible (prompt 43): one chapter of the Berean Standard Bible for the Bible tab, as the server read it from the Bible
+// API: the headings, the paragraph breaks and the verses, in order (a poetic verse's lines are split by "\n"). Asked by
+// book and chapter, or by a reflection's stored reference ("Philippians 4:6–7"), which the server parses; then `highlight`
+// holds the passage's verses (null for a whole chapter). NOT_FOUND: no such book or chapter. BIBLE_UNAVAILABLE: the Bible
+// API could not be read.
+export type ReadBibleRequest = { bookId: string; chapter: number } | { reference: string };
+export type BibleBlock =
+  | { type: "heading"; text: string }
+  | { type: "paragraph" }
+  | { type: "verse"; number: number; text: string; poetic: boolean };
+export interface ReadBibleResponse {
+  bookId: string;
+  bookName: string;
+  chapter: number;
+  chapters: number; // in this book
+  blocks: BibleBlock[];
+  highlight: { start: number; end: number } | null; // the verses of a reference, when one was asked for
+}
+export type ReadBibleErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "BIBLE_UNAVAILABLE"
+  | "INTERNAL";
+export interface ReadBibleError {
+  error: { code: ReadBibleErrorCode; message: string; requestId: string };
+}
+
+// read-plan (prompt 45): one of the fifteen reading plans, as the server read and checked its file in the private
+// reading-plans bucket. Every day with its calendar place (the guide's: day 1 is January 1, no February 29, a year only in a
+// multi-year plan), its title parts and its readings in order; a reading is a whole chapter (verses null) or a verse range.
+// `version` is the first 16 hex characters of the file's SHA-256: the app asks again when it changes. NOT_FOUND: a plan the
+// catalog does not have. PLAN_UNAVAILABLE: the file is missing or did not pass its checks.
+export interface ReadPlanRequest {
+  planId: string;
+}
+export type PlanSlot = "old_testament" | "new_testament" | "psalms" | "proverbs";
+export interface PlanReading {
+  slot: PlanSlot;
+  label: string;
+  book: string;
+  chapter: number;
+  verses: [number, number] | null;
+}
+export interface PlanDay {
+  day: number;
+  year: number | null;
+  month: number;
+  dayOfMonth: number;
+  summary: string | null;
+  era: string | null;
+  secondSlot: "new_testament" | "psalms" | "proverbs" | null;
+  oldTestament: string | null;
+  second: string | null;
+  readings: PlanReading[];
+}
+export interface ReadPlanResponse {
+  planId: string;
+  version: string;
+  totalDays: number;
+  eras: { name: string; firstDay: number }[] | null;
+  days: PlanDay[];
+}
+export type ReadPlanErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "PLAN_UNAVAILABLE"
+  | "INTERNAL";
+export interface ReadPlanError {
+  error: { code: ReadPlanErrorCode; message: string; requestId: string };
+}
+
+// read-bible-audio (prompt 46): one part of the speech of one reading of a plan's day, for "Listen". The reading is named by
+// its place in the plan (the plan, the day as the plan file counts it, the position as the ticks count it), never by a verse
+// range, so only the plans' own readings are ever spoken. The answer is a signed link to the part in the private bible-audio
+// bucket, with the part's length and the whole reading's estimated length (both null for a narrator's recording, which the
+// player measures itself and which is always one part). AUDIO_OFF: the server's switch is off. PLAN_UNAVAILABLE: as read-plan.
+// BIBLE_UNAVAILABLE: the Bible API could not be read. SPEECH_UNAVAILABLE: the voice could not read the part. NOT_FOUND: a plan,
+// a day, a position or a part the plan does not have.
+export interface ReadBibleAudioRequest {
+  planId: string;
+  day: number; // 1-based, as the plan file counts
+  position: number; // 0-based, as the ticks count
+  part: number; // 1-based
+}
+export interface ReadBibleAudioResponse {
+  part: number;
+  parts: number;
+  url: string; // a signed link to the part in bible-audio, valid for 300 seconds
+  durationMs: number | null; // the part's length; null for a recording (the player reads it)
+  readingMs: number | null; // the whole reading's length, estimated from this part's speed; null for a recording
+  voice: "google" | "recorded";
+}
+export type ReadBibleAudioErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "AUDIO_OFF"
+  | "PLAN_UNAVAILABLE"
+  | "BIBLE_UNAVAILABLE"
+  | "SPEECH_UNAVAILABLE"
+  | "INTERNAL";
+export interface ReadBibleAudioError {
+  error: { code: ReadBibleAudioErrorCode; message: string; requestId: string };
 }

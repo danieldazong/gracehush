@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "plan_id": "fixture-chronological",
+  "title": "Fixture: eras",
+  "description": "A made-up three-day chronological plan with two eras, for the tests.",
+  "total_days": 3,
+  "calendar": "Day 1 is January 1. There is no reading for February 29.",
+  "book_codes": "USFM three-letter codes",
+  "versification": "Berean Standard Bible (BSB)",
+  "reading_format": "A reading is one whole chapter.",
+  "counts": {
+    "chapters": 3,
+    "checklist_items": 3
+  },
+  "books": [
+    {
+      "code": "GEN",
+      "name": "Genesis",
+      "testament": "OT",
+      "chapters": 50,
+      "verses": [
+        31,
+        25,
+        24,
+        26,
+        32,
+        22,
+        24,
+        22,
+        29,
+        32,
+        32,
+        20,
+        18,
+        24,
+        21,
+        16,
+        27,
+        33,
+        38,
+        18,
+        34,
+        24,
+        20,
+        67,
+        34,
+        35,
+        46,
+        22,
+        35,
+        43,
+        55,
+        32,
+        20,
+        31,
+        29,
+        43,
+        36,
+        30,
+        23,
+        23,
+        57,
+        38,
+        34,
+        34,
+        28,
+        34,
+        31,
+        22,
+        33,
+        26
+      ]
+    },
+    {
+      "code": "JOB",
+      "name": "Job",
+      "testament": "OT",
+      "chapters": 42,
+      "verses": [
+        22,
+        13,
+        26,
+        21,
+        27,
+        30,
+        21,
+        22,
+        35,
+        22,
+        20,
+        25,
+        28,
+        22,
+        35,
+        22,
+        16,
+        21,
+        29,
+        29,
+        34,
+        30,
+        17,
+        25,
+        6,
+        14,
+        23,
+        28,
+        25,
+        31,
+        40,
+        22,
+        33,
+        37,
+        16,
+        33,
+        24,
+        41,
+        30,
+        24,
+        34,
+        17
+      ]
+    }
+  ],
+  "eras": [
+    {
+      "name": "Beginnings",
+      "first_day": 1
+    },
+    {
+      "name": "The patriarchs",
+      "first_day": 3
+    }
+  ],
+  "days": [
+    {
+      "day": 1,
+      "month": 1,
+      "day_of_month": 1,
+      "date_label": "Jan 1",
+      "era": "Beginnings",
+      "summary": "Genesis 1",
+      "readings": [
+        {
+          "slot": "old_testament",
+          "label": "Genesis 1",
+          "book": "GEN",
+          "chapter": 1
+        }
+      ]
+    },
+    {
+      "day": 2,
+      "month": 1,
+      "day_of_month": 2,
+      "date_label": "Jan 2",
+      "era": "Beginnings",
+      "summary": "Genesis 2",
+      "readings": [
+        {
+          "slot": "old_testament",
+          "label": "Genesis 2",
+          "book": "GEN",
+          "chapter": 2
+        }
+      ]
+    },
+    {
+      "day": 3,
+      "month": 1,
+      "day_of_month": 3,
+      "date_label": "Jan 3",
+      "era": "The patriarchs",
+      "summary": "Job 1",
+      "readings": [
+        {
+          "slot": "old_testament",
+          "label": "Job 1",
+          "book": "JOB",
+          "chapter": 1
+        }
+      ]
+    }
+  ]
+}

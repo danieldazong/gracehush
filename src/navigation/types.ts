@@ -2,38 +2,67 @@ import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import type { CompositeScreenProps, NavigatorScreenParams } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 
-import type { ReflectionTab } from "@/types";
+import type { EntryOrigin, ReflectionTab } from "@/types";
 
+// The four tabs, in the bar's order (the owner's, 2026-12-17): Today, Bible, Scholar, Prayers. Profile is on the root stack, opened
+// from the profile picture. Since prompt 45 the Bible tab is the reading plans' home and takes no params: a chapter opens on
+// BibleChapter, a screen of the root stack.
 export type MainTabParamList = {
   Journal: undefined;
+  Bible: undefined;
   Scholar: undefined;
   Prayers: undefined;
-  Profile: undefined;
 };
 
 export type RootStackParamList = {
   Onboarding: undefined;
   SignIn: undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList>;
+  // Profile and settings (prompt 43): pushed from the profile picture on every tab, with a back button.
+  Profile: undefined;
+  // The Berean Standard Bible, chapter by chapter (prompt 43; a pushed screen since prompt 45): a chapter (a book's USFM id and a
+  // number, from the picker) or a reflection's stored reference (`reference`, "Read the whole chapter"), whose passage is marked;
+  // with no params it opens the chapter read last.
+  BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;
+  // The reading plans (prompt 45): the wizard that starts one, a plan the person follows, and one day of it.
+  ReadingPlanStart: undefined;
+  ReadingPlan: { journeyId: string };
+  ReadingDay: { journeyId: string; day: number };
   // `resend` is the client entry id of a refused written reflection: New Entry opens with its words (Journal's
-  // "Edit and resend") and sends them again under the same id.
-  NewEntry: { mode: "speak" | "write"; resend?: string };
+  // "Edit and resend") and sends them again under the same id. `origin` (prompt 44, in place of prompt 42's `purpose: "prayer"`)
+  // is New Entry for an entry of the person's own, saved with nothing made from it, from the tab it names (Today or Prayers),
+  // where the person lands again; with `editId`, the saved entry it edits (its entry id). Without `origin` it is New Reflection.
+  // `title` (prompt 45, "Write about this reading") fills the name field, and `returnTo: "back"` sends Save back to the screen
+  // that opened New Entry in place of the tab.
+  NewEntry: {
+    mode: "speak" | "write";
+    resend?: string;
+    origin?: EntryOrigin;
+    editId?: string;
+    title?: string;
+    returnTo?: "back";
+  };
   // `tab` opens the carousel on that tab: a tapped affirmation notification passes "affirmations" (step 28).
   Reflection: { entryId: string; tab?: ReflectionTab };
   NowPlaying: { entryId: string };
   // Scholar (step 38). An existing conversation by its id, or a new one: from a reflection (`entryId`, which first looks for
   // that reflection's conversation), from a starter (sent once the AI permission is given), or from the ask bar (`compose`:
   // the keyboard up, or Speak mode with nothing recorded until the mic is tapped), or from the hero's button (`compose: "talk"`:
-  // the live talk's own order, once the AI permission is given).
+  // the live talk's own order, once the AI permission is given). `prefill` (prompt 43, a verse's "Ask Scholar about this") is
+  // put in a new conversation's composer, not sent.
   Conversation: {
     conversationId?: string;
     entryId?: string;
     starter?: "verse" | "anxious" | "pray";
     compose?: "type" | "speak" | "talk";
+    prefill?: string;
   };
   // Every conversation, newest first, grouped by day and searchable by title (2026-11-16): the Scholar tab shows only the
   // latest few and opens this from "See all".
   ScholarHistory: undefined;
+  // Every entry, newest first, grouped by day, with the filter and a search kept on this phone (2026-12-18): Today shows only
+  // the newest three and opens this from "See all".
+  Entries: undefined;
   // Scholar's live talk (step 39): a full-screen page over the conversation it belongs to. `entryId` only when that
   // conversation was opened from a reflection.
   ScholarTalk: { conversationId: string; entryId?: string };
@@ -45,13 +74,13 @@ export type RootStackParamList = {
     source: "profile" | "limit" | "scholar";
     entryId?: string;
     reason?: "messages" | "listen" | "talk" | "conversation" | "voice";
+    // Where a limit's Paywall closes to: Prayers after "Reflect on this" there (prompt 42), back to the screen that opened it
+    // for an entry card's ("back", Today and Your Entries, 2026-12-18), Today otherwise.
+    returnTo?: "Prayers" | "back";
   };
 };
 
-export type RootStackScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<
-  RootStackParamList,
-  T
->;
+export type RootStackScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, T>;
 
 export type MainTabScreenProps<T extends keyof MainTabParamList> = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, T>,

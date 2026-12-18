@@ -16,7 +16,9 @@ const icons = {
 } satisfies Record<string, SymbolViewProps["name"]>;
 
 // Rendered once, inside the tab bar, so it stays mounted while the tabs change. Its position is
-// relative to the bar, so it follows the bar's real height and the bottom inset.
+// relative to the bar, so it follows the bar's real height and the bottom inset. Since prompt 42 it shows on Prayers alone
+// (GracehushTabBar's TABS_WITHOUT_DOCK), and there it opens New Entry for an entry of the person's own, a prayer request by
+// their choice (prompt 44: `origin: "prayers"`).
 export function FloatingInputDock() {
   // Inside the tab bar, the navigation object is the one of the MainTabs route.
   const navigation = useNavigation<RootStackScreenProps<"MainTabs">["navigation"]>();
@@ -35,7 +37,7 @@ export function FloatingInputDock() {
       return;
     }
     opening.current = true;
-    navigation.navigate("NewEntry", { mode });
+    navigation.navigate("NewEntry", { mode, origin: "prayers" });
   }
 
   // box-none: the empty space around the two buttons stays tappable for the screen underneath.
@@ -62,10 +64,7 @@ export function FloatingInputDock() {
         onPress={() => open("speak")}
         style={({ pressed }) => pressed && styles.pressed}
       >
-        <View
-          className="items-center justify-center rounded-full bg-plum"
-          style={[styles.button, shadows.orb]}
-        >
+        <View className="items-center justify-center rounded-full bg-plum" style={[styles.button, shadows.orb]}>
           <Icon name={icons.mic} size={26} color="white" />
         </View>
       </Pressable>

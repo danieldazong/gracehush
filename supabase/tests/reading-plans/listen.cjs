@@ -1,0 +1,995 @@
+// The prompt 46 checks: listening to a day's readings on the phone. They run the app's real TypeScript (the reading player, its
+// store, the pure queue rules, the lock screen, the audio session, the read-bible-audio gateway and the reading repository on
+// the phone's database) in Node, on the journal-data world: the real supabase-js client against a fake Supabase whose
+// read-bible-audio answers as the real function does (two parts of thirty seconds per reading; a part it does not have is
+// NOT_FOUND), with fakes of expo-audio's playlist shaped like iOS (ios/AudioPlaylist.swift: a track change on a natural
+// advance, didJustFinish only when the last track ends, a part added to a dry queue becomes the current one), of the file
+// system's download and of the other sounds, all on a virtual clock. Every check ends by asserting that nothing refused was
+// sent and that the development log holds no account, plan, date or place in the Bible.
+//
+//   node --no-warnings supabase/tests/reading-plans/listen.cjs          (from the repo root; needs Node 22.5 or newer for node:sqlite)
+//   GRACEHUSH_REPO=<a copy of the repo> node --no-warnings supabase/tests/reading-plans/listen.cjs
+//
+// What it cannot show is the phone: the sound, the lock screen, a headset and the screens. Those are the walk-through's.
+//   ONLY=<text> runs the checks whose name holds that text (ONLY="a|b" runs those holding either);
+//   FAILFAST=1 stops at the first failure; TIMINGS=1 prints how long each check took.
+process.env.TZ = "UTC";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+// The journal-data world first: it hands zustand its small React when zustand first loads.
+const W = require("../journal-data/world.cjs");
+const P = require("../playback/world.cjs");
+
+const REPO = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
+const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
+let passed = 0;
+const failures = [];
+let running = null;
+let finished = false;
+let stopped = false;
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
+const CHECK_LIMIT_MS = 30_000;
+process.on("exit", () => {
+  if (finished) return;
+  fs.writeSync(1, `${passed} passed, stopped while running: ${running}\n`);
+  process.exitCode = 1;
+});
+
+// What must never reach the development log: an account, a token, a plan, a journey, a date, an identifier or a place in
+// the Bible.
+const FORBIDDEN_IN_LOGS = ["user_a", "user_b", "tokA", "Genesis", "Matthew", "Psalm", "balanced-", "traditional-", "2026-", "2027-"];
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+function assertQuiet(lines) {
+  for (const line of lines) {
+    for (const word of FORBIDDEN_IN_LOGS) {
+      assert.ok(!line.includes(word), `the development log holds "${word}": ${line.slice(0, 120)}`);
+    }
+    assert.ok(!UUID.test(line), `the development log holds an id: ${line.slice(0, 120)}`);
+  }
+}
+
+const wanted = (name) =>
+  process.env.ONLY === undefined || process.env.ONLY.split("|").some((part) => name.includes(part));
+let pendingLimit;
+const limitAfter = () =>
+  new Promise((_, reject) => {
+    pendingLimit = realSetTimeout(
+      () => reject(new Error("the check never finished: a promise was never settled")),
+      CHECK_LIMIT_MS,
+    );
+  });
+function record(name, error) {
+  failures.push(`${name}\n    ${String(error && error.stack ? error.stack : error).split("\n").slice(0, 7).join("\n    ")}`);
+  if (process.env.FAILFAST) stopped = true;
+}
+function timing(name, startedAt) {
+  if (process.env.TIMINGS) {
+    process.stderr.write(`${Number((process.hrtime.bigint() - startedAt) / 1000000n)} ms  ${name.slice(0, 90)}\n`);
+  }
+}
+
+// ------------------------------------------------------------------ expo-audio's playlist, shaped like iOS
+// `durationOf(uri)` is the length of a track in milliseconds (a check sets a recording's; the voice's parts are the fake
+// server's thirty seconds). The playlist moves on the virtual clock: every `updateInterval` it reports, and at a track's
+// end it advances to the next (a trackChanged, as AVQueuePlayer's current item changes) or, on the last, stops and reports
+// didJustFinish. A track added once the queue has ended becomes the current one (AVQueuePlayer's insert after nil), and
+// play() is needed. skipTo to another index is a trackChanged; to the same index a report alone.
+function makeAudio(durationOf) {
+  const playlists = [];
+  const modes = [];
+  class FakePlaylist {
+    constructor(options = {}) {
+      this.id = `playlist-${playlists.length + 1}`;
+      this.sources = [];
+      this.updateInterval = options.updateInterval ?? 500;
+      this.loop = options.loop ?? "none";
+      this.currentIndex = 0;
+      this.currentTime = 0;
+      this.playing = false;
+      this.isLoaded = false;
+      this.isBuffering = false;
+      this.playbackRate = 1;
+      this.ended = false;
+      this.released = false;
+      this.timer = null;
+      this.listeners = { playlistStatusUpdate: new Set(), trackChanged: new Set() };
+      this.lockScreen = { active: false, metadata: null, options: null, updates: [], cleared: 0 };
+      this.calls = [];
+      playlists.push(this);
+    }
+    get trackCount() {
+      return this.sources.length;
+    }
+    get duration() {
+      const source = this.sources[this.currentIndex];
+      return source ? durationOf(source.uri) / 1000 : 0;
+    }
+    get currentStatus() {
+      return this.statusOf(false);
+    }
+    statusOf(didJustFinish) {
+      return {
+        id: this.id,
+        currentIndex: this.currentIndex,
+        trackCount: this.trackCount,
+        currentTime: this.currentTime,
+        duration: this.duration,
+        playing: this.playing,
+        isBuffering: this.isBuffering,
+        isLoaded: this.isLoaded,
+        playbackRate: this.playbackRate,
+        muted: false,
+        volume: 1,
+        loop: this.loop,
+        didJustFinish,
+      };
+    }
+    addListener(event, fn) {
+      this.listeners[event].add(fn);
+      return { remove: () => this.listeners[event].delete(fn) };
+    }
+    emitStatus(didJustFinish = false) {
+      const status = this.statusOf(didJustFinish);
+      for (const fn of [...this.listeners.playlistStatusUpdate]) fn(status);
+    }
+    emitTrackChanged(previousIndex, currentIndex) {
+      for (const fn of [...this.listeners.trackChanged]) fn({ previousIndex, currentIndex });
+    }
+    play() {
+      this.calls.push("play");
+      if (this.released) throw new Error("the playlist was released");
+      if (this.sources.length === 0 || this.ended) return;
+      this.playing = true;
+      this.isLoaded = true;
+      this.startTimer();
+      this.emitStatus();
+    }
+    pause() {
+      this.calls.push("pause");
+      if (this.released) throw new Error("the playlist was released");
+      this.playing = false;
+      this.stopTimer();
+      this.emitStatus();
+    }
+    startTimer() {
+      this.stopTimer();
+      this.timer = setInterval(() => this.tick(), this.updateInterval);
+    }
+    stopTimer() {
+      if (this.timer !== null) {
+        clearInterval(this.timer);
+        this.timer = null;
+      }
+    }
+    tick() {
+      if (!this.playing) return;
+      this.currentTime += (this.updateInterval / 1000) * this.playbackRate;
+      if (this.currentTime + 1e-9 >= this.duration) {
+        const done = this.currentIndex;
+        if (done < this.sources.length - 1) {
+          this.currentIndex = done + 1;
+          this.currentTime = 0;
+          this.emitTrackChanged(done, this.currentIndex);
+          this.emitStatus();
+        } else {
+          this.playing = false;
+          this.ended = true;
+          this.currentTime = this.duration;
+          this.stopTimer();
+          this.emitStatus(true);
+        }
+        return;
+      }
+      this.emitStatus();
+    }
+    add(source) {
+      this.calls.push(`add ${source.uri}`);
+      if (this.released) throw new Error("the playlist was released");
+      this.sources.push(source);
+      if (this.ended) {
+        const previous = this.currentIndex;
+        this.currentIndex = this.sources.length - 1;
+        this.currentTime = 0;
+        this.ended = false;
+        this.emitTrackChanged(previous, this.currentIndex);
+      }
+      this.emitStatus();
+    }
+    remove(index) {
+      this.calls.push(`remove ${index}`);
+      if (index < 0 || index >= this.sources.length) return;
+      if (index <= this.currentIndex) throw new Error("the fake removes only a track after the current one");
+      this.sources.splice(index, 1);
+      this.emitStatus();
+    }
+    skipTo(index) {
+      this.calls.push(`skipTo ${index}`);
+      if (index < 0 || index >= this.sources.length) return;
+      const wasPlaying = this.playing;
+      const previous = this.currentIndex;
+      this.currentIndex = index;
+      this.currentTime = 0;
+      this.ended = false;
+      if (previous !== index) this.emitTrackChanged(previous, index);
+      if (wasPlaying) {
+        this.playing = true;
+        this.startTimer();
+      }
+      this.emitStatus();
+    }
+    async seekTo(seconds) {
+      this.calls.push(`seekTo ${seconds}`);
+      this.currentTime = Math.min(Math.max(0, seconds), this.duration);
+      this.emitStatus();
+    }
+    setActiveForLockScreen(active, metadata, options) {
+      this.lockScreen.active = active;
+      this.lockScreen.metadata = metadata ?? null;
+      this.lockScreen.options = options ?? null;
+    }
+    updateLockScreenMetadata(metadata) {
+      this.lockScreen.updates.push(metadata);
+      this.lockScreen.metadata = metadata;
+    }
+    clearLockScreenControls() {
+      this.lockScreen.cleared += 1;
+      this.lockScreen.active = false;
+    }
+    destroy() {
+      this.calls.push("destroy");
+      this.released = true;
+      this.playing = false;
+      this.stopTimer();
+    }
+  }
+  return {
+    module: {
+      createAudioPlaylist: (options) => new FakePlaylist(options),
+      setAudioModeAsync: async (mode) => void modes.push(mode),
+      // constants/audio.ts names the recorder's format at load.
+      AudioQuality: { HIGH: 96 },
+      IOSOutputFormat: { MPEG4AAC: "aac " },
+    },
+    playlists,
+    modes,
+    live: () => playlists.filter((playlist) => !playlist.released).at(-1) ?? null,
+  };
+}
+
+// ------------------------------------------------------------------ the rig: the fakes one check's world runs on
+function makeRig() {
+  const { fs: files, script: fsScript, calls: fsCalls } = P.makePlaybackFs();
+  const durations = new Map();
+  const audio = makeAudio((uri) => durations.get(uri) ?? W.READING_PART_MS);
+  const player = { pauses: 0, stops: 0, status: "paused", listeners: new Set() };
+  const bed = { ambientStops: 0, previewStops: 0, previewing: false, listeners: new Set() };
+  const sample = { stops: 0, playing: false, listeners: new Set() };
+  const subscribe = (set) => (fn) => {
+    set.add(fn);
+    return () => set.delete(fn);
+  };
+  const fakes = {
+    "expo-audio": audio.module,
+    "expo-file-system": { File: files.File, Directory: files.Directory, Paths: files.Paths },
+    "expo-asset": { Asset: { fromModule: () => ({ localUri: null, downloadAsync: async () => undefined }) } },
+    "@/constants/images": { images: {}, playerScenes: [], playerSceneSquares: [], readingLockScreenPicture: HERO_SQUARE },
+    "@/store/playerStore": {
+      __esModule: true,
+      usePlayerStore: {
+        getState: () => ({
+          entryId: null,
+          status: player.status,
+          pause: () => void (player.pauses += 1),
+          stop: () => void (player.stops += 1),
+        }),
+        subscribe: subscribe(player.listeners),
+      },
+    },
+    "@/services/ambientPlayer": {
+      __esModule: true,
+      stopAmbient: () => void (bed.ambientStops += 1),
+      stopPreview: () => void (bed.previewStops += 1),
+      isPreviewing: () => bed.previewing,
+      subscribePreview: subscribe(bed.listeners),
+    },
+    "@/services/samplePlayer": {
+      __esModule: true,
+      stopSample: () => void (sample.stops += 1),
+      isSamplePlaying: () => sample.playing,
+      subscribeSample: subscribe(sample.listeners),
+    },
+  };
+  return {
+    fakes,
+    files,
+    fsScript,
+    fsCalls,
+    durations,
+    audio,
+    player,
+    bed,
+    sample,
+    // A devotional starts (the player store reports "playing", once per report while it plays).
+    devotionalPlays() {
+      player.status = "playing";
+      for (const fn of [...player.listeners]) fn({ status: "playing" });
+    },
+    previewStarts() {
+      bed.previewing = true;
+      for (const fn of [...bed.listeners]) fn();
+    },
+    sampleStarts() {
+      sample.playing = true;
+      for (const fn of [...sample.listeners]) fn();
+    },
+  };
+}
+
+// A check on the journal-data world with the rig's fakes and the real reading player.
+async function test(name, run, options = {}) {
+  if (!wanted(name) || stopped) return;
+  const startedAt = process.hrtime.bigint();
+  running = name;
+  W.installClock();
+  W.installVirtualDate();
+  W.clock.now = options.now ?? W.BASE;
+  const rig = makeRig();
+  const w = W.makeLiveWorld({ ...options, readingPlayer: "real", fakes: { ...rig.fakes, ...(options.fakes ?? {}) } });
+  w.rig = rig;
+  try {
+    if (options.signIn !== false) await w.signIn();
+    await Promise.race([run(w), limitAfter()]);
+    assert.deepEqual(w.server.state.violations, [], "the app sent something the database or AGENTS.md refuses");
+    assertQuiet(w.logs);
+    passed += 1;
+  } catch (error) {
+    record(name, error);
+  } finally {
+    realClearTimeout(pendingLimit);
+    w.close();
+    W.uninstallVirtualDate();
+    W.uninstallClock();
+    timing(name, startedAt);
+  }
+}
+
+// A check on the shipped files alone.
+async function ftest(name, run) {
+  if (!wanted(name) || stopped) return;
+  const startedAt = process.hrtime.bigint();
+  running = name;
+  try {
+    await run();
+    passed += 1;
+  } catch (error) {
+    record(name, error);
+  } finally {
+    timing(name, startedAt);
+  }
+}
+
+// ------------------------------------------------------------------ helpers
+const PLAN = "balanced-1-year";
+const PLAN_NAME = "Balanced reading · 1 year";
+// The reading plans' hero in its square crop, as constants/images exports it (a bundled picture is a number), and the file the
+// phone makes of it.
+const HERO_SQUARE = 77;
+const HERO_SQUARE_URL = "file:///assets/reading-hero-square.jpg";
+const DAY_N = 298;
+const FOLDER = "file:///cache/reading/";
+const DAY = (year, month, day) => ({ year, month, day });
+const svc = (w) => w.use("@/services/readingPlayer");
+const store = (w) => w.use("@/store/readingPlayerStore").useReadingPlayerStore;
+const state = (w) => store(w).getState();
+const repo = (w) => w.use("@/data/readingRepository");
+const utils = (w) => w.use("@/utils/readingAudio");
+const live = (w) => w.rig.audio.live();
+const calls = (w) => w.server.state.functionCalls.filter((c) => c.name === "read-bible-audio").map((c) => c.body);
+const setOnline = (w, online) => w.use("@/store/offlineStore").useOfflineStore.getState().setNet(online, online);
+const kept = (w) =>
+  [...w.rig.files.files.keys()].filter((uri) => uri.startsWith(FOLDER)).map((uri) => uri.slice(FOLDER.length)).sort();
+const ticks = async (w, journeyId) =>
+  (await repo(w).readTicks(journeyId)).filter((tick) => tick.day === DAY_N).map((tick) => tick.position).sort();
+const partUri = (position, part, recorded = false) => `${FOLDER}${PLAN}-${DAY_N}-${position}-${part}.${recorded ? "mp3" : "wav"}`;
+const partBody = (position, part) => ({ planId: PLAN, day: DAY_N, position, part });
+const dayOf = (journeyId, extra = {}) => ({
+  journeyId,
+  planId: PLAN,
+  planName: PLAN_NAME,
+  day: DAY_N,
+  finished: false,
+  readings: [
+    { position: 0, label: "Genesis 48", read: false },
+    { position: 1, label: "Matthew 18", read: false },
+  ],
+  ...extra,
+});
+
+// Lets the app settle until a condition holds (a few hundred rounds of the event loop at most).
+async function until(check, what, rounds = 400) {
+  for (let i = 0; i < rounds; i += 1) {
+    if (await check()) return;
+    await W.settle(2);
+  }
+  throw new Error(`never happened: ${what}`);
+}
+const playing = (w) => until(() => state(w).status === "playing" && live(w)?.playing === true, "the voice playing");
+
+// A journey on the phone and the day started, with the first part playing and the one after it queued.
+async function started(w, extra = {}) {
+  const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+  const day = dayOf(journey.id, extra);
+  await svc(w).startReadings(day);
+  await playing(w);
+  await until(() => live(w).sources.length === 2, "one part queued ahead");
+  return { journey, day };
+}
+
+// ================================================================== the pure rules
+async function pureChecks() {
+  await test("pure: the day is heard from the first reading not yet read, a later one already ticked passed over (the whole day when all are read); the next part follows the reading's count and then the next reading; the last part and the reading after; a part's file is the plan, the day, the position and the part", async (w) => {
+    const u = utils(w);
+    const readings = [
+      { position: 0, label: "A", read: true },
+      { position: 1, label: "B", read: false },
+      { position: 2, label: "C", read: false },
+    ];
+    assert.deepEqual(u.listeningOrder(readings), [1, 2]);
+    assert.deepEqual(u.listeningOrder([...readings, { position: 3, label: "D", read: true }, { position: 4, label: "E", read: false }]), [1, 2, 4], "a later reading already ticked is passed over");
+    assert.deepEqual(u.listeningOrder(readings.map((r) => ({ ...r, read: true }))), [0, 1, 2]);
+    assert.deepEqual(u.listeningOrder([]), []);
+    assert.deepEqual(u.readingsWithTicks([{ label: "A" }, { label: "B" }], [{ day: 3, position: 1 }, { day: 4, position: 0 }], 3), [
+      { position: 0, label: "A", read: false },
+      { position: 1, label: "B", read: true },
+    ]);
+    const audio = new Map([[1, { parts: 2, durations: new Map(), estimateMs: null }]]);
+    assert.deepEqual(u.nextPartToQueue([1, 2], [], audio), { position: 1, part: 1 }, "the first part of the first reading");
+    assert.deepEqual(u.nextPartToQueue([1, 2], [{ position: 1, part: 1 }], audio), { position: 1, part: 2 }, "the reading's next part");
+    assert.deepEqual(u.nextPartToQueue([1, 2], [{ position: 1, part: 1 }, { position: 1, part: 2 }], audio), { position: 2, part: 1 }, "then the next reading");
+    assert.deepEqual(u.nextPartToQueue([1, 2], [{ position: 2, part: 1 }], audio), { position: 2, part: 2 }, "a count not known yet asks for the next part");
+    assert.equal(u.nextPartToQueue([1, 2], [{ position: 2, part: 1 }], new Map([[2, { parts: 1, durations: new Map(), estimateMs: null }]])), null, "the day's end");
+    assert.equal(u.nextPartToQueue([], [], audio), null);
+    assert.deepEqual(u.readingAfter([1, 2], 1), { position: 2, part: 1 });
+    assert.equal(u.readingAfter([1, 2], 2), null);
+    assert.equal(u.readingAfter([1, 2], 7), null);
+    assert.equal(u.isLastPart({ position: 1, part: 2 }, audio), true);
+    assert.equal(u.isLastPart({ position: 1, part: 1 }, audio), false);
+    assert.equal(u.isLastPart({ position: 2, part: 1 }, audio), false, "not known is not last");
+    assert.equal(u.partFileName("balanced-1-year", 298, 1, 2, false), "balanced-1-year-298-1-2.wav");
+    assert.equal(u.partFileName("balanced-1-year", 298, 0, 1, true), "balanced-1-year-298-0-1.mp3");
+  });
+
+  await test("pure: the time heard counts the parts before; a reading's length is the sum once every part is known, else the estimate and never under what is known; a moment falls in a part on the phone or at the end of the last; the speed cycles 0.8, 1, 1.2", async (w) => {
+    const u = utils(w);
+    const audio = { parts: 3, durations: new Map([[1, 30_000], [2, 20_000]]), estimateMs: 70_000 };
+    assert.equal(u.timeHeardMs(audio, 1, 5_000), 5_000);
+    assert.equal(u.timeHeardMs(audio, 2, 5_000), 35_000);
+    assert.equal(u.timeHeardMs(audio, 3, 0), 50_000);
+    assert.equal(u.timeHeardMs(audio, 1, -4), 0);
+    assert.equal(u.readingLengthMs(audio), 70_000, "the estimate while a part is unknown");
+    assert.equal(u.readingLengthMs({ ...audio, estimateMs: 40_000 }), 50_000, "never under what is known");
+    assert.equal(u.readingLengthMs({ ...audio, durations: new Map([[1, 30_000], [2, 20_000], [3, 25_000]]) }), 75_000, "the sum once all are known");
+    assert.equal(u.readingLengthMs({ parts: null, durations: new Map(), estimateMs: null }), null);
+    assert.equal(u.readingLengthMs({ parts: null, durations: new Map([[1, 30_000]]), estimateMs: null }), 30_000);
+    assert.deepEqual(u.partAt(audio, 10_000, 2), { part: 1, offsetMs: 10_000 });
+    assert.deepEqual(u.partAt(audio, 30_000, 2), { part: 2, offsetMs: 0 });
+    assert.deepEqual(u.partAt(audio, 45_000, 2), { part: 2, offsetMs: 15_000 });
+    assert.deepEqual(u.partAt(audio, 100_000, 2), { part: 2, offsetMs: 20_000 }, "past the parts on the phone: the end of the last");
+    assert.deepEqual(u.partAt(audio, 100_000, 1), { part: 1, offsetMs: 30_000 });
+    assert.deepEqual(u.partAt(audio, 0, 0), { part: 1, offsetMs: 0 });
+    assert.deepEqual([0.8, 1, 1.2].map(u.nextRate), [1, 1.2, 0.8]);
+  });
+}
+
+// ================================================================== the player
+async function playerChecks() {
+  await test("start: the first part is asked for by its place in the plan alone and downloaded whole into the cache, one part is kept queued ahead and the next reading's first part fetched when the last part is queued, the other sounds are quieted, the playback mode is set, the playlist takes the lock screen with the reading's label and the plan's name, and the event says the voice alone", async (w) => {
+    const { journey } = await started(w);
+    await until(() => calls(w).length === 3, "three parts asked for");
+    assert.deepEqual(calls(w), [partBody(0, 1), partBody(0, 2), partBody(1, 1)]);
+    assert.deepEqual(live(w).sources.map((s) => s.uri), [partUri(0, 1), partUri(0, 2)]);
+    await until(() => kept(w).length === 3, "three files kept");
+    assert.deepEqual(kept(w), [`${PLAN}-${DAY_N}-0-1.wav`, `${PLAN}-${DAY_N}-0-2.wav`, `${PLAN}-${DAY_N}-1-1.wav`]);
+    assert.ok(w.rig.fsCalls.downloads.every((d) => d.to.endsWith(".part") && d.options.idempotent === true), "downloaded to a .part file first");
+    assert.deepEqual([w.rig.player.pauses, w.rig.bed.ambientStops, w.rig.bed.previewStops, w.scholarAudio.stops, w.rig.sample.stops], [1, 1, 1, 1, 1], "the other sounds quieted once");
+    assert.equal(w.rig.audio.modes.length, 1);
+    assert.equal(w.rig.audio.modes[0].allowsRecording, false);
+    assert.equal(w.rig.audio.modes[0].shouldPlayInBackground, true);
+    assert.equal(live(w).lockScreen.active, true);
+    assert.deepEqual(live(w).lockScreen.metadata, { title: "Genesis 48", artist: `GraceHush • ${PLAN_NAME}` });
+    assert.equal(live(w).lockScreen.options.seekForwardIntervalSeconds, 15);
+    assert.equal(live(w).playbackRate, 1);
+    const s = state(w);
+    assert.deepEqual(
+      [s.journeyId, s.day, s.planName, s.position, s.label, s.readingIndex, s.readingCount, s.part, s.parts, s.durationMs, s.status],
+      [journey.id, DAY_N, PLAN_NAME, 0, "Genesis 48", 0, 2, 1, 2, 60_000, "playing"],
+    );
+    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]]);
+    assert.deepEqual(await ticks(w, journey.id), []);
+  });
+
+  const lookedUp = [];
+  await test("lock screen: the readings show the reading plans' hero in its square crop, added once it is ready, looked up once and kept when the next reading's words change", async (w) => {
+    await started(w);
+    await until(() => live(w).lockScreen.updates.length === 1, "the picture added");
+    assert.deepEqual(live(w).lockScreen.metadata, { title: "Genesis 48", artist: `GraceHush • ${PLAN_NAME}`, artworkUrl: HERO_SQUARE_URL });
+    await W.advance(30_000);
+    await W.advance(10_000);
+    await W.advance(20_000);
+    await until(() => state(w).label === "Matthew 18", "the next reading");
+    assert.deepEqual(live(w).lockScreen.updates.at(-1), { title: "Matthew 18", artist: `GraceHush • ${PLAN_NAME}`, artworkUrl: HERO_SQUARE_URL });
+    assert.deepEqual(lookedUp, [HERO_SQUARE], "the square looked up once, and no other picture");
+  }, {
+    fakes: {
+      "expo-asset": {
+        Asset: {
+          fromModule: (module) => {
+            lookedUp.push(module);
+            return { localUri: module === HERO_SQUARE ? HERO_SQUARE_URL : null, downloadAsync: async () => undefined };
+          },
+        },
+      },
+    },
+  });
+
+  await test("play: a reading heard to the end of its last part is ticked on the phone through the repository and the next plays on with the lock screen's words changed; the time heard and the length are the reading's; the day's last reading ends the day with one reading_day_completed, and play again starts the day over with no new request", async (w) => {
+    const { journey } = await started(w);
+    await W.advance(30_000);
+    assert.equal(live(w).currentIndex, 1, "on the second part");
+    assert.deepEqual([state(w).position, state(w).part, state(w).positionMs, state(w).durationMs], [0, 2, 30_000, 60_000]);
+    assert.deepEqual(await ticks(w, journey.id), [], "not ticked before its last part ends");
+    await W.advance(10_000);
+    assert.equal(state(w).positionMs, 40_000, "the parts before plus the position in this one");
+    await W.advance(20_000);
+    await until(async () => (await ticks(w, journey.id)).length === 1, "the first reading ticked");
+    assert.deepEqual(await ticks(w, journey.id), [0]);
+    assert.deepEqual([state(w).position, state(w).label, state(w).readingIndex, state(w).part], [1, "Matthew 18", 1, 1]);
+    assert.deepEqual(live(w).lockScreen.updates.at(-1), { title: "Matthew 18", artist: `GraceHush • ${PLAN_NAME}` });
+    await until(() => calls(w).length === 4, "the second reading's second part asked for");
+    assert.deepEqual(calls(w).at(-1), partBody(1, 2));
+    assert.equal(w.analyticsCalls.length, 1, "no event until the day is complete");
+    await W.advance(60_000);
+    await until(async () => (await ticks(w, journey.id)).length === 2, "both readings ticked");
+    await until(() => w.analyticsCalls.length === 2, "the day complete");
+    assert.deepEqual(w.analyticsCalls[1], ["reading_day_completed", {}]);
+    assert.deepEqual([state(w).status, state(w).positionMs, live(w).playing], ["done", 60_000, false]);
+    assert.equal(live(w).calls.filter((c) => c === "play").length, 1, "played once, never again after the end");
+    const old = live(w);
+    svc(w).playReadings();
+    await playing(w);
+    assert.notEqual(live(w), old, "a new playlist for the new listen");
+    assert.equal(old.released, true);
+    assert.deepEqual([state(w).position, state(w).readingCount], [0, 2], "the whole day again");
+    assert.equal(calls(w).length, 4, "every part is kept: no request");
+  });
+
+  await test("skip: next moves to the next reading's first part without ticking the one left; previous returns to the reading before and what was queued after it leaves, so the day goes on in order; a skipped reading is never ticked", async (w) => {
+    const { journey } = await started(w);
+    await W.advance(10_000);
+    svc(w).nextReading();
+    await until(() => state(w).position === 1 && live(w).currentIndex === 2, "on the second reading");
+    assert.deepEqual([state(w).part, state(w).positionMs, state(w).label], [1, 0, "Matthew 18"]);
+    assert.deepEqual(live(w).sources.slice(0, 3).map((s) => s.uri), [partUri(0, 1), partUri(0, 2), partUri(1, 1)]);
+    assert.equal(calls(w).filter((c) => c.position === 1 && c.part === 1).length, 1, "the part fetched ahead needed no request");
+    assert.deepEqual(await ticks(w, journey.id), [], "the reading left is not ticked");
+    await W.advance(5_000);
+    const skips = live(w).calls.filter((c) => c.startsWith("skipTo")).length;
+    svc(w).previousReading();
+    await until(() => state(w).position === 0 && live(w).currentIndex === 0, "back on the first reading");
+    await until(() => live(w).sources.map((s) => s.uri).join() === [partUri(0, 1), partUri(0, 2)].join(), "its second part queued again");
+    assert.equal(state(w).positionMs, 0);
+    assert.equal(live(w).calls.filter((c) => c.startsWith("skipTo")).length, skips + 1);
+    svc(w).previousReading();
+    await W.settle(4);
+    assert.equal(live(w).calls.filter((c) => c.startsWith("skipTo")).length, skips + 1, "nothing before the first reading");
+    await W.advance(60_000);
+    await until(async () => (await ticks(w, journey.id)).length === 1, "the first reading ticked after all");
+    assert.deepEqual(await ticks(w, journey.id), [0]);
+    assert.equal(state(w).position, 1, "the second reading plays on");
+    await until(() => calls(w).length === 4, "its second part asked for");
+    assert.equal(w.analyticsCalls.length, 1);
+  });
+
+  await test("seek: a moment within the reading moves among the parts on the phone with the time heard counting the parts before; a moment past them lands at the end of the last, and the reading ends from there", async (w) => {
+    const { journey } = await started(w);
+    await W.advance(5_000);
+    svc(w).seekReadingTo(45_000);
+    await until(() => live(w).currentIndex === 1 && live(w).currentTime === 15, "in the second part at fifteen seconds");
+    assert.equal(state(w).positionMs, 45_000);
+    assert.equal(live(w).playing, true);
+    svc(w).seekReadingTo(100_000);
+    await until(() => live(w).currentTime === 30, "at the end of the last part on the phone");
+    assert.equal(state(w).positionMs, 60_000);
+    await W.advance(500);
+    await until(async () => (await ticks(w, journey.id)).length === 1, "the reading ticked");
+    assert.equal(state(w).position, 1);
+  });
+
+  await test("speed: the rate is applied to the playlist at once, kept on the phone alone and used by the next listen", async (w) => {
+    await started(w);
+    svc(w).setReadingRate(1.2);
+    assert.equal(live(w).playbackRate, 1.2);
+    assert.equal(state(w).rate, 1.2);
+    assert.deepEqual(store(w).persist.getOptions().partialize(state(w)), { rate: 1.2 }, "the speed alone is persisted");
+    svc(w).stopReadings();
+    assert.equal(state(w).rate, 1.2, "a stop keeps the speed");
+    const { data: other } = await repo(w).startReadingJourney("traditional-order", DAY(2026, 1, 1));
+    await svc(w).startReadings({ ...dayOf(other.id), planId: "traditional-order", planName: "Traditional order · 1 year" });
+    await playing(w);
+    assert.equal(live(w).playbackRate, 1.2);
+  });
+
+  await test("offline: with no connection and nothing on the phone the player says offline and plays when told to try again; the parts on the phone play with no request and the player says offline at the first part it does not have, then goes on when the connection returns", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    const day = dayOf(journey.id);
+    setOnline(w, false);
+    await svc(w).startReadings(day);
+    await until(() => state(w).status === "offline", "offline");
+    assert.equal(calls(w).length, 0);
+    assert.equal(live(w).calls.includes("play"), false);
+    assert.equal(state(w).label, "Genesis 48");
+    setOnline(w, true);
+    svc(w).retryReadings();
+    await playing(w);
+    await until(() => calls(w).length === 3, "the parts asked for once online");
+    svc(w).stopReadings();
+    assert.equal(state(w).status, "idle");
+    setOnline(w, false);
+    await svc(w).startReadings(day);
+    await playing(w);
+    assert.equal(calls(w).length, 3, "the parts on the phone need no request");
+    await W.advance(60_000);
+    await until(async () => (await ticks(w, journey.id)).length === 1, "the first reading ticked offline");
+    assert.equal(state(w).position, 1, "the second reading's first part, fetched ahead, plays");
+    await W.advance(30_000);
+    await until(() => state(w).status === "offline", "offline at the part the phone does not have");
+    assert.deepEqual([state(w).position, state(w).part], [1, 1]);
+    assert.equal(calls(w).length, 3);
+    setOnline(w, true);
+    svc(w).retryReadings();
+    await playing(w);
+    await until(() => calls(w).length === 4, "the missing part asked for");
+    assert.deepEqual(calls(w).at(-1), partBody(1, 2));
+    await W.advance(30_000);
+    await until(() => state(w).status === "done", "the day done");
+    assert.deepEqual(await ticks(w, journey.id), [0, 1]);
+  });
+
+  await test("offline, parts kept from an earlier listen (the app was reopened): they play with the count unknown and the reading is not ticked at its end; online again the server says there is no further part, so the reading is ticked and the day goes on", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    w.rig.files.dirs.add(FOLDER.slice(0, -1));
+    w.rig.files.put(partUri(0, 1), 50_000);
+    w.rig.files.put(partUri(0, 2), 50_000);
+    setOnline(w, false);
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    assert.equal(calls(w).length, 0);
+    assert.deepEqual([state(w).parts, state(w).durationMs], [null, 30_000], "the count unknown, the length what the player measured");
+    await W.advance(60_000);
+    await until(() => state(w).status === "offline", "offline at the part after the ones on the phone");
+    assert.deepEqual(await ticks(w, journey.id), [], "not ticked while the count is unknown");
+    setOnline(w, true);
+    svc(w).retryReadings();
+    await until(async () => (await ticks(w, journey.id)).length === 1, "ticked once the server says the reading ended");
+    assert.deepEqual(calls(w).slice(0, 2), [partBody(0, 3), partBody(1, 1)], "the part after, then the next reading");
+    await playing(w);
+    assert.equal(state(w).position, 1);
+  });
+
+  await test("failures: a server error says failed and Try again asks once more; the switch off says unavailable; a download that is not audio is failed and not kept; nothing is ticked and no event is sent", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    w.server.state.functions["read-bible-audio"].push(() => W.fnError(500, "INTERNAL"));
+    await svc(w).startReadings(dayOf(journey.id));
+    await until(() => state(w).status === "failed", "failed");
+    assert.equal(w.analyticsCalls.length, 0);
+    svc(w).retryReadings();
+    await playing(w);
+    assert.equal(calls(w).length >= 2, true, "asked again");
+    svc(w).stopReadings();
+    w.server.state.functions["read-bible-audio"].push(() => W.fnError(503, "AUDIO_OFF"));
+    await svc(w).startReadings(dayOf(journey.id, { day: 299 }));
+    await until(() => state(w).status === "unavailable", "unavailable");
+    assert.equal(live(w).calls.includes("play"), false);
+    svc(w).stopReadings();
+    // Too small to be audio, twice: the try and its retry after 1.5 s.
+    w.rig.fsScript.downloads.push({ bytes: 100 }, { bytes: 100 });
+    await svc(w).startReadings(dayOf(journey.id, { day: 300 }));
+    await until(() => w.rig.fsCalls.downloads.filter((d) => d.to.includes(`-300-`)).length === 1, "the first try");
+    await W.advance(1_500);
+    await until(() => state(w).status === "failed", "failed on a download that is not audio");
+    assert.equal(kept(w).length, 0, "nothing kept");
+    assert.deepEqual(await repo(w).readTicks(journey.id), []);
+    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]], "the one listen that played");
+  });
+
+  await test("a dropped download is tried again once more after 1.5 s, and no failure is shown before that", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    w.rig.fsScript.downloads.push({ error: "The network connection was lost." });
+    await svc(w).startReadings(dayOf(journey.id));
+    await until(() => w.rig.fsCalls.downloads.length === 1, "the first download tried");
+    await W.settle(10);
+    assert.equal(state(w).status, "loading", "still preparing, no failure shown before the retry");
+    assert.equal(w.rig.fsCalls.downloads.length, 1, "the retry waits");
+    await W.advance(1_500);
+    await playing(w);
+    const first = w.rig.fsCalls.downloads.filter((d) => d.to === `${partUri(0, 1)}.part`);
+    assert.equal(first.length, 2, "the first part was downloaded twice");
+    assert.equal(calls(w).filter((c) => c.position === 0 && c.part === 1).length, 1, "the server was asked once");
+    assert.equal(kept(w).includes(partUri(0, 1).slice(FOLDER.length)), true, "the part is kept");
+  });
+
+  await test("a part that fails while another plays is asked for again when the sound runs out, and failed only when that fails too", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    // Part 1 arrives; part 2 fails twice (the try and its retry) while part 1 plays.
+    w.rig.fsScript.downloads.push({}, { error: "lost" }, { error: "lost" });
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    await until(() => calls(w).filter((c) => c.position === 0 && c.part === 2).length === 1, "part 2 asked for");
+    await W.advance(1_500);
+    await W.settle(10);
+    assert.equal(w.rig.fsScript.downloads.length, 0, "both tries of part 2 were used up");
+    assert.equal(live(w).sources.length, 1, "part 2 was not queued");
+    assert.equal(state(w).status, "playing", "nothing said while part 1 plays");
+    await W.advance(30_000);
+    await until(() => calls(w).filter((c) => c.position === 0 && c.part === 2).length === 2, "asked once more at the end");
+    await playing(w);
+    assert.equal(state(w).part, 2, "part 2 plays");
+    assert.equal(live(w).sources.length >= 2, true, "part 2 queued");
+    svc(w).stopReadings();
+    // Another day: the ask at the end fails too (both tries), and only then the word is said.
+    w.rig.fsScript.downloads.push({}, { error: "lost" }, { error: "lost" }, { error: "lost" }, { error: "lost" });
+    await svc(w).startReadings(dayOf(journey.id, { day: 299 }));
+    await playing(w);
+    await until(() => calls(w).filter((c) => c.day === 299 && c.part === 2).length === 1, "part 2 of day 299 asked for");
+    await W.advance(1_500);
+    await W.settle(10);
+    assert.equal(state(w).status, "playing", "nothing said while part 1 plays");
+    await W.advance(30_000);
+    await until(() => calls(w).filter((c) => c.day === 299 && c.part === 2).length === 2, "asked once more at the end");
+    await W.advance(1_500);
+    await until(() => state(w).status === "failed", "failed once the second ask fails too");
+    assert.equal(w.rig.fsScript.downloads.length, 0, "every scripted try was used");
+    assert.deepEqual(await repo(w).readTicks(journey.id), [], "nothing ticked: no reading played to its last part's end");
+  });
+
+  await test("one sound at a time: a devotional that starts, an ambient preview or a sample pauses the readings; play goes on and quiets the others again; a devotional's later reports pause nothing twice", async (w) => {
+    await started(w);
+    w.rig.devotionalPlays();
+    await until(() => state(w).status === "paused", "paused by the devotional");
+    assert.equal(live(w).playing, false);
+    const pauses = live(w).calls.filter((c) => c === "pause").length;
+    w.rig.devotionalPlays();
+    w.rig.devotionalPlays();
+    await W.settle(4);
+    assert.equal(live(w).calls.filter((c) => c === "pause").length, pauses, "a report while paused pauses nothing");
+    svc(w).playReadings();
+    await playing(w);
+    assert.equal(w.rig.player.pauses, 2, "the devotional is paused again");
+    w.rig.previewStarts();
+    await until(() => state(w).status === "paused", "paused by the preview");
+    w.rig.bed.previewing = false;
+    svc(w).playReadings();
+    await playing(w);
+    w.rig.sampleStarts();
+    await until(() => state(w).status === "paused", "paused by the sample");
+    svc(w).toggleReadings();
+    await playing(w);
+    svc(w).toggleReadings();
+    await until(() => state(w).status === "paused", "paused by the person");
+    assert.equal(w.analyticsCalls.length, 1, "a resume is no new event");
+  });
+
+  await test("a call that gets no answer is made once more after 1.5 s while online, with no failure shown before that; a kept part plays at once with no second ask", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    const dropped = () => { throw new TypeError("Network request failed"); };
+    w.server.state.functions["read-bible-audio"].push(dropped);
+    await svc(w).startReadings(dayOf(journey.id));
+    await until(() => calls(w).filter((c) => c.position === 0 && c.part === 1).length === 1, "the first ask");
+    await W.settle(10);
+    assert.equal(state(w).status, "loading", "still preparing: no failure shown before the second ask");
+    assert.equal(calls(w).filter((c) => c.position === 0 && c.part === 1).length, 1, "the second ask waits");
+    await W.advance(1_500);
+    await playing(w);
+    assert.equal(calls(w).filter((c) => c.position === 0 && c.part === 1).length, 2, "asked once more");
+    await until(() => live(w).sources.length === 2, "the next part queued");
+    svc(w).stopReadings();
+    // Another day whose first part the phone holds: a call that gets no answer is not made again, the kept part plays at once.
+    w.rig.files.put(`${FOLDER}${PLAN}-299-0-1.wav`, 50_000);
+    w.server.state.functions["read-bible-audio"].push(dropped);
+    await svc(w).startReadings(dayOf(journey.id, { day: 299 }));
+    await playing(w);
+    assert.equal(calls(w).filter((c) => c.day === 299 && c.position === 0 && c.part === 1).length, 1, "one ask, no wait");
+    await W.advance(1_500);
+    await W.settle(10);
+    assert.equal(calls(w).filter((c) => c.day === 299 && c.position === 0 && c.part === 1).length, 1, "and no second ask after the wait");
+    assert.equal(state(w).status, "playing");
+  });
+
+  await test("the lock screen follows the readings back: a devotional that took the card while they were paused gives it up when they play again, with the reading heard", async (w) => {
+    await started(w);
+    const lock = w.use("@/services/lockScreen");
+    svc(w).nextReading();
+    await until(() => state(w).label === "Matthew 18" && live(w).playing === true, "the next reading playing");
+    // A devotional starts: the readings pause, and its player takes the card.
+    w.rig.devotionalPlays();
+    await until(() => state(w).status === "paused", "paused by the devotional");
+    const devotional = { setActiveForLockScreen() {}, updateLockScreenMetadata() {}, clearLockScreenControls() {} };
+    lock.activateLockScreen(devotional, { title: "Hope for Your Sister", subtitle: "GraceHush", scenes: [] });
+    assert.equal(lock.ownsLockScreen(live(w)), false, "the devotional holds the card");
+    svc(w).playReadings();
+    await playing(w);
+    assert.equal(lock.ownsLockScreen(live(w)), true, "the card is the readings' again");
+    assert.deepEqual(live(w).lockScreen.metadata, { title: "Matthew 18", artist: `GraceHush • ${PLAN_NAME}` }, "with the reading heard");
+    // Paused by the person and played again: the card is already theirs, so it is not set twice.
+    svc(w).toggleReadings();
+    await until(() => state(w).status === "paused", "paused by the person");
+    svc(w).toggleReadings();
+    await playing(w);
+    assert.equal(lock.ownsLockScreen(live(w)), true);
+  });
+
+  await test("stop and sign-out: stop releases the playlist and its lock-screen card and keeps the files; another day's start lets the day before's files go; clearReadingAudio deletes them all; a part that arrives after a stop is dropped", async (w) => {
+    const { day } = await started(w);
+    const old = live(w);
+    svc(w).stopReadings();
+    assert.equal(state(w).status, "idle");
+    assert.equal(old.released, true);
+    assert.equal(old.lockScreen.cleared, 1);
+    await until(() => kept(w).length === 3, "the files kept");
+    await svc(w).startReadings({ ...day, day: 299 });
+    await playing(w);
+    assert.ok(kept(w).length >= 1 && kept(w).every((name) => name.startsWith(`${PLAN}-299-`)), `only the new day's files: ${kept(w).join(", ")}`);
+    svc(w).stopReadings();
+    await svc(w).clearReadingAudio();
+    assert.deepEqual(kept(w), []);
+    assert.equal(w.rig.files.dirs.has(FOLDER.slice(0, -1)), false);
+    let release;
+    w.server.state.gate = new Promise((resolve) => (release = resolve));
+    await svc(w).startReadings(day);
+    await W.settle(5);
+    assert.equal(state(w).status, "loading");
+    const waiting = live(w);
+    svc(w).stopReadings();
+    release();
+    w.server.state.gate = null;
+    await W.settle(30);
+    assert.equal(state(w).status, "idle");
+    assert.equal(waiting.calls.some((c) => c.startsWith("add")), false, "the late part never joined the released playlist");
+  });
+
+  await test("order: a later reading already ticked by hand is passed over and never asked for, and the day completes when the listen ticks the rest", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    await repo(w).setReadingRead(journey.id, DAY_N, 0, true);
+    await repo(w).setReadingRead(journey.id, DAY_N, 2, true);
+    const readings = [
+      { position: 0, label: "Genesis 48", read: true },
+      { position: 1, label: "Genesis 49", read: false },
+      { position: 2, label: "Matthew 18", read: true },
+      { position: 3, label: "Matthew 19", read: false },
+    ];
+    await svc(w).startReadings(dayOf(journey.id, { readings }));
+    await playing(w);
+    assert.deepEqual([state(w).position, state(w).label, state(w).readingIndex, state(w).readingCount], [1, "Genesis 49", 0, 2]);
+    await W.advance(60_000);
+    await until(() => state(w).position === 3, "the next reading not ticked");
+    assert.deepEqual(await ticks(w, journey.id), [0, 1, 2]);
+    assert.equal(w.analyticsCalls.length, 1, "not complete yet");
+    await W.advance(60_000);
+    await until(() => state(w).status === "done", "done");
+    assert.deepEqual(await ticks(w, journey.id), [0, 1, 2, 3]);
+    assert.equal(calls(w).some((c) => c.position === 2), false, "the ticked reading is never asked for");
+    assert.deepEqual(w.analyticsCalls.at(-1), ["reading_day_completed", {}]);
+  });
+
+  await test("finished plan: the day plays and nothing is ticked, with no completion", async (w) => {
+    const { journey } = await started(w, { finished: true });
+    await W.advance(120_000);
+    await until(() => state(w).status === "done", "done");
+    assert.deepEqual(await repo(w).readTicks(journey.id), []);
+    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]]);
+  });
+
+  await test("a narrator's recording: one part whose length the player measures, kept as an mp3, with the event saying recorded", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    w.server.state.functions["read-bible-audio"].push(() =>
+      W.json(200, {
+        part: 1,
+        parts: 1,
+        url: "https://project.example/storage/v1/object/sign/bible-audio/recorded/x.mp3?token=t",
+        durationMs: null,
+        readingMs: null,
+        voice: "recorded",
+      }),
+    );
+    w.rig.durations.set(partUri(0, 1, true), 45_000);
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    assert.deepEqual([state(w).parts, state(w).durationMs], [1, 45_000]);
+    await until(() => calls(w).length === 2, "the next reading fetched ahead at once");
+    assert.deepEqual(calls(w), [partBody(0, 1), partBody(1, 1)]);
+    assert.ok(kept(w).includes(`${PLAN}-${DAY_N}-0-1.mp3`));
+    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "recorded" }]]);
+    await W.advance(45_000);
+    await until(async () => (await ticks(w, journey.id)).length === 1, "the recording's reading ticked");
+    assert.equal(state(w).position, 1);
+  });
+}
+
+// ================================================================== the shipped files
+async function sourceChecks() {
+  await ftest("source: the hero offers Listen instead on the Bible tab alone, the day's screen draws the player card and the ticks line, the recorder, the talk and sign-out quiet or clear the readings, the player logs nothing, the function is in config.toml, the bucket's migration and its self-test check exist, and the event is in the policy", async () => {
+    const hero = read("src/components/reading/ReadingHeroCard.tsx");
+    assert.ok(hero.includes("onListen?: (day: number) => void"));
+    assert.ok(hero.includes('variant === "home" && state.kind === "reading"'));
+    assert.ok(hero.includes("words.listen.instead") && hero.includes("words.a11y.listenHint"));
+    const bible = read("src/screens/bible/BibleScreen.tsx");
+    assert.ok(bible.includes("onListen={(day) =>") && bible.includes("startReadings({") && bible.includes("readingsWithTicks(planDay.readings, lead.ticks, day)"));
+    const dayScreen = read("src/screens/reading/ReadingDayScreen.tsx");
+    assert.ok(dayScreen.includes("<ReadingPlayerCard day={dayToPlay} onTouchingChange={setTouching} />"));
+    assert.ok(dayScreen.includes("scrollEnabled={!touching}") && dayScreen.includes("{words.listen.ticks}"));
+    const card = read("src/components/reading/ReadingPlayerCard.tsx");
+    for (const name of ["toggleReadings", "previousReading", "nextReading", "seekReadingTo", "setReadingRate", "retryReadings", "startReadings"]) {
+      assert.ok(card.includes(name), `the card uses ${name}`);
+    }
+    assert.ok(card.includes("useAnnounce(") && card.includes('accessibilityLiveRegion="polite"'), "the reading heard is announced");
+    assert.ok(read("src/services/recorder.ts").includes("pauseReadings();"));
+    assert.ok(read("src/services/talkAudio.ts").includes("pauseReadings();"));
+    assert.ok(read("src/services/account.ts").includes("await clearReadingAudio();"));
+    const player = read("src/services/readingPlayer.ts");
+    assert.ok(!player.includes("console."), "the player logs nothing");
+    assert.ok(player.includes('track("reading_listen_started"') && player.includes('track("reading_day_completed", {})'));
+    assert.ok(player.includes("setReadingRead(input.journeyId, input.day, position, true)"), "a tick goes through the repository");
+    const playerStore = read("src/store/playerStore.ts");
+    assert.ok(playerStore.includes("!ownsLockScreen(current)) activateLockScreen(current, track)"), "a devotional takes the lock screen back");
+    assert.ok(read("supabase/config.toml").includes("[functions.read-bible-audio]"));
+    const migration = read("supabase/migrations/20261217150000_bible_audio.sql");
+    assert.ok(migration.includes("values ('bible-audio', 'bible-audio', false, 26214400, array['audio/wav', 'audio/mpeg'])"));
+    assert.ok(!/create policy/i.test(migration), "no storage policy on the bucket");
+    assert.ok(read("supabase/tests/rls_selftest.sql").includes("insert into rls_results values (116,"));
+    const policy = read("src/services/analyticsPolicy.ts");
+    assert.ok(policy.includes('reading_listen_started: { voice: oneOf(["google", "recorded"]) }'));
+    assert.ok(!read("src/services/readingPlayer.ts").includes("identify("), "never identify");
+  });
+
+  await ftest("source: the copy says what the player does, in a caring voice, with the product's name as a person reads it", async () => {
+    const copySource = read("src/constants/copy.ts");
+    for (const line of [
+      'instead: "Listen instead"',
+      'title: "Listen to the day’s readings"',
+      'preparing: "Preparing the audio…"',
+      'offline: "Connect to the internet to listen."',
+      'failed: "We couldn’t play this reading."',
+      'off: "Listening isn’t available right now."',
+      'ticks: "Listening to a reading to the end ticks it too."',
+      'listenHint: "Opens today’s readings and reads them aloud."',
+      'play: "Play the day’s readings"',
+      'previous: "Previous reading"',
+      'next: "Next reading"',
+      'scrubber: "Listening position"',
+      "lockScreen: (plan: string) => `GraceHush • ${plan}`",
+    ]) {
+      assert.ok(copySource.includes(line), line);
+    }
+    const listen = copySource.slice(copySource.indexOf("listen: {"), copySource.indexOf("a11y: {", copySource.indexOf("listen: {")));
+    assert.ok(!/streak|behind|catch up|hurry|missed/i.test(listen), "no pressure");
+    assert.ok(!listen.includes("Gracehush"), "the product name as a person reads it");
+    assert.ok(!/[\u{1F300}-\u{1FAFF}]/u.test(listen), "no emoji");
+  });
+}
+
+(async () => {
+  await pureChecks();
+  await playerChecks();
+  await sourceChecks();
+  finished = true;
+  const total = passed + failures.length;
+  if (failures.length === 0) {
+    fs.writeSync(1, `reading plans listen: ${passed} of ${total} checks passed\n`);
+  } else {
+    fs.writeSync(1, `reading plans listen: ${passed} of ${total} checks passed, ${failures.length} FAILED:\n\n - ${failures.join("\n - ")}\n`);
+    process.exitCode = 1;
+  }
+})();

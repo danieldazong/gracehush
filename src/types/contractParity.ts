@@ -7,13 +7,16 @@ import type * as Server from "../../supabase/functions/process-entry/contracts";
 import type * as App from "./index";
 
 // True only when A and B are the same type (not merely assignable one way).
-type Same<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
 type Expect<T extends true> = T;
 
 export type ContractParity = [
   Expect<Same<App.ProcessEntryRequest, Server.ProcessEntryRequest>>,
+  // Prompt 42: what a request makes.
+  Expect<Same<App.EntryKind, Server.EntryKind>>,
+  // Prompt 44: where an entry of the person's own was saved from.
+  Expect<Same<App.EntryOrigin, Server.EntryOrigin>>,
   Expect<Same<App.AudioMimeType, Server.AudioMimeType>>,
   Expect<Same<App.ProcessEntryErrorCode, Server.ProcessEntryErrorCode>>,
   Expect<Same<App.StoredErrorCode, Server.StoredErrorCode>>,
@@ -76,6 +79,7 @@ export type ContractParity = [
   Expect<Same<App.ScholarSpeakError, Server.ScholarSpeakError>>,
   // Live talk (step 39).
   Expect<Same<App.ScholarVoiceLimits, Server.ScholarVoiceLimits>>,
+  Expect<Same<App.ScholarTalkHum, Server.ScholarTalkHum>>,
   Expect<Same<App.ScholarVoiceStartRequest, Server.ScholarVoiceStartRequest>>,
   Expect<Same<App.ScholarVoiceStartResponse, Server.ScholarVoiceStartResponse>>,
   Expect<Same<App.ScholarVoiceStartErrorCode, Server.ScholarVoiceStartErrorCode>>,
@@ -85,4 +89,23 @@ export type ContractParity = [
   Expect<Same<App.ScholarVoiceEndResponse, Server.ScholarVoiceEndResponse>>,
   Expect<Same<App.ScholarVoiceEndErrorCode, Server.ScholarVoiceEndErrorCode>>,
   Expect<Same<App.ScholarVoiceEndError, Server.ScholarVoiceEndError>>,
+  // The Bible tab (prompt 43).
+  Expect<Same<App.ReadBibleRequest, Server.ReadBibleRequest>>,
+  Expect<Same<App.BibleBlock, Server.BibleBlock>>,
+  Expect<Same<App.ReadBibleResponse, Server.ReadBibleResponse>>,
+  Expect<Same<App.ReadBibleErrorCode, Server.ReadBibleErrorCode>>,
+  Expect<Same<App.ReadBibleError, Server.ReadBibleError>>,
+  // Reading plans (prompt 45).
+  Expect<Same<App.ReadPlanRequest, Server.ReadPlanRequest>>,
+  Expect<Same<App.PlanSlot, Server.PlanSlot>>,
+  Expect<Same<App.PlanReading, Server.PlanReading>>,
+  Expect<Same<App.PlanDay, Server.PlanDay>>,
+  Expect<Same<App.ReadPlanResponse, Server.ReadPlanResponse>>,
+  Expect<Same<App.ReadPlanErrorCode, Server.ReadPlanErrorCode>>,
+  Expect<Same<App.ReadPlanError, Server.ReadPlanError>>,
+  // Listening to the readings (prompt 46).
+  Expect<Same<App.ReadBibleAudioRequest, Server.ReadBibleAudioRequest>>,
+  Expect<Same<App.ReadBibleAudioResponse, Server.ReadBibleAudioResponse>>,
+  Expect<Same<App.ReadBibleAudioErrorCode, Server.ReadBibleAudioErrorCode>>,
+  Expect<Same<App.ReadBibleAudioError, Server.ReadBibleAudioError>>,
 ];

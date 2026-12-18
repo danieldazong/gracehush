@@ -72,6 +72,17 @@ const levelDebug: {
 export function getOrbLevelDebug() {
   return levelDebug;
 }
+
+// The person's microphone level at each report (2026-11-26), for the hum's timing (services/scholarTalk.ts talkMicLevel). It is
+// the report's own level, not the orb's settling one, so a pause is seen when it begins.
+type MicLevelListener = (level: number, at: number) => void;
+const micListeners = new Set<MicLevelListener>();
+export function subscribeMicLevel(listener: MicLevelListener): () => void {
+  micListeners.add(listener);
+  return () => {
+    micListeners.delete(listener);
+  };
+}
 export function noteOrbRenderer(renderer: "shader" | "images") {
   if (__DEV__) levelDebug.renderer = renderer;
 }
@@ -106,6 +117,10 @@ export function useTrackLevel(track: OrbTrack | null, source: "agent" | "mic", s
         seen.reports += 1;
         seen.last = reported[0];
         seen.peak = Math.max(seen.peak, reported[0]);
+      }
+      if (source === "mic") {
+        const at = Date.now();
+        for (const listener of [...micListeners]) listener(reported[0], at);
       }
       sink.set(held);
     });

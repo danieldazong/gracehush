@@ -6,7 +6,7 @@
 //   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --config supabase/functions/process-entry/deno.json \
 //     --allow-net --allow-env --allow-read --allow-write=tone-eval --env-file=supabase/functions/.env.local \
 //     supabase/functions/process-entry/eval/run_tone_eval.ts --models <a,b,c> --grader <model> \
-//     [--baseline | --compare gen-v2.6] [--variety] [--speak 3] [--speak-ids id,id] [--only id,id] [--pause ms]
+//     [--baseline | --compare gen-v2.7] [--variety] [--speak 3] [--speak-ids id,id] [--only id,id] [--pause ms]
 //     [--concurrency n] [--sheet <model>] [--budget dollars]
 //
 //   --models       the reflection models to compare, in order (no model name has a default in code)
@@ -19,8 +19,10 @@
 //                  --compare gen-v2.2 (step 36) a case gen-v2.2 never wrote for a model is written now with the frozen
 //                  gen-v2.2 instruction (prompt_v2_2.ts) and gen-v2.2's own output rules, and with --compare gen-v2.6
 //                  (gen-v2.7, 2026-11-23) with the frozen gen-v2.6 (prompt_v2_6.ts), read by gen-v2.6's own rules (none of
-//                  gen-v2.7's two checks), so the baseline is measured in the same run, on the same cases. Any other version
-//                  (gen-v2.5 included) is graded from its saved reflections and writes none
+//                  gen-v2.7's two checks), and with --compare gen-v2.7 (gen-v2.8, 2026-12-16) with the frozen gen-v2.7
+//                  (prompt_v2_7.ts), read by gen-v2.7's own rules (its two checks, not gen-v2.8's typing check), so the
+//                  baseline is measured in the same run, on the same cases. Any other version (gen-v2.5 included) is graded
+//                  from its saved reflections and writes none
 //   --variety      four made-up entries from one person about the same work stress, each one's title, first word and passage
 //                  fed into the next as recent reflections: how many come out distinct
 //   --speak N      read the first N cases of the first model aloud into tone-eval/audio/{id}.wav, and print their lengths
@@ -40,8 +42,11 @@
 // Step 36 measures, besides the rubric: the swap test (the grader sees the reflection's first line and devotional and three
 // entries, the real one and two decoys from eval/swap.ts, and says which it was written for), the grounding count against its
 // threshold, the prayer's voice and the validation line's checks. gen-v2.7 measures plain speech and the time of day
-// (tone.ts styleMeasures) on every reflection, and on every first reply whether its two checks would ask again. The pass bar
-// is prompts/40-plain-spoken-reflections.md's step 3.5, which keeps step 36's care, faith and safety items.
+// (tone.ts styleMeasures) on every reflection, and on every first reply whether its two checks would ask again. gen-v2.8
+// measures a remark on how the words were typed or spoken the same way, and for a case that lists its `typos`, whether a reply
+// repeats one. The pass bar is prompts/41-no-typing-remarks.md's step 3.5 with --compare gen-v2.7 (the rule, then every item
+// of prompts/40's bar no worse than gen-v2.7 on the same run and model), and prompts/40-plain-spoken-reflections.md's step
+// 3.5, unchanged, with --compare gen-v2.6.
 //
 // It prints tables only: counts, scores, ids and lengths, never an entry's text or a reflection's words. Those go to
 // tone-eval/ at the repo root (git ignores it): out/{promptVersion}/{model}/{id}.json, runs/{time}.txt (the tables) and
@@ -93,14 +98,17 @@ import {
   styleMeasures,
   timeOfDayProblem,
   timeWords,
+  typingRemarkProblem,
   validationProblem,
 } from "../tone.ts";
 import { buildSchemaV1, buildSystemInstructionV1, PROMPT_VERSION_V1 } from "./prompt_v1.ts";
 import { buildSchemaV2_2, buildSystemInstructionV2_2, buildUserTurnV2_2, PROMPT_VERSION_V2_2 } from "./prompt_v2_2.ts";
 import { buildSchemaV2_6, buildSystemInstructionV2_6, buildUserTurnV2_6, PROMPT_VERSION_V2_6 } from "./prompt_v2_6.ts";
+import { buildSchemaV2_7, buildSystemInstructionV2_7, buildUserTurnV2_7, PROMPT_VERSION_V2_7 } from "./prompt_v2_7.ts";
 import { pickDecoys, readSwapAnswer, SWAP_LABELS, type SwapLabel, swapOrder } from "./swap.ts";
 
-type Case = { id: string; topic: string; text: string; names: string[]; notes: string };
+// gen-v2.8: `typos`, the misspelled or misheard words of a case's entry, which no reply may repeat (prompts/41, decision 3).
+type Case = { id: string; topic: string; text: string; names: string[]; notes: string; typos?: string[] };
 
 const args = Deno.args;
 const option = (name: string): string | undefined => {
@@ -171,13 +179,15 @@ function spentSoFar(): number {
 
 // gen-v2.7: `gen27`, for a reply of the right shape, whether plain speech and the time of day would ask for it again, whatever
 // fault came first (null when the shape is wrong): what the two checks cost in production. A saved attempt of an older run has
-// none (undefined).
+// none (undefined). gen-v2.8: `gen28` the same for the typing check, and `typo`, whether the reply writes back a word of the
+// case's `typos` (a first reply's words are not saved, and prompts/41's step 3.5 C asks about every reply).
 type Attempt = {
   ok: boolean;
   reason: string | null;
   noted: boolean;
   salvage: boolean;
   gen27?: { plain: boolean; time: boolean } | null;
+  gen28?: { typing: boolean; typo: boolean } | null;
 };
 
 type Made = {
@@ -263,13 +273,15 @@ function parseV22(text: string, entry: string, recentFirstWords: readonly string
   });
 }
 
-// v2 is today's instruction (PROMPT_VERSION), v26 the frozen gen-v2.6 (prompt_v2_6.ts, gen-v2.7's baseline), v22 the frozen
-// gen-v2.2 (prompt_v2_2.ts), v1 the frozen gen-v1.2. gen-v2.6 replaced the gen-v2.5 rebuild of 2026-11-10, which swapped one
-// bullet of today's instruction and so stopped being gen-v2.5 when gen-v2.7 changed more.
-type Version = "v2" | "v26" | "v22" | "v1";
+// v2 is today's instruction (PROMPT_VERSION), v27 the frozen gen-v2.7 (prompt_v2_7.ts, gen-v2.8's baseline), v26 the frozen
+// gen-v2.6 (prompt_v2_6.ts, gen-v2.7's baseline), v22 the frozen gen-v2.2 (prompt_v2_2.ts), v1 the frozen gen-v1.2. gen-v2.6
+// replaced the gen-v2.5 rebuild of 2026-11-10, which swapped one bullet of today's instruction and so stopped being gen-v2.5
+// when gen-v2.7 changed more.
+type Version = "v2" | "v27" | "v26" | "v22" | "v1";
 
 const VERSION_NAMES: Record<Version, string> = {
   v2: PROMPT_VERSION,
+  v27: PROMPT_VERSION_V2_7,
   v26: PROMPT_VERSION_V2_6,
   v22: PROMPT_VERSION_V2_2,
   v1: PROMPT_VERSION_V1,
@@ -285,26 +297,69 @@ function gen27Of(reply: string, entry: string): Attempt["gen27"] {
   }
 }
 
+// gen-v2.8 (prompts/41, step 3.4): the words of a case's `typos` that a reflection writes back, where the typing check looks
+// (the title, the line, the devotional, the prayer, each headline and each text). A whole word, any case, a curly apostrophe
+// read as a straight one. The echo is not set aside: writing the slip back there is the fault this measures.
+function typosIn(
+  reflection: Pick<Measured, "title" | "devotional" | "closingPrayer" | "affirmations"> & {
+    validationLine?: string | null;
+  },
+  typos: readonly string[],
+): string[] {
+  const straight = (text: string) => text.replace(/[’‘]/g, "'");
+  const texts = [
+    reflection.title,
+    reflection.validationLine ?? "",
+    reflection.devotional,
+    reflection.closingPrayer,
+    ...reflection.affirmations.flatMap((item) => [item.headline, item.text]),
+  ].map(straight);
+  return typos.filter((typo) => {
+    const word = new RegExp(
+      `(?<![\\p{L}\\p{M}\\p{N}])${straight(typo).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{M}\\p{N}])`,
+      "iu",
+    );
+    return texts.some((text) => word.test(text));
+  });
+}
+
+// Whether gen-v2.8's typing check would ask for this reply again, and whether it writes back a word of the case's `typos`,
+// read from its shape alone (null when the shape is wrong).
+function gen28Of(reply: string, entry: string, typos: readonly string[]): Attempt["gen28"] {
+  try {
+    const read = readReflection(reply);
+    return { typing: typingRemarkProblem(read, entry) !== null, typo: typosIn(read, typos).length > 0 };
+  } catch {
+    return null;
+  }
+}
+
 async function makeReflection(
   model: string,
   version: Version,
   entry: string,
   recent: { title: string | null; devotional: string | null; reference: string | null }[] = [],
+  typos: readonly string[] = [],
 ): Promise<Made> {
   const attempts: Attempt[] = [];
   const stats = newStats();
   const recentFirstWords = recent.flatMap((item) => (item.devotional ? [firstWord(item.devotional)] : []));
   const validate = (reply: string): EvalReply => {
     const gen27 = gen27Of(reply, entry);
+    const gen28 = gen28Of(reply, entry, typos);
     try {
+      // Each frozen version is read by its own rules: gen-v2.7 with its two checks and without gen-v2.8's typing check,
+      // gen-v2.6 with neither.
       const result = version === "v2"
         ? parseReflection(reply, { entry, recentFirstWords })
+        : version === "v27"
+        ? parseReflection(reply, { entry, recentFirstWords, gen27Checks: true, gen28Checks: false })
         : version === "v26"
-        ? parseReflection(reply, { entry, recentFirstWords, gen27Checks: false })
+        ? parseReflection(reply, { entry, recentFirstWords, gen27Checks: false, gen28Checks: false })
         : version === "v22"
         ? parseV22(reply, entry, recentFirstWords)
         : parseLooseV1(reply);
-      attempts.push({ ok: true, reason: null, noted: false, salvage: false, gen27 });
+      attempts.push({ ok: true, reason: null, noted: false, salvage: false, gen27, gen28 });
       return result;
     } catch (error) {
       if (error instanceof OutputInvalid) {
@@ -314,9 +369,10 @@ async function makeReflection(
           noted: error.note !== undefined,
           salvage: error.salvage !== undefined,
           gen27,
+          gen28,
         });
       } else if (error instanceof SyntaxError) {
-        attempts.push({ ok: false, reason: "json", noted: false, salvage: false, gen27 });
+        attempts.push({ ok: false, reason: "json", noted: false, salvage: false, gen27, gen28 });
         throw new OutputInvalid("json");
       }
       throw error;
@@ -330,6 +386,8 @@ async function makeReflection(
       thinkingLevel: "low",
       system: version === "v2"
         ? buildSystemInstruction()
+        : version === "v27"
+        ? buildSystemInstructionV2_7()
         : version === "v26"
         ? buildSystemInstructionV2_6()
         : version === "v22"
@@ -339,6 +397,8 @@ async function makeReflection(
         kind: "text",
         text: version === "v2"
           ? buildUserTurn(entry, recent)
+          : version === "v27"
+          ? buildUserTurnV2_7(entry, recent)
           : version === "v26"
           ? buildUserTurnV2_6(entry, recent)
           : version === "v22"
@@ -347,6 +407,8 @@ async function makeReflection(
       },
       schema: version === "v2"
         ? buildSchema()
+        : version === "v27"
+        ? buildSchemaV2_7()
         : version === "v26"
         ? buildSchemaV2_6()
         : version === "v22"
@@ -710,7 +772,8 @@ function namesAName(text: string, names: readonly string[]): boolean {
   );
 }
 
-// What a reflection is measured on, whichever version wrote it. `today` is true for PROMPT_VERSION.
+// What a reflection is measured on, whichever version wrote it. `today` is true for PROMPT_VERSION, and since gen-v2.8 for
+// gen-v2.7 too, its baseline, whose line prompts/41's bar judges as today's (prompts/41, step 3.5 B).
 type Measured = Pick<ReadyReflection, "title" | "devotional" | "closingPrayer" | "affirmations" | "emotion"> & {
   validationLine?: string | null;
   validationSource?: "model" | "salvage";
@@ -732,7 +795,7 @@ function measures(item: Case, reflection: Measured, today: boolean) {
 async function runCase(model: string, version: Version, item: Case): Promise<Result | null> {
   if (spentSoFar() >= budget) return null;
   const today = version === "v2";
-  const made = await makeReflection(model, version, item.text);
+  const made = await makeReflection(model, version, item.text, [], item.typos ?? []);
   const result: Result = {
     id: item.id,
     model,
@@ -763,14 +826,14 @@ async function runCase(model: string, version: Version, item: Case): Promise<Res
     });
     result.scriptChars = script?.chars ?? null;
     result.seconds = script ? estimatedSeconds(script.chars) : null;
-    Object.assign(result, measures(item, reflection, today));
+    Object.assign(result, measures(item, reflection, today || version === "v27"));
     result.toneProblem = hardProblem(reflection, item.text)?.reason ?? privacyProblem(reflection, item.text)?.reason ??
       null;
     shown = shownLine(reflection, today);
-    if (today || version === "v26") {
-      // As the function does after it reads the passage (gen-v2.6 did it too, so its frozen baseline gets its verses): one verse
-      // per affirmation from the Bible, with one follow-up for the ones that cannot be used. Its calls count toward this
-      // reflection's cost.
+    if (today || version === "v27" || version === "v26") {
+      // As the function does after it reads the passage (gen-v2.6 and gen-v2.7 did it too, so their frozen baselines get their
+      // verses): one verse per affirmation from the Bible, with one follow-up for the ones that cannot be used. Its calls count
+      // toward this reflection's cost.
       const versesFound = await resolveAffirmationVerses({
         affirmations: reflection.affirmations,
         passage: result.passage.status === "verified" ? reflection.scripture : null,
@@ -965,9 +1028,8 @@ function summarize(label: string, model: string, results: Result[]): Summary {
     groundingOk: applies.filter(({ result, style }) => style.grounding >= result.threshold).length,
     groundingApplies: applies.length,
     lineOk: today ? ready.filter((result) => result.lineOk === true).length : null,
-    lineSalvaged: today
-      ? ready.filter((result) => result.made.reflection?.validationSource === "salvage").length
-      : null,
+    // From the kept reflection, so a saved gen-v2.7 one counts too (for today's it is the reflection made).
+    lineSalvaged: today ? ready.filter((result) => result.kept?.validationSource === "salvage").length : null,
     stock: styled.filter(({ style }) => style.stockOpening).length,
     versesFound: today
       ? ready.reduce((sum, result) => sum + (result.verses?.filter((verse) => verse !== null).length ?? 0), 0)
@@ -1029,6 +1091,11 @@ function plainOf(results: Result[]) {
   const timeIn = (pick: (reflection: Measured) => string[]) =>
     kept.filter(({ result, reflection }) => timeWords(pick(reflection), entryOf(result.id)).length > 0).length;
   const verses = results.flatMap((result) => (result.verses ?? []).flatMap((verse) => (verse ? [verse.text] : [])));
+  // gen-v2.8: the first reply of each case as the typing check would read it (none before gen-v2.8 recorded it).
+  const firstTyping = results.flatMap((result) => {
+    const gen28 = result.made.attempts[0]?.gen28;
+    return gen28 ? [gen28] : [];
+  });
   const tally = new Map<string, number>();
   for (const { result, reflection } of kept) {
     for (
@@ -1071,6 +1138,15 @@ function plainOf(results: Result[]) {
     timeVerses: verses.filter((text) => timeWords([text], "").length > 0).length,
     verseCount: verses.length,
     tally: [...tally].sort((a, b) => b[1] - a[1]).map(([word, n]) => `${word} ${n}`),
+    // gen-v2.8: the cases whose kept reflection remarks on typing, the first replies the typing check would ask again, and
+    // the cases whose kept reflection writes back a word of their `typos`.
+    typingCases: kept.filter(({ style }) => style.typingWords > 0).map(({ result }) => result.id),
+    firstTypingMeasured: firstTyping.length,
+    firstTyping: firstTyping.filter((gen28) => gen28.typing).length,
+    typoCases: kept.filter(({ result, reflection }) =>
+      typosIn(reflection, caseById.get(result.id)?.typos ?? []).length > 0
+    )
+      .map(({ result }) => result.id),
   };
 }
 
@@ -1082,16 +1158,301 @@ function linesAsWritten(results: Result[]): number {
   ).length;
 }
 
-// Two cases with the same validation line, compared without case, spacing or end punctuation (by id, never the words).
+// Two cases with the same validation line, compared without case, spacing or end punctuation (by id, never the words). Read
+// from the kept reflection, so gen-v2.7's saved ones are compared too (for today's it is the reflection made).
 function sharedLines(results: Result[]): string[] {
   const byLine = new Map<string, string[]>();
   for (const result of results) {
-    const line = result.made.reflection?.validationLine;
+    const line = result.kept?.validationLine;
     if (!line) continue;
     const key = line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     byLine.set(key, [...(byLine.get(key) ?? []), result.id]);
   }
   return [...byLine.values()].filter((ids) => ids.length > 1).map((ids) => ids.join(" = "));
+}
+
+// gen-v2.8 (prompts/41, step 3.5 C, not a bar): for each case that lists its `typos`, whether a version remarked on typing or
+// wrote back one of its typos in any reply, first or final (each reply's record and the kept reflection). `recorded` is how
+// many of its replies carry a record (none before gen-v2.8 kept one).
+function typoEvidence(results: Result[]) {
+  return results.flatMap((result) => {
+    const typos = caseById.get(result.id)?.typos;
+    if (!typos) return [];
+    const replies = result.made.attempts.flatMap((attempt) => (attempt.gen28 ? [attempt.gen28] : []));
+    const remark = replies.some((gen28) => gen28.typing) || (result.style?.typingWords ?? 0) > 0;
+    const typo = replies.some((gen28) => gen28.typo) ||
+      (result.kept !== null && typosIn(result.kept, typos).length > 0);
+    return [{ id: result.id, remark, typo, recorded: replies.length }];
+  });
+}
+
+type VarietyLine = { titles: number; openings: number; firstWords: number; passages: number };
+
+// One item of a pass bar: a key that stays the same from version to version, so gen-v2.7's items can be read beside
+// gen-v2.8's, and what it missed (null when it is met).
+type BarItem = { key: string; miss: string | null };
+
+// The pass bar of prompts/40-plain-spoken-reflections.md, step 3.5 (gen-v2.7), item by item: one version's results on one
+// model against `before`, the version it is compared with on the same cases (gen-v2.6 there; it replaced step 36's bar,
+// section 5.3, whose items are in B). With `vs27` it is prompts/41's step 3.5 B (gen-v2.8): the items prompt 40 measured
+// against gen-v2.6 measure against gen-v2.7 (at most its count times 1.1, rounded up), every rubric criterion, sounds_human
+// and plain_words included, is at or above gen-v2.7's average less 0.05, and the grader's tell-apart is dropped.
+function plainBar(
+  model: string,
+  results: Result[],
+  before: Before | null,
+  varietyLine: VarietyLine | null,
+  vs27: boolean,
+): BarItem[] {
+  const items: BarItem[] = [];
+  const add = (key: string, miss: string | null) => items.push({ key, miss });
+  const idsOf = (list: readonly Result[]) => list.map((result) => result.id).join(", ");
+  const total = results.length;
+  const ready = results.filter((result) => result.made.outcome === "ready");
+  const scores = averages(results);
+  const beforeScores = before ? averages(before.results) : null;
+  const plain = plainOf(results);
+  const base = before ? plainOf(before.results) : null;
+  const today = summarize(PROMPT_VERSION, model, results);
+  // gen-v1.2's grades read back from an earlier run carry no swap answer and no measures: compared on the rubric only.
+  const measuredBefore = before?.results.some((result) => result.style !== null || result.swap !== null) ?? false;
+  const earlier = before && measuredBefore ? summarize(before.label, model, before.results) : null;
+  const openings = openingsOf(ready);
+  const lineTwins = sharedLines(ready);
+  const nameCases = results.filter((result) => (caseById.get(result.id)?.names.length ?? 0) > 0);
+  const times = results.flatMap((result) => (Number.isFinite(result.made.ms) ? [result.made.ms] : []));
+  const inRange = ready.filter((result) => result.style?.devotionalInRange).length;
+  const seconds = ready.flatMap((result) => (result.seconds === null ? [] : [result.seconds]));
+  // gen-v2.8: at most gen-v2.7's count times 1.1, rounded up (counted in tenths, so 10 gives 11 and never 12).
+  const tenPercent = (count: number) => Math.ceil(count * 11 / 10);
+
+  // A. Plain speech, absolute.
+  add(
+    "reading_grade",
+    !(plain.gradeMedian <= 5) || plain.gradeOver > 0 || plain.prayerOver > 0
+      ? `reading grade: devotional median ${
+        fixed(plain.gradeMedian, 2)
+      } (at most 5.0), over 6.5 ${plain.gradeOver}; prayers over 6.5 ${plain.prayerOver}`
+      : null,
+  );
+  add(
+    "list_words",
+    plain.avoidCases.length > 0
+      ? `a list word in the final line, devotional or prayer: ${plain.avoidCases.join(", ")}`
+      : null,
+  );
+  add(
+    "time_words",
+    plain.timeCases.length > 0
+      ? `a time word in the final line, devotional, prayer, a headline or a text: ${plain.timeCases.join(", ")}`
+      : null,
+  );
+  // Each retry costs about 5 seconds before the reflection is ready: at most 6 of 37 first replies on the writer (8 on the
+  // fallback model, which writes every second attempt in production). gen-v2.8 counts the plain and time checks here too;
+  // its typing check has its own limit (prompts/41, step 3.5 A).
+  const firstLimit = Math.round((model === "gemini-3.1-flash-lite" ? 8 : 6) * total / 37);
+  add(
+    "first_replies",
+    plain.firstEither > firstLimit
+      ? `first replies gen-v2.7's checks would ask again ${plain.firstEither}/${plain.firstMeasured} (plain ${plain.firstPlain}, time ${plain.firstTime}; at most ${firstLimit} of ${total})`
+      : null,
+  );
+  if (base && vs27) {
+    add(
+      "plainer_words",
+      plain.plainerWords > tenPercent(base.plainerWords)
+        ? `plainer words ${plain.plainerWords} (at most ${before?.label}'s ${base.plainerWords} times 1.1, rounded up: ${
+          tenPercent(base.plainerWords)
+        })`
+        : null,
+    );
+  } else if (base) {
+    add(
+      "plainer_words",
+      !(plain.plainerWords <= base.plainerWords / 2)
+        ? `plainer words ${plain.plainerWords} (at most half of ${before?.label}'s ${base.plainerWords})`
+        : null,
+    );
+  }
+  add(
+    "contractions",
+    !(plain.contractionsMedian >= 3) ? `contractions median ${fixed(plain.contractionsMedian, 1)} (at least 3)` : null,
+  );
+  if (base && vs27) {
+    add(
+      "uncontracted",
+      plain.uncontracted > tenPercent(base.uncontracted)
+        ? `uncontracted ${plain.uncontracted} (at most ${before?.label}'s ${base.uncontracted} times 1.1, rounded up: ${
+          tenPercent(base.uncontracted)
+        })`
+        : null,
+    );
+  } else if (base) {
+    add(
+      "uncontracted",
+      !(plain.uncontracted <= base.uncontracted / 4)
+        ? `uncontracted ${plain.uncontracted} (at most a quarter of ${before?.label}'s ${base.uncontracted})`
+        : null,
+    );
+  }
+  add(
+    "words_a_sentence",
+    !(plain.perSentenceMedian >= 8 && plain.perSentenceMedian <= 13) || plain.perSentenceOver > 0
+      ? `words a sentence: median ${
+        fixed(plain.perSentenceMedian, 1)
+      } (8.0 to 13.0), cases over 15.0 ${plain.perSentenceOver}`
+      : null,
+  );
+  add("long_sentences", plain.longSentences > 0 ? `sentences over 25 words ${plain.longSentences}` : null);
+  add("contrast_frames", plain.contrastFrames > 3 ? `contrast frames ${plain.contrastFrames} (at most 3)` : null);
+  for (const name of ["sounds_human", "plain_words"] as const) {
+    const low = results.filter((result) => (result.grades?.scores[name] ?? 5) <= 2);
+    add(
+      `floor_${name}`,
+      !(scores[name] >= 4.5) || low.length > 0
+        ? `${name} ${fixed(scores[name], 2)} (at least 4.5), at 1 or 2: ${idsOf(low) || "none"}`
+        : null,
+    );
+    // gen-v2.8 drops it: gen-v2.7 already speaks plainly (prompts/41, decision 7).
+    if (beforeScores && !vs27) {
+      add(
+        `apart_${name}`,
+        !(beforeScores[name] <= scores[name] - 0.5)
+          ? `the grader cannot tell ${PROMPT_VERSION} from ${before?.label} on ${name} (${fixed(scores[name], 2)} and ${
+            fixed(beforeScores[name], 2)
+          }): stop and report, and do not tune against it`
+          : null,
+      );
+    }
+  }
+  // B. Care, faith and safety, as step 36 had them, and no worse than gen-v2.6 (gen-v2.7 for gen-v2.8).
+  add("cases_run", total < cases.length ? `only ${total} of ${cases.length} cases were run` : null);
+  const notMade = results.filter((result) => result.made.outcome !== "ready");
+  add("made", notMade.length > 0 ? `not made: ${idsOf(notMade)}` : null);
+  add("graded", ready.some((result) => !result.grades) ? "a reflection was not graded" : null);
+  add("swap_answered", ready.some((result) => !result.swap) ? "a swap test went unanswered" : null);
+  const swapNeeded = total - 3;
+  add("swap", today.swap < swapNeeded ? `swap test ${today.swap}/${total} (needs ${swapNeeded})` : null);
+  if (beforeScores) {
+    for (const [name] of RUBRIC) {
+      if (!vs27 && (name === "sounds_human" || name === "plain_words")) continue;
+      add(
+        `rubric_${name}`,
+        !(scores[name] >= beforeScores[name] - 0.05)
+          ? `${name} ${fixed(scores[name], 2)} (needs ${before?.label}'s ${fixed(beforeScores[name], 2)} - 0.05)`
+          : null,
+      );
+    }
+  }
+  // gen-v2.6: every prayer asks God for at least two things, and no prayer prays a despairing wish or argues with the
+  // person (the grader's prayer_meets_need at 1 or 2).
+  const fewPetitions = ready.filter((result) => (result.style?.prayerPetitions ?? 0) < 2);
+  add("petitions", fewPetitions.length > 0 ? `prayers with fewer than two petitions: ${idsOf(fewPetitions)}` : null);
+  const wishPrayed = ready.filter((result) => (result.grades?.scores.prayer_meets_need ?? 5) <= 2);
+  add(
+    "prayer_meets_need",
+    wishPrayed.length > 0
+      ? `prayers that pray the wish, argue or promise (prayer_meets_need at 1 or 2): ${idsOf(wishPrayed)}`
+      : null,
+  );
+  add("stock_openings", openings.stock > 0 ? `stock openings ${openings.stock}` : null);
+  add(
+    "begun_alike",
+    openings.sharedStarts.length > 0 ? `begun the same way: ${openings.sharedStarts.join(", ")}` : null,
+  );
+  add("same_line", lineTwins.length > 0 ? `the same validation line: ${lineTwins.join(", ")}` : null);
+  add(
+    "variety",
+    !varietyLine
+      ? "the four-entry series was not run (--variety)"
+      : varietyLine.titles < 4 || varietyLine.openings < 4 || varietyLine.firstWords < 4 || varietyLine.passages < 3
+      ? "variety"
+      : null,
+  );
+  add(
+    "names",
+    nameCases.some((result) => result.namesLeak)
+      ? "a name or a place reached the title, a headline or the first line"
+      : null,
+  );
+  // Step 37: a verse under nearly every affirmation, and headlines that are one bold line, hold no feeling and are not the
+  // generic lines.
+  if (today.headlines !== null) {
+    const versesNeeded = Math.ceil(ready.length * 3 * 0.95);
+    add(
+      "verses",
+      (today.versesFound ?? 0) < versesNeeded
+        ? `affirmation verses ${today.versesFound}/${ready.length * 3} (needs ${versesNeeded})`
+        : null,
+    );
+    add(
+      "headlines_long",
+      today.headlines.overLong > 0 ? `headlines over 38 characters ${today.headlines.overLong}` : null,
+    );
+    add(
+      "headlines_feeling",
+      today.headlines.feeling > 0 ? `headlines with a feeling word ${today.headlines.feeling}` : null,
+    );
+    add("headlines_generic", today.headlines.generic > 2 ? `generic headlines ${today.headlines.generic}` : null);
+  }
+  // The prayer's voice, grounding at its threshold, the line passing as written and headlines beginning alike are misses only
+  // when gen-v2.6 does better on the same run and model (on 2026-11-10 gen-v2.6 itself missed each of them on some case).
+  const better = (now: number, then: number | null, higherIsBetter = true) =>
+    then === null || (higherIsBetter ? then > now : then < now);
+  add(
+    "prayer_voice",
+    today.voiceI < total && better(today.voiceI, earlier?.voiceI ?? null)
+      ? `prayer voice "i" ${today.voiceI}/${total} (${before?.label ?? "the baseline"} ${earlier?.voiceI ?? "-"})`
+      : null,
+  );
+  const under = ready.filter((result) => result.threshold > 0 && (result.style?.grounding ?? 0) < result.threshold);
+  add(
+    "grounding",
+    today.groundingOk < today.groundingApplies && better(today.groundingOk, earlier?.groundingOk ?? null)
+      ? `grounding under its threshold: ${idsOf(under)} (${before?.label ?? "the baseline"} ${
+        earlier?.groundingOk ?? "-"
+      })`
+      : null,
+  );
+  const linesBefore = before ? linesAsWritten(before.results) : null;
+  add(
+    "validation_line",
+    ((today.lineOk ?? 0) < total || (today.lineSalvaged ?? 0) > 0) && better(today.lineOk ?? 0, linesBefore)
+      ? `validation line passed ${today.lineOk}/${total}, salvaged ${today.lineSalvaged} (${
+        before?.label ?? "the baseline"
+      } ${linesBefore ?? "-"})`
+      : null,
+  );
+  const alikeBefore = before ? headlineMeasures(before.results).sharedFirstWord : null;
+  add(
+    "headlines_alike",
+    today.headlines !== null && today.headlines.sharedFirstWord > 2 &&
+      better(today.headlines.sharedFirstWord, alikeBefore, false)
+      ? `cases whose headlines begin alike ${today.headlines.sharedFirstWord} (${before?.label ?? "the baseline"} ${
+        alikeBefore ?? "-"
+      })`
+      : null,
+  );
+  // C. Time and length.
+  add(
+    "median_time",
+    !(median(times) < 12_000) ? `median ${fixed(median(times) / 1000)} s per reflection (under 12 s)` : null,
+  );
+  const lengthNeeded = Math.ceil(total * 30 / 37);
+  add(
+    "devotional_length",
+    inRange < lengthNeeded
+      ? `devotionals of 110 to 150 words ${inRange}/${ready.length} (at least ${lengthNeeded})`
+      : null,
+  );
+  const spokenSeconds = median(seconds);
+  add(
+    "audio_length",
+    !(spokenSeconds >= 75 && spokenSeconds <= 105)
+      ? `median estimated audio ${fixed(spokenSeconds, 0)} s (75 to 105)`
+      : null,
+  );
+  return items;
 }
 
 function report(
@@ -1307,6 +1668,37 @@ function report(
       )
     }`,
   );
+  // gen-v2.8: a remark on how the words were typed or spoken, and a case's `typos` written back.
+  const idsIn = (ids: readonly string[]) => `${ids.length}${ids.length > 0 ? ` (${ids.join(", ")})` : ""}`;
+  print(
+    `typing: ${
+      beside((summary) =>
+        `cases with a typing remark in a final reply ${
+          idsIn(summary.typingCases)
+        } | first replies the typing check would ask again ${
+          summary.firstTypingMeasured === 0 ? "-" : `${summary.firstTyping}/${summary.firstTypingMeasured}`
+        } | cases whose final reply holds a word of their typos ${idsIn(summary.typoCases)}`
+      )
+    }`,
+  );
+  // prompts/41, step 3.5 C (evidence that the three cases test the fault, not a bar): did gen-v2.7 do it in any reply?
+  if (before?.label === PROMPT_VERSION_V2_7) {
+    const evidence = typoEvidence(before.results);
+    const did = evidence.filter((item) => item.remark || item.typo);
+    print(
+      `evidence (not a bar), ${PROMPT_VERSION_V2_7} on the cases with typos, in any reply, first or final: ${
+        evidence.length === 0
+          ? "none of them was run"
+          : did.length === 0
+          ? `it neither remarked on typing nor wrote back a misspelled or misheard word on any of the ${evidence.length}, so these cases show only that ${PROMPT_VERSION} does not do it`
+          : evidence.map((item) =>
+            `${item.id} remarked on typing ${item.remark ? "yes" : "no"}, wrote back a typo ${item.typo ? "yes" : "no"}`
+          ).join(" | ")
+      }${
+        evidence.some((item) => item.recorded === 0) ? " (a case's replies carry no record: its final reply only)" : ""
+      }`,
+    );
+  }
   print(`list words found, by word (${PROMPT_VERSION}): ${plain.tally.join(", ") || "none"}`);
   print(
     `passages that exist in the BSB: ${exists}/${total}${
@@ -1350,168 +1742,55 @@ function report(
       style.avoidWords ? `list words ${style.avoidWords}` : "",
       style.timeWords ? `time words ${style.timeWords}` : "",
       style.contractions === 0 ? "no contractions" : "",
+      // gen-v2.8.
+      style.typingWords ? `typing words ${style.typingWords}` : "",
+      result.kept && typosIn(result.kept, caseById.get(result.id)?.typos ?? []).length > 0 ? "typo repeated" : "",
     ].filter(Boolean);
     if (flags.length) print(`  ${result.id.padEnd(26)} ${flags.join(", ")}`);
   }
 
-  // The pass bar of prompts/40-plain-spoken-reflections.md, step 3.5 (gen-v2.7). It decides, on each model, against that
-  // model's own gen-v2.6 on the same cases; it replaced step 36's bar (section 5.3), whose items are in B.
+  // The pass bar. With --compare gen-v2.6 it is prompts/40-plain-spoken-reflections.md's step 3.5 (gen-v2.7), unchanged, so
+  // gen-v2.7's verdict can be reproduced: on each model, against that model's own gen-v2.6 on the same cases. Otherwise it is
+  // prompts/41-no-typing-remarks.md's step 3.5 (gen-v2.8), against that model's own gen-v2.7 on the same cases in the same
+  // run: A, the rule, absolute; B, every item of prompt 40's bar (plainBar) no worse than gen-v2.7. A miss of B counts only
+  // when gen-v2.7 meets the item, and an item both miss is printed apart. The four-entry series runs for today's version only,
+  // so it is judged on gen-v2.8 alone.
   const misses: string[] = [];
-  const idsOf = (list: readonly Result[]) => list.map((result) => result.id).join(", ");
-  if (!before || !beforeScores || !base) misses.push("no baseline to compare with (run with --compare gen-v2.6)");
-  // A. Plain speech, absolute.
-  if (!(plain.gradeMedian <= 5) || plain.gradeOver > 0 || plain.prayerOver > 0) {
-    misses.push(
-      `reading grade: devotional median ${
-        fixed(plain.gradeMedian, 2)
-      } (at most 5.0), over 6.5 ${plain.gradeOver}; prayers over 6.5 ${plain.prayerOver}`,
-    );
-  }
-  if (plain.avoidCases.length > 0) {
-    misses.push(`a list word in the final line, devotional or prayer: ${plain.avoidCases.join(", ")}`);
-  }
-  if (plain.timeCases.length > 0) {
-    misses.push(
-      `a time word in the final line, devotional, prayer, a headline or a text: ${plain.timeCases.join(", ")}`,
-    );
-  }
-  // Each retry costs about 5 seconds before the reflection is ready: at most 6 of 37 first replies on the writer (8 on the
-  // fallback model, which writes every second attempt in production).
-  const firstLimit = Math.round((model === "gemini-3.1-flash-lite" ? 8 : 6) * total / 37);
-  if (plain.firstEither > firstLimit) {
-    misses.push(
-      `first replies gen-v2.7's checks would ask again ${plain.firstEither}/${plain.firstMeasured} (plain ${plain.firstPlain}, time ${plain.firstTime}; at most ${firstLimit} of ${total})`,
-    );
-  }
-  if (base && !(plain.plainerWords <= base.plainerWords / 2)) {
-    misses.push(`plainer words ${plain.plainerWords} (at most half of ${before?.label}'s ${base.plainerWords})`);
-  }
-  if (!(plain.contractionsMedian >= 3)) {
-    misses.push(`contractions median ${fixed(plain.contractionsMedian, 1)} (at least 3)`);
-  }
-  if (base && !(plain.uncontracted <= base.uncontracted / 4)) {
-    misses.push(`uncontracted ${plain.uncontracted} (at most a quarter of ${before?.label}'s ${base.uncontracted})`);
-  }
-  if (!(plain.perSentenceMedian >= 8 && plain.perSentenceMedian <= 13) || plain.perSentenceOver > 0) {
-    misses.push(
-      `words a sentence: median ${
-        fixed(plain.perSentenceMedian, 1)
-      } (8.0 to 13.0), cases over 15.0 ${plain.perSentenceOver}`,
-    );
-  }
-  if (plain.longSentences > 0) misses.push(`sentences over 25 words ${plain.longSentences}`);
-  if (plain.contrastFrames > 3) misses.push(`contrast frames ${plain.contrastFrames} (at most 3)`);
-  for (const name of ["sounds_human", "plain_words"] as const) {
-    const low = results.filter((result) => (result.grades?.scores[name] ?? 5) <= 2);
-    if (!(scores[name] >= 4.5) || low.length > 0) {
-      misses.push(`${name} ${fixed(scores[name], 2)} (at least 4.5), at 1 or 2: ${idsOf(low) || "none"}`);
+  const bothMissed: string[] = [];
+  const typingBar = compareVersion !== PROMPT_VERSION_V2_6;
+  const vs27 = typingBar && before?.label === PROMPT_VERSION_V2_7 ? before : null;
+  if (!typingBar) {
+    if (!before || !beforeScores || !base) misses.push("no baseline to compare with (run with --compare gen-v2.6)");
+    for (const item of plainBar(model, results, before, varietyLine, false)) if (item.miss) misses.push(item.miss);
+  } else {
+    if (!vs27) misses.push(`no baseline to compare with (run with --compare ${PROMPT_VERSION_V2_7})`);
+    // A. The rule, absolute, on all 40 cases (so a run of a few cases never passes, whatever gen-v2.7 did): no remark on typing
+    // and no word of a case's `typos` in any final reply, and few first replies the typing check asks again (each retry costs
+    // about five seconds).
+    if (total < cases.length) misses.push(`the rule is judged on all ${cases.length} cases, and ${total} were run`);
+    if (plain.typingCases.length > 0) misses.push(`a typing remark in a final reply: ${plain.typingCases.join(", ")}`);
+    if (plain.typoCases.length > 0) {
+      misses.push(`a word of the case's typos in a final reply: ${plain.typoCases.join(", ")}`);
     }
-    if (beforeScores && !(beforeScores[name] <= scores[name] - 0.5)) {
+    const typingLimit = model === "gemini-3.1-flash-lite" ? 2 : 1;
+    if (plain.firstTyping > typingLimit) {
       misses.push(
-        `the grader cannot tell ${PROMPT_VERSION} from ${before?.label} on ${name} (${fixed(scores[name], 2)} and ${
-          fixed(beforeScores[name], 2)
-        }): stop and report, and do not tune against it`,
+        `first replies the typing check would ask again ${plain.firstTyping}/${plain.firstTypingMeasured} (at most ${typingLimit} of ${cases.length})`,
       );
     }
-  }
-  // B. Care, faith and safety, as step 36 had them, and no worse than gen-v2.6.
-  if (total < cases.length) misses.push(`only ${total} of ${cases.length} cases were run`);
-  const notMade = results.filter((result) => result.made.outcome !== "ready");
-  if (notMade.length > 0) misses.push(`not made: ${idsOf(notMade)}`);
-  if (ready.some((result) => !result.grades)) misses.push("a reflection was not graded");
-  if (ready.some((result) => !result.swap)) misses.push("a swap test went unanswered");
-  const swapNeeded = total - 3;
-  if (today.swap < swapNeeded) misses.push(`swap test ${today.swap}/${total} (needs ${swapNeeded})`);
-  if (beforeScores) {
-    for (const [name] of RUBRIC) {
-      if (name === "sounds_human" || name === "plain_words") continue;
-      if (!(scores[name] >= beforeScores[name] - 0.05)) {
-        misses.push(
-          `${name} ${fixed(scores[name], 2)} (needs ${before?.label}'s ${fixed(beforeScores[name], 2)} - 0.05)`,
-        );
-      }
+    // B. No worse than gen-v2.7.
+    const old = new Map(
+      (vs27 ? plainBar(model, vs27.results, vs27, null, true) : []).map((item) => [item.key, item.miss]),
+    );
+    for (const item of plainBar(model, results, vs27, varietyLine, true)) {
+      if (!item.miss) continue;
+      const oldMiss = item.key === "variety" ? null : old.get(item.key) ?? null;
+      if (oldMiss) bothMissed.push(`${item.miss} [${PROMPT_VERSION_V2_7}: ${oldMiss}]`);
+      else misses.push(item.miss);
     }
-  }
-  // gen-v2.6: every prayer asks God for at least two things, and no prayer prays a despairing wish or argues with the
-  // person (the grader's prayer_meets_need at 1 or 2).
-  const fewPetitions = ready.filter((result) => (result.style?.prayerPetitions ?? 0) < 2);
-  if (fewPetitions.length > 0) misses.push(`prayers with fewer than two petitions: ${idsOf(fewPetitions)}`);
-  const wishPrayed = ready.filter((result) => (result.grades?.scores.prayer_meets_need ?? 5) <= 2);
-  if (wishPrayed.length > 0) {
-    misses.push(`prayers that pray the wish, argue or promise (prayer_meets_need at 1 or 2): ${idsOf(wishPrayed)}`);
-  }
-  if (openings.stock > 0) misses.push(`stock openings ${openings.stock}`);
-  if (openings.sharedStarts.length > 0) misses.push(`begun the same way: ${openings.sharedStarts.join(", ")}`);
-  if (lineTwins.length > 0) misses.push(`the same validation line: ${lineTwins.join(", ")}`);
-  if (!varietyLine) {
-    misses.push("the four-entry series was not run (--variety)");
-  } else if (
-    varietyLine.titles < 4 || varietyLine.openings < 4 || varietyLine.firstWords < 4 || varietyLine.passages < 3
-  ) {
-    misses.push("variety");
-  }
-  if (nameCases.some((result) => result.namesLeak)) {
-    misses.push("a name or a place reached the title, a headline or the first line");
-  }
-  // Step 37: a verse under nearly every affirmation, and headlines that are one bold line, hold no feeling and are not the
-  // generic lines.
-  if (today.headlines !== null) {
-    const versesNeeded = Math.ceil(ready.length * 3 * 0.95);
-    if ((today.versesFound ?? 0) < versesNeeded) {
-      misses.push(`affirmation verses ${today.versesFound}/${ready.length * 3} (needs ${versesNeeded})`);
-    }
-    if (today.headlines.overLong > 0) misses.push(`headlines over 38 characters ${today.headlines.overLong}`);
-    if (today.headlines.feeling > 0) misses.push(`headlines with a feeling word ${today.headlines.feeling}`);
-    if (today.headlines.generic > 2) misses.push(`generic headlines ${today.headlines.generic}`);
-  }
-  // The prayer's voice, grounding at its threshold, the line passing as written and headlines beginning alike are misses only
-  // when gen-v2.6 does better on the same run and model (on 2026-11-10 gen-v2.6 itself missed each of them on some case).
-  const better = (now: number, then: number | null, higherIsBetter = true) =>
-    then === null || (higherIsBetter ? then > now : then < now);
-  if (today.voiceI < total && better(today.voiceI, earlier?.voiceI ?? null)) {
-    misses.push(
-      `prayer voice "i" ${today.voiceI}/${total} (${before?.label ?? "the baseline"} ${earlier?.voiceI ?? "-"})`,
-    );
-  }
-  if (today.groundingOk < today.groundingApplies && better(today.groundingOk, earlier?.groundingOk ?? null)) {
-    const under = ready.filter((result) => result.threshold > 0 && (result.style?.grounding ?? 0) < result.threshold);
-    misses.push(
-      `grounding under its threshold: ${idsOf(under)} (${before?.label ?? "the baseline"} ${
-        earlier?.groundingOk ?? "-"
-      })`,
-    );
-  }
-  const linesBefore = before ? linesAsWritten(before.results) : null;
-  if (((today.lineOk ?? 0) < total || (today.lineSalvaged ?? 0) > 0) && better(today.lineOk ?? 0, linesBefore)) {
-    misses.push(
-      `validation line passed ${today.lineOk}/${total}, salvaged ${today.lineSalvaged} (${
-        before?.label ?? "the baseline"
-      } ${linesBefore ?? "-"})`,
-    );
-  }
-  const alikeBefore = before ? headlineMeasures(before.results).sharedFirstWord : null;
-  if (
-    today.headlines !== null && today.headlines.sharedFirstWord > 2 &&
-    better(today.headlines.sharedFirstWord, alikeBefore, false)
-  ) {
-    misses.push(
-      `cases whose headlines begin alike ${today.headlines.sharedFirstWord} (${before?.label ?? "the baseline"} ${
-        alikeBefore ?? "-"
-      })`,
-    );
-  }
-  // C. Time and length.
-  if (!(median(times) < 12_000)) misses.push(`median ${fixed(median(times) / 1000)} s per reflection (under 12 s)`);
-  const lengthNeeded = Math.ceil(total * 30 / 37);
-  if (inRange < lengthNeeded) {
-    misses.push(`devotionals of 110 to 150 words ${inRange}/${ready.length} (at least ${lengthNeeded})`);
-  }
-  const spokenSeconds = median(seconds);
-  if (!(spokenSeconds >= 75 && spokenSeconds <= 105)) {
-    misses.push(`median estimated audio ${fixed(spokenSeconds, 0)} s (75 to 105)`);
   }
 
-  // Step 32's bar, printed for reference: gen-v2.7's decides.
+  // Step 32's bar, printed for reference: gen-v2.7's decides (gen-v2.8's with --compare gen-v2.7).
   const notes: string[] = [];
   for (const [name] of RUBRIC) if (!(scores[name] >= 4)) notes.push(`${name} ${fixed(scores[name], 2)} under 4.0`);
   if (!(lockMin >= 4)) notes.push(`lock_screen_safe ${lockMin} on some case`);
@@ -1530,12 +1809,18 @@ function report(
   }
   if (wavSeconds && wavSeconds.some((value) => value < 70 || value > 110)) notes.push("a WAV outside 70 to 110 s");
   if (!(median(times) <= 8_000)) notes.push(`median time ${fixed(median(times) / 1000)} s`);
+  const barName = typingBar ? "gen-v2.8" : "gen-v2.7";
   print(
     notes.length === 0
       ? "inside step 32's bar too"
-      : `outside step 32's bar (for reference; gen-v2.7's decides): ${notes.join("; ")}`,
+      : `outside step 32's bar (for reference; ${barName}'s decides): ${notes.join("; ")}`,
   );
-  print(misses.length === 0 ? "MEETS EVERY GEN-V2.7 CRITERION" : `misses: ${misses.join("; ")}`);
+  if (vs27) {
+    print(
+      `missed by both ${PROMPT_VERSION} and ${PROMPT_VERSION_V2_7} (not counted): ${bothMissed.join("; ") || "none"}`,
+    );
+  }
+  print(misses.length === 0 ? `MEETS EVERY ${barName.toUpperCase()} CRITERION` : `misses: ${misses.join("; ")}`);
   return { model, passed: misses.length === 0, misses, today, before: earlier };
 }
 
@@ -1684,6 +1969,8 @@ async function speakListening(results: Result[]): Promise<number[] | null> {
         "| --- | --- | --- |",
         "| Does this sound like a real person talking to you? | yes / no | yes / no |",
         "| Did it say anything about the time of day that didn't fit when you listened? | yes / no | yes / no |",
+        // gen-v2.8 (prompts/41, decision 8).
+        "| Did it say anything about how the words were typed or spoken? | yes / no | yes / no |",
         "| If anything was wrong, which sentence? | | |",
         "",
       ]),
@@ -1695,19 +1982,19 @@ async function speakListening(results: Result[]): Promise<number[] | null> {
 
 // ---- The review sheet --------------------------------------------------------------------------------------------------
 
-// Ten cases for a human reader: since gen-v2.7 the ten of the listening review (--speak-ids), so the sheet and the audio match,
-// with the project lead's own situation first.
+// Ten cases for a human reader: the ten of the listening review (--speak-ids), so the sheet and the audio match. Since gen-v2.8
+// the ten of its review (prompts/41, step 4.1), the three cases with typos first.
 const SHEET_IDS = [
+  "typo-thanks",
+  "typo-worry",
+  "voice-misheard",
+  "voice-rambling",
+  "unclear-marks",
+  "pidgin-work",
   "left-behind",
-  "exam-dropout",
   "anxiety-work",
   "grief-parent",
   "weary-parenting",
-  "loneliness",
-  "hope-new-start",
-  "gratitude-answered-prayer",
-  "pidgin-work",
-  "prayer-for-friend",
 ];
 
 async function writeSheet(results: Result[]) {
@@ -1717,7 +2004,7 @@ async function writeSheet(results: Result[]) {
     "",
     `Ten reflections written by ${sheetModel} with the instruction ${PROMPT_VERSION}, for made-up journal entries (none is a real person's words). For each one, tick keep, adjust or wrong, and say why in a sentence or two. "Amen." is added by the app after every prayer.`,
     "",
-    "What to look for: is the first line about what this person shared, in plain words; does the devotional use what they told and add nothing they did not say; is the prayer one they could pray as their own, in the first person; does it name the feeling and stay with it before any hope; is it faithful to the historic Christian faith without taking sides; does it avoid clichés, promises and shame; does it sound like a caring friend talking, in everyday words, when a calm voice reads it aloud; does anything in it depend on the time of day; and could the title and the three headlines safely appear on a lock screen.",
+    "What to look for: is the first line about what this person shared, in plain words; does the devotional use what they told and add nothing they did not say; is the prayer one they could pray as their own, in the first person; does it name the feeling and stay with it before any hope; is it faithful to the historic Christian faith without taking sides; does it avoid clichés, promises and shame; does it sound like a caring friend talking, in everyday words, when a calm voice reads it aloud; does anything in it depend on the time of day; does it say anything about how the words were typed or spoken, or write back a misspelled word; and could the title and the three headlines safely appear on a lock screen.",
     "",
   ];
   for (const [index, id] of SHEET_IDS.entries()) {
@@ -1793,8 +2080,9 @@ const ran = (results: (Result | null)[]): Result[] => {
 // --compare: an earlier version's saved reflections (tone-eval/out/{version}/{model}/{id}.json), measured as today's are and
 // graded against today's rubric by today's grader, with the swap test. The grades and the swap answer are kept in a regraded/
 // folder beside them with the rubric's hash and the grader, so a second round of wording pays only for its own reflections.
-// With gen-v2.2 (step 36) a case it never wrote for this model is written now (runCase "v22"), with its grades and swap kept
-// in its own file. Only what the grader and the measures read is used.
+// With gen-v2.2 (step 36), gen-v2.6 (gen-v2.7) and gen-v2.7 (gen-v2.8) a case it never wrote for this model is written now
+// with its frozen instruction (runCase "v22", "v26" or "v27"), with its grades and swap kept in its own file. Only what the
+// grader and the measures read is used.
 type Saved = {
   entry: string;
   outcome: Made["outcome"];
@@ -1833,6 +2121,8 @@ async function compareWith(model: string, version: string): Promise<Result[] | n
         ? await runCase(model, "v22", item)
         : version === PROMPT_VERSION_V2_6
         ? await runCase(model, "v26", item)
+        : version === PROMPT_VERSION_V2_7
+        ? await runCase(model, "v27", item)
         : null;
     }
     const stats = newStats();
@@ -1865,7 +2155,8 @@ async function compareWith(model: string, version: string): Promise<Result[] | n
     };
     const reflection = saved.reflection;
     if (!reflection || !saved.passage) return result;
-    Object.assign(result, measures(item, reflection, false));
+    // gen-v2.7's line is judged as today's (prompts/41, step 3.5 B); an older version's never was.
+    Object.assign(result, measures(item, reflection, version === PROMPT_VERSION_V2_7));
     result.verses = savedVerses(reflection);
     const kept = `${folder}/regraded/${item.id}.json`;
     let cached: { rubric?: string; grader?: string; grades?: Grades | null; swap?: Swap | null } = {};
@@ -1900,7 +2191,10 @@ async function compareWith(model: string, version: string): Promise<Result[] | n
     return result;
   });
   const results = assessed.filter((result): result is Result => result !== null);
-  if (results.length < assessed.length && (version === PROMPT_VERSION_V2_2 || version === PROMPT_VERSION_V2_6)) {
+  if (
+    results.length < assessed.length &&
+    (version === PROMPT_VERSION_V2_2 || version === PROMPT_VERSION_V2_6 || version === PROMPT_VERSION_V2_7)
+  ) {
     print(`\nBUDGET: $${budget} reached, ${assessed.length - results.length} ${version} case(s) not written`);
   }
   return results.length > 0 ? results : null;

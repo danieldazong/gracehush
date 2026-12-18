@@ -1,0 +1,121 @@
+import { PLAYBACK_RATES } from "@/constants/app";
+import type { PlaybackRate, ReadingTick } from "@/types";
+
+// The pure parts of listening to a plan's day (prompt 46; services/readingPlayer.ts drives the sound). What is played is the
+// day's checklist: its readings in order, from the first not yet read, each in the parts the server cut it into. Nothing here
+// touches a player, a file or the network, so supabase/tests/reading-plans/listen.cjs can prove every rule without a device.
+
+// One reading of the day as the player needs it: its position (the tick's), its label ("Genesis 24", the lock screen's title)
+// and whether it is read already.
+export type ReadingToPlay = { position: number; label: string; read: boolean };
+
+// A day to listen to, as the Bible home's hero or a day's screen hands it over.
+export type DayToPlay = {
+  journeyId: string;
+  planId: string;
+  // "Traditional order · 1 year": the lock screen's second line.
+  planName: string;
+  day: number;
+  // A finished plan takes no tick and no completion.
+  finished: boolean;
+  readings: ReadingToPlay[];
+};
+
+// What is known of a reading's sound: how many parts (once the first part's answer came), each known part's length (the
+// server's for the voice, the player's for a recording) and the server's estimate of the whole reading.
+export type ReadingAudio = { parts: number | null; durations: Map<number, number>; estimateMs: number | null };
+
+// A part in the playlist: which reading and which of its parts.
+export type QueuedPart = { position: number; part: number };
+
+export function emptyReadingAudio(): ReadingAudio {
+  return { parts: null, durations: new Map(), estimateMs: null };
+}
+
+// The day's readings as the hero hands them over: each with whether its tick is there.
+export function readingsWithTicks(
+  readings: readonly { label: string }[],
+  ticks: readonly ReadingTick[],
+  day: number,
+): ReadingToPlay[] {
+  const ticked = new Set(ticks.filter((tick) => tick.day === day).map((tick) => tick.position));
+  return readings.map((reading, position) => ({ position, label: reading.label, read: ticked.has(position) }));
+}
+
+// The order the day is heard in: the readings not yet read, in the day's order (a later one ticked by hand is passed over),
+// and the whole day when every reading is read already.
+export function listeningOrder(readings: readonly ReadingToPlay[]): number[] {
+  const unread = readings.filter((reading) => !reading.read);
+  return (unread.length === 0 ? readings : unread).map((reading) => reading.position);
+}
+
+// The part to queue after the ones queued, keeping one ahead of the sound: the next part of the same reading while it has
+// one, else the first part of the next reading in the order, and null at the day's end. A reading whose count is not known
+// yet (its first part came from the phone while offline) is asked for its next part, and the server says when there is none.
+export function nextPartToQueue(
+  order: readonly number[],
+  queued: readonly QueuedPart[],
+  audio: ReadonlyMap<number, ReadingAudio>,
+): QueuedPart | null {
+  const last = queued[queued.length - 1];
+  if (last === undefined) return order.length === 0 ? null : { position: order[0], part: 1 };
+  const parts = audio.get(last.position)?.parts ?? null;
+  if (parts === null || last.part < parts) return { position: last.position, part: last.part + 1 };
+  return readingAfter(order, last.position);
+}
+
+// The first part of the reading after `position` in the order, or null at the day's end.
+export function readingAfter(order: readonly number[], position: number): QueuedPart | null {
+  const index = order.indexOf(position);
+  return index >= 0 && index + 1 < order.length ? { position: order[index + 1], part: 1 } : null;
+}
+
+// Whether the queued part is the last of its reading, as far as is known.
+export function isLastPart(queued: QueuedPart, audio: ReadonlyMap<number, ReadingAudio>): boolean {
+  const parts = audio.get(queued.position)?.parts ?? null;
+  return parts !== null && queued.part >= parts;
+}
+
+// The reading's length as the scrubber shows it: the sum of its parts once every one is known, else the server's estimate,
+// never less than what is known already; null while nothing is known.
+export function readingLengthMs(audio: ReadingAudio): number | null {
+  let known = 0;
+  for (const duration of audio.durations.values()) known += duration;
+  if (audio.parts !== null && audio.durations.size >= audio.parts) return known;
+  if (audio.estimateMs === null) return audio.durations.size > 0 ? known : null;
+  return Math.max(audio.estimateMs, known);
+}
+
+// How much of the reading has been heard: the parts before the one playing, plus the position in it.
+export function timeHeardMs(audio: ReadingAudio, part: number, positionInPartMs: number): number {
+  let before = 0;
+  for (const [number, duration] of audio.durations) if (number < part) before += duration;
+  return before + Math.max(0, positionInPartMs);
+}
+
+// Where a moment of the reading falls among the parts on the phone (the first `available` parts): the part and the offset
+// in it. A moment past them lands at the end of the last one, so a seek never asks for a part that is not here yet.
+export function partAt(audio: ReadingAudio, ms: number, available: number): { part: number; offsetMs: number } {
+  let start = 0;
+  const last = Math.max(1, available);
+  for (let part = 1; part <= last; part += 1) {
+    const duration = audio.durations.get(part) ?? 0;
+    if (ms < start + duration || part === last) {
+      return { part, offsetMs: Math.min(Math.max(0, ms - start), Math.max(0, duration)) };
+    }
+    start += duration;
+  }
+  return { part: 1, offsetMs: 0 };
+}
+
+// The next speed in the cycle: 0.8, 1, 1.2, then 0.8 again.
+export function nextRate(rate: PlaybackRate): PlaybackRate {
+  const index = PLAYBACK_RATES.indexOf(rate);
+  return PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length] ?? 1;
+}
+
+// The file a part is kept in on the phone: the plan, the day, the reading, the part and the kind of sound. The plan's id is
+// one of the catalog's (letters, digits and dashes), so the name is safe.
+export function partFileName(planId: string, day: number, position: number, part: number, recorded: boolean): string {
+  return `${planId}-${day}-${position}-${part}.${recorded ? "mp3" : "wav"}`;
+}

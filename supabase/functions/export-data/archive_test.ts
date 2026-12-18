@@ -68,6 +68,7 @@ function entry(over: Record<string, unknown>): UserEntry {
     prayer_title: null,
     prayer_category: null,
     prayer_summary: null,
+    prayed_at: null,
     affirmations: [],
     ...over,
   } as UserEntry;
@@ -147,6 +148,7 @@ Deno.test("json: every column but user_id, the audio paths replaced by the files
   });
   const data: UserData = {
     conversations: [],
+    readingPlans: [],
     profile: profile("Africa/Lagos"),
     entries: [
       entry({
@@ -158,8 +160,16 @@ Deno.test("json: every column but user_id, the audio paths replaced by the files
   };
   const included = new Map([[`${USER}/devotionals/${ID_1}.wav`, `audio/devotionals/2026-10-29-${ID_1}.wav`]]);
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included }));
-  assertEquals(Object.keys(json), ["exportedAt", "schemaVersion", "timeZone", "profile", "entries", "conversations"]);
-  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 2, "Africa/Lagos"]);
+  assertEquals(Object.keys(json), [
+    "exportedAt",
+    "schemaVersion",
+    "timeZone",
+    "profile",
+    "entries",
+    "conversations",
+    "readingPlans",
+  ]);
+  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 4, "Africa/Lagos"]);
   assertEquals(json.profile, profile("Africa/Lagos"));
   assertEquals(json.entries.map((row: { id: string }) => row.id), [ID_1, ID_2], "oldest first, as read");
   const [first, second] = json.entries;
@@ -190,6 +200,7 @@ Deno.test("json: every column but user_id, the audio paths replaced by the files
 Deno.test("markdown: newest first, the day in the profile's zone, a finished reflection whole", () => {
   const data: UserData = {
     conversations: [],
+    readingPlans: [],
     profile: profile("Africa/Lagos"),
     entries: [
       entry({
@@ -231,6 +242,7 @@ Deno.test("markdown and json: the validation line (step 36) sits under the title
   const line = "Work has kept you anxious all week, and rest still won’t come.";
   const data: UserData = {
     conversations: [],
+    readingPlans: [],
     profile: profile("UTC"),
     entries: [
       entry({ id: ID_2, created_at: "2026-10-28T08:00:00.000Z", devotional_title: "Older", validation_line: null }),
@@ -249,6 +261,7 @@ Deno.test("markdown and json: the validation line (step 36) sits under the title
 Deno.test("markdown: an unverified passage shows its reference and never a text; no passage, no line", () => {
   const data: UserData = {
     conversations: [],
+    readingPlans: [],
     profile: profile("UTC"),
     entries: [
       entry({ scripture_verified: false, scripture_text: null }),
@@ -265,6 +278,7 @@ Deno.test("markdown: an answered prayer shows the stored calendar day in every z
   for (const zone of ["Pacific/Kiritimati", "Pacific/Honolulu", "Africa/Lagos"]) {
     const data: UserData = {
       conversations: [],
+      readingPlans: [],
       profile: profile(zone),
       entries: [entry({
         is_active_prayer: true,
@@ -279,6 +293,92 @@ Deno.test("markdown: an answered prayer shows the stored calendar day in every z
   }
 });
 
+// Prompt 42: a prayer of the person's own with no reflection is its own section; one with a reflection is a reflection like any
+// other, with the prayer's day under its title. Neither is labelled heavy, and the JSON keeps prayed_at.
+Deno.test("markdown and json: a saved prayer is its name, the day it was saved, its words and its state; a reflected prayer shows its day", () => {
+  const saved = entry({
+    id: ID_2,
+    created_at: "2026-12-14T09:30:00.250Z",
+    prayed_at: "2026-12-14T09:30:00.000Z",
+    processing_status: "prayer",
+    transcript: "Lord, guide me in my new job.",
+    dominant_emotion: null,
+    scripture_reference: null,
+    scripture_text: null,
+    scripture_verified: false,
+    devotional_title: null,
+    devotional_script: null,
+    closing_prayer: null,
+    is_active_prayer: true,
+    prayer_title: "My new job",
+  });
+  const unnamed = entry({
+    id: ID_3,
+    created_at: "2026-12-12T20:00:00.000Z",
+    prayed_at: "2026-12-12T20:00:00.000Z",
+    processing_status: "prayer",
+    transcript: "Please heal my mother.",
+    dominant_emotion: null,
+    scripture_reference: null,
+    scripture_text: null,
+    scripture_verified: false,
+    devotional_title: null,
+    devotional_script: null,
+    closing_prayer: null,
+    is_active_prayer: false,
+    is_answered: true,
+    answered_at: "2026-12-15T12:00:00.000Z",
+    answered_notes: "She is home.",
+  });
+  const reflected = entry({
+    id: ID_4,
+    created_at: "2026-12-16T08:00:00.000Z",
+    prayed_at: "2026-12-10T19:15:00.000Z",
+    is_active_prayer: true,
+    prayer_title: "Peace at work",
+  });
+  const data: UserData = {
+    conversations: [],
+    readingPlans: [],
+    profile: profile("Africa/Lagos"),
+    entries: [saved, unnamed, reflected],
+  };
+  const md = buildMarkdown(data, { exportedAt: EXPORTED, zone: "Africa/Lagos" });
+  assert(
+    md.includes("## My new job\n\nSaved on December 14, 2026\n\nLord, guide me in my new job.\n\n**Prayer request**"),
+    md,
+  );
+  assert(
+    md.includes(
+      "## Entry\n\nSaved on December 12, 2026\n\nPlease heal my mother.\n\n**Answered on December 15, 2026**\n\nShe is home.",
+    ),
+    md,
+  );
+  assert(md.includes("### Peace in the Waiting\n\nPrayer saved on December 10, 2026\n\n**What you shared**"), md);
+  assertEquals(md.match(/Saved on|Prayer saved on/g)?.length, 3, "a reflection that is no prayer has no such line");
+  // A saved prayer has no reflection to show: no passage, no devotional, no closing prayer.
+  const savedSection = md.slice(md.indexOf("## My new job"), md.indexOf("## Entry\n"));
+  for (const gone of ["(BSB)", "**Devotional**", "**Closing prayer**", "**What you shared**"]) {
+    assert(!savedSection.includes(gone), gone);
+  }
+  // Newest first by the row's own time: the reflected prayer (moved to the day it was reflected), then the two saved ones.
+  assert(
+    md.indexOf("### Peace in the Waiting") < md.indexOf("## My new job") &&
+      md.indexOf("## My new job") < md.indexOf("## Entry\n"),
+  );
+  const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
+  assertEquals(json.schemaVersion, 4);
+  assertEquals(
+    json.entries.map((
+      row: { prayed_at: string | null; processing_status: string },
+    ) => [row.processing_status, row.prayed_at]),
+    [["prayer", "2026-12-14T09:30:00.000Z"], ["prayer", "2026-12-12T20:00:00.000Z"], [
+      "ready",
+      "2026-12-10T19:15:00.000Z",
+    ]],
+  );
+});
+
 Deno.test("markdown: a heavy moment saved before 2026-11-08 is its day and the person's words, with no label or word about it", () => {
   const crisis = entry({
     is_crisis: true,
@@ -291,7 +391,7 @@ Deno.test("markdown: a heavy moment saved before 2026-11-08 is its day and the p
     devotional_script: null,
     closing_prayer: null,
   });
-  const md = buildMarkdown({ profile: profile("UTC"), entries: [crisis], conversations: [] }, {
+  const md = buildMarkdown({ profile: profile("UTC"), entries: [crisis], conversations: [], readingPlans: [] }, {
     exportedAt: EXPORTED,
     zone: "UTC",
   });
@@ -301,7 +401,7 @@ Deno.test("markdown: a heavy moment saved before 2026-11-08 is its day and the p
   }
   // An entry that never finished looks the same: the day, and the words when there are any.
   const failed = entry({ processing_status: "failed", devotional_title: null, transcript: null });
-  const failedMd = buildMarkdown({ profile: null, entries: [failed], conversations: [] }, {
+  const failedMd = buildMarkdown({ profile: null, entries: [failed], conversations: [], readingPlans: [] }, {
     exportedAt: EXPORTED,
     zone: "UTC",
   });
@@ -311,11 +411,16 @@ Deno.test("markdown: a heavy moment saved before 2026-11-08 is its day and the p
 Deno.test("markdown: a heavy moment since 2026-11-08 is a whole reflection, exported like any other and never labelled", () => {
   const heavy = entry({ is_crisis: true, is_active_prayer: false });
   const ordinary = entry({ is_crisis: false, is_active_prayer: false });
-  const heavyMd = buildMarkdown({ profile: profile("UTC"), entries: [heavy], conversations: [] }, {
+  const heavyMd = buildMarkdown({ profile: profile("UTC"), entries: [heavy], conversations: [], readingPlans: [] }, {
     exportedAt: EXPORTED,
     zone: "UTC",
   });
-  const ordinaryMd = buildMarkdown({ profile: profile("UTC"), entries: [ordinary], conversations: [] }, {
+  const ordinaryMd = buildMarkdown({
+    profile: profile("UTC"),
+    entries: [ordinary],
+    conversations: [],
+    readingPlans: [],
+  }, {
     exportedAt: EXPORTED,
     zone: "UTC",
   });
@@ -340,6 +445,7 @@ Deno.test("readme: what is inside, when and where, the line about privacy, and e
       "audio/recordings",
       "audio/devotionals",
       "Scholar conversations",
+      "Reading plans",
       "34 entries",
       "12 audio files",
       `audio/devotionals/2026-10-01-${ID_1}.wav (there was no room for it)`,
@@ -466,6 +572,7 @@ Deno.test("zip: the files are stamped with the export time on the profile's cloc
 Deno.test("markdown and json: an affirmation's verse (step 37) follows its text as one line; one without a verse has none", () => {
   const data: UserData = {
     conversations: [],
+    readingPlans: [],
     profile: profile("UTC"),
     entries: [
       entry({
@@ -559,10 +666,10 @@ Deno.test("json and markdown: Scholar conversations, every column but user_id; i
       content: { blocks: [{ type: "text", text: "It has been a hard week." }] },
     }),
   ]);
-  const data: UserData = { profile: profile("UTC"), entries: [], conversations: [older, heavy] };
+  const data: UserData = { profile: profile("UTC"), entries: [], conversations: [older, heavy], readingPlans: [] };
 
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
-  assertEquals(json.schemaVersion, 2);
+  assertEquals(json.schemaVersion, 4);
   assertEquals(json.conversations.map((row: { id: string }) => row.id), [ID_3, ID_4], "oldest first, as read");
   assertEquals(json.conversations[0].messages.length, 3);
   assert(!JSON.stringify(json.conversations).includes("user_id"));
@@ -587,5 +694,9 @@ Deno.test("json and markdown: Scholar conversations, every column but user_id; i
   }
   assertEquals(section.split("**You:**").length - 1, 2, "a message with no words is left out");
   for (const word of ["crisis", "Crisis", "heavy", "Heavy", "988"]) assert(!section.includes(word), word);
-  assert(!buildMarkdown({ ...data, conversations: [] }, { exportedAt: EXPORTED, zone: "UTC" }).includes("Scholar"));
+  assert(
+    !buildMarkdown({ ...data, conversations: [], readingPlans: [] }, { exportedAt: EXPORTED, zone: "UTC" }).includes(
+      "Scholar",
+    ),
+  );
 });

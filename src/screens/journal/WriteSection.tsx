@@ -1,5 +1,5 @@
 import type { SymbolViewProps } from "expo-symbols";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import {
   Keyboard,
   LayoutAnimation,
@@ -27,11 +27,15 @@ type WriteSectionProps = {
   onChangeText: (text: string) => void;
   // Owned by the screen, which focuses the field after the modal has opened.
   inputRef: RefObject<TextInputInstance | null>;
+  // New Prayer (prompt 42): its own words, and `children` (the prayer's name field) above the card, kept while typing.
+  prayer?: boolean;
+  children?: ReactNode;
 };
 
 // The text lives in the screen's state until it is submitted, and nowhere else.
-export function WriteSection({ text, onChangeText, inputRef }: WriteSectionProps) {
+export function WriteSection({ text, onChangeText, inputRef, prayer = false, children }: WriteSectionProps) {
   const { write } = copy.newEntry;
+  const words = prayer ? copy.newEntry.prayer.write : write;
   const reduceMotion = useReduceMotion();
   // True while the keyboard is up. The heading steps aside and the card shrinks to the space above the
   // footer, so the card stays whole: its rounded bottom and the word count are never behind the footer.
@@ -67,11 +71,12 @@ export function WriteSection({ text, onChangeText, inputRef }: WriteSectionProps
       {typing ? null : (
         <View className="mb-2 items-center">
           <Text accessibilityRole="header" className="text-center text-headline text-plum-deep">
-            {write.title}
+            {words.title}
           </Text>
-          <Text className="mt-1 text-center text-body-sm text-ink/80">{write.helper}</Text>
+          {prayer ? null : <Text className="mt-1 text-center text-body-sm text-ink/80">{write.helper}</Text>}
         </View>
       )}
+      {children}
 
       {/* The card fills the space down to the footer and the field scrolls inside it, so the caret stays in view as the text grows. */}
       <View
@@ -80,7 +85,7 @@ export function WriteSection({ text, onChangeText, inputRef }: WriteSectionProps
       >
         <TextInput
           ref={inputRef}
-          accessibilityLabel={write.inputLabel}
+          accessibilityLabel={words.inputLabel}
           className="flex-1 p-0 text-body-lg text-ink"
           style={typing ? styles.inputTyping : styles.input}
           value={text}
@@ -90,7 +95,7 @@ export function WriteSection({ text, onChangeText, inputRef }: WriteSectionProps
           autoCapitalize="sentences"
           autoCorrect
           maxLength={MAX_TEXT_LENGTH}
-          placeholder={write.placeholder}
+          placeholder={words.placeholder}
           placeholderTextColor={colors.mauve}
           keyboardAppearance="light"
           underlineColorAndroid="transparent"

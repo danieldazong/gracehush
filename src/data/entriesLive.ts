@@ -296,6 +296,15 @@ export async function fetchEntry(id: string, keep: () => boolean = always): Prom
   throw new Error(result.code);
 }
 
+// A saved prayer whose reflection is being written (repository's markReflecting, prompt 42): the cached copy says so until the
+// server's own change replaces it. Its time is kept. Never throws.
+export async function markCachedReflecting(entryId: string): Promise<void> {
+  await safely(async () => {
+    const cached = await cache.getEntry(entryId);
+    if (cached !== null && cached.status === "prayer") await cache.upsertEntry({ ...cached, status: "processing" });
+  }, undefined);
+}
+
 // ---- prayers (step 29) -----------------------------------------------------------------------------------------------------
 // The entries the phone has that are prayers, newest first, with the changes not sent yet already in them (a change is written
 // to the cached entry when it is made).
@@ -333,7 +342,8 @@ export async function changePrayer(
   const message = copy.prayers.errors.save;
   const entry = await readCachedEntry(entryId);
   if (entry === null) return { ok: false, code: "NOT_FOUND", message };
-  if (entry.status !== "ready") return { ok: false, code: "INVALID", message };
+  // A reflection, or a saved prayer (prompt 42); never one being saved or reflected.
+  if (entry.status !== "ready" && entry.status !== "prayer") return { ok: false, code: "INVALID", message };
   const built = build(entry);
   if (!built.ok) return built;
   const next = applyPrayerPatch(entry, built.data);

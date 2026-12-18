@@ -1,11 +1,5 @@
 export type AuthErrorCode =
-  | "INVALID_EMAIL"
-  | "INVALID_CODE"
-  | "CANCELLED"
-  | "NETWORK"
-  | "RATE_LIMITED"
-  | "NOT_SUPPORTED"
-  | "UNKNOWN";
+  "INVALID_EMAIL" | "INVALID_CODE" | "CANCELLED" | "NETWORK" | "RATE_LIMITED" | "NOT_SUPPORTED" | "UNKNOWN";
 export type AuthResult = { ok: true } | { ok: false; code: AuthErrorCode; message: string };
 
 // "undetermined" also covers a permission that can still be asked (see services/permissions.ts).
@@ -14,7 +8,8 @@ export type PermissionResult = "granted" | "denied" | "undetermined";
 export type TimeSlot = "morning" | "afternoon" | "evening";
 export type InputType = "text" | "audio";
 export type SubscriptionTier = "free" | "trial" | "pro";
-export type ProcessingStatus = "pending" | "uploading" | "processing" | "ready" | "failed";
+// "prayer" (prompt 42): a saved prayer, the person's words and no reflection.
+export type ProcessingStatus = "pending" | "uploading" | "processing" | "ready" | "failed" | "prayer";
 export type EmotionKey = "anxious" | "weary" | "grateful" | "grieving" | "hopeful";
 export type AmbientSound = "off" | "soft-rain" | "gentle-piano" | "morning-birds";
 // Where a new person heard about GraceHush (2026-11-20, onboarding's second step), or "skipped".
@@ -32,12 +27,7 @@ export type AcquisitionSource =
 // A sound that has a file to loop (step 27): every choice but "off".
 export type AmbientLoop = Exclude<AmbientSound, "off">;
 export type PrayerCategory =
-  | "FAMILY & HEALING"
-  | "VOCATION & CALLING"
-  | "INNER PEACE"
-  | "RELATIONSHIPS"
-  | "PROVISION"
-  | "GUIDANCE";
+  "FAMILY & HEALING" | "VOCATION & CALLING" | "INNER PEACE" | "RELATIONSHIPS" | "PROVISION" | "GUIDANCE";
 
 // Used by every repository write added in steps 14, 15, 17, 25 and 29.
 export type RepoResult<T> =
@@ -64,9 +54,7 @@ export interface UserProfile {
 
 // What updateProfile can change (step 15). The reminder times are not here: they live in the onboarding store,
 // and the profile sync (step 17) keeps them in step with users_profile.
-export type ProfilePatch = Partial<
-  Pick<UserProfile, "affirmationsEnabled" | "ambientSound" | "ambientVolume">
->;
+export type ProfilePatch = Partial<Pick<UserProfile, "affirmationsEnabled" | "ambientSound" | "ambientVolume">>;
 
 export interface Scripture {
   reference: string; // e.g. "Philippians 4:6–7"
@@ -126,27 +114,63 @@ export interface Prayer {
   category: PrayerCategory | null;
   summary: string;
   scriptureReference: string | null;
-  createdAt: string; // the entry's created_at
+  // The prayer's date (prompt 42): when it was saved (prayed_at), or the entry's created_at for a reflection tracked before 1.1.
+  createdAt: string;
   isAnswered: boolean;
   answeredAt: string | null;
   answeredNote: string | null;
 }
 
+// Prompt 42: where a prayer on the Prayers list stands. From the server: "saved" (the person's words and no reflection),
+// "reflecting" (its reflection is being written) or "reflected" (it has one). From this phone's outbox: "waiting" (not sent, or
+// sent and not answered yet) or "failed" (refused for a reason only the person can fix).
+export type PrayerStage = "saved" | "reflecting" | "reflected" | "waiting" | "failed";
+
+// Today's card of an entry of the person's own with no reflection (prompt 44): a Prayers card, with where the entry stands on
+// Prayers: a prayer request, an answered prayer, or on no list (null).
+export type EntryMark = "request" | "answered" | null;
+export type ListedEntry = ListedPrayer & { mark: EntryMark };
+
+// A card of the Prayers list (prompt 42): the prayer, with what the card shows beside it. App-only: the contract's Prayer is
+// unchanged. A prayer still on this phone has its client id as `id`, an edit waiting on this phone the saved prayer's id.
+export type ListedPrayer = Prayer & {
+  // The id this phone gave it: "Reflect on this" and an edit send it. Null only for an entry that never had one.
+  clientEntryId: string | null;
+  // The person's own words, on up to three lines; "" for a spoken prayer whose words are not known yet.
+  words: string;
+  inputType: InputType;
+  stage: PrayerStage;
+  // A prayer of the person's own (it has its day, or waits on this phone), not a reflection marked as one: its name is shown
+  // only when it has one, and the words come first without one.
+  own: boolean;
+};
+
 // What marking a prayer answered needs (step 14). `answeredDate` is a local calendar day, "YYYY-MM-DD".
-export type MarkAnsweredInput = { prayerId: string; answeredDate: string; note: string | null };
+export type MarkAnsweredInput = {
+  prayerId: string;
+  answeredDate: string;
+  note: string | null;
+};
 
 // The help line a heavy moment shows (2026-11-11), chosen by the server's screening: the 988 line (crisis), the domestic
 // violence line with 911 (abuse), 988 with 911 (harm_others) or 911 first (emergency). Outside the US the app shows a helpline
 // directory and the local emergency number instead (src/utils/region.ts). Same as the server's copy (contractParity.ts).
 export type HelpKind = "crisis" | "abuse" | "harm_others" | "emergency";
 
-// scripture, devotional and prayer are null for pending, uploading, processing and failed entries, and for a heavy moment
-// saved before 2026-11-08, which holds only the person's words.
+// scripture and devotional are null for pending, uploading, processing, failed and prayer entries, and for a heavy moment saved
+// before 2026-11-08, which holds only the person's words. prayer is null unless the entry is a tracked or answered prayer that is
+// ready, saved as a prayer, or a prayer whose reflection is being written (prompt 42).
 export interface JournalEntry {
   id: string;
   clientEntryId: string | null;
   createdAt: string;
   updatedAt: string;
+  // When the prayer was saved (prompt 42), null on an entry that was never a prayer. A reflection made from a prayer keeps it,
+  // and its createdAt is the moment the reflection was made.
+  prayedAt: string | null;
+  // The entry's name (prompt 44): prayer_title on an entry of the person's own (one with its day), on Prayers or not; null on a
+  // reflection, whose prayer title is the model's and travels in `prayer`.
+  name: string | null;
   inputType: InputType;
   transcript: string | null; // null while an audio entry has not been transcribed
   dominantEmotion: string | null; // raw lowercase AI string; null for crisis and unfinished entries
@@ -185,13 +209,7 @@ export type PlanPackage = {
 };
 export type Offering = { id: string; packages: PlanPackage[] };
 
-export type PurchaseErrorCode =
-  | "CANCELLED"
-  | "PENDING"
-  | "NETWORK"
-  | "NOT_ALLOWED"
-  | "ALREADY_OWNED"
-  | "UNKNOWN";
+export type PurchaseErrorCode = "CANCELLED" | "PENDING" | "NETWORK" | "NOT_ALLOWED" | "ALREADY_OWNED" | "UNKNOWN";
 // What RevenueCat says about a trial the account is in (2026-11-18): when it ends (milliseconds), and whether it turns into a paid
 // plan. A trial cancelled in the store stays active until its end, with willRenew false.
 export type TrialStatus = { endsAt: number; willRenew: boolean };
@@ -200,21 +218,39 @@ export type PurchaseResult =
   | { ok: true; tier: "trial" | "pro"; trialEndsAt?: number | null }
   | { ok: false; code: PurchaseErrorCode; message: string };
 export type RestoreResult =
-  | { ok: true; restored: boolean; tier: SubscriptionTier }
-  | { ok: false; code: "NETWORK" | "UNKNOWN"; message: string };
+  { ok: true; restored: boolean; tier: SubscriptionTier } | { ok: false; code: "NETWORK" | "UNKNOWN"; message: string };
 
 // Keep in sync with supabase/functions/process-entry/contracts.ts (step 19)
 export type AudioMimeType = "audio/mp4" | "audio/m4a" | "audio/x-m4a" | "audio/aac";
 
+// What a request makes (prompt 42). No kind is a 1.0 app: today's reflection, the model's tracking of a prayer included.
+// "reflection" is an entry from 1.1 (never tracked by the server), "prayer" saves or edits a prayer of the person's own, and
+// "reflect" makes a reflection from a saved prayer, whose words are read from its row.
+export type EntryKind = "reflection" | "prayer";
+// Where an entry of the person's own was saved from (prompt 44, one entry, two views): from the Prayers tab it is a prayer
+// request by the person's choice; from Today the server's one question decides. Absent means Prayers (a 1.1 phone before prompt
+// 44). Only with `kind: "prayer"`.
+export type EntryOrigin = "today" | "prayers";
 export type ProcessEntryRequest =
-  | { clientEntryId: string; inputType: "text"; text: string }
+  | {
+      clientEntryId: string;
+      inputType: "text";
+      text: string;
+      kind?: EntryKind;
+      name?: string | null;
+      origin?: EntryOrigin;
+    }
   | {
       clientEntryId: string;
       inputType: "audio";
       audioPath: string;
       durationMs: number;
       mimeType: AudioMimeType;
-    };
+      kind?: EntryKind;
+      name?: string | null;
+      origin?: EntryOrigin;
+    }
+  | { clientEntryId: string; kind: "reflect" };
 
 // HTTP statuses for these are defined in step 19.
 export type ProcessEntryErrorCode =
@@ -229,7 +265,9 @@ export type ProcessEntryErrorCode =
   | "NO_SPEECH"
   | "RATE_LIMITED"
   | "INTERNAL"
-  | "AI_UNAVAILABLE";
+  | "AI_UNAVAILABLE"
+  // Prompt 42: "reflect" on a row that is not this person's saved prayer.
+  | "NOT_FOUND";
 
 // What `error_code` can hold. TTS_FAILED is stored only: the entry is still ready as text (step 22).
 export type StoredErrorCode = ProcessEntryErrorCode | "TTS_FAILED";
@@ -255,7 +293,10 @@ export interface ProcessEntryLimitError {
 // A crisis entry comes back with `affirmations: []`. A devotional's `audioPath` and `durationMs` are a path and a number:
 // the function returns and stores no link (step 22), and the app asks Supabase for a short-lived link of its own to download
 // the file once (step 26).
-export type ProcessEntryResponse = { entry: JournalEntry; affirmations: Affirmation[] };
+export type ProcessEntryResponse = {
+  entry: JournalEntry;
+  affirmations: Affirmation[];
+};
 
 // add-affirmation (2026-11-09): one more affirmation for a finished reflection, up to AFFIRMATION_LIMIT (10) in all. The
 // answer is every affirmation of the reflection as it now stands, in position order: the new one, and the slot a lock-screen
@@ -282,13 +323,13 @@ export interface AddAffirmationError {
 export type ConfirmScriptureRequest = { entryId: string };
 export type ConfirmScriptureResponse = { scripture: Scripture | null };
 export type ConfirmScriptureErrorCode =
-  | "INVALID_REQUEST"
-  | "UNAUTHORIZED"
-  | "NOT_FOUND"
-  | "METHOD_NOT_ALLOWED"
-  | "INTERNAL";
+  "INVALID_REQUEST" | "UNAUTHORIZED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL";
 export interface ConfirmScriptureError {
-  error: { code: ConfirmScriptureErrorCode; message: string; requestId: string };
+  error: {
+    code: ConfirmScriptureErrorCode;
+    message: string;
+    requestId: string;
+  };
 }
 
 // delete-entry (step 29b): deletes one reflection for good: its recording, its devotional audio, its affirmations and the row.
@@ -297,12 +338,7 @@ export interface ConfirmScriptureError {
 export type DeleteEntryRequest = { entryId: string };
 export type DeleteEntryResponse = { deleted: true };
 export type DeleteEntryErrorCode =
-  | "INVALID_REQUEST"
-  | "UNAUTHORIZED"
-  | "NOT_FOUND"
-  | "METHOD_NOT_ALLOWED"
-  | "ALREADY_PROCESSING"
-  | "INTERNAL";
+  "INVALID_REQUEST" | "UNAUTHORIZED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "ALREADY_PROCESSING" | "INTERNAL";
 export interface DeleteEntryError {
   error: { code: DeleteEntryErrorCode; message: string; requestId: string };
 }
@@ -310,15 +346,18 @@ export interface DeleteEntryError {
 // sync-subscription (step 30): the server re-reads the caller's RevenueCat customer and writes the plan on their profile, then
 // answers it. The app calls it after a purchase or a restore, and when its plan and the server's differ; the body is ignored.
 // NOT_FOUND is a caller with no profile yet; BILLING_UNAVAILABLE is RevenueCat that could not be read (the plan stays as it was).
-export type SyncSubscriptionResponse = { tier: SubscriptionTier; expiresAt: string | null };
+export type SyncSubscriptionResponse = {
+  tier: SubscriptionTier;
+  expiresAt: string | null;
+};
 export type SyncSubscriptionErrorCode =
-  | "UNAUTHORIZED"
-  | "METHOD_NOT_ALLOWED"
-  | "NOT_FOUND"
-  | "BILLING_UNAVAILABLE"
-  | "INTERNAL";
+  "UNAUTHORIZED" | "METHOD_NOT_ALLOWED" | "NOT_FOUND" | "BILLING_UNAVAILABLE" | "INTERNAL";
 export interface SyncSubscriptionError {
-  error: { code: SyncSubscriptionErrorCode; message: string; requestId: string };
+  error: {
+    code: SyncSubscriptionErrorCode;
+    message: string;
+    requestId: string;
+  };
 }
 
 // export-data (step 31): a ZIP of everything the person has (a README, the data as JSON, the journal as Markdown, and their audio
@@ -340,14 +379,13 @@ export interface ExportDataError {
 // Clerk user. The body must be { confirm: "DELETE" }, with Apple's one-time code beside it when the person signed in with Apple
 // (step 35: it lets the server end Gracehush's access to their Sign in with Apple, and no code or a bad one never stops a deletion).
 // DELETE_INCOMPLETE is a step that failed: what was done stays done, and the same request sent again continues.
-export type DeleteAccountRequest = { confirm: "DELETE"; appleAuthorizationCode?: string };
+export type DeleteAccountRequest = {
+  confirm: "DELETE";
+  appleAuthorizationCode?: string;
+};
 export type DeleteAccountResponse = { deleted: true };
 export type DeleteAccountErrorCode =
-  | "INVALID_REQUEST"
-  | "UNAUTHORIZED"
-  | "METHOD_NOT_ALLOWED"
-  | "DELETE_INCOMPLETE"
-  | "INTERNAL";
+  "INVALID_REQUEST" | "UNAUTHORIZED" | "METHOD_NOT_ALLOWED" | "DELETE_INCOMPLETE" | "INTERNAL";
 export interface DeleteAccountError {
   error: { code: DeleteAccountErrorCode; message: string; requestId: string };
 }
@@ -391,6 +429,9 @@ export interface ScholarMessage {
   // A welcome (scholar-v3): the answer to a greeting, or to an opening that says nothing of what the person needs. The app
   // shows the situations' chips under it. False for every other message, and in a heavy conversation.
   welcome: boolean;
+  // A goodbye (scholar-v5): the answer to a message that says the person is finished for now. A live talk ends by itself once
+  // it has been spoken. False for every other message, and in a heavy conversation.
+  farewell: boolean;
   createdAt: string;
 }
 
@@ -451,8 +492,18 @@ export interface ScholarLimitError {
 
 // `voice` (2026-11-19): one of the eight voices of a live talk, to read the part in (the app sends it only once the person has
 // allowed ElevenLabs); with none, the devotional's Google voice reads it.
-export type ScholarSpeakRequest = { messageId: string; part: number; region?: string; voice?: string };
-export type ScholarSpeakResponse = { part: number; parts: number; audioBase64: string; durationMs: number };
+export type ScholarSpeakRequest = {
+  messageId: string;
+  part: number;
+  region?: string;
+  voice?: string;
+};
+export type ScholarSpeakResponse = {
+  part: number;
+  parts: number;
+  audioBase64: string;
+  durationMs: number;
+};
 export type ScholarSpeakErrorCode =
   | "INVALID_REQUEST"
   | "UNAUTHORIZED"
@@ -473,7 +524,15 @@ export interface ScholarSpeakError {
 
 // What a person may still talk: this talk's own cap and what is left of the month, in seconds, and when the month's time
 // returns. Both numbers are null in a heavy conversation, which is never counted and never cut.
-export type ScholarVoiceLimits = { talkSeconds: number | null; monthSecondsLeft: number | null; resetsAt: string };
+export type ScholarVoiceLimits = {
+  talkSeconds: number | null;
+  monthSecondsLeft: number | null;
+  resetsAt: string;
+};
+
+// Whether the phone may make Scholar's wordless "mm" while the person talks (2026-11-26, the server's switch
+// SCHOLAR_TALK_HUM): never, from the person's second turn, or from their first. Always "off" in a heavy conversation.
+export type ScholarTalkHum = "off" | "second_turn" | "first_turn";
 
 export type ScholarVoiceStartRequest = {
   conversationId: string; // a lowercase UUID v4 made on the phone, as for a message
@@ -489,6 +548,7 @@ export type ScholarVoiceStartResponse = {
   voice: string; // the voice the talk uses
   heavy: boolean;
   limits: ScholarVoiceLimits;
+  hum?: ScholarTalkHum; // always sent since 2026-11-26; a server before it sends none, which the phone reads as "off"
 };
 export type ScholarVoiceStartErrorCode =
   | "INVALID_REQUEST"
@@ -503,7 +563,11 @@ export type ScholarVoiceStartErrorCode =
   | "SCHOLAR_ADULTS_ONLY"
   | "INTERNAL";
 export interface ScholarVoiceStartError {
-  error: { code: ScholarVoiceStartErrorCode; message: string; requestId: string };
+  error: {
+    code: ScholarVoiceStartErrorCode;
+    message: string;
+    requestId: string;
+  };
 }
 // The 402: a free account (talk_plan), or the month's talk time used up (talk_month, with when it returns).
 export interface ScholarVoiceLimitError {
@@ -514,19 +578,149 @@ export interface ScholarVoiceLimitError {
 export type ScholarVoiceEndRequest = { talkId: string };
 export type ScholarVoiceEndResponse = { limits: ScholarVoiceLimits };
 export type ScholarVoiceEndErrorCode =
-  | "INVALID_REQUEST"
-  | "UNAUTHORIZED"
-  | "NOT_FOUND"
-  | "METHOD_NOT_ALLOWED"
-  | "INTERNAL";
+  "INVALID_REQUEST" | "UNAUTHORIZED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL";
 export interface ScholarVoiceEndError {
   error: { code: ScholarVoiceEndErrorCode; message: string; requestId: string };
 }
 
+// read-bible (prompt 43): one chapter of the Berean Standard Bible for the Bible tab, as the server read it from the Bible
+// API: the headings, the paragraph breaks and the verses, in order (a poetic verse's lines are split by "\n"). Asked by
+// book and chapter, or by a reflection's stored reference ("Philippians 4:6–7"), which the server parses; then `highlight`
+// holds the passage's verses (null for a whole chapter). NOT_FOUND: no such book or chapter. BIBLE_UNAVAILABLE: the Bible
+// API could not be read.
+export type ReadBibleRequest = { bookId: string; chapter: number } | { reference: string };
+export type BibleBlock =
+  | { type: "heading"; text: string }
+  | { type: "paragraph" }
+  | { type: "verse"; number: number; text: string; poetic: boolean };
+export interface ReadBibleResponse {
+  bookId: string;
+  bookName: string;
+  chapter: number;
+  chapters: number; // in this book
+  blocks: BibleBlock[];
+  highlight: { start: number; end: number } | null; // the verses of a reference, when one was asked for
+}
+export type ReadBibleErrorCode =
+  "INVALID_REQUEST" | "UNAUTHORIZED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "BIBLE_UNAVAILABLE" | "INTERNAL";
+export interface ReadBibleError {
+  error: { code: ReadBibleErrorCode; message: string; requestId: string };
+}
+
+// read-plan (prompt 45): one of the fifteen reading plans, as the server read and checked its file. Every day with its
+// calendar place (the guide's: day 1 is January 1, no February 29, a year only in a multi-year plan), its title parts and
+// its readings in order; a reading is a whole chapter (verses null) or a verse range. `version` is the first 16 hex
+// characters of the file's SHA-256: the app asks again when it changes. NOT_FOUND: a plan the catalog does not have.
+// PLAN_UNAVAILABLE: the file is missing or did not pass its checks.
+export interface ReadPlanRequest {
+  planId: string;
+}
+export type PlanSlot = "old_testament" | "new_testament" | "psalms" | "proverbs";
+export interface PlanReading {
+  slot: PlanSlot;
+  label: string;
+  book: string;
+  chapter: number;
+  verses: [number, number] | null;
+}
+export interface PlanDay {
+  day: number;
+  year: number | null;
+  month: number;
+  dayOfMonth: number;
+  summary: string | null;
+  era: string | null;
+  secondSlot: "new_testament" | "psalms" | "proverbs" | null;
+  oldTestament: string | null;
+  second: string | null;
+  readings: PlanReading[];
+}
+export interface ReadPlanResponse {
+  planId: string;
+  version: string;
+  totalDays: number;
+  eras: { name: string; firstDay: number }[] | null;
+  days: PlanDay[];
+}
+export type ReadPlanErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "PLAN_UNAVAILABLE"
+  | "INTERNAL";
+export interface ReadPlanError {
+  error: { code: ReadPlanErrorCode; message: string; requestId: string };
+}
+
+// read-bible-audio (prompt 46): one part of the speech of one reading of a plan's day, for "Listen". The reading is named by
+// its place in the plan (the plan, the day as the plan file counts it, the position as the ticks count it), never by a verse
+// range, so only the plans' own readings are ever spoken. The answer is a signed link to the part in the private bible-audio
+// bucket, with the part's length and the whole reading's estimated length (both null for a narrator's recording, which the
+// player measures itself and which is always one part). AUDIO_OFF: the server's switch is off. PLAN_UNAVAILABLE: as read-plan.
+// BIBLE_UNAVAILABLE: the Bible API could not be read. SPEECH_UNAVAILABLE: the voice could not read the part. NOT_FOUND: a plan,
+// a day, a position or a part the plan does not have.
+export interface ReadBibleAudioRequest {
+  planId: string;
+  day: number; // 1-based, as the plan file counts
+  position: number; // 0-based, as the ticks count
+  part: number; // 1-based
+}
+export interface ReadBibleAudioResponse {
+  part: number;
+  parts: number;
+  url: string; // a signed link to the part in bible-audio, valid for 300 seconds
+  durationMs: number | null; // the part's length; null for a recording (the player reads it)
+  readingMs: number | null; // the whole reading's length, estimated from this part's speed; null for a recording
+  voice: "google" | "recorded";
+}
+export type ReadBibleAudioErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "AUDIO_OFF"
+  | "PLAN_UNAVAILABLE"
+  | "BIBLE_UNAVAILABLE"
+  | "SPEECH_UNAVAILABLE"
+  | "INTERNAL";
+export interface ReadBibleAudioError {
+  error: { code: ReadBibleAudioErrorCode; message: string; requestId: string };
+}
+
+// The person's reading plans on the phone (prompt 45; data/readingRepository.ts). A journey is one plan the person follows:
+// `startsOn` is the calendar day they started ("2026-03-14", the phone's own day, no zone), and `finishedAt` is set once every
+// day of the plan is read. A tick is one reading marked as read: a day of the plan and the reading's position in that day.
+// No words: the plan's file (ReadPlanResponse) holds the titles and the passages' places, and the Bible holds the text.
+export interface ReadingJourney {
+  id: string;
+  planId: string;
+  startsOn: string;
+  createdAt: string;
+  finishedAt: string | null;
+}
+export interface ReadingTick {
+  journeyId: string;
+  day: number;
+  position: number;
+  readAt: string;
+}
+// Why the server refused a journey's start for good (the sync engine dropped it from the phone): the same plan was already
+// running, three plans were, or something else refused it.
+export type ReadingRefusal = "duplicate" | "limit" | "failed";
+
 // New Entry (step 10). Step 23 swapped the mock recorder for the real one without changing these; step 24 moved the submit to the
 // sync engine, and step 25 gave the engine the real server.
-export type RecorderStatus = { isRecording: boolean; durationMs: number; metering: number }; // metering 0..1
-export type RecordingResult = { uri: string; durationMs: number; mimeType: AudioMimeType };
+export type RecorderStatus = {
+  isRecording: boolean;
+  durationMs: number;
+  metering: number;
+}; // metering 0..1
+export type RecordingResult = {
+  uri: string;
+  durationMs: number;
+  mimeType: AudioMimeType;
+};
 // A finished recording as the rest of the app sees it (step 23): the file is recordings/{clientEntryId}.m4a on this
 // phone and `sizeBytes` was measured on disk. Step 24 queues it and step 25 uploads it.
 export type RecordedAudio = {
@@ -555,10 +749,18 @@ export type OutboxItem = {
   attempts: number;
   nextAttemptAt: number; // epoch ms
   lastErrorCode: string | null;
-  serverEntryId: string | null; // the entry the server saved when the free limit stopped this one
+  // The entry the server saved when the free limit stopped this one, or (prompt 42) the saved prayer an edit changes.
+  serverEntryId: string | null;
   limitResetsAt: number | null; // epoch ms: when the week that holds it back ends
   createdAt: number; // epoch ms
   uploaded: boolean; // a recording is already in the journal_media bucket (step 25): it is not uploaded again
+  // Prompt 42: a reflection, or a prayer of the person's own, and a prayer's name (null for a reflection, and for a prayer with
+  // none or one that could not be read).
+  kind: EntryKind;
+  name: string | null;
+  // Prompt 44: where an entry of the person's own was saved from; null for a reflection. A prayer item from before prompt 44
+  // reads as Prayers.
+  origin: EntryOrigin | null;
 };
 
 // What Journal Home knows about an entry that is still in the outbox: it is listed as an entry-shaped card.
@@ -567,6 +769,8 @@ export type PendingInfo = {
   lastErrorCode: string | null;
   serverEntryId: string | null;
   resetsAt: string | null; // ISO 8601
+  // Prompt 44: the tab an entry of the person's own was saved from (null for a reflection): one from Prayers is a request.
+  origin: EntryOrigin | null;
 };
 export type HomeEntry = JournalEntry & { pending?: PendingInfo };
 

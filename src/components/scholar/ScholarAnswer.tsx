@@ -59,8 +59,9 @@ function Block({ block }: { block: ScholarBlock }) {
 
 // Scholar's answer (step 38, restyled 2026-11-15): the brand mark and the name "Scholar" in sentence case, then the answer in a
 // bubble of its own, a rose tint (25%) with a rose border, mirrored from the person's plum one (small corner bottom-left): its
-// blocks in the order they were saved (the lead passage and the prayer on white cards, the text, the supporting passage, the
-// prayer ending "Amen."), a hairline, and a row of bare icons: Listen and Share. The help line follows an answer to a flagged
+// blocks in the order they were saved (since scholar-v4: the answer's opening words, the lead passage on a white card, the rest of
+// the text, the supporting passage, and the prayer on a white panel ending "Amen."), a hairline, and a row of bare icons: Listen
+// and Share. The help line follows an answer to a flagged
 // message and every written answer; Listen reads it aloud. The bubble arrives as one piece (a fade and a rise).
 export function ScholarAnswer({ message, animate, listen, onListen, onStopListening, onShare, onDelete }: ScholarAnswerProps) {
   const parts: ReactElement[] = message.blocks.map((block, index) => <Block key={index} block={block} />);

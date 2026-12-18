@@ -1,0 +1,72 @@
+import { BIBLE_BOOKS, type BibleBookInfo } from "@/constants/bibleBooks";
+import type { BibleBlock } from "@/types";
+
+// The Bible tab's small helpers (prompt 43): the books list on the phone, the chapter before and after across books, a verse's
+// reference for Scholar, and the guard for a chapter's blocks. Names and numbers only: every word of scripture comes from the
+// server, and the app never reads a reference back (the server does).
+
+export type ChapterPlace = { bookId: string; chapter: number };
+
+const BY_ID = new Map(BIBLE_BOOKS.map((book, index) => [book.id, { book, index }]));
+
+export function bibleBook(bookId: string): BibleBookInfo | null {
+  return BY_ID.get(bookId)?.book ?? null;
+}
+
+// A place the Bible has: a known book and a whole chapter within its count.
+export function isChapterPlace(bookId: unknown, chapter: unknown): bookId is string {
+  if (typeof bookId !== "string" || typeof chapter !== "number" || !Number.isInteger(chapter)) return false;
+  const book = bibleBook(bookId);
+  return book !== null && chapter >= 1 && chapter <= book.chapters;
+}
+
+// The chapter after this one, into the next book after a book's last (Malachi 4 leads to Matthew 1); null after Revelation 22.
+export function nextChapter(place: ChapterPlace): ChapterPlace | null {
+  const found = BY_ID.get(place.bookId);
+  if (found === undefined) return null;
+  if (place.chapter < found.book.chapters) return { bookId: place.bookId, chapter: place.chapter + 1 };
+  const next = BIBLE_BOOKS[found.index + 1];
+  return next === undefined ? null : { bookId: next.id, chapter: 1 };
+}
+
+// The chapter before this one, into the last chapter of the book before (Matthew 1 leads back to Malachi 4); null before
+// Genesis 1.
+export function previousChapter(place: ChapterPlace): ChapterPlace | null {
+  const found = BY_ID.get(place.bookId);
+  if (found === undefined) return null;
+  if (place.chapter > 1) return { bookId: place.bookId, chapter: place.chapter - 1 };
+  const previous = BIBLE_BOOKS[found.index - 1];
+  return previous === undefined ? null : { bookId: previous.id, chapter: previous.chapters };
+}
+
+// A verse's reference as reflections write one ("John 3:16"; the book of Psalms is "Psalm 23:1"), for the question a verse
+// gives Scholar. Scholar's server reads the passage a message names.
+export function verseReference(bookId: string, chapter: number, verse: number): string {
+  const name = bookId === "PSA" ? "Psalm" : (bibleBook(bookId)?.name ?? bookId);
+  return `${name} ${chapter}:${verse}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isBibleBlock(value: unknown): value is BibleBlock {
+  if (!isRecord(value)) return false;
+  if (value.type === "paragraph") return true;
+  if (value.type === "heading") return typeof value.text === "string";
+  return (
+    value.type === "verse" &&
+    typeof value.number === "number" &&
+    Number.isInteger(value.number) &&
+    value.number >= 1 &&
+    typeof value.text === "string" &&
+    typeof value.poetic === "boolean"
+  );
+}
+
+// A chapter's blocks as the server sends them and the phone keeps them, or null for anything else: a chapter with no verse
+// is not a chapter.
+export function readBlocks(value: unknown): BibleBlock[] | null {
+  if (!Array.isArray(value) || !value.every(isBibleBlock)) return null;
+  return value.some((block: BibleBlock) => block.type === "verse") ? value : null;
+}

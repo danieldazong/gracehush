@@ -1555,11 +1555,12 @@ const storageApi = (status, statusCode, message = "m", code) => new StorageApiEr
       assert.deepEqual(mentioning(/setAudioModeAsync\(/), ["src/services/audioSession.ts"]);
     });
 
-    await test("contract: only the player store, the ambient player, the Welcome's sample player and Scholar's Listen make a player, and no screen or component imports expo-audio", () => {
+    await test("contract: only the player store, the ambient player, the Welcome's sample player, Scholar's Listen and the talk's hum make a player, and no screen or component imports expo-audio", () => {
       assert.deepEqual(mentioning(/createAudioPlayer\(/), [
         "src/services/ambientPlayer.ts",
         "src/services/samplePlayer.ts",
         "src/services/scholarPlayer.ts",
+        "src/services/talkHum.ts",
         "src/store/playerStore.ts",
       ]);
       const importers = mentioning(/from "expo-audio/);
@@ -1567,7 +1568,7 @@ const storageApi = (status, statusCode, message = "m", code) => new StorageApiEr
     });
 
     await test("contract: the player files never log a link, a path, a title or an id", () => {
-      for (const file of ["src/store/playerStore.ts", "src/services/devotionalAudio.ts", "src/services/lockScreen.ts", "src/services/audioSession.ts", "src/services/ambientPlayer.ts", "src/services/samplePlayer.ts", "src/services/scholarPlayer.ts"]) {
+      for (const file of ["src/store/playerStore.ts", "src/services/devotionalAudio.ts", "src/services/lockScreen.ts", "src/services/audioSession.ts", "src/services/ambientPlayer.ts", "src/services/samplePlayer.ts", "src/services/scholarPlayer.ts", "src/services/talkHum.ts"]) {
         const text = fs.readFileSync(path.join(REPO, file), "utf8");
         const logs = text.match(/console\.[a-z]+\([^;]*;/g) ?? [];
         for (const call of logs) assert.ok(!/(url|uri|path|title|entryId|subtitle|link)/i.test(call.replace(/the \$\{mode\} session mode/, "")), `${file}: ${call}`);

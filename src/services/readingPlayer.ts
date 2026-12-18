@@ -1,0 +1,881 @@
+import { type AudioPlaylist, type AudioPlaylistStatus, createAudioPlaylist } from "expo-audio";
+import { Directory, File, Paths } from "expo-file-system";
+import { AppState } from "react-native";
+
+import { readBibleAudio } from "@/api/journalApi";
+import { MIN_READING_PART_BYTES, PLAYER_UPDATE_MS, READING_AUDIO_FOLDER, READING_DOWNLOAD_RETRY_MS } from "@/constants/audio";
+import { copy } from "@/constants/copy";
+import { readTicks, setReadingRead } from "@/data/readingRepository";
+import { isPreviewing, stopAmbient, stopPreview, subscribePreview } from "@/services/ambientPlayer";
+import { track } from "@/services/analytics";
+import { setSessionMode } from "@/services/audioSession";
+import { activateReadingLockScreen, clearLockScreen, ownsLockScreen, updateReadingLockScreen } from "@/services/lockScreen";
+import { getScholarListenState, stopScholarAudio, subscribeScholarListen } from "@/services/scholarPlayer";
+import { isSamplePlaying, stopSample, subscribeSample } from "@/services/samplePlayer";
+import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
+import { usePlayerStore } from "@/store/playerStore";
+import { READING_PLAYER_IDLE, type ReadingPlayerState, useReadingPlayerStore } from "@/store/readingPlayerStore";
+import type { PlaybackRate } from "@/types";
+import {
+  type DayToPlay,
+  emptyReadingAudio,
+  isLastPart,
+  listeningOrder,
+  nextPartToQueue,
+  partAt,
+  partFileName,
+  type QueuedPart,
+  type ReadingAudio,
+  readingAfter,
+  readingLengthMs,
+  timeHeardMs,
+} from "@/utils/readingAudio";
+
+// Listen to the day's readings (prompt 46): one expo-audio playlist that plays a plan's day as the checklist shows it, reading
+// by reading from the first not yet read, each in the parts read-bible-audio cut it into. A part is asked for by its place in
+// the plan (never by a range), downloaded to Paths.cache/reading/ (a .part file moved into place when whole) and added to the
+// playlist; one part is kept queued ahead of the sound, and the next reading's first part is fetched when the current
+// reading's last part is queued, so the voice does not stop between readings. A reading whose last part played to its end is
+// ticked through the repository (setReadingRead), as a tap on its tick would be; a reading skipped or stopped is not. When
+// the day's last reading ends the day is complete and the player stops. The files of a day stay until another day plays, and
+// all of them go at sign-out (clearReadingAudio). Only one sound at a time: starting the readings quiets what quietBeforeTalk
+// quiets, and the readings pause when a devotional plays, when Scholar's Listen, a recording, a live talk, an ambient preview
+// or a sample starts. The playlist takes the lock screen while it plays (the reading's label and "GraceHush • {plan}"), and a
+// devotional that plays again takes it back (store/playerStore.ts). Nothing here logs: a plan, a day and a reading are a
+// person's own.
+
+type Voice = "google" | "recorded";
+
+// What the server said of a part, or what the phone knows of one it holds while offline (parts null: the count is unknown
+// until the server says).
+type PartAnswer = { parts: number | null; durationMs: number | null; readingMs: number | null; voice: Voice | null };
+// Why a part could not be had: no connection, the server's switch off, no such part, or anything else.
+type PartFailure = "NETWORK" | "AUDIO_OFF" | "NOT_FOUND" | "UNKNOWN";
+type PartReady = { ok: true; uri: string; answer: PartAnswer };
+type PartOutcome = PartReady | { ok: false; code: PartFailure };
+
+type Session = {
+  input: DayToPlay;
+  // The positions in the order they are heard.
+  order: number[];
+  labels: Map<number, string>;
+  audio: Map<number, ReadingAudio>;
+  // The parts in the playlist, in its order.
+  tracks: QueuedPart[];
+  // The track indexes whose end has been counted.
+  finished: Set<number>;
+  // The positions read when the listen began, or ticked by it.
+  read: Set<number>;
+  voice: Voice | null;
+  // The analytics event was sent (once, when the voice first starts).
+  announced: boolean;
+};
+
+const PART_SUFFIX = ".part";
+
+let session: Session | null = null;
+let playlist: AudioPlaylist | null = null;
+let subscriptions: { remove: () => void }[] = [];
+// Bumped by every start and stop: a part, a report or a request that belongs to an older listen is dropped.
+let generation = 0;
+// The person wants sound. It can be true while the first part is still on its way.
+let wantsPlaying = false;
+// play() was called on the playlist and nothing paused it since: a report that says "not playing" is something else
+// pausing it (a call, the lock screen, a headset) only while this is true.
+let playRequested = false;
+// The track a move the app asked for lands on (next, previous, a seek into another part, the part a dry queue waited for):
+// the track change that reports it is not a part played to its end. Remembered by its index, so a move that reports nothing
+// (the playlist was on that track already) cannot make the next change of its own look asked for.
+let skipTarget: number | null = null;
+// The playlist ran dry (its last part ended while more was still on its way): the next part added starts by itself.
+let dry = false;
+// The track the playlist is on, from its own reports.
+let currentTrack = 0;
+// Bumped by every move to another reading: of two taps in a row, only the last one's part is added and moved to.
+let moveSeq = 0;
+// One filler at a time keeps one part ahead; an ask while it runs makes it look again when it is done.
+let filling = false;
+let fillAgain = false;
+// The requests on their way, one per part.
+const fetching = new Map<string, Promise<PartOutcome>>();
+// What the server said of each part this phone has had, with the file it is in: a part asked for twice (fetched ahead, then
+// queued; or played again) is one request. Cleared with the files.
+const answers = new Map<string, PartReady>();
+
+function folder(): Directory {
+  return new Directory(Paths.cache, READING_AUDIO_FOLDER);
+}
+
+function deleteQuietly(file: File): void {
+  try {
+    if (file.exists) file.delete();
+  } catch {
+    // Left for the next clean-up.
+  }
+}
+
+function patch(update: Partial<ReadingPlayerState>): void {
+  const state = useReadingPlayerStore.getState();
+  const changed = (Object.keys(update) as (keyof ReadingPlayerState)[]).some((key) => state[key] !== update[key]);
+  if (changed) useReadingPlayerStore.setState(update);
+}
+
+function lockScreenWords(label: string, planName: string): { title: string; subtitle: string } {
+  return { title: label, subtitle: copy.reading.listen.lockScreen(planName) };
+}
+
+// Lets go of the playlist and everything that belongs to it. Never throws.
+function release(): void {
+  const old = playlist;
+  const oldSubscriptions = subscriptions;
+  playlist = null;
+  subscriptions = [];
+  playRequested = false;
+  skipTarget = null;
+  dry = false;
+  currentTrack = 0;
+  fillAgain = false;
+  for (const subscription of oldSubscriptions) {
+    try {
+      subscription.remove();
+    } catch {
+      // Already removed.
+    }
+  }
+  if (old === null) return;
+  clearLockScreen(old);
+  try {
+    old.pause();
+  } catch {
+    // Nothing to pause.
+  }
+  try {
+    old.destroy();
+  } catch {
+    // Already released.
+  }
+}
+
+// What quietBeforeTalk quiets: two voices never speak at once, and no bed plays under Scripture.
+function quietOthers(): void {
+  usePlayerStore.getState().pause();
+  stopAmbient();
+  stopPreview();
+  stopScholarAudio();
+  stopSample();
+}
+
+// ---- the parts on the phone
+
+function partKey(input: DayToPlay, part: QueuedPart): string {
+  return `${input.planId}:${input.day}:${part.position}:${part.part}`;
+}
+
+function partFiles(input: DayToPlay, part: QueuedPart): { wav: File; mp3: File } {
+  const dir = folder();
+  return {
+    wav: new File(dir, partFileName(input.planId, input.day, part.position, part.part, false)),
+    mp3: new File(dir, partFileName(input.planId, input.day, part.position, part.part, true)),
+  };
+}
+
+// A part already on the phone, whole: the voice's file or the recording's.
+function keptFile(input: DayToPlay, part: QueuedPart): File | null {
+  const { wav, mp3 } = partFiles(input, part);
+  for (const file of [wav, mp3]) {
+    try {
+      if (file.exists && file.size >= MIN_READING_PART_BYTES) return file;
+    } catch {
+      // Unreadable: downloaded again.
+    }
+  }
+  return null;
+}
+
+// What the phone knows of a kept part the server has not described: the kind of voice from the file's name, no count.
+function keptAnswer(kept: File): PartAnswer {
+  return { parts: null, durationMs: null, readingMs: null, voice: kept.name.endsWith(".mp3") ? "recorded" : "google" };
+}
+
+// The folder holds one day's parts. When another day starts, the parts of the day before go, and so does what the server said
+// of them. The day is told from the files' own names, so the parts a person downloaded before closing the app are still theirs
+// to hear offline when they open it again. Never throws.
+function keepOnlyDay(input: DayToPlay): void {
+  for (const key of [...answers.keys()]) {
+    if (!key.startsWith(`${input.planId}:${input.day}:`)) answers.delete(key);
+  }
+  const prefix = `${input.planId}-${input.day}-`;
+  try {
+    const dir = folder();
+    if (!dir.exists) return;
+    for (const item of dir.list()) {
+      if (item instanceof File && !item.name.startsWith(prefix)) deleteQuietly(item);
+    }
+  } catch {
+    // Left for the next clean-up.
+  }
+}
+
+async function download(url: string, target: File): Promise<boolean> {
+  const part = new File(folder(), `${target.name}${PART_SUFFIX}`);
+  try {
+    folder().create({ intermediates: true, idempotent: true });
+    // The download goes to a file of its own and is moved into place when it is whole: a half-written part must never look
+    // like a finished one.
+    await File.downloadFileAsync(url, part, { idempotent: true });
+    if (!part.exists || part.size < MIN_READING_PART_BYTES) {
+      deleteQuietly(part);
+      return false;
+    }
+    await part.move(target, { overwrite: true });
+    return true;
+  } catch {
+    deleteQuietly(part);
+    return false;
+  }
+}
+
+// A download that failed is tried once more after a short wait, while the phone is still online: a dropped connection (the
+// owner's Wi-Fi lost one in the prompt 46 walk-through) must not end the listen.
+async function downloadAgain(url: string, target: File): Promise<boolean> {
+  await new Promise<void>((resolve) => setTimeout(resolve, READING_DOWNLOAD_RETRY_MS));
+  if (!selectCanSend(useOfflineStore.getState())) return false;
+  return download(url, target);
+}
+
+// A call that got no answer (a dropped connection) is made once more after the same short wait, while the phone is still
+// online, when nothing kept can play meanwhile (a kept part plays at once, as below); the first answer stands when the phone
+// is offline by then. 2026-12-17, the walk-through: one call in a listen lost its connection.
+async function askAgain(ask: Parameters<typeof readBibleAudio>[0], first: Awaited<ReturnType<typeof readBibleAudio>>): Promise<Awaited<ReturnType<typeof readBibleAudio>>> {
+  await new Promise<void>((resolve) => setTimeout(resolve, READING_DOWNLOAD_RETRY_MS));
+  if (!selectCanSend(useOfflineStore.getState())) return first;
+  return readBibleAudio(ask);
+}
+
+// The server's word on a part, and the file: the one already here when the server names it, else downloaded now. Offline, or
+// when the server cannot say, a part this phone holds plays anyway, with its count unknown until the server says.
+async function readPart(input: DayToPlay, part: QueuedPart, kept: File | null): Promise<PartOutcome> {
+  if (!selectCanSend(useOfflineStore.getState())) {
+    return kept === null ? { ok: false, code: "NETWORK" } : { ok: true, uri: kept.uri, answer: keptAnswer(kept) };
+  }
+  const ask = { planId: input.planId, day: input.day, position: part.position, part: part.part };
+  let result = await readBibleAudio(ask);
+  if (!result.ok && result.code === "NETWORK" && kept === null) result = await askAgain(ask, result);
+  if (!result.ok) {
+    if (kept !== null && result.code !== "NOT_FOUND") return { ok: true, uri: kept.uri, answer: keptAnswer(kept) };
+    const code = result.code === "AUDIO_OFF" || result.code === "NETWORK" || result.code === "NOT_FOUND" ? result.code : "UNKNOWN";
+    return { ok: false, code };
+  }
+  const { data } = result;
+  const answer: PartAnswer = { parts: data.parts, durationMs: data.durationMs, readingMs: data.readingMs, voice: data.voice };
+  const files = partFiles(input, part);
+  const target = data.voice === "recorded" ? files.mp3 : files.wav;
+  if (kept !== null && kept.uri === target.uri) return { ok: true, uri: target.uri, answer };
+  if (!(await download(data.url, target)) && !(await downloadAgain(data.url, target))) {
+    return { ok: false, code: selectCanSend(useOfflineStore.getState()) ? "UNKNOWN" : "NETWORK" };
+  }
+  return { ok: true, uri: target.uri, answer };
+}
+
+async function fetchPart(input: DayToPlay, part: QueuedPart, key: string): Promise<PartOutcome> {
+  const kept = keptFile(input, part);
+  const known = answers.get(key);
+  if (known !== undefined && kept !== null && known.uri === kept.uri) return known;
+  answers.delete(key);
+  const outcome = await readPart(input, part, kept);
+  // Only the server's word is kept: a part played with its count unknown is asked about when the connection returns.
+  if (outcome.ok && outcome.answer.parts !== null) answers.set(key, outcome);
+  return outcome;
+}
+
+// One part as a file on the phone, with what is known of it. A second ask for the same part waits for the first.
+function ensurePart(input: DayToPlay, part: QueuedPart): Promise<PartOutcome> {
+  const key = partKey(input, part);
+  const running = fetching.get(key);
+  if (running !== undefined) return running;
+  const promise = fetchPart(input, part, key).finally(() => {
+    if (fetching.get(key) === promise) fetching.delete(key);
+  });
+  fetching.set(key, promise);
+  return promise;
+}
+
+// ---- the queue
+
+function audioOf(current: Session, position: number): ReadingAudio {
+  let audio = current.audio.get(position);
+  if (audio === undefined) {
+    audio = emptyReadingAudio();
+    current.audio.set(position, audio);
+  }
+  return audio;
+}
+
+function learn(current: Session, part: QueuedPart, answer: PartAnswer): void {
+  const audio = audioOf(current, part.position);
+  if (answer.parts !== null) audio.parts = answer.parts;
+  if (answer.durationMs !== null) audio.durations.set(part.part, answer.durationMs);
+  if (answer.readingMs !== null) audio.estimateMs = answer.readingMs;
+  if (answer.voice !== null) current.voice = answer.voice;
+}
+
+function statusFor(code: PartFailure): ReadingPlayerState["status"] {
+  if (code === "NETWORK") return "offline";
+  if (code === "AUDIO_OFF") return "unavailable";
+  return "failed";
+}
+
+// A part could not be had. While another part still plays nothing is said: the part is asked for once more when the sound
+// runs out (the connection may be back by then), and the word comes only when that ask fails too.
+function fail(code: PartFailure): void {
+  const { status } = useReadingPlayerStore.getState();
+  if (status === "playing" && !dry) return;
+  wantsPlaying = false;
+  playRequested = false;
+  patch({ status: statusFor(code), isBuffering: false });
+}
+
+// What the screens show of the track the playlist is on.
+function show(index: number): void {
+  const current = session;
+  if (current === null) return;
+  const queued = current.tracks[index];
+  if (queued === undefined) return;
+  const audio = audioOf(current, queued.position);
+  const changed = useReadingPlayerStore.getState().position !== queued.position;
+  patch({
+    position: queued.position,
+    label: current.labels.get(queued.position) ?? "",
+    readingIndex: Math.max(0, current.order.indexOf(queued.position)),
+    part: queued.part,
+    parts: audio.parts,
+    durationMs: readingLengthMs(audio),
+    ...(changed ? { positionMs: 0 } : {}),
+  });
+  if (changed && playlist !== null) {
+    updateReadingLockScreen(playlist, lockScreenWords(current.labels.get(queued.position) ?? "", current.input.planName));
+  }
+}
+
+function ticksOfDay(ticks: readonly { day: number; position: number }[], day: number): Set<number> {
+  return new Set(ticks.filter((tick) => tick.day === day).map((tick) => tick.position));
+}
+
+// A reading played to its end: ticked on the phone through the repository, as a tap on its tick would be, unless the plan is
+// finished or the phone has it read already (by a tap during the listen, or before). When the phone then holds every reading
+// of the day, the day is complete: one event, with nothing in it.
+function tick(current: Session, position: number): void {
+  if (current.input.finished || current.read.has(position)) return;
+  current.read.add(position);
+  void tickOnPhone(current.input, position);
+}
+
+async function tickOnPhone(input: DayToPlay, position: number): Promise<void> {
+  try {
+    const before = ticksOfDay(await readTicks(input.journeyId), input.day);
+    if (before.has(position)) return;
+    await setReadingRead(input.journeyId, input.day, position, true);
+    const after = ticksOfDay(await readTicks(input.journeyId), input.day);
+    if (input.readings.every((reading) => after.has(reading.position))) track("reading_day_completed", {});
+  } catch {
+    // The phone could not take the tick: the reading stays as the checklist shows it.
+  }
+}
+
+// A track played to its end (never one skipped): when it is the last part of its reading, the reading is read.
+function finishTrack(current: Session, index: number): void {
+  if (current.finished.has(index)) return;
+  const queued = current.tracks[index];
+  if (queued === undefined) return;
+  current.finished.add(index);
+  if (isLastPart(queued, current.audio)) tick(current, queued.position);
+}
+
+// Starts the playlist on the track it is on. Never throws.
+function startSound(): void {
+  const current = playlist;
+  if (current === null) return;
+  try {
+    current.playbackRate = useReadingPlayerStore.getState().rate;
+    playRequested = true;
+    current.play();
+  } catch {
+    fail("UNKNOWN");
+  }
+}
+
+// Adds one part to the queue when the sound is within one part of its end: the next part of the reading heard, else the
+// first part of the next reading in the order. True when a part was added, or the queue changed meanwhile, so the filler
+// looks again.
+async function fillOnce(gen: number): Promise<boolean> {
+  const current = session;
+  if (current === null || playlist === null || gen !== generation) return false;
+  if (current.tracks.length > currentTrack + 1) return false;
+  const next = nextPartToQueue(current.order, current.tracks, current.audio);
+  if (next === null) return false;
+  const outcome = await ensurePart(current.input, next);
+  if (gen !== generation || session !== current || playlist === null) return false;
+  // The queue may have moved while the part was on its way (a tap on Next or Previous): the part is added only while it is
+  // still the one that comes next, so a part of the reading left never lands after a part of the reading moved to.
+  const expected = nextPartToQueue(current.order, current.tracks, current.audio);
+  if (expected === null || expected.position !== next.position || expected.part !== next.part) return true;
+  if (!outcome.ok) {
+    if (outcome.code === "NOT_FOUND" && next.part > 1) {
+      // No such part: the reading ended with the one before (its count was not known, its first part having come from the
+      // phone while offline). If that part has played to its end, the reading is read.
+      audioOf(current, next.position).parts = next.part - 1;
+      const last = current.tracks.length - 1;
+      if (current.finished.has(last) && current.tracks[last]?.position === next.position) tick(current, next.position);
+      return true;
+    }
+    fail(outcome.code);
+    return false;
+  }
+  learn(current, next, outcome.answer);
+  current.tracks.push(next);
+  const index = current.tracks.length - 1;
+  try {
+    playlist.add({ uri: outcome.uri });
+  } catch {
+    current.tracks.pop();
+    fail("UNKNOWN");
+    return false;
+  }
+  if (index === 0 || dry) {
+    // The first part, or the part a dry queue waited for: the sound moves to it (on iOS the playlist is on it already).
+    dry = false;
+    currentTrack = index;
+    if (index > 0) {
+      skipTarget = index;
+      try {
+        playlist.skipTo(index);
+      } catch {
+        skipTarget = null;
+      }
+    }
+    show(index);
+    if (wantsPlaying) {
+      patch({ status: "playing", isBuffering: true });
+      startSound();
+    }
+  } else {
+    show(currentTrack);
+  }
+  if (isLastPart(next, current.audio)) {
+    // The next reading's first part is fetched now, so the voice does not stop between readings.
+    const after = readingAfter(current.order, next.position);
+    if (after !== null) void ensurePart(current.input, after);
+  }
+  return true;
+}
+
+// Keeps one part queued ahead of the sound. One filler runs at a time; an ask while it runs makes it look again.
+function requestFill(): void {
+  if (filling) {
+    fillAgain = true;
+    return;
+  }
+  filling = true;
+  const gen = generation;
+  void (async () => {
+    try {
+      let again = true;
+      while (again && gen === generation) {
+        fillAgain = false;
+        again = (await fillOnce(gen)) || fillAgain;
+      }
+    } finally {
+      filling = false;
+      // Asked again for a newer listen while this one was running: that listen's filler starts now.
+      if (fillAgain && gen !== generation) {
+        fillAgain = false;
+        requestFill();
+      }
+    }
+  })();
+}
+
+// ---- what the playlist reports
+
+function onStatus(status: AudioPlaylistStatus): void {
+  const current = session;
+  if (current === null) return;
+  if (status.currentIndex !== currentTrack && current.tracks[status.currentIndex] !== undefined) {
+    currentTrack = status.currentIndex;
+    show(currentTrack);
+  }
+  const queued = current.tracks[currentTrack];
+  if (queued === undefined) return;
+  const audio = audioOf(current, queued.position);
+  // A recording's length is the player's to measure; the voice's parts came with theirs.
+  if (status.duration > 0 && !audio.durations.has(queued.part)) {
+    audio.durations.set(queued.part, Math.round(status.duration * 1000));
+  }
+  if (status.didJustFinish) {
+    // Only the queue's last track reports its end this way (an earlier one is reported by the change to the next track).
+    finishTrack(current, currentTrack);
+    const more = nextPartToQueue(current.order, current.tracks, current.audio);
+    if (more === null) {
+      wantsPlaying = false;
+      playRequested = false;
+      patch({
+        status: "done",
+        isBuffering: false,
+        positionMs: readingLengthMs(audio) ?? timeHeardMs(audio, queued.part, status.duration * 1000),
+      });
+      return;
+    }
+    // A part that could not be had while this one played is asked for again here. The silence until it comes is the
+    // queue running dry, not something else pausing the voice: the stopped playlist's reports must not read as a pause
+    // (playRequested is set again when the part plays).
+    dry = true;
+    playRequested = false;
+    if (wantsPlaying) patch({ status: "loading", isBuffering: true });
+    requestFill();
+    return;
+  }
+  const update: Partial<ReadingPlayerState> = {
+    positionMs: timeHeardMs(audio, queued.part, status.currentTime * 1000),
+    durationMs: readingLengthMs(audio),
+  };
+  if (status.playing) {
+    // Sound is coming out, whoever asked for it: the lock screen and a headset can start it too.
+    wantsPlaying = true;
+    playRequested = true;
+    update.status = "playing";
+    update.isBuffering = status.isBuffering;
+    if (!current.announced) {
+      current.announced = true;
+      track("reading_listen_started", { voice: current.voice ?? "google" });
+    }
+  } else if (wantsPlaying && (status.isBuffering || !status.isLoaded)) {
+    update.status = "playing";
+    update.isBuffering = true;
+  } else if (playRequested && status.isLoaded) {
+    // Asked to play, and now neither playing nor waiting: something else paused it.
+    wantsPlaying = false;
+    playRequested = false;
+    update.status = "paused";
+    update.isBuffering = false;
+  }
+  patch(update);
+}
+
+function onTrackChanged(change: { previousIndex: number; currentIndex: number }): void {
+  const current = session;
+  if (current === null) return;
+  const asked = skipTarget !== null && change.currentIndex === skipTarget;
+  skipTarget = null;
+  if (!asked && change.previousIndex !== change.currentIndex) finishTrack(current, change.previousIndex);
+  if (current.tracks[change.currentIndex] !== undefined) {
+    currentTrack = change.currentIndex;
+    show(currentTrack);
+  }
+  requestFill();
+}
+
+// ---- the controls
+
+// Listens to a day from the first reading not yet read. The same day already loaded plays on; another day, or the same day
+// after it finished or failed, starts afresh. The files of another day go first.
+export async function startReadings(input: DayToPlay): Promise<void> {
+  if (input.readings.length === 0) return;
+  const shown = useReadingPlayerStore.getState();
+  const sameDay = session !== null && session.input.journeyId === input.journeyId && session.input.day === input.day;
+  if (sameDay && (shown.status === "playing" || shown.status === "paused" || shown.status === "loading")) {
+    playReadings();
+    return;
+  }
+  generation += 1;
+  const gen = generation;
+  release();
+  keepOnlyDay(input);
+  const order = listeningOrder(input.readings);
+  session = {
+    input,
+    order,
+    labels: new Map(input.readings.map((reading) => [reading.position, reading.label])),
+    audio: new Map(),
+    tracks: [],
+    finished: new Set(),
+    read: new Set(input.readings.filter((reading) => reading.read).map((reading) => reading.position)),
+    voice: null,
+    announced: false,
+  };
+  wantsPlaying = true;
+  const first = order[0] ?? input.readings[0].position;
+  patch({
+    ...READING_PLAYER_IDLE,
+    journeyId: input.journeyId,
+    day: input.day,
+    planName: input.planName,
+    position: first,
+    label: session.labels.get(first) ?? "",
+    readingIndex: 0,
+    readingCount: order.length,
+    status: "loading",
+    isBuffering: true,
+  });
+  quietOthers();
+  await setSessionMode("playback");
+  if (gen !== generation) return;
+  try {
+    playlist = createAudioPlaylist({ updateInterval: PLAYER_UPDATE_MS, loop: "none" });
+  } catch {
+    fail("UNKNOWN");
+    return;
+  }
+  const created = playlist;
+  subscriptions = [
+    created.addListener("playlistStatusUpdate", (status) => {
+      if (playlist === created && gen === generation) onStatus(status);
+    }),
+    created.addListener("trackChanged", (change) => {
+      if (playlist === created && gen === generation) onTrackChanged(change);
+    }),
+  ];
+  activateReadingLockScreen(created, lockScreenWords(session.labels.get(first) ?? "", input.planName));
+  requestFill();
+}
+
+export function playReadings(): void {
+  const current = session;
+  if (current === null) return;
+  const { status } = useReadingPlayerStore.getState();
+  if (status === "playing") return;
+  if (status === "done") {
+    void startReadings({ ...current.input, readings: current.input.readings.map((reading) => ({ ...reading, read: false })) });
+    return;
+  }
+  wantsPlaying = true;
+  quietOthers();
+  retakeLockScreen(current);
+  if (status === "offline" || status === "failed" || status === "unavailable") {
+    // Asked again: the part that could not be had is asked for again.
+    patch({ status: "loading", isBuffering: true });
+    requestFill();
+    return;
+  }
+  if (current.tracks.length === 0 || dry) {
+    patch({ status: "loading", isBuffering: true });
+    return;
+  }
+  patch({ status: "playing", isBuffering: true });
+  void setSessionMode("playback").then(() => {
+    if (session === current && wantsPlaying) startSound();
+  });
+}
+
+// Back from a pause during which a devotional took the lock screen (the owner's walk-through, 2026-12-17): the card is the
+// readings' again as they play, with the reading heard, as the devotional takes it back in the other direction.
+function retakeLockScreen(current: Session): void {
+  const list = playlist;
+  if (list === null || ownsLockScreen(list)) return;
+  const queued = current.tracks[currentTrack];
+  const position = queued === undefined ? (current.order[0] ?? current.input.readings[0]?.position ?? 0) : queued.position;
+  activateReadingLockScreen(list, lockScreenWords(current.labels.get(position) ?? "", current.input.planName));
+}
+
+// "Try again" on a part that could not be had: the same ask again.
+export function retryReadings(): void {
+  playReadings();
+}
+
+export function pauseReadings(): void {
+  if (session === null) return;
+  wantsPlaying = false;
+  playRequested = false;
+  const { status } = useReadingPlayerStore.getState();
+  try {
+    playlist?.pause();
+  } catch {
+    // Nothing to pause.
+  }
+  if (status === "playing" || status === "loading") patch({ status: "paused", isBuffering: false });
+}
+
+export function toggleReadings(): void {
+  if (useReadingPlayerStore.getState().status === "playing") pauseReadings();
+  else playReadings();
+}
+
+// Moves to a reading's first part: the one queued, or one fetched now and added. Everything queued after it leaves, so the
+// sound goes on from there in the day's order.
+async function jumpToReading(position: number): Promise<void> {
+  const current = session;
+  const list = playlist;
+  if (current === null || list === null) return;
+  const gen = generation;
+  const move = ++moveSeq;
+  let index = current.tracks.findIndex((queued) => queued.position === position && queued.part === 1);
+  if (index === -1) {
+    // Not here yet: the sound waits while the part is fetched. The pause is the app's own, so the report of it is not read as
+    // something else pausing the voice (playRequested is set again when the part plays).
+    playRequested = false;
+    try {
+      list.pause();
+    } catch {
+      // Nothing to pause.
+    }
+    patch({
+      status: wantsPlaying ? "loading" : "paused",
+      isBuffering: wantsPlaying,
+      position,
+      label: current.labels.get(position) ?? "",
+      readingIndex: Math.max(0, current.order.indexOf(position)),
+      part: 1,
+      parts: null,
+      positionMs: 0,
+      durationMs: null,
+    });
+    const outcome = await ensurePart(current.input, { position, part: 1 });
+    // A later move, or a stop, won: this one is over.
+    if (gen !== generation || session !== current || playlist !== list || move !== moveSeq) return;
+    if (!outcome.ok) {
+      fail(outcome.code);
+      return;
+    }
+    learn(current, { position, part: 1 }, outcome.answer);
+    current.tracks.push({ position, part: 1 });
+    index = current.tracks.length - 1;
+    try {
+      list.add({ uri: outcome.uri });
+    } catch {
+      current.tracks.pop();
+      fail("UNKNOWN");
+      return;
+    }
+  }
+  dry = false;
+  if (index !== currentTrack) {
+    skipTarget = index;
+    try {
+      list.skipTo(index);
+    } catch {
+      skipTarget = null;
+    }
+  } else {
+    void list.seekTo(0).catch(() => undefined);
+  }
+  currentTrack = index;
+  // What was queued after this part is not what follows it now: it leaves, and the queue fills again in order.
+  for (let j = current.tracks.length - 1; j > index; j -= 1) {
+    try {
+      list.remove(j);
+    } catch {
+      // Already gone.
+    }
+    current.tracks.pop();
+    current.finished.delete(j);
+  }
+  show(index);
+  patch({ positionMs: 0 });
+  if (wantsPlaying) {
+    patch({ status: "playing", isBuffering: true });
+    startSound();
+  }
+  requestFill();
+}
+
+export function nextReading(): void {
+  const current = session;
+  if (current === null) return;
+  const index = current.order.indexOf(useReadingPlayerStore.getState().position ?? -1);
+  const next = current.order[index + 1];
+  if (next !== undefined) void jumpToReading(next);
+}
+
+export function previousReading(): void {
+  const current = session;
+  if (current === null) return;
+  const index = current.order.indexOf(useReadingPlayerStore.getState().position ?? -1);
+  const previous = current.order[index - 1];
+  if (previous !== undefined) void jumpToReading(previous);
+}
+
+// Moves within the reading, among the parts on the phone: a moment past them lands at the end of the last one.
+export function seekReadingTo(ms: number): void {
+  const current = session;
+  const list = playlist;
+  if (current === null || list === null || !Number.isFinite(ms)) return;
+  const queued = current.tracks[currentTrack];
+  if (queued === undefined) return;
+  const audio = audioOf(current, queued.position);
+  const available = current.tracks.filter((item) => item.position === queued.position).length;
+  const target = partAt(audio, Math.max(0, ms), available);
+  const index = current.tracks.findIndex((item) => item.position === queued.position && item.part === target.part);
+  if (index === -1) return;
+  patch({ positionMs: timeHeardMs(audio, target.part, target.offsetMs) });
+  if (index !== currentTrack) {
+    skipTarget = index;
+    try {
+      list.skipTo(index);
+    } catch {
+      skipTarget = null;
+      return;
+    }
+    currentTrack = index;
+    show(index);
+    if (wantsPlaying) startSound();
+  }
+  void list.seekTo(target.offsetMs / 1000).catch(() => undefined);
+}
+
+// The speed, kept on the phone; the voice keeps its pitch.
+export function setReadingRate(rate: PlaybackRate): void {
+  useReadingPlayerStore.getState().setRate(rate);
+  try {
+    if (playlist !== null) playlist.playbackRate = rate;
+  } catch {
+    // Applied at the next play.
+  }
+}
+
+// Stops and lets go of everything but the files: another day, or sign-out.
+export function stopReadings(): void {
+  generation += 1;
+  wantsPlaying = false;
+  fetching.clear();
+  release();
+  session = null;
+  patch({ ...READING_PLAYER_IDLE });
+}
+
+// Sign-out: the voice stops and every part on the phone goes. Never throws.
+export async function clearReadingAudio(): Promise<void> {
+  stopReadings();
+  answers.clear();
+  try {
+    const dir = folder();
+    if (dir.exists) dir.delete();
+  } catch {
+    // Left for the next clean-up, or for the system's own cache clean-up.
+  }
+}
+
+// ---- one sound at a time: the readings pause when another sound starts (only while they want to play, so a devotional's
+// every report does not pause them again).
+
+usePlayerStore.subscribe((state) => {
+  if (state.status === "playing" && wantsPlaying) pauseReadings();
+});
+subscribeScholarListen(() => {
+  if (wantsPlaying && getScholarListenState().phase !== "idle") pauseReadings();
+});
+subscribePreview(() => {
+  if (wantsPlaying && isPreviewing()) pauseReadings();
+});
+subscribeSample(() => {
+  if (wantsPlaying && isSamplePlaying()) pauseReadings();
+});
+
+// Back in the foreground: the lock screen, a headset or a call may have moved the playlist while JS was asleep, and no report
+// is sent for what happened then.
+AppState.addEventListener("change", (state) => {
+  if (state !== "active" || playlist === null) return;
+  try {
+    onStatus(playlist.currentStatus);
+  } catch {
+    // Released.
+  }
+});

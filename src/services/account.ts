@@ -17,11 +17,15 @@ import { endLiveTalk } from "@/services/scholarTalk";
 import { startPlanWatch, stopPlanWatch } from "@/services/subscriptionSync";
 import { getSupabaseUserId } from "@/services/supabaseClient";
 import { isSyncEngineStarted, startSyncEngine, stopSyncEngine } from "@/services/syncEngine";
+import { clearReadingAudio } from "@/services/readingPlayer";
+import { clearReadingReminder } from "@/services/readingReminder";
 import { clearTrialReminder } from "@/services/trialReminder";
 import { deleteWordPictures } from "@/services/wordCardShare";
+import { useBibleStore } from "@/store/bibleStore";
 import { useOnboardingStore } from "@/store/onboardingStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useProfilePrefsStore } from "@/store/profilePrefsStore";
+import { useReadingStore } from "@/store/readingStore";
 import type { RepoResult } from "@/types";
 
 // Profile's two account actions, and the cleanup every sign-out shares. The export and the deletion run on the server (step 31:
@@ -130,6 +134,9 @@ export async function signOutCleanup(): Promise<void> {
   // session either.
   usePlayerStore.getState().stop();
   await deleteAllDevotionalAudio();
+  // The day's readings (prompt 46): the voice stops, the playlist is released with its lock-screen card, and the parts
+  // downloaded to this phone go. Which readings a person listens to is theirs.
+  await clearReadingAudio();
   // Scholar (step 38): its voice stops and the parts it read are deleted, and the turn in flight and the uploads this session
   // remembers go with the session. Conversations themselves live on the server and nothing of them is kept on the phone.
   clearScholarAudio();
@@ -137,11 +144,19 @@ export async function signOutCleanup(): Promise<void> {
   // The picture of the word card made for the last share (2026-11-20): it holds a headline and a verse from this account's
   // reflection, so it goes with the session too.
   deleteWordPictures();
+  // The Bible tab (prompt 43): the chapter this account read last is forgotten, so the next account's Bible opens at the books.
+  // The chapters kept for reading offline went with the database above.
+  useBibleStore.getState().forget();
+  // The reading plans (prompt 45): which plan led and the reminder's switch and time are this account's; the plans, the ticks and
+  // the plan files went with the database above.
+  useReadingStore.getState().forget();
   // The affirmation notifications this account scheduled, and the ones still in the notification center (step 28): an
   // affirmation must not reach the phone, or open, after its account has gone.
   await clearAffirmations();
   // The trial-end reminder (2026-11-18): it names this account's trial, so it must not reach the phone after the account has gone.
   await clearTrialReminder();
+  // The reading plans' daily reminder (prompt 45): it names this account's plan, so it goes too, waiting or shown.
+  await clearReadingReminder();
   // RevenueCat (step 30): the plan watch stops, so nothing asks the server about this account any more, then RevenueCat logs
   // out of it and the entitlement it reported is forgotten.
   stopPlanWatch();

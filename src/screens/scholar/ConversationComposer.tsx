@@ -42,6 +42,8 @@ type ConversationComposerProps = {
   onSendSpoken: (take: SpokenTake) => SpokenSend;
   // Step 39: starts a live talk; null hides the Talk button (a build with no WebRTC, or a free account in a heavy conversation).
   onTalk?: (() => void) | null;
+  // Prompt 43: the words a new conversation opens with in the field (a verse's "Ask Scholar about this"), never sent until Send.
+  initialText?: string;
 };
 
 // Scholar's composer (step 38, restyled 2026-11-15), pinned under the conversation: Type (a white pill with the microphone bare
@@ -57,9 +59,10 @@ export function ConversationComposer({
   onSend,
   onSendSpoken,
   onTalk = null,
+  initialText = "",
 }: ConversationComposerProps) {
   const [mode, setMode] = useState(initialMode);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   // Each take is a message: its id names the file (recordings/chat-{id}.m4a) and the request. A sent take gets a new one.
   const [takeId, setTakeId] = useState(() => randomUUID());
   const hasText = text.trim().length > 0;

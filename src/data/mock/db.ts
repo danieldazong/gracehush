@@ -44,7 +44,10 @@ export function getMockDb(): MockDb {
 // is cloned under a new id, so Journal and Reflection have something to show after a submit. A heavy moment ("crisis") is a whole
 // reflection since 2026-11-08, so it is the same clone, marked as one (the words-only CRISIS_ENTRY_ID fixture stands for one saved
 // before then). Like the server it is idempotent on client_entry_id: a retried submit never adds a second row.
-export function addMockEntry(kind: "ready" | "crisis", req: ProcessEntryRequest): string {
+// What the mock data is sent: words or a recording (never "Reflect on this", which it does not make).
+type MockRequest = Extract<ProcessEntryRequest, { inputType: "text" | "audio" }>;
+
+export function addMockEntry(kind: "ready" | "crisis", req: MockRequest): string {
   const db = getMockDb();
   const existing = db.entries.find((row) => row.client_entry_id === req.clientEntryId);
   if (existing) return existing.id;
@@ -86,6 +89,52 @@ export function addMockEntry(kind: "ready" | "crisis", req: ProcessEntryRequest)
       created_at: created,
     })),
   );
+  return id;
+}
+
+// A prayer of the person's own (prompt 42), saved as it is: its words (a recording's are the template's), its name, its day,
+// tracked, and nothing made from it.
+export function addMockPrayer(req: MockRequest, name: string | null): string {
+  const db = getMockDb();
+  const existing = db.entries.find((row) => row.client_entry_id === req.clientEntryId);
+  if (existing) return existing.id;
+  const now = new Date();
+  const created = now.toISOString();
+  const template = buildEntries(now).find((row) => row.id === ANXIOUS_ENTRY_ID);
+  if (!template) {
+    throw new Error(`The mock fixtures have no ${ANXIOUS_ENTRY_ID} entry to clone`);
+  }
+  const id = `entry-new-${req.clientEntryId}`;
+  db.entries.push({
+    ...template,
+    id,
+    created_at: created,
+    updated_at: created,
+    prayed_at: created,
+    client_entry_id: req.clientEntryId,
+    input_type: req.inputType,
+    transcript: req.inputType === "text" ? req.text : template.transcript,
+    processing_status: "prayer",
+    is_crisis: false,
+    help_line: null,
+    dominant_emotion: null,
+    scripture_reference: null,
+    scripture_text: null,
+    scripture_verified: false,
+    devotional_title: null,
+    validation_line: null,
+    devotional_script: null,
+    closing_prayer: null,
+    devotional_audio_path: null,
+    devotional_duration_ms: null,
+    is_active_prayer: true,
+    prayer_title: name,
+    prayer_category: null,
+    prayer_summary: null,
+    is_answered: false,
+    answered_at: null,
+    answered_notes: null,
+  });
   return id;
 }
 

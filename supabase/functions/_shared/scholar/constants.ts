@@ -89,12 +89,14 @@ export const STRAY_RECORDING_MS = 60 * 60_000;
 
 // The time budgets, in milliseconds: one attempt of a call, and the call in all. Each call also ends by what is left of the
 // request's own budget for model work (`requestTyped`, `requestSpoken`), whichever comes first. The Gemini transport starts
-// another attempt only while 8 seconds are left (gemini.ts timing.minAttemptMs), so the screening's numbers leave room for a
-// second attempt after a first one that timed out. An object, so that a test can shorten it.
+// another attempt only while 8 seconds are left (gemini.ts timing.minAttemptMs), after a pause of up to 2.5 s, so the screening's
+// numbers leave room for a second attempt after a first one that timed out. So do a typed answer's since scholar-v4 (2026-11-25):
+// its writer thinks longer, and at 20 s in all one attempt that ran its full 15 s left no time for another (turn_test.ts). An
+// object, so that a test can shorten it.
 export const scholarTiming = {
   screenTyped: { attemptMs: 6_000, totalMs: 17_000 },
   screenSpoken: { attemptMs: 15_000, totalMs: 27_000 },
-  answer: { attemptMs: 15_000, totalMs: 20_000 },
+  answer: { attemptMs: 15_000, totalMs: 28_000 },
   heavy: { attemptMs: 20_000, totalMs: 32_000 },
   // The judge of a heavy answer (judge.ts): one short attempt on the screening model. Its whole budget is more than the 8 s the
   // transport needs left to start an attempt at all, or the judge would never be asked.

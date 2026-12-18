@@ -109,6 +109,84 @@ Deno.test("an audioBase64 field is refused, whatever else the request holds", as
   await expectAppError(() => validateRequest(text({ audioBase64: "AAAA" }), USER), "INVALID_REQUEST", "audio_base64");
 });
 
+// Prompt 42: the request's kind and a prayer's name. No kind is a 1.0 app's request, which comes back exactly as it was sent.
+const nameOf = (body: Record<string, unknown>) => (validateRequest(body, USER) as { name?: unknown }).name;
+
+Deno.test("kind (prompt 42): none is a 1.0 request, unchanged; reflection and prayer are kept; any other value is refused", async () => {
+  assertEquals(Object.keys(validateRequest(text(), USER)).sort(), ["clientEntryId", "inputType", "text"]);
+  assertEquals(Object.keys(validateRequest(audio(), USER)).sort(), [
+    "audioPath",
+    "clientEntryId",
+    "durationMs",
+    "inputType",
+    "mimeType",
+  ]);
+  assertEquals(validateRequest(text({ kind: "reflection" }), USER), {
+    clientEntryId: ID,
+    inputType: "text",
+    text: "x".repeat(20),
+    kind: "reflection",
+  });
+  assertEquals(validateRequest(audio({ kind: "prayer", name: "  My new job  " }), USER), {
+    clientEntryId: ID,
+    inputType: "audio",
+    audioPath: PATH,
+    durationMs: 10_000,
+    mimeType: "audio/mp4",
+    kind: "prayer",
+    name: "My new job",
+  });
+  for (const bad of ["Prayer", "entry", "", 1, null]) {
+    await expectAppError(() => validateRequest(text({ kind: bad }), USER), "INVALID_REQUEST", "kind");
+  }
+});
+
+Deno.test("a prayer's name (prompt 42): trimmed, one line, at most 60 characters, null when empty, and only a prayer's", async () => {
+  for (const empty of [undefined, null, "", "   "]) assertEquals(nameOf(text({ kind: "prayer", name: empty })), null);
+  assertEquals(nameOf(text({ kind: "prayer", name: ` ${"a".repeat(60)} ` })), "a".repeat(60));
+  await expectAppError(
+    () => validateRequest(text({ kind: "prayer", name: "a".repeat(61) }), USER),
+    "INVALID_REQUEST",
+    "name_long",
+  );
+  // A line break of any kind inside the name (one at either end is trimmed away).
+  for (const lineBreak of ["\n", "\r", String.fromCharCode(0x2028), String.fromCharCode(0x2029)]) {
+    await expectAppError(
+      () => validateRequest(text({ kind: "prayer", name: `My new${lineBreak}job` }), USER),
+      "INVALID_REQUEST",
+      "name_line",
+    );
+    assertEquals(nameOf(text({ kind: "prayer", name: `My new job${lineBreak}` })), "My new job");
+  }
+  await expectAppError(() => validateRequest(text({ kind: "prayer", name: 7 }), USER), "INVALID_REQUEST", "name_type");
+  for (const kind of [undefined, "reflection"]) {
+    await expectAppError(
+      () => validateRequest(text({ kind, name: "My new job" }), USER),
+      "INVALID_REQUEST",
+      "name_kind",
+    );
+  }
+});
+
+Deno.test("reflect (prompt 42): the prayer's client id alone, because its words are read from its row", async () => {
+  assertEquals(validateRequest({ clientEntryId: ID, kind: "reflect", user_id: "someone_else" }, USER), {
+    clientEntryId: ID,
+    kind: "reflect",
+  });
+  for (const extra of [{ inputType: "text" }, { text: "x".repeat(20) }, { audioPath: PATH }, { name: "My new job" }]) {
+    await expectAppError(
+      () => validateRequest({ clientEntryId: ID, kind: "reflect", ...extra }, USER),
+      "INVALID_REQUEST",
+      "reflect_shape",
+    );
+  }
+  await expectAppError(
+    () => validateRequest({ clientEntryId: ID.toUpperCase(), kind: "reflect" }, USER),
+    "INVALID_REQUEST",
+    "client_entry_id",
+  );
+});
+
 function request(
   body: BodyInit | null,
   headers: Record<string, string> = { "Content-Type": "application/json" },

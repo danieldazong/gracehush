@@ -36,6 +36,9 @@ function getKind(entry: JournalEntry, nowMs: number): CardKind {
     case "pending":
     case "failed":
       return entry.status;
+    case "prayer":
+      // A saved prayer (prompt 42) is never listed on Today; were one shown, it would be the person's words only.
+      return "words";
   }
 }
 

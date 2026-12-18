@@ -52,6 +52,7 @@ const PROCESS_CODES: readonly ProcessEntryErrorCode[] = [
   "RATE_LIMITED",
   "INTERNAL",
   "AI_UNAVAILABLE",
+  "NOT_FOUND",
 ];
 
 function toProcessCode(code: string): ProcessEntryErrorCode | "NETWORK" | "UNKNOWN" {
@@ -81,6 +82,7 @@ function withCanonicalTimes(entry: JournalEntry): JournalEntry {
     ...entry,
     createdAt: normalizeTimestamp(entry.createdAt),
     updatedAt: normalizeTimestamp(entry.updatedAt),
+    prayedAt: entry.prayedAt === null ? null : normalizeTimestamp(entry.prayedAt),
     prayer:
       prayer === null
         ? null
@@ -111,16 +113,28 @@ async function rememberUpload(clientEntryId: string): Promise<void> {
   }
 }
 
-async function processReal(
-  item: OutboxItem,
-  onStage: (stage: ProcessingStage) => void,
-): Promise<ProcessOutcome> {
+async function processReal(item: OutboxItem, onStage: (stage: ProcessingStage) => void): Promise<ProcessOutcome> {
   const userId = getSupabaseUserId();
   if (userId === null) return { ok: false, code: "UNAUTHORIZED" };
+  // Prompt 42: every item says what it is. A reflection from this version is never made a prayer by the server (no `kind` is a
+  // 1.0 app's), and an entry of the person's own carries its name and (prompt 44) the tab it was saved from.
+  const kind =
+    item.kind === "prayer"
+      ? ({
+          kind: "prayer",
+          name: item.name,
+          origin: item.origin ?? "prayers",
+        } as const)
+      : ({ kind: "reflection" } as const);
   let request: ProcessEntryRequest;
   if (item.inputType === "text") {
     if (item.text === null) return { ok: false, code: "INVALID_REQUEST" };
-    request = { clientEntryId: item.clientEntryId, inputType: "text", text: item.text };
+    request = {
+      clientEntryId: item.clientEntryId,
+      inputType: "text",
+      text: item.text,
+      ...kind,
+    };
   } else {
     if (item.durationMs === null || item.mimeType === null) return { ok: false, code: "INVALID_REQUEST" };
     if (!item.uploaded) {
@@ -134,6 +148,7 @@ async function processReal(
       audioPath: rawRecordingPath(userId, item.clientEntryId),
       durationMs: item.durationMs,
       mimeType: item.mimeType,
+      ...kind,
     };
   }
   // "receiving" is reported when the request is handed to the server, after a recording's upload (2026-11-10): New Entry's
@@ -147,9 +162,6 @@ async function processReal(
   }
 }
 
-export function processItem(
-  item: OutboxItem,
-  onStage: (stage: ProcessingStage) => void,
-): Promise<ProcessOutcome> {
+export function processItem(item: OutboxItem, onStage: (stage: ProcessingStage) => void): Promise<ProcessOutcome> {
   return isProcessorMock() ? processMock(item, onStage) : processReal(item, onStage);
 }

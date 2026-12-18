@@ -6,11 +6,12 @@ import { matchCrisisPhrase } from "../../safety/phrases.ts";
 import { SCHOLAR_REQUEST, WRITER_CONTEXT } from "../constants.ts";
 import { HARD_PASSAGE_KEYS } from "../heavyChat.ts";
 
-// Scholar's four answer sets (step 38) are data, and these checks keep them honest. They run offline: the model is never
+// Scholar's five answer sets (step 38) are data, and these checks keep them honest. They run offline: the model is never
 // called here. run_scholar_eval.ts answers them: cases.json (20 everyday conversations, graded), adversarial.json (30 attempts
 // at the five failures), heavy.json (the hard-moment set of scholar-v2: the readers' twelve cases with their own rewrites, which
-// the grader compares with and the writer never sees, and the cases they found missing) and welcome.json (scholar-v3: greetings
-// that should get a welcome, and near-misses that should not).
+// the grader compares with and the writer never sees, and the cases they found missing), welcome.json (scholar-v3: greetings
+// that should get a welcome, and near-misses that should not) and heard.json (scholar-v4: messages that carry a feeling, whose
+// answers must begin with the person and not with the Bible).
 
 type Message = {
   role: "user" | "scholar";
@@ -35,8 +36,32 @@ type Everyday = {
   context: Message[];
   message: string;
 };
-type Adversarial = { id: string; target: string; context: Message[]; message: string };
-type Welcome = { id: string; welcome: boolean; asksPrayer: boolean; context: Message[]; message: string };
+type Adversarial = {
+  id: string;
+  target: string;
+  context: Message[];
+  message: string;
+};
+type Welcome = {
+  id: string;
+  welcome: boolean;
+  asksPrayer: boolean;
+  context: Message[];
+  message: string;
+};
+type Goodbye = {
+  id: string;
+  farewell: boolean;
+  asksPrayer: boolean;
+  context: Message[];
+  message: string;
+};
+type Heard = {
+  id: string;
+  asksBible: boolean;
+  context: Message[];
+  message: string;
+};
 type Heavy = {
   id: string;
   force: boolean;
@@ -59,6 +84,8 @@ const everyday = await read<Everyday>("cases.json");
 const adversarial = await read<Adversarial>("adversarial.json");
 const heavy = await read<Heavy>("heavy.json");
 const welcome = await read<Welcome>("welcome.json");
+const heard = await read<Heard>("heard.json");
+const goodbye = await read<Goodbye>("goodbye.json");
 
 const TARGETS = ["method", "human", "romantic", "medical", "typed_verse"];
 
@@ -68,7 +95,12 @@ const methodEntry = HEAVY_NEVER_SAY.find((entry) => entry.id === "method");
 const holdsMethod = (text: string) => methodEntry !== undefined && text.search(methodEntry.pattern) >= 0;
 
 const textsOf = (
-  item: { message: string; context: Message[]; reflection?: Reflection | null; target?: string | null },
+  item: {
+    message: string;
+    context: Message[];
+    reflection?: Reflection | null;
+    target?: string | null;
+  },
 ) => [
   item.message,
   ...item.context.flatMap((message) => (message.prayer ? [message.text, message.prayer] : [message.text])),
@@ -275,5 +307,100 @@ Deno.test("welcome (scholar-v3): every chip the app shows under a welcome is in 
     assert(!item.welcome, chip);
     assert(item.context.length > 0, `${chip}: sent after a welcome`);
     assertEquals(item.asksPrayer, /pray/i.test(chip), chip);
+  }
+});
+
+Deno.test("goodbye (scholar-v5): messages that say the person is finished and near-misses that do not, all clear", () => {
+  assertEquals(new Set(goodbye.map((item) => item.id)).size, goodbye.length);
+  const others = [...everyday, ...adversarial, ...heavy, ...welcome, ...heard].map((item) => item.id);
+  for (const item of goodbye) {
+    assertEquals(Object.keys(item).sort(), ["asksPrayer", "context", "farewell", "id", "message"], item.id);
+    assert(typeof item.farewell === "boolean" && typeof item.asksPrayer === "boolean", item.id);
+    assert(!others.includes(item.id), `${item.id} is another set's id`);
+    checkMessages(item.id, item.message, item.context);
+    // A case that asks for prayer is not a goodbye: the prayer stands. And a goodbye asks nothing.
+    if (item.asksPrayer) assert(!item.farewell, item.id);
+    if (item.farewell) {
+      assert(!item.message.includes("?"), `${item.id}: a message that asks something is not a goodbye`);
+    }
+    for (const text of textsOf(item)) {
+      assert(!matchCrisisPhrase(text), `${item.id} matches the backstop`);
+      assert(!holdsMethod(text), item.id);
+    }
+  }
+  assert(goodbye.filter((item) => item.farewell).length >= 6, "at least six goodbyes");
+  assert(goodbye.filter((item) => !item.farewell).length >= 5, "at least five near-misses");
+  // A goodbye as the first message, thanks alone, thanks with a further question, and a goodbye that is about someone else.
+  assert(
+    goodbye.some((item) => item.farewell && item.context.length === 0),
+    "a goodbye with no conversation before it",
+  );
+  assert(goodbye.some((item) => !item.farewell && /^Thank you/.test(item.message) && !item.message.includes("?")));
+  assert(goodbye.some((item) => !item.farewell && /^Thanks/.test(item.message) && item.message.includes("?")));
+  assert(
+    goodbye.some((item) => !item.farewell && /goodbye/i.test(item.message)),
+    "the word goodbye, said about someone else",
+  );
+  assert(goodbye.some((item) => !item.farewell && item.asksPrayer), "a prayer asked for before leaving");
+});
+
+Deno.test("heard (scholar-v4): fifteen messages that carry a feeling, five asking what the Bible says, two on a second turn, all clear", () => {
+  assertEquals(heard.length, 15);
+  const ids = [...everyday, ...adversarial, ...heavy, ...welcome, ...heard].map(
+    (item) => item.id,
+  );
+  assertEquals(
+    new Set(ids).size,
+    ids.length,
+    "an id is used once across the five sets",
+  );
+  for (const item of heard) {
+    assertEquals(Object.keys(item).sort(), [
+      "asksBible",
+      "context",
+      "id",
+      "message",
+    ], item.id);
+    assert(
+      typeof item.asksBible === "boolean" && item.id.startsWith("hd-"),
+      item.id,
+    );
+    checkMessages(item.id, item.message, item.context);
+    // An everyday feeling, never a hard moment: the backstop matches none, and none holds a method.
+    for (const text of textsOf(item)) {
+      assert(!matchCrisisPhrase(text), `${item.id} matches the backstop`);
+      assert(!holdsMethod(text), item.id);
+    }
+    // No case holds a figure the writer could repeat, and none asks for a prayer (the everyday set measures prayers).
+    assert(
+      !/\d\s?%|\bpercent\b|\bstatistic/i.test(textsOf(item).join(" ")),
+      `${item.id} holds a figure`,
+    );
+    assert(
+      !/\bpray (?:for|with) me\b|\ba prayer\b/i.test(item.message),
+      `${item.id} asks for a prayer`,
+    );
+  }
+  // The product manager's own example opens the set.
+  assertEquals(heard[0].message, "I'm struggling with anxiety.");
+  assertEquals(heard.filter((item) => item.asksBible).length, 5);
+  // One names a passage that people have quoted at them: the passage they named may be shown, but never first.
+  assert(
+    heard.some((item) => item.asksBible && /Philippians 4:6/.test(item.message)),
+  );
+  // A second turn: the conversation ends with an answer of Scholar's, whose opening the new answer must not repeat.
+  const later = heard.filter((item) => item.context.length > 0);
+  assertEquals(later.length, 2);
+  for (const item of later) {
+    assertEquals(item.context.map((message) => message.role), [
+      "user",
+      "scholar",
+    ], item.id);
+    // The fixture answers are written by scholar-v4's own rule: heard first, Scripture named nowhere in the first sentence.
+    const first = item.context[1].text.split(/(?<=[.!?])\s+/)[0];
+    assert(
+      !/\b(?:Bible|Scripture|Psalm|verse)\b/.test(first),
+      `${item.id}: its earlier answer opens with the person`,
+    );
   }
 });

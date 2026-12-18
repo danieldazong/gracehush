@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "plan_id": "fixture-range",
+  "title": "Fixture: a verse range",
+  "description": "A made-up three-day plan with one chapter read in two parts, for the tests.",
+  "total_days": 3,
+  "calendar": "Day 1 is January 1. There is no reading for February 29.",
+  "book_codes": "USFM three-letter codes",
+  "versification": "Berean Standard Bible (BSB)",
+  "reading_format": "A reading is a whole chapter or a range of verses.",
+  "counts": {
+    "chapters": 2,
+    "checklist_items": 3
+  },
+  "books": [
+    {
+      "code": "MAT",
+      "name": "Matthew",
+      "testament": "NT",
+      "chapters": 28,
+      "verses": [
+        25,
+        23,
+        17,
+        25,
+        48,
+        34,
+        29,
+        34,
+        38,
+        42,
+        30,
+        50,
+        58,
+        36,
+        39,
+        28,
+        27,
+        35,
+        30,
+        34,
+        46,
+        46,
+        39,
+        51,
+        46,
+        75,
+        66,
+        20
+      ]
+    }
+  ],
+  "days": [
+    {
+      "day": 1,
+      "month": 1,
+      "day_of_month": 1,
+      "date_label": "Jan 1",
+      "summary": "Matthew 17:1–13",
+      "readings": [
+        {
+          "slot": "new_testament",
+          "label": "Matthew 17:1–13",
+          "book": "MAT",
+          "chapter": 17,
+          "verses": [
+            1,
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "day": 2,
+      "month": 1,
+      "day_of_month": 2,
+      "date_label": "Jan 2",
+      "summary": "Matthew 17:14–27",
+      "readings": [
+        {
+          "slot": "new_testament",
+          "label": "Matthew 17:14–27",
+          "book": "MAT",
+          "chapter": 17,
+          "verses": [
+            14,
+            27
+          ]
+        }
+      ]
+    },
+    {
+      "day": 3,
+      "month": 1,
+      "day_of_month": 3,
+      "date_label": "Jan 3",
+      "summary": "Matthew 18",
+      "readings": [
+        {
+          "slot": "new_testament",
+          "label": "Matthew 18",
+          "book": "MAT",
+          "chapter": 18
+        }
+      ]
+    }
+  ]
+}

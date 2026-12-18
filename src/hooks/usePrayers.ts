@@ -7,18 +7,22 @@ import {
   listPrayers,
   markPrayerAnswered,
   readCachedPrayers,
+  reflectOnPrayer,
+  retryWaitingPrayer,
   setPrayerTracked,
   unmarkPrayerAnswered,
   updateAnsweredNote,
+  type ReflectOutcome,
 } from "@/data/journalRepository";
-import { getPrayerCounts, selectActivePrayers, selectAnsweredPrayers } from "@/data/selectors";
+import { getPrayerCounts, isOnlyOnPhone, selectActivePrayers, selectAnsweredPrayers } from "@/data/selectors";
+import { deleteReflection } from "@/services/entryDeletion";
 import { startOfflineSession } from "@/services/offlineSession";
 import { subscribeRealtime } from "@/services/realtime";
 import { getSupabaseUserId } from "@/services/supabaseClient";
-import { subscribe, syncNow } from "@/services/syncEngine";
+import { discardItem, subscribe, syncNow } from "@/services/syncEngine";
 import { useDevStore } from "@/store/devStore";
 import { selectIsOnline, useOfflineStore } from "@/store/offlineStore";
-import type { MarkAnsweredInput, Prayer, RepoResult } from "@/types";
+import type { ListedPrayer, MarkAnsweredInput, RepoResult } from "@/types";
 
 export type PrayersState =
   | { status: "loading" }
@@ -27,24 +31,31 @@ export type PrayersState =
       status: "ready";
       now: Date;
       counts: { active: number; answered: number; total: number };
-      active: Prayer[];
-      answered: Prayer[];
+      active: ListedPrayer[];
+      answered: ListedPrayer[];
       refresh: () => Promise<void>;
       refreshing: boolean;
       // The phone is offline and changes made here wait to be sent (step 29): the screen says they will sync.
       waitingOffline: boolean;
-      markAnswered: (input: MarkAnsweredInput) => Promise<RepoResult<Prayer>>;
-      unmarkAnswered: (prayerId: string) => Promise<RepoResult<Prayer>>;
-      saveNote: (prayerId: string, note: string | null) => Promise<RepoResult<Prayer>>;
+      markAnswered: (input: MarkAnsweredInput) => Promise<RepoResult<ListedPrayer>>;
+      unmarkAnswered: (prayerId: string) => Promise<RepoResult<ListedPrayer>>;
+      saveNote: (prayerId: string, note: string | null) => Promise<RepoResult<ListedPrayer>>;
       // Remove from Prayers (step 29b): the reflection stays in the Journal, the prayer flags go (an answered date and note with
       // them). It shows at once and waits in the change queue like any prayer change, so it also works offline.
-      removeFromPrayers: (entryId: string) => Promise<RepoResult<Prayer | null>>;
+      removeFromPrayers: (entryId: string) => Promise<RepoResult<ListedPrayer | null>>;
+      // "Reflect on this" (prompt 42): the server makes a reflection from the prayer's words. The card follows the server.
+      reflect: (prayer: ListedPrayer) => Promise<ReflectOutcome>;
+      // A prayer the server refused for good, sent again from its card.
+      retryPrayer: (prayer: ListedPrayer) => Promise<void>;
+      // Delete prayer… (prompt 42): one only on this phone goes from here, offline too; one the server has goes through the
+      // reflections' delete (online only), with any edit of it that waits on this phone.
+      deletePrayer: (prayer: ListedPrayer) => Promise<RepoResult<null>>;
     };
 
 // What a load produced, with the key it was for (the mock scenario and the data source): data loaded for another key is not
 // shown.
 type LoadResult =
-  | { key: string; status: "ready"; prayers: Prayer[] }
+  | { key: string; status: "ready"; prayers: ListedPrayer[] }
   | { key: string; status: "error" };
 
 // Prayers data (steps 14 and 29). It loads like Journal Home: when the screen takes focus (the first time too), when the app
@@ -55,7 +66,7 @@ type LoadResult =
 // back online); it replaces that prayer by id, so two changes that finish in any order cannot undo each other. A failed change
 // leaves the list as it was and returns the result. It follows Realtime too (step 33): a prayer changed on another phone or by the
 // server is read again from the phone (the handler has written it there), and after a dropped channel came back the list loads
-// again.
+// again. Prompt 42: the prayers that wait on this phone are part of the list, so any change of the outbox reads it again.
 export function usePrayers(): PrayersState {
   const scenario = useDevStore((state) => state.scenario);
   const dataSource = useDevStore((state) => state.dataSource);
@@ -137,8 +148,7 @@ export function usePrayers(): PrayersState {
         if (status === "active") load();
       });
       const stopFollowing = subscribe((event) => {
-        if (event.type === "prayer") void reloadFromPhone();
-        else if (event.type === "changed") void refreshPending();
+        if (event.type === "prayer" || event.type === "changed") void reloadFromPhone();
         else if (event.type === "deleted") dropPrayer(event.entryId);
       });
       const stopListening = subscribeRealtime((event) => {
@@ -151,7 +161,7 @@ export function usePrayers(): PrayersState {
         stopListening();
         latestRequest.current += 1;
       };
-    }, [load, reloadFromPhone, refreshPending, dropPrayer]),
+    }, [load, reloadFromPhone, dropPrayer]),
   );
 
   const retry = useCallback(() => {
@@ -172,7 +182,7 @@ export function usePrayers(): PrayersState {
   }, [load]);
 
   const applyChange = useCallback(
-    (change: RepoResult<Prayer>): RepoResult<Prayer> => {
+    (change: RepoResult<ListedPrayer>): RepoResult<ListedPrayer> => {
       if (change.ok) {
         const updated = change.data;
         setResult((previous) =>
@@ -222,6 +232,38 @@ export function usePrayers(): PrayersState {
     [dropPrayer, refreshPending],
   );
 
+  const reflect = useCallback(
+    async (prayer: ListedPrayer) => {
+      const outcome = await reflectOnPrayer(prayer);
+      void reloadFromPhone();
+      return outcome;
+    },
+    [reloadFromPhone],
+  );
+
+  const retryPrayer = useCallback(
+    async (prayer: ListedPrayer) => {
+      if (prayer.clientEntryId === null) return;
+      if (await retryWaitingPrayer(prayer.clientEntryId)) void syncNow("manual");
+      void reloadFromPhone();
+    },
+    [reloadFromPhone],
+  );
+
+  const deletePrayer = useCallback(
+    async (prayer: ListedPrayer): Promise<RepoResult<null>> => {
+      if (isOnlyOnPhone(prayer)) {
+        if (prayer.clientEntryId !== null) await discardItem(prayer.clientEntryId);
+        dropPrayer(prayer.id);
+        return { ok: true, data: null };
+      }
+      const deleted = await deleteReflection(prayer.id);
+      if (deleted.ok && prayer.clientEntryId !== null) await discardItem(prayer.clientEntryId);
+      return deleted;
+    },
+    [dropPrayer],
+  );
+
   if (dbFailed) {
     return { status: "error", retry };
   }
@@ -245,5 +287,8 @@ export function usePrayers(): PrayersState {
     unmarkAnswered,
     saveNote,
     removeFromPrayers,
+    reflect,
+    retryPrayer,
+    deletePrayer,
   };
 }

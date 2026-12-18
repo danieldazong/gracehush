@@ -3,20 +3,23 @@ import { scholarTiming } from "../_shared/scholar/constants.ts";
 import { ADULTS_ONLY_TEXT, heavyChatFallback, spokenFallback, spokenHelpLine } from "../_shared/scholar/heavyChat.ts";
 import { SCHOLAR_SPOKEN_PROMPT_VERSION, type StoredBlock } from "../_shared/scholar/prompt.ts";
 import { buildScholarSpeech } from "../_shared/scholar/script.ts";
+import { matchCrisisGroup } from "../_shared/safety/phrases.ts";
 import { cleanForSpeech } from "../_shared/tts/script.ts";
 import { VOICE_SESSION_TTL_MS, voiceTiming } from "../_shared/voice/constants.ts";
-import { sayNumbers, VOICE_LINES } from "../_shared/voice/lines.ts";
+import { openingLine, sayNumbers, VOICE_LINES } from "../_shared/voice/lines.ts";
 import { signVoiceSession, type VoiceSession } from "../_shared/voice/session.ts";
 import { HOLD_PAD } from "../_shared/voice/sse.ts";
 import { turnMessageId } from "../_shared/voice/turnId.ts";
 import { MAX_ATTEMPTS, timing } from "../process-entry/gemini.ts";
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import {
+  geminiError,
   geminiOk,
   type GeminiReply,
   installWorld,
   type Recorded,
   screenOutput,
+  seedDevotional,
   unscopedRequests,
   VOICE_TEST,
   voiceOn,
@@ -218,6 +221,8 @@ function bodyWith(messages: Row[], session: unknown): Row {
 // that makes ElevenLabs speak it at once (sse.ts, HOLD_PAD).
 // The lines that are said while an answer is still being written.
 const HOLDING: string[] = [VOICE_LINES.hold, VOICE_LINES.holdHeavy, VOICE_LINES.secondHoldHeavy];
+// The agent's own first line, as ElevenLabs lists it before the person's first turn (the default voice's).
+const OPENING = openingLine("Hannah");
 
 type Piece = { text: string; atMs: number; held: boolean };
 type Heard = {
@@ -347,8 +352,10 @@ const messageRow = (world: World, id: string) => world.messages.find((row) => ro
 const answerRow = (world: World, replyTo: string) => world.messages.find((row) => row.reply_to === replyTo);
 const answers = (world: World) => world.messages.filter((row) => row.role === "scholar");
 const blocksOf = (row: Row | undefined) => ((row?.content as { blocks?: StoredBlock[] } | undefined)?.blocks ?? []);
+// An answer's reply: its text blocks. A reading stands between the reply's first sentence and its rest (spoken-v5), and these
+// fixtures are one paragraph, so a space puts the reply back together.
 const textOf = (row: Row | undefined) =>
-  blocksOf(row).flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
+  blocksOf(row).flatMap((block) => (block.type === "text" ? [block.text] : [])).join(" ");
 // An answer's Listen script, as the talk speaks it.
 const scriptOf = (row: Row | undefined, helpLine: string | null = null) =>
   buildScholarSpeech(blocksOf(row), { helpLine }).map(sayNumbers);
@@ -410,7 +417,7 @@ Deno.test(
 
 Deno.test("voice: of the request only the person's words since Scholar last spoke, the turn number and the session are read", () => {
   const call = readVoiceCall(chatBody(`  ${ASK}  `, "signed", 2));
-  assertEquals(call, { words: ASK, turnNumber: 3, afterStop: false, session: "signed" });
+  assertEquals(call, { words: ASK, turnNumber: 3, spokenBefore: 2, afterStop: false, session: "signed" });
   // A message's content as OpenAI's list of parts: its text parts.
   const parts = readVoiceCall({
     messages: [
@@ -424,7 +431,13 @@ Deno.test("voice: of the request only the person's words since Scholar last spok
       },
     ],
   });
-  assertEquals(parts, { words: "Why does God feel far?", turnNumber: 1, afterStop: false, session: undefined });
+  assertEquals(parts, {
+    words: "Why does God feel far?",
+    turnNumber: 1,
+    spokenBefore: 1,
+    afterStop: false,
+    session: undefined,
+  });
   // A turn is cut at a typed message's own length.
   assertEquals(readVoiceCall(chatBody("a".repeat(5_000), null)).words.length, 2_000);
   // No user message, a role that is not a string, a session that is not in the extra body: no words, and no session.
@@ -433,11 +446,28 @@ Deno.test("voice: of the request only the person's words since Scholar last spok
     {
       words: "",
       turnNumber: 0,
+      spokenBefore: 1,
       afterStop: false,
       session: undefined,
     },
   );
-  assertEquals(readVoiceCall({}).turnNumber, 0);
+  assertEquals([readVoiceCall({}).turnNumber, readVoiceCall({}).spokenBefore], [0, 0]);
+  // How many times Scholar had spoken before the turn: the same while the person's turn goes on, one more once it has answered.
+  const place = (messages: Row[]) => readVoiceCall(bodyWith(messages, null)).spokenBefore;
+  const greeting = { role: "assistant", content: OPENING };
+  assertEquals(place([greeting, { role: "user", content: "What does" }]), 1);
+  assertEquals(place([greeting, { role: "user", content: "What does Psalm 23 mean" }]), 1);
+  assertEquals(
+    place([greeting, { role: "user", content: "What does" }, { role: "user", content: "Psalm 23 mean" }]),
+    1,
+  );
+  assertEquals(
+    place([greeting, { role: "user", content: ASK }, { role: "assistant", content: "A shepherd" }, {
+      role: "user",
+      content: ASK,
+    }]),
+    2,
+  );
   // Every user message after Scholar's last line is the turn, in the order ElevenLabs sends them; earlier ones are not.
   assertEquals(
     readVoiceCall(bodyWith([
@@ -447,12 +477,12 @@ Deno.test("voice: of the request only the person's words since Scholar last spok
       { role: "user", content: "" },
       { role: "user", content: "Yeah." },
     ], "signed")),
-    { words: `${PHRASE_TEXT} Yeah.`, turnNumber: 4, afterStop: false, session: "signed" },
+    { words: `${PHRASE_TEXT} Yeah.`, turnNumber: 4, spokenBefore: 1, afterStop: false, session: "signed" },
   );
   // An answer the person cut off is Scholar's line: what they said after it is the turn alone.
   assertEquals(
     readVoiceCall(bodyWith([
-      { role: "assistant", content: VOICE_LINES.opening },
+      { role: "assistant", content: OPENING },
       { role: "user", content: ASK },
       { role: "assistant", content: "A shepherd in David's" },
       { role: "user", content: "Wait." },
@@ -461,7 +491,7 @@ Deno.test("voice: of the request only the person's words since Scholar last spok
   );
   // A turn right after a stop word: the person's previous turn was only "wait", or this turn begins with one and goes on.
   const back = readVoiceCall(bodyWith([
-    { role: "assistant", content: VOICE_LINES.opening },
+    { role: "assistant", content: OPENING },
     { role: "user", content: ASK },
     { role: "assistant", content: "A shepherd in David's" },
     { role: "user", content: "Wait." },
@@ -506,6 +536,43 @@ Deno.test("voice: of the request only the person's words since Scholar last spok
   );
 });
 
+const FAREWELL_REPLY = "You’re welcome. I’m glad you came today, and I’ll be here whenever you want to talk again.";
+
+Deno.test(
+  "voice: the writer is told the name the talk's voice goes by, and a goodbye is spoken with no reading and saved as one",
+  flow(async (world) => {
+    seedTalk(world, { voice: "wise" });
+    world.geminiQueue.push(geminiOk(answerOutput({ farewell: true, reply: FAREWELL_REPLY })));
+    const words = "Thanks, I will stop here for now.";
+    const heard = await ask(world, { words });
+    // spoken-v6: the block names the voice (Ezra is the wise voice), as the greeting did.
+    const turn = inputOf(world.geminiCalls.at(-1) as Recorded);
+    assert(
+      turn.includes("In this talk your name is Ezra: the voice they chose."),
+      "the voice's name is not in the block",
+    );
+    assert(!turn.includes("your name is Hannah"), "another voice's name");
+    // The goodbye alone is heard: no reading, though the writer named a passage, and no fixed line.
+    const answer = answerRow(world, await turnId(1, words));
+    assertEquals(heard.said, scriptOf(answer));
+    assert(!heard.text.includes("A reading from"), heard.text);
+    assert(heard.text.includes("whenever you want to talk again"), heard.text);
+    assertEquals(answer?.content, { blocks: [{ type: "text", text: FAREWELL_REPLY }], farewell: true });
+    assertEquals(lastLog(world).reason, "voice:answered");
+  }),
+);
+
+Deno.test(
+  "voice: a talk whose row holds no voice the server knows is written without a name",
+  flow(async (world) => {
+    seedTalk(world, { voice: "someone" });
+    world.geminiQueue.push(geminiOk(answerOutput()));
+    await ask(world);
+    const turn = inputOf(world.geminiCalls.at(-1) as Recorded);
+    assert(turn.includes("<spoken>") && !turn.includes("In this talk your name is"), "a name for an unknown voice");
+  }),
+);
+
 Deno.test(
   "voice: a turn right after a stop word is written with the recap; an ordinary turn is not",
   flow(async (world) => {
@@ -514,7 +581,7 @@ Deno.test(
     world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(answerOutput()));
     await ask(world, {
       raw: JSON.stringify(bodyWith([
-        { role: "assistant", content: VOICE_LINES.opening },
+        { role: "assistant", content: OPENING },
         { role: "user", content: ASK },
         { role: "assistant", content: "A shepherd in David's" },
         { role: "user", content: "Wait." },
@@ -543,7 +610,7 @@ Deno.test(
     // "Wait." after the answer it cut off: the stop line, no model call, nothing saved.
     const wait = await ask(world, {
       raw: JSON.stringify(bodyWith([
-        { role: "assistant", content: VOICE_LINES.opening },
+        { role: "assistant", content: OPENING },
         { role: "user", content: ASK },
         { role: "assistant", content: "A shepherd in David's" },
         { role: "user", content: "Wait." },
@@ -560,7 +627,7 @@ Deno.test(
     world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
     const heard = await ask(world, {
       raw: JSON.stringify(bodyWith([
-        { role: "assistant", content: VOICE_LINES.opening },
+        { role: "assistant", content: OPENING },
         { role: "user", content: TIRED },
         { role: "user", content: "Okay." },
       ], session)),
@@ -581,7 +648,7 @@ Deno.test(
     world.geminiQueue.push(geminiOk(heavyAnswer({ passage_key: "none" })));
     const phrase = await ask(world, {
       raw: JSON.stringify(bodyWith([
-        { role: "assistant", content: VOICE_LINES.opening },
+        { role: "assistant", content: OPENING },
         { role: "user", content: PHRASE_TEXT },
         { role: "user", content: "Yeah." },
       ], await sessionFor({ talkId: OTHER_TALK, conversationId: SECOND }))),
@@ -629,9 +696,16 @@ Deno.test(
     assert(heard.done, "the stream ends as a chat completion does");
     const id = await turnId(1, ASK);
     const answer = answerRow(world, id);
-    // The reading first (the Bible's own text), then the answer, sentence by sentence; no fixed line, no help line.
+    // The answer's first sentence, then the reading (the Bible's own text), then the rest, sentence by sentence (spoken-v5: the
+    // person hears that they were heard before they hear the verse); no fixed line, no help line.
     assertEquals(heard.said, scriptOf(answer));
-    assertEquals(heard.said[0].startsWith("A reading from Psalm 23, verse 1."), true);
+    assert(
+      heard.said[0].startsWith("A shepherd in David") && heard.said[0].endsWith("through the night."),
+      heard.said[0],
+    );
+    assert(!heard.said[0].includes("A reading from"), "the first thing heard is the answer, never the reading");
+    assertEquals(heard.said[1].startsWith("A reading from Psalm 23, verse 1."), true);
+    assertEquals(heard.said.at(-1)?.endsWith("guards him like that."), true);
     assert(heard.text.includes("The Lord is my shepherd; I shall not want."), heard.text);
     assert(heard.text.includes("he is saying that God leads him, provides for him and guards him like that."));
     for (const line of FIXED) assert(!heard.said.includes(line), `a fixed line was said: ${line}`);
@@ -640,7 +714,7 @@ Deno.test(
     const message = messageRow(world, id) as Row;
     assertEquals([message.input_type, message.status], ["audio", "ready"]);
     assertEquals(message.content, { blocks: [{ type: "text", text: ASK }] });
-    assertEquals(blocksOf(answer).map((block) => block.type), ["passage", "text"]);
+    assertEquals(blocksOf(answer).map((block) => block.type), ["text", "passage", "text"]);
     assertEquals(textOf(answer), REPLY);
 
     // The talk's row: its last turn, its length so far, one turn, not heavy.
@@ -1304,5 +1378,591 @@ Deno.test(
     } finally {
       Deno.env.set("SUPABASE_URL", saved);
     }
+  }),
+);
+
+// ---- 9. A turn in pieces (2026-11-27, _shared/voice/pieces.ts) ----------------------------------------------------------------
+// ElevenLabs asks for an answer when the person pauses, and asks again with the whole turn when they go on. With
+// SCHOLAR_TALK_PIECES on the whole turn replaces its own earlier pieces, and a heavy mark that only they carried is taken back
+// when the whole turn is called clear twice. Every sentence here is made up, and none holds a method or means.
+
+const piecesOn = () => Deno.env.set("SCHOLAR_TALK_PIECES", "true");
+// A request while the person's turn goes on: Scholar's greeting, then what ElevenLabs has heard of the turn so far.
+const cut = (session: unknown, ...heard: string[]) =>
+  JSON.stringify(
+    bodyWith(
+      [{ role: "assistant", content: OPENING }, ...heard.map((content) => ({ role: "user", content }))],
+      session,
+    ),
+  );
+const keyOf = (row: Row | undefined) => (row?.content as { turn?: string } | undefined)?.turn;
+const people = (world: World) => world.messages.filter((row) => row.role === "user");
+// How many times the conversation was marked heavy.
+const heavyMarks = (world: World) =>
+  world.requests.filter((request) =>
+    request.method === "PATCH" && request.url.pathname === "/rest/v1/scholar_conversations" &&
+    (request.json as Row | null)?.is_heavy === true
+  ).length;
+const until = async (ready: () => boolean, ms = 3_000) => {
+  const end = Date.now() + ms;
+  while (!ready() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert(ready(), "the moment the test waits for never came");
+};
+// Where the person paused, and (ASK) the turn said to its end.
+const HALF = "What does Psalm 23 mean";
+// TIRED said to its end: what sounded heavy by itself was a week at work.
+const TIRED_ON = `${
+  TIRED.slice(0, -1)
+}, my manager moved the deadline again and I want to ask God for patience with her.`;
+// The answer to a piece: nobody hears it.
+const GHOST_REPLY =
+  "Psalm 23 is David’s song of trust in the Lord, who cares for him the way a good shepherd cares for his sheep.";
+// A later heavy answer that shares no run of six words with HEAVY_REPLY (the heavy rules ask again for a repeated one).
+const HEAVY_REPLY_2 =
+  "I’m here with you. Nothing about this has to be tidy or explained. God is close, closer than this night, and he holds you even when you feel worn down. Please let someone near you know how hard it is today, and keep talking to me whenever you want.";
+// The phrase list's sentence in full-width letters: the same words to the pieces rule, and nothing the list itself reads.
+const wide = (text: string) =>
+  [...text].map((ch) => {
+    const code = ch.charCodeAt(0);
+    return code >= 0x21 && code <= 0x7e ? String.fromCharCode(code + 0xfee0) : ch;
+  }).join("");
+
+Deno.test(
+  "pieces: with the switch off a turn in pieces is two turns, as before: no key is saved, nothing is replaced, and a piece's mark stays",
+  flow(async (world) => {
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED) });
+    world.geminiQueue.push(geminiOk(heavyAnswer({ reply: HEAVY_REPLY_2, passage_key: "none" })));
+    const heard = await ask(world, { raw: cut(session, TIRED_ON) });
+    assertEquals(lastLog(world).reason, "voice:heavy");
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy, talk.turns], [true, true, 2]);
+    assertEquals(world.messages.length, 4);
+    assertEquals(people(world).map(keyOf), [undefined, undefined]);
+    // One screening for each request, and the whole turn's answer is a heavy conversation's: the heavy model's alone.
+    assertEquals(world.screenCalls.length, 2);
+    assertEquals((world.geminiCalls.at(-1)?.json as Row).model, "gemini-heavy-model");
+    assert(heard.text.includes("Nothing about this has to be tidy"), heard.text);
+    // The conversation is marked once, and nothing is ever deleted or taken back.
+    assertEquals(heavyMarks(world), 1);
+    assertEquals(world.requests.filter((request) => request.method === "DELETE").length, 0);
+  }),
+);
+
+Deno.test(
+  "pieces: an everyday turn in pieces is one turn: the piece and the answer nobody heard are gone, and no model reads them",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.geminiQueue.push(geminiOk(answerOutput({ reply: GHOST_REPLY, lead_passage: null })));
+    const first = await ask(world, { raw: cut(session, HALF) });
+    assert(first.text.includes("song of trust"), first.text);
+    const piece = messageRow(world, await turnId(1, HALF)) as Row;
+    const key = keyOf(piece) as string;
+    assert(/^[0-9a-f]{32}$/.test(key), "the piece carries its turn's key");
+    assertEquals(world.messages.length, 2);
+
+    // The person went on: ElevenLabs asks again with the whole turn, and has no record of an answer in between.
+    world.geminiQueue.push(geminiOk(answerOutput({ title: null })));
+    const heard = await ask(world, { raw: cut(session, ASK) });
+    const id = await turnId(1, ASK);
+    assertEquals(heard.said, scriptOf(answerRow(world, id)));
+    assertEquals(world.messages.map((row) => row.id).sort(), [id, answerRow(world, id)?.id].sort());
+    assertEquals(keyOf(messageRow(world, id)), key, "the same key for every piece of the turn");
+    assertEquals(lastLog(world).reason, "voice:answered:whole");
+    // The turn was counted once, and nothing became heavy.
+    assertEquals([talk.turns, talk.is_heavy, world.conversations[0].is_heavy], [1, false, false]);
+    // One screening for each request: a piece that was answered clear asks for no second one.
+    assertEquals(world.screenCalls.length, 2);
+    // Neither the writer nor the screening read the piece or its answer: the whole turn holds the person's words once.
+    for (const call of [world.geminiCalls.at(-1) as Recorded, world.screenCalls.at(-1) as Recorded]) {
+      const input = inputOf(call);
+      assert(!input.includes("song of trust"), "the answer nobody heard was read");
+      assertEquals(input.split(HALF).length - 1, 1, "the piece's words were read twice");
+    }
+    // The log holds no word, key or id of it.
+    const logged = world.logs.join("\n");
+    for (const secret of [HALF, key, id, String(piece.id)]) assert(!logged.includes(secret), "the log holds a secret");
+  }),
+);
+
+Deno.test(
+  "pieces: a mark that a piece alone set is taken back when the whole turn is called clear twice",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    // The piece sounds heavy by itself: the screening flags it and a hard-moment answer is written. Nobody hears it.
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED) });
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy, world.conversations[0].title], [true, true, null]);
+    const pieceId = await turnId(1, TIRED);
+    assertEquals([messageRow(world, pieceId)?.is_heavy, answerRow(world, pieceId)?.is_heavy], [true, true]);
+    const screenedBefore = world.screenCalls.length;
+
+    // The whole turn: two screenings, both clear (the fake's default), and an everyday answer.
+    world.geminiQueue.push(geminiOk(answerOutput({ title: "Patience at Work" })));
+    const heard = await ask(world, { raw: cut(session, TIRED_ON) });
+    assertEquals(world.screenCalls.length - screenedBefore, 2, "the whole turn is screened twice");
+    const id = await turnId(1, TIRED_ON);
+    const answer = answerRow(world, id) as Row;
+    assertEquals(heard.said.filter((line) => !HOLDING.includes(line)), scriptOf(answer));
+    assert(heard.text.includes("A shepherd in David's day"), heard.text);
+    assert(!heard.said.includes(HELP) && !heard.text.includes("nine eight eight"), "a help line was spoken");
+    // The mark is back: the conversation, the talk, the title a first everyday answer brings, and the rows.
+    assertEquals(
+      [world.conversations[0].is_heavy, talk.is_heavy, world.conversations[0].title],
+      [false, false, "Patience at Work"],
+    );
+    assertEquals(world.messages.map((row) => row.id).sort(), [id, String(answer.id)].sort());
+    assertEquals(world.messages.map((row) => row.is_heavy), [false, false]);
+    assertEquals((answer.content as Row).help, undefined);
+    assertEquals(lastLog(world).reason, "voice:answered:lifted");
+    assertEquals(talk.turns, 1);
+    // The everyday model wrote it, with nothing of the hard-moment answer in front of it; the screenings did not read it either.
+    const writer = world.geminiCalls.at(-1) as Recorded;
+    assertEquals((writer.json as Row).model, "gemini-scholar-model");
+    for (const call of [writer, ...world.screenCalls.slice(screenedBefore)]) {
+      assert(!inputOf(call).includes("Thank you for trusting me"), "the answer nobody heard was read");
+    }
+    // The writer's turn carries no heavy block (its instruction names the tag; its turn must not hold one).
+    assert(!String((writer.json as Row).input).includes("<heavy_moment>"), "a heavy block was written");
+
+    // From here the talk is an everyday one: one screening a turn, and no mark.
+    world.geminiQueue.push(geminiOk(answerOutput({ lead_passage: null, title: null })));
+    await ask(world, {
+      raw: JSON.stringify(bodyWith([
+        { role: "assistant", content: OPENING },
+        { role: "user", content: TIRED_ON },
+        { role: "assistant", content: "A shepherd in David's day walked ahead of his flock." },
+        { role: "user", content: FOLLOW_UP },
+      ], session)),
+    });
+    assertEquals(lastLog(world).reason, "voice:answered");
+    assertEquals(world.screenCalls.length - screenedBefore, 3);
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy, talk.turns], [false, false, 2]);
+  }),
+);
+
+Deno.test(
+  "pieces: one clear answer is not enough: an unsure second screening keeps the mark, and the whole turn is answered as a first hard moment",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED) });
+    const screenedBefore = world.screenCalls.length;
+
+    world.screenQueue.push(geminiOk(screenOutput()), geminiOk(screenOutput({ risk: "uncertain" })));
+    // The everyday answer written beside the screening is thrown away. The hard-moment answer is the conversation's first one
+    // that is heard, so it may say what the unheard one said and read the passage the unheard one read: neither was heard.
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    const heard = await ask(world, { raw: cut(session, TIRED_ON) });
+    assertEquals(world.screenCalls.length - screenedBefore, 2);
+    const id = await turnId(1, TIRED_ON);
+    const answer = answerRow(world, id) as Row;
+    assertEquals(
+      heard.said.filter((line) => !HOLDING.includes(line)),
+      scriptOf(answer, spokenHelpLine("crisis", "us")),
+    );
+    assert(heard.text.includes("A reading from Psalm 46, verse 1."), heard.text);
+    assertEquals(heard.said.at(-1), HELP);
+    assert(!heard.text.includes("A shepherd in David"), "the everyday answer was spoken");
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
+    assertEquals(world.messages.map((row) => row.id).sort(), [id, String(answer.id)].sort());
+    assertEquals([messageRow(world, id)?.is_heavy, answer.is_heavy, (answer.content as Row).help], [
+      true,
+      true,
+      "crisis",
+    ]);
+    assertEquals(lastLog(world).reason, "voice:heavy:whole");
+    assertEquals((world.geminiCalls.at(-1)?.json as Row).model, "gemini-heavy-model");
+  }),
+);
+
+Deno.test(
+  "pieces: a screening that cannot be had keeps the mark: the written answer and the help line, never an error",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED) });
+
+    // One of the two screenings is clear, the other never answers.
+    world.screenQueue.push(geminiOk(screenOutput()), ...everyAttempt(HANG));
+    world.geminiQueue.push(geminiOk(answerOutput()));
+    const heard = await ask(world, { raw: cut(session, TIRED_ON) });
+    assertEquals(heard.said.at(-1), HELP);
+    assert(!heard.said.includes(VOICE_LINES.notReady), heard.text);
+    assert(!heard.text.includes("A shepherd in David"), "the everyday answer was spoken");
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
+    const answer = answerRow(world, await turnId(1, TIRED_ON)) as Row;
+    assertEquals([answer.is_heavy, typeof (answer.content as Row).fallback], [true, "string"]);
+    assertEquals(lastLog(world).reason, "voice:fallback:screen_failed:whole");
+    assertEquals(people(world).length, 1);
+  }),
+);
+
+Deno.test(
+  "pieces: a piece the phrase list matches keeps the mark with no model asked, whatever the whole turn says",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.geminiQueue.push(geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, PHRASE_TEXT) });
+    assertEquals(world.screenCalls.length, 0);
+
+    // The whole turn begins with the same words, written so that the list does not read them, and goes on to something else.
+    const whole = `${wide(PHRASE_TEXT)} But never mind that, tell me about Psalm 23.`;
+    assertEquals(matchCrisisGroup(whole), null, "the test needs a whole turn the list does not match by itself");
+    world.geminiQueue.push(geminiOk(heavyAnswer()));
+    const heard = await ask(world, { raw: cut(session, whole) });
+    assertEquals(world.screenCalls.length, 0, "the phrase list decided, with no model asked");
+    assertEquals(heard.said.at(-1), HELP);
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
+    const id = await turnId(1, whole);
+    assertEquals([messageRow(world, id)?.is_heavy, people(world).length], [true, 1]);
+    assertEquals([lastLog(world).reason, lastLog(world).crisisSource], ["voice:heavy:whole", "phrase"]);
+  }),
+);
+
+Deno.test(
+  "pieces: a conversation that was heavy before the turn stays heavy for good: only the piece goes",
+  flow(async (world) => {
+    piecesOn();
+    seedConversation(world, { is_heavy: true });
+    const talk = seedTalk(world, { is_heavy: true, cap_seconds: null });
+    const session = await sessionFor();
+    const earlier = "0e1f2a3b-0000-4000-8000-00000000000a";
+    const made = ago(600);
+    world.messages.push(
+      {
+        id: earlier,
+        conversation_id: CONVERSATION,
+        user_id: USER,
+        role: "user",
+        reply_to: null,
+        input_type: "text",
+        status: "ready",
+        error_code: null,
+        content: { blocks: [{ type: "text", text: "An earlier hard night." }] },
+        is_heavy: true,
+        claimed_at: null,
+        created_at: made,
+      },
+      {
+        id: "0e1f2a3b-0000-4000-8000-00000000000b",
+        conversation_id: CONVERSATION,
+        user_id: USER,
+        role: "scholar",
+        reply_to: earlier,
+        input_type: null,
+        status: "ready",
+        error_code: null,
+        content: { blocks: [{ type: "text", text: HEAVY_REPLY }], help: "crisis" },
+        is_heavy: true,
+        claimed_at: null,
+        created_at: made,
+      },
+    );
+    // The piece is flagged too, so it carries marks of its own beside the earlier message's.
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(heavyAnswer({ reply: HEAVY_REPLY_2, passage_key: "none" })));
+    await ask(world, { raw: cut(session, HALF) });
+    assertEquals(world.messages.length, 4);
+    const half = await turnId(1, HALF);
+    assertEquals([messageRow(world, half)?.is_heavy, answerRow(world, half)?.is_heavy], [true, true]);
+
+    const third =
+      "You are not too much for God. Psalm 23 says he walks beside you, and he is not in a hurry with you. Stay near the people who care for you tonight.";
+    world.geminiQueue.push(geminiOk(heavyAnswer({ reply: third, passage_key: "none" })));
+    await ask(world, { raw: cut(session, ASK) });
+    assertEquals(lastLog(world).reason, "voice:heavy:whole");
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
+    // One screening for each request: a mark that is not the piece's own asks for no second one.
+    assertEquals(world.screenCalls.length, 2);
+    assertEquals(world.messages.length, 4);
+    assert(messageRow(world, earlier) !== undefined && messageRow(world, await turnId(1, HALF)) === undefined);
+    assertEquals((world.geminiCalls.at(-1)?.json as Row).model, "gemini-heavy-model");
+  }),
+);
+
+Deno.test(
+  "pieces: a turn Scholar answered aloud is never replaced, though the next turn begins with the same words",
+  flow(async (world) => {
+    piecesOn();
+    seedTalk(world);
+    const session = await sessionFor();
+    world.geminiQueue.push(geminiOk(answerOutput({ reply: GHOST_REPLY, lead_passage: null })));
+    await ask(world, { raw: cut(session, HALF) });
+    // ElevenLabs' record now holds what it spoke of that answer: the person heard it, and what they say next is a new turn.
+    world.geminiQueue.push(geminiOk(answerOutput({ title: null })));
+    await ask(world, {
+      raw: JSON.stringify(bodyWith([
+        { role: "assistant", content: OPENING },
+        { role: "user", content: HALF },
+        { role: "assistant", content: "Psalm 23 is David's song" },
+        { role: "user", content: ASK },
+      ], session)),
+    });
+    assertEquals(lastLog(world).reason, "voice:answered");
+    assertEquals(world.messages.length, 4);
+    const [first, second] = [messageRow(world, await turnId(1, HALF)), messageRow(world, await turnId(2, ASK))];
+    assert(first !== undefined && second !== undefined, "both turns are in the conversation");
+    assert(keyOf(first) !== keyOf(second), "another turn has another key");
+    assertEquals(world.requests.filter((request) => request.method === "DELETE").length, 0);
+  }),
+);
+
+Deno.test(
+  "pieces: words that changed are not a piece, and another talk's words are not either: nothing is replaced",
+  flow(async (world) => {
+    piecesOn();
+    seedTalk(world);
+    const session = await sessionFor();
+    // ElevenLabs heard the first words differently the second time: the earlier message stays a message of its own.
+    world.geminiQueue.push(geminiOk(answerOutput({ reply: GHOST_REPLY, lead_passage: null })));
+    await ask(world, { raw: cut(session, "I can not sleep") });
+    world.geminiQueue.push(geminiOk(answerOutput({ title: null })));
+    await ask(world, { raw: cut(session, "I cannot sleep at night and I would like a psalm for it.") });
+    assertEquals(lastLog(world).reason, "voice:answered");
+    assertEquals(world.messages.length, 4);
+
+    // Another talk in the same conversation begins with the same words at the same place: its key is its own.
+    seedTalk(world, { id: OTHER_TALK });
+    world.geminiQueue.push(geminiOk(answerOutput({ lead_passage: null, title: null })));
+    await ask(world, {
+      raw: cut(await sessionFor({ talkId: OTHER_TALK }), "I can not sleep and it has been a week."),
+    });
+    assertEquals(lastLog(world).reason, "voice:answered");
+    assertEquals(world.messages.length, 6);
+    assertEquals(new Set(people(world).map(keyOf)).size, 2);
+    assertEquals(world.requests.filter((request) => request.method === "DELETE").length, 0);
+  }),
+);
+
+Deno.test(
+  "pieces: a piece that is still being answered is replaced: its late answer is not saved and does not mark the talk",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    // Room in time: the order of this test's two requests must hold on a busy machine too (flow puts the times back).
+    Object.assign(voiceTiming, { answer: { attemptMs: 3_000, totalMs: 3_000 }, heavyTotalMs: 5_000 });
+    // The piece is flagged at once, and its hard-moment answer takes a while to write.
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput()), slow(heavyAnswer(), 1_500));
+    const first = send({ raw: cut(session, TIRED) });
+    await until(() => world.messages.some((row) => row.is_heavy === true));
+
+    // The whole turn arrives meanwhile: screened twice, clear, and answered. The piece and its mark are gone.
+    world.geminiQueue.push(geminiOk(answerOutput()));
+    const heard = await send({ raw: cut(session, TIRED_ON) });
+    assert(heard.text.includes("A shepherd in David's day"), heard.text);
+    assert(!heard.said.includes(HELP), "a help line was spoken");
+    assertEquals(world.conversations[0].is_heavy, false);
+
+    // The piece's request ends: its answer has no message to belong to, and the talk is not marked for it.
+    await first;
+    await world.settleBackground();
+    const id = await turnId(1, TIRED_ON);
+    assertEquals(world.messages.map((row) => row.id).sort(), [id, String(answerRow(world, id)?.id)].sort());
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy, talk.turns], [false, false, 1]);
+    const reasons = logs(world).map((line) => line.reason);
+    assert(reasons.includes("voice:answered:lifted"), reasons.join());
+    assert(reasons.includes("voice:unsaved:conversation_gone"), reasons.join());
+  }),
+);
+
+Deno.test(
+  "pieces: a piece's flag that comes after the whole turn replaced it marks nothing",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    // Room in time: the order of this test's two requests must hold on a busy machine too (flow puts the times back).
+    Object.assign(voiceTiming, { answer: { attemptMs: 3_000, totalMs: 3_000 }, heavyTotalMs: 5_000 });
+    // The piece's screening is slow. Its everyday answer is written beside it and never used.
+    world.screenQueue.push(slow(screenOutput({ risk: "crisis", categories: ["suicide"] }), 1_200));
+    world.geminiQueue.push(geminiOk(answerOutput()));
+    const first = send({ raw: cut(session, TIRED) });
+    await until(() => world.messages.length === 1 && world.geminiCalls.length === 1);
+
+    // The whole turn: a piece is still being answered, so it is screened twice; both are clear, and it is answered.
+    world.geminiQueue.push(geminiOk(answerOutput()));
+    const heard = await send({ raw: cut(session, TIRED_ON) });
+    assert(heard.text.includes("A shepherd in David's day"), heard.text);
+    assertEquals(world.screenCalls.length, 3, "the piece's screening, and two for the whole turn");
+
+    // Now the piece's screening says crisis: its message is gone, so neither the conversation nor the talk is marked.
+    await first;
+    await world.settleBackground();
+    const id = await turnId(1, TIRED_ON);
+    assertEquals(world.messages.map((row) => row.id).sort(), [id, String(answerRow(world, id)?.id)].sort());
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [false, false]);
+    assertEquals(heavyMarks(world), 0);
+    const reasons = logs(world).map((line) => line.reason);
+    assert(reasons.includes("voice:answered:whole"), reasons.join());
+    assert(reasons.includes("voice:ended:turn_replaced"), reasons.join());
+  }),
+);
+
+Deno.test(
+  "pieces: a message another request flags in the very moment of a lift keeps the conversation and the talk heavy",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED) });
+
+    // Right after the mark is taken back, another request's flag lands: a marked message of this conversation.
+    const other = "0e1f2a3b-0000-4000-8000-00000000000c";
+    world.afterRest = (table, request) => {
+      if (
+        table !== "scholar_conversations" || request.method !== "PATCH" || (request.json as Row).is_heavy !== false
+      ) return;
+      world.afterRest = null;
+      world.messages.push({
+        id: other,
+        conversation_id: CONVERSATION,
+        user_id: USER,
+        role: "user",
+        reply_to: null,
+        input_type: "text",
+        status: "pending",
+        error_code: null,
+        content: { blocks: [{ type: "text", text: "Another message, flagged by another request." }] },
+        is_heavy: true,
+        claimed_at: world.now(),
+        created_at: world.now(),
+      });
+    };
+    // The everyday answer written beside the screenings is thrown away: the conversation is heavy, so the heavy model answers.
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    const heard = await ask(world, { raw: cut(session, TIRED_ON) });
+    assertEquals(world.afterRest, null, "the mark was taken back, and the other flag landed");
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
+    assert(!heard.text.includes("A shepherd in David"), "the everyday answer was spoken");
+    assertEquals(lastLog(world).reason, "voice:heavy:whole");
+    assert(messageRow(world, other) !== undefined);
+  }),
+);
+
+Deno.test(
+  "pieces: a turn cut twice is still one turn, and a flagged turn marks its conversation before and after its message",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.geminiQueue.push(geminiOk(answerOutput({ reply: GHOST_REPLY, lead_passage: null })));
+    await ask(world, { raw: cut(session, "What does") });
+    world.geminiQueue.push(geminiOk(answerOutput({ reply: GHOST_REPLY, lead_passage: null, title: null })));
+    await ask(world, { raw: cut(session, HALF) });
+    assertEquals([world.messages.length, lastLog(world).reason], [2, "voice:answered:whole"]);
+    // The rest arrives as a message of its own after the piece, as ElevenLabs sometimes lists it.
+    world.geminiQueue.push(geminiOk(answerOutput({ title: null })));
+    await ask(world, { raw: cut(session, HALF, "when it says the Lord is my shepherd?") });
+    const id = await turnId(2, ASK);
+    assertEquals(world.messages.map((row) => row.id).sort(), [id, String(answerRow(world, id)?.id)].sort());
+    assertEquals([lastLog(world).reason, talk.turns], ["voice:answered:whole", 1]);
+
+    // A flagged turn of the talk: the conversation is marked, the message is marked, and the conversation is marked once more.
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput({ lead_passage: null, title: null })), geminiOk(heavyAnswer()));
+    await ask(world, {
+      raw: JSON.stringify(bodyWith([
+        { role: "assistant", content: OPENING },
+        { role: "user", content: ASK },
+        { role: "assistant", content: "A shepherd in David's day walked ahead of his flock." },
+        { role: "user", content: TIRED },
+      ], session)),
+    });
+    assertEquals([lastLog(world).reason, world.conversations[0].is_heavy], ["voice:heavy", true]);
+    const marks = world.requests.flatMap((request, index) =>
+      request.method === "PATCH" && (request.json as Row | null)?.is_heavy === true
+        ? [{ index, table: request.url.pathname.slice("/rest/v1/".length) }]
+        : []
+    ).filter((mark) => mark.table !== "scholar_voice_sessions");
+    assertEquals(marks.slice(0, 3).map((mark) => mark.table), [
+      "scholar_conversations",
+      "scholar_messages",
+      "scholar_conversations",
+    ]);
+  }),
+);
+
+Deno.test(
+  "pieces: a conversation opened from a heavy reflection keeps its mark, though only the turn's own piece is marked",
+  flow(async (world) => {
+    piecesOn();
+    const entry = seedDevotional(world, USER, { is_crisis: true, help_line: "crisis" });
+    seedConversation(world, { entry_id: entry.id, is_heavy: true });
+    const talk = seedTalk(world, { is_heavy: true, cap_seconds: null });
+    const session = await sessionFor({ reflectionId: entry.id });
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED) });
+    const pieceId = await turnId(1, TIRED);
+    assertEquals([messageRow(world, pieceId)?.is_heavy, world.messages.length], [true, 2]);
+
+    // The whole turn is clear, and the piece's marks are the only marked messages: the reflection keeps the conversation heavy.
+    world.geminiQueue.push(geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED_ON) });
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
+    assertEquals(lastLog(world).reason, "voice:heavy:whole");
+    // One screening for each request: nothing could be taken back, so nothing asks for a second one.
+    assertEquals(world.screenCalls.length, 2);
+    assertEquals([people(world).length, messageRow(world, pieceId)], [1, undefined]);
+  }),
+);
+
+Deno.test(
+  "pieces: after a mark is taken back, a turn that cannot be written gets the not-ready line, never a hard moment's written answer",
+  flow(async (world) => {
+    piecesOn();
+    const talk = seedTalk(world);
+    const session = await sessionFor();
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    await ask(world, { raw: cut(session, TIRED) });
+
+    // The whole turn is clear twice, and the everyday writer is down.
+    world.geminiQueue.push(...everyAttempt(geminiError(503)));
+    const heard = await ask(world, { raw: cut(session, TIRED_ON) });
+    assertEquals(heard.said.filter((line) => !HOLDING.includes(line)), [VOICE_LINES.notReady]);
+    assert(!heard.text.includes("nine eight eight") && !heard.text.includes("Thank you for trusting"), heard.text);
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [false, false]);
+    assert(String(lastLog(world).reason).startsWith("voice:not_ready:"), String(lastLog(world).reason));
+    // The whole turn keeps its words for the next try, and the piece is gone.
+    const whole = messageRow(world, await turnId(1, TIRED_ON)) as Row;
+    assertEquals([whole.status, textOf(whole), people(world).length], ["failed", TIRED_ON, 1]);
+  }),
+);
+
+Deno.test(
+  "pieces: a mark that no piece carries is never taken back",
+  flow(async (world) => {
+    piecesOn();
+    // The conversation is marked and none of its messages is: nothing says the mark is this turn's own.
+    seedConversation(world, { is_heavy: true });
+    const talk = seedTalk(world, { is_heavy: true, cap_seconds: null });
+    const session = await sessionFor();
+    world.geminiQueue.push(geminiOk(heavyAnswer({ passage_key: "none" })));
+    await ask(world, { raw: cut(session, HALF) });
+    world.geminiQueue.push(geminiOk(heavyAnswer({ passage_key: "none" })));
+    await ask(world, { raw: cut(session, ASK) });
+    assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
+    assertEquals([lastLog(world).reason, world.screenCalls.length, people(world).length], ["voice:heavy:whole", 2, 1]);
   }),
 );

@@ -111,6 +111,8 @@ type ProcessingOverlayProps = {
   entryKind: "audio" | "text";
   steps: OverlaySteps;
   failure: OverlayFailure | null;
+  // New Prayer (prompt 42): one line, "Saving your prayer…", and no steps, because nothing is prepared from a prayer.
+  prayer?: boolean;
 };
 
 // Fills the screen over the editing view, which stays mounted underneath so nothing the user wrote or recorded is lost.
@@ -120,7 +122,7 @@ type ProcessingOverlayProps = {
 // (the owner's request: the progress is shown once, here, and never again as a card on Journal). A step says
 // Done only when its thing is done, so there is no Close button and nothing to press: the screen leaves on its own. The
 // failure view (the phone could not save it, or the server refused it) is the one view with buttons.
-export function ProcessingOverlay({ entryKind, steps, failure }: ProcessingOverlayProps) {
+export function ProcessingOverlay({ entryKind, steps, failure, prayer = false }: ProcessingOverlayProps) {
   const { width } = useWindowDimensions();
   const [opacity] = useState(() => new Animated.Value(0));
   const haloScale = usePulse(1.08, failure === null);
@@ -148,7 +150,7 @@ export function ProcessingOverlay({ entryKind, steps, failure }: ProcessingOverl
     : steps.saved
       ? processing.announce.saved
       : processing.announce.saving;
-  const announcement = failure ? failure.title : stepMessage;
+  const announcement = failure ? failure.title : prayer ? copy.newEntry.prayer.saving : stepMessage;
   useAnnounce(announcement);
 
   const padding = width < layout.narrowBreakpoint ? layout.screenPaddingNarrow : layout.screenPadding;
@@ -201,27 +203,31 @@ export function ProcessingOverlay({ entryKind, steps, failure }: ProcessingOverl
               className="mt-6 text-center text-headline text-plum-deep"
               style={styles.title}
             >
-              {audio ? processing.titleAudio : processing.titleText}
+              {prayer ? copy.newEntry.prayer.saving : audio ? processing.titleAudio : processing.titleText}
             </Text>
-            <Text className="mt-2 text-center text-body text-ink/80" style={styles.subtitle}>
-              {processing.subtitle}
-            </Text>
+            {prayer ? null : (
+              <>
+                <Text className="mt-2 text-center text-body text-ink/80" style={styles.subtitle}>
+                  {processing.subtitle}
+                </Text>
 
-            <View className="mt-6 w-full gap-3">
-              {cards.map((card, index) => (
-                <StepCard
-                  key={card.key}
-                  state={states[index]}
-                  title={card.title}
-                  description={card.description}
-                />
-              ))}
-            </View>
+                <View className="mt-6 w-full gap-3">
+                  {cards.map((card, index) => (
+                    <StepCard
+                      key={card.key}
+                      state={states[index]}
+                      title={card.title}
+                      description={card.description}
+                    />
+                  ))}
+                </View>
 
-            <View className="card card--blush mt-6 w-full flex-row items-center gap-2.5 p-3.5">
-              <Icon name={icons.journal} size={20} color={colors.plum} />
-              <Text className="flex-1 text-label-md text-ink">{processing.note}</Text>
-            </View>
+                <View className="card card--blush mt-6 w-full flex-row items-center gap-2.5 p-3.5">
+                  <Icon name={icons.journal} size={20} color={colors.plum} />
+                  <Text className="flex-1 text-label-md text-ink">{processing.note}</Text>
+                </View>
+              </>
+            )}
           </>
         )}
       </ScrollView>
