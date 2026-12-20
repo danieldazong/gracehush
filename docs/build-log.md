@@ -3660,3 +3660,294 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
 - **Records:** `screens.md` 3 and a new 3b, `navigation.md`, `data-and-sync.md`, `ui-and-design.md` (Your Entries gives Today's success tap through the same hook), `privacy-and-analytics.md`, `architecture-tree.md`. AGENTS.md's "keeps every entry on Today" was left as it is: every entry is still reached from Today, through See all.
 - **Left:** the look and feel on the iPhone, on the owner's account of about fifty entries.
 - Nothing is committed.
+
+**Publishing prayers, the Bible, reading plans and listening (2026-12-18).**
+
+- What happened: the owner asked to commit and push everything pending since `367d0f3`, under readable standard names and with no key or identifier, before the Bible tab's redesign starts.
+- The four commits, in order: `feat(db): add saved prayers, reading plans and spoken readings` (the four migrations and the SQL self-tests); `feat(assets): add reading plan paintings and live talk sounds` (61 files: the ten reading plan paintings, three repainted voice portraits, the eight voice samples that say each voice's own name, the hums and the "I’m here" lines); `feat: add saved prayers, the Bible tab, reading plans and listening` (247 files: the app, `modules/talk-hum`, the Edge Functions and their tests, as one commit because `src/types/contractParity.ts` ties the app's types to the server's contracts and neither half builds alone); `docs: record prayers, the Bible, reading plans and listening` (the rules, this log, the architecture tree, the vendor notes, the privacy policy, AGENTS.md and its copy, prompts 41 to 50).
+- Checks on the final tree, before the push: lint and typecheck 0; the bundle export (iOS 3160, Android 3139 modules); every Node suite, parity 11 of 11; the Deno checks, lint, fmt and tests (1,199 passed; `_shared/tts/wavDuration_test.ts`'s 50 ms read failed once under load and passed alone, its code unchanged).
+- Audit: every value of both `.env.local` files and of the private production secrets files, the derived Supabase refs, Clerk domains and issuer hosts, the decoded service account and its Cloud project, the Apple key lines, the company facts, the owner's address and the EAS account, searched in the staged files, the commit range and the messages. The only matches were four public setting names the repo already held; the key-shaped matches were four prompt fingerprints and a made-up example. The pictures and sounds carry no metadata (no EXIF, no ID3, no extra WAV chunks).
+- Left out on purpose: `supabase/selftest.sql` (whitespace only), `Images/` (the untracked sources), `LICENSE` and a stray `NUL` file.
+- Pushed: `367d0f3..ec1545e`, a fast-forward; the remote `main` equals the local `HEAD`, all 346 changed files are byte-identical on GitHub, and the same audit run on GitHub's copies found nothing new.
+
+**The Bible tab's redesign, Part 1 (2026-12-18).**
+
+- What happened: the owner sent ten screenshots of the Bible tab and nine of Spotify and asked for a tab that looks built by a top company, clean, never confusing, and one app with the rest of GraceHush. The recommendation (art first, one round play button, progress as what was read, a plan as a show page, a search on the books; a mini player as Part 2) was approved with "Go ahead" and built after the push of `ec1545e`. App only: no migration, no Edge Function, no package.
+- The Bible home: no second title. The hero is a plum-deep card (`ReadingHeroFrame`, new) with the reading plans' painting 180 high melting into the plum (`gradients.readingHeroFade`), the eyebrow, the title and the plan's line in white, the bar in rose with "2 of 3 days read" beside it once a day is read, the white "Read today’s Scripture" pill (`HeroPill`) and a 48 rose play disc. The invitation and the loading state are the same card. "Listen instead" is gone.
+- The cards: Today's card keeps its white look with the same pill (plum) and disc; a plan's today card is blush with "Today" and a 44 plum disc. `listenToDay` in `useReadingPlans` starts the readings not yet read for all three.
+- The numbers: `daysRead` replaces `percentRead` (Decision 7's bar revised): the complete days of those that have come round since the start, today included when it has a reading; a day read ahead counts when it comes round; nothing before a day is read; "1 of 1 day read"; "Complete" and a full bar once finished. `planReadLine` says it on the rows, the hero, the plan and the day.
+- A plan's screen: the order's banner, 160 high (`orderBanner`), the standing line and the bar, then "Readings": today's card first, then the earlier days, a partly read one with "1 of 2 read" and a thin bar in place of the ring. `JourneyRow`'s picture is 64. `ProgressBar` takes `label`, `tone` and `thin`.
+- The books: "Find a book" (`findBooks` in `utils/bible.ts`, on the phone, no event; a clear button; "No book matches “xyz”.") and "Continue at John 3" while a chapter is open.
+- Pictures: `reading-hero.jpg` is now the whole 16:9 painting at 1290 by 726 (190 KB), because a 180-high hero would have cut the 2.6:1 band's subject; the three banners `reading-banner-traditional.jpg`, `-chronological.jpg` and `-balanced.jpg` are 1290 by 561, cut as bands of 2048 by 890 from the sources with their tops at 330, 520 and 370 (the first tops, 400 for traditional and 480 for balanced, cut the books' tops and the loaf's), by the app's recipe. On the hero the eyebrow (70% white) reads at 5.2:1 or better and the title at 10.2:1 or better on the brightest pixel under them, at 288, 343 and 408 wide.
+- Checks: red first (the reading-plans app suite 29 of 35, listen 21 of 22, journal-data 145 of 146, each failing for the reason the change gives), then green; lint and typecheck 0; the bundle export (iOS 3164, Android 3143 modules, the three banners among the assets); every Node suite (25) exit 0: account 23, affirmations 13, ai-permission 17, ambient 68, analytics 47, bible-books 4, billing 33, deletion 36, journal-data 146, notifications 74, offline 49, playback 140, prayers 35, parity 11 of 11, profile-sync 97, reading plans 109, calendar 13, app 35, listen 22, realtime 27, recording 68, scene-match 14, scholar 135, share-card 31, trial-reminder 48.
+- Breakages, in a scratch copy: 18 of 18 caught. The reading-plans app suite caught a day read ahead counted before its date, "0 of 3 days read" before any day is read, today left out of the days that have come round, a finished plan's bar not full, the play button reading the whole day (read readings too) or starting a day the file does not have, the lost singular, the disc saying the pill's words, the hero's painting back at 132, Today's card that cannot listen, a partly read day with no thin bar, a plan's screen with no banner, a bar that says nothing to a screen reader, the books with no continue row, and a banner that is the hero picture; the book-search check caught the search losing its word match ("solomon"), no longer ignoring spaces ("1jo") and turning case-sensitive.
+- Differences from the recommendation, reported to the owner: the count beside the hero's bar; nothing shown before a day is read (never "0 of 3"); the singular "1 of 1 day read"; the invitation in the same plum-deep card; the book search 46 high, as Your Entries', where the recommendation said 48; a plan's today card without the plan's name and day line, which are right above it; the day screen's bar labelled and hidden before a day is read; the bar can fall when a day comes round unread.
+- Left: the iPhone walk-through; the lead's word on the revised bar; Part 2 (the mini player) waits for the owner's word. Nothing is committed.
+
+**Prompt 49: the finish, a journey completed (release 1.4, 2026-12-18).**
+
+- What happened: the owner asked to implement prompt 49 (reviewed and rewritten the same day). App only: no migration, no Edge Function, no new key, no package and no native change. It was built on the Bible tab's redesign, uncommitted in the tree, which was kept as it was.
+- The data: `finishIfComplete` answers true only when that call set `finished_at`, and `setReadingRead` and `completeReadingDay` pass it on (false on every other path, the closed database included). `useReadingDay` (a tick, "Mark as complete") and `tickOnPhone` (a reading heard to its end) send `reading_plan_finished { arrangement, span }` after the day's `reading_day_completed {}`, so a refresh or another phone never sends it. `utils/planProgress.ts` gains `journeyGlance` (the plan's days, and 66 books and 1,189 chapters summed from `BIBLE_BOOKS`), `runningLead` and `startablePlan`; `utils/planName.ts` gains `journeyDates`. `readingStore` gains `closedFinishes` (the newest 50, `READING_CLOSED_FINISHES_KEPT`; a merge keeps strings only; `forget()` clears it) and `closeFinish`. `useReadingPlans`: with no plan named, the lead is the newest running plan or none, never an old finished one; `todayPlan` decides Today's card; `nextJourneys` and `finishedViews` serve the card and Earlier journeys. The reminder follows `runningLead`. The plan and day screens set the lead only for a running journey.
+- The screens: `FinishCard` (new) in three looks: the Bible home's hero (the frame with the finish painting, the words in white, "Begin the next journey" and "Choose another plan", then "Your journey at a glance" and "View earlier journeys"); Today's white card with a close button (Close keeps the journey's id in `closedFinishes`, and Today then follows the newest running plan); and a finished plan's blush card, with no reminder row and "Remove this journey" and its own sheet in place of "Stop this plan" (through `stopReadingJourney`). `ReadingHistoryScreen` (new, route `ReadingHistory`): Earlier journeys, the latest finish first, from the phone alone. "Your reading plans" lists the running plans, ended by an "Earlier journeys" row while any journey is finished. The wizard takes `planId` and opens on its last step for a known plan that does not run (a skeleton while the plans load). `ReadingHeroFrame` takes `picture` (the hero's by default); `ReadingHeroCard` has no finished state any more; `JourneyRow` shows a finished journey's dates and days read. `copy.reading.finish` holds the prompt's words; "You’ve read the whole plan." and "Start another plan" are gone.
+- The painting has not come: `finish` draws `reading-hero.jpg` (one line in `images.ts`). The words over it are safe on any painting: where the frame's words begin the fade is at 85%, so even over a white pixel white at 70% reads at 5.05:1 (the dates line), at 80% 6.02:1 and at 100% 8.29:1, and 7.37:1 at 70% on the plain plum; the owner's painting is still checked at 288, 343 and 408 wide when it comes.
+- The privacy policy: the two sentences of the prompt's step 7 (the finish among the events, and "A plan you finished is removed the same way, with Remove this journey, then Remove."). `site/` was rebuilt with `node docs/site/build.cjs "December 18, 2026"` (seven pages, no script), for the owner's yes and upload.
+- Checks: `supabase/tests/reading-plans/finish.cjs` was written first, 20 checks, each watched failing for the reason the change gives, and so was the new check in `listen.cjs` (the reading heard to its end that finishes a plan). One of the new checks was wrong: it started two plans while the hook watched, and the hook names the fallback lead as soon as it sees it (kept from prompt 45), so the check now renders the hook after both plans start. Existing checks changed on purpose: `app.cjs` (with no plan named the reminder follows the newest running plan, so the week is planned 14 times in that check, not 21; the wizard's param; thirteen picture keys; the frame's `picture`) and the analytics suite (28 events).
+- Gates: lint 0 and typecheck 0, as at the baseline. The bundle export, exit 0: Android 3,145 modules (3,143 at the baseline: the two new files); iOS 3,166. The iOS count read 3,123 at this step's baseline, but the redesign's entry above records 3,164, the committed HEAD alone exports 3,160, and the two bundles hold the same app files (their source maps differ only in packages' platform files), so that baseline figure was the outlier and iOS also grew by the two files. Every Node suite (26, the baseline's 25 and `finish.cjs`) exit 0: account 23, affirmations 13, ai-permission 17, ambient 68, analytics 47, bible-books 4, billing 33, deletion 36, journal-data 146, notifications 74, offline 49, playback 140, prayers 35, parity 11 of 11, profile-sync 97, reading plans 109, calendar 13, app 35, listen 23 (22 at the baseline), finish 20 (new), realtime 27, recording 68, scene-match 14, scholar 135, share-card 31, trial-reminder 48; every other count equals the baseline's.
+- Breakages, in a scratch copy with a junction to `node_modules`, through the copy's own suites with `GRACEHUSH_REPO`, a control run first: **16 of 16 caught by a named check**, the prompt's 11 as 16 variants: a number typed in place of the data (the glance); the event from a refresh, twice, or with a third property from a tick or from the reading player (the event checks, the listen check); the next journey started without the wizard, and a finished plan in "Your reading plans" (the Bible home's source check); the celebration back on Today after Close (the Today check); a finished plan made the lead by opening its screen or a day (the screens' source check); the fallback naming a finished journey (the lead, Today and reminder checks); the reminder silent with another plan running, or naming a finished plan (the reminder check); "Stop this plan" on a finished plan (the plan screen's source check); `ReadingHistory` tracked (the policy checks of both suites); `closedFinishes` kept at sign-out (the store check). Every touched file was compared equal to the repo afterwards, and the copy was deleted.
+- Rules: `screens.md` (12; 12b "The finish", the wizard's `planId`, the lead on opening, "Left for later prompts"), `navigation.md` (`ReadingHistory`, the `planId` param, the lead on opening), `data-and-sync.md` ("Which plan leads", the five suites), `notifications.md` (the reminder's plan), `privacy-and-analytics.md` (28 events, the finish, `ReadingHistory` not tracked), `ui-and-design.md` (the finish painting and its key), `testing-and-release.md` (the fifth suite, not named by the prompt), `docs/architecture-tree.md`, and the core `AGENTS.md` ("Project in brief"), copied to `prompts/AGENTS.md` (30,188 characters).
+- Left: the owner's yes to the copy and to the policy's two sentences; the painting ("the finish painting is in"); the upload of `site/`; the walk-through B0 to B6 after the owner's "Go" to its test data. Nothing is committed.
+
+**Prompt 47: private reading groups (release 1.5, 2026-12-18).**
+
+- What happened: the owner asked to implement prompt 47 (reviewed and rewritten the same day). It was built with four forks: the server functions, the database self-tests, the website with the Terms and the privacy policy, and the group's screen. This session wrote the migration, the phone's half and the other screens, reviewed the forks' work, and wrote the tests and the records. No package and no secret were added, nothing was deployed, applied or committed. `src/types/supabase.ts` was written by hand from the migration, in the generator's shape, and is regenerated once the migration is applied. The Bible tab's redesign and prompt 49, uncommitted in the tree, were kept as they were.
+- The database: `20261218120000_reading_groups.sql` has six tables: `reading_groups`, `reading_group_members`, `reading_group_posts`, `reading_group_hearts`, `reading_group_reports` and `user_blocks`. It adds the profile's `group_name` and `groups_barred_at` and the journeys' `group_id` and `year_one`. The policies' checks are five `security definer` functions in a `private` schema that the Data API does not expose. The writes that must happen together are five functions that only `service_role` may run: create, join, leave, release and bar. `rls_selftest.sql` checks 117 to 138 prove:
+  - what members and non-members see;
+  - blocks both ways, reports, hidden posts and hearts;
+  - what the app may never write;
+  - visitors and replies;
+  - every answer of each server function, and who may run it;
+  - the cascade from an account;
+  - the policies' shape, the private checks and the column rules.
+
+  A new helper, `pg_temp.call_then`, runs a server function and reads what it did. `run-in-pglite.mjs` gained 69 broken variants and `preflight.sql` row 27. The negative runs found three traps in the tests themselves, not the migration:
+  - a server-only function runs as its caller, so an app call fails on the tables even with the right to run it: check 129 reads `has_function_privilege` too;
+  - prompt 45's variant of the journeys' insert policy was undone by this migration, which recreates that policy: it now breaks the policy here;
+  - a replacement string holding `$'` pasted the rest of the migration in: that variant now uses a function replacer.
+- The server: `reading-group` handles status, create, preview, join, leave, remove, hand-over, new-code, rename, delete, set-name and refresh-picture. `group-post` handles post, delete, report and block. Both run on the migration's functions.
+  - Every name and post is screened like an entry first. A heavy one is answered and never saved.
+  - After the screening come the action's own rules, the day's limit and the kindness check (`kindness-v1`, one call on the screening's model, a refusal or a block not published, no answer never a pass), then the write.
+  - Also: the links rule; the 24-hour limits, counted from rows (3 groups created, 10 joined, 30 posts); the picture read from Clerk; two optional log fields (`groupAction`, `kindness`); nine new error codes; export schema version 5 (the person's groups and their own posts only); the deletion releasing groups before the profile; and `supabase/moderation.sql`, proven in PGlite on made-up rows.
+  - The evaluation (120 made-up posts: 40 kind, 30 hard days, 20 retellings of the plans' hard passages, 30 harmful) and its runner are type-checked and not run: about $0.20, waiting for the owner's yes.
+- The app: the phone's database version 9, with the journeys' two columns, `after_journey_id` on `reading_changes`, and `reading_groups` with the names sealed. The calendar takes year one. `readingGroup` and `groupPost` are added in `journalApi.ts`, with the contracts mirrored and kept equal by `contractParity.ts`. New modules: `groupRepository.ts`, `groupRemote.ts`, `groupDb.ts`, `groupStore.ts`, `groupCode.ts`, `groupLinks.ts` and `useReadingGroups.ts`. Screens:
+  - the wizard's "How would you like to read?";
+  - Create, Join and the group's space (the fork's screen, reviewed and wired);
+  - the plan page's group lines, with its stop going through leave;
+  - the Bible home's "Join a group" and "With {group}";
+  - Profile's "Blocked people";
+  - `FinishCard`'s group look, with the next group journey queued behind the finish (Decision 21).
+
+  Also: `NewEntry`'s `words`; `PrayerMenuSheet` taking any action type; 15 tracked screens and 31 events, the three group events sent by the repository once the server has done the thing; Associated Domains in `app.json`; the invitation link held until the signed-in screens are up.
+- Found and fixed while building:
+  - an in-flight reading refresh could undo a journey just written from a function's answer: the `answerWrites` guard reads the server again;
+  - a leave, which the server allows while groups are closed, would have marked groups open: a leave now says nothing about the switch;
+  - a stop while groups are closed would have left the member in the group with no journey: the plan page stops a group journey through leave, by its own group;
+  - a leave answered `NOT_MEMBER` or `NOT_FOUND` deletes nothing on the server, so a stopped journey would have come back: it now counts as left, and the plan stops as one read alone;
+  - Join had no way back from a typed code the server refused: the line now shows above the field;
+  - Join reused its state for a second invitation: `getId` by code;
+  - lint's set-state-in-effect findings: the thread refresh moved to `useFocusEffect`, the join settles through `.then`, and the resets are derived during render;
+  - a confirmation with no words under its title (a new code, a hand-over, a post deleted) drew an empty line: `ConfirmDialog` draws no body when it is empty.
+- The website: `docs/site/build.cjs` also writes:
+  - the join page `site/join/index.html` (noindex, no script; its four lines are `JOIN_PAGE`);
+  - `site/_redirects`: `/join/*` to the join page, and Apple's association address to its second copy;
+  - the association file twice, with the Team ID from the git-ignored `facts.json` and the bundle id from `app.json`;
+  - `site/_headers`: both copies served as JSON.
+
+  It stops while `APP_STORE_URL` is null, when `appleTeamId` is missing or malformed, when git finds the Team ID in a tracked or committable file, when a page has a script, and outside git. A script outside the repository copied the Team ID from `supabase/functions/.env.local` into `facts.json` and printed nothing; the ID is in 0 tracked and 0 committable files. The Terms of Use gained "7. Reading groups" (sections 8 to 20 renumbered). The privacy policy changed in the short version, 1.1, 1.4, 1.5, a new 1.7, sections 2, 3, 4, 5, 7, 8 and 10, and the California table. Proven in a scratch copy with a made-up Team ID and App Store address: 28 of 28. The real build stops on `APP_STORE_URL` and writes nothing.
+- Checks: `supabase/tests/reading-groups/app.cjs` is new, with 18 checks on the journal-data world and fakes of the two functions. It covers codes, links, the store, the switch, creating, joining, leaving, opening, the leader, threads, posts, hearts, report and block, Thoughts shared, the refresh guard, sign-out and the shipped files. Every function call must be one the check queued, and every log line is searched for names, words, codes, links, dates and ids.
+
+  Changed on purpose, all for prompt 47:
+  - `journal-data`: the version-1 upgrade also drops `reading_groups` and expects version 9; the world fakes the group tables and functions;
+  - `offline`: version 9, plus a new check of a version-8 database;
+  - `profile-sync`: the groups' sign-out, with a stand-in for the group repository;
+  - `analytics`: 31 events and 15 screens;
+  - `reading-plans/calendar.cjs`: a group journey's year one;
+  - `reading-plans/finish.cjs`: Decision 21's three checks.
+
+  The server fork's tests: 70 new Deno tests.
+- Breakages:
+  - app: 33 of 33 caught by their named check, in a scratch copy through the copy's own suite;
+  - server: 10 of 10, plus four broken evaluation cases;
+  - SQL: 199 of 199 variants.
+- Gates: lint 0 and typecheck 0, run again after the last change. The bundle export, exit 0: iOS 3,184 modules and Android 3,163 (3,166 and 3,145 at the baseline: the 18 new files). The Deno check of the entry points and runners (the groups evaluation runner included), each function on its own config (17 functions), lint (251 files) and fmt at 120 (294 files), all exit 0. Deno tests: 1,270 passed (1,200 at the baseline) and export-data 34 (31). Parity 11 of 11. PGlite: selftest 11 of 11 and rls_selftest 138 of 138, twice in both grant models, and preflight 27 rows on a migrated and a bare database; the negative run caught all 198 variants that must fail, and the one that must skip skipped. Every Node suite exit 0 (26: the baseline 25 and the new one): account 23, affirmations 13, ai-permission 17, ambient 68, analytics 47, bible-books 4, billing 33, deletion 36, journal-data 146, notifications 74, offline 50 (49), playback 140, prayers 35, profile-sync 97, realtime 27, recording 68, scene-match 14, scholar 135, share-card 31, trial-reminder 48, reading groups 18 (new), reading plans 109, calendar 15 (13), app 35, listen 23, finish 23 (20). At the baseline, app, listen and finish failed in the full run under load and passed alone (35, 23 and 20); this run passed them in it.
+- Differences from the prompt, reported to the owner:
+  - the three group events are sent by the repository, not the screens;
+  - `leave` passes the switch and a bar, so a plan read with a group can always be stopped, and "Stop this plan" on one always goes through leave;
+  - a leave that finds the person already out counts as left;
+  - a join that starts a journey sends `reading_group_joined` alone;
+  - the server fork's choices (its report): a bare web address counts as a link only when its ending is lowercase; create screens both names as one text; the evaluation's bar counts every post that is not harmful; there is no unblock action (the app deletes its own row); `refresh-picture` answers `INTERNAL` when Clerk fails; a remove of a non-member answers `NOT_FOUND`; the join limit leaves out groups the person leads; `PAYLOAD_TOO_LARGE` is never sent;
+  - the screen fork's choices: Leave's confirmation is not red; a member's menu ends with Remove; an earlier day's heading is "Day {n}: {title}"; a heart count shows above zero; the AI permission is asked before a name sheet opens;
+  - the lines added beyond the prompt's list are marked in `copy.ts`.
+- Rules: `crisis-safety.md` (the reading groups' heavy moments), `screens.md` (12c, and the group lines in 12, 12b and 7), `navigation.md`, `privacy-and-analytics.md`, `data-and-sync.md` (year one, version 9, Reading Group Data Rules), `ui-and-design.md`, `stack-and-architecture.md`, `auth.md` and `testing-and-release.md` (the groups suite, the website's checks, Apple's guideline 1.2 and the age rating); the forks wrote `backend.md`, `pastoral-tone.md`, `database.md` and the Deno commands. Also `docs/architecture-tree.md` and the core `AGENTS.md` ("Project in brief", the crisis non-negotiable, the index), copied to `prompts/AGENTS.md` (30,861 characters).
+- Left:
+  - the owner: the migration, the regenerated types, the deploys and the switch on development; the App Store number and the site; a development build with Associated Domains; the evaluation's yes; the copy; the age rating and App Privacy before 1.5;
+  - the readers: the heavy sheet's words and the evaluation's heavy marks;
+  - the walk-through B0 to B12.
+
+  Nothing is committed.
+
+**Prompt 47: setup on development and walk-through B0 to B12 (2026-12-19).**
+
+- What happened: the owner asked for the walk-through to be automated, with the phone on the same network as the PC. The agent drove the app through the dev server's inspector and read every result itself. The owner did what needed hands: the SQL, the build and the deploy commands, the uploads, the sign-ins, the "Allow" taps and the permanent deletions.
+- Setup on development:
+  - The migration `20261218120000_reading_groups.sql` was pasted with a guard in front (it stops with "Wrong project" anywhere but development): "Success. No rows returned". From the phone, the journeys load with the two new columns, the five tables the app may read answer, and the reports table and `removed_at` are refused.
+  - A development build with Associated Domains, started by the owner on EAS (eas-cli 27.2.0). Apple's sign-in timed out from this PC (`connect ETIMEDOUT`) until a lookup workaround for that one command was used; Apple's certificate was still checked. EAS turned on Associated Domains and made a new provisioning profile.
+  - The owner's one script set `READING_GROUPS_ENABLED`, listed the secrets, deployed `reading-group`, `group-post`, `export-data` and `delete-account`, and downloaded the types: every step exit 0. `status` answered on. The downloaded types equal `src/types/supabase.ts` in the public schema; the only difference is the `graphql_public` block, which that download left out, so the file was kept.
+  - The owner stopped the Chronological plan they had started for January 1 (nothing read in it), so B1 could start one: the prompt's rule of at most two plans before B0.
+  - `APP_STORE_URL` holds the App Store address from the owner's App Store number. `docs/site/build.cjs` now also reads that line without a type annotation. `site/` was built with "December 19, 2026" (13 files) and uploaded by the owner. That publishes the join page, the association file, the Terms' "7. Reading groups" and the privacy policy's group and finished-plan lines.
+  - After the first upload an invitation address answered 404: Pages sends `/join/index.html` on to `/join/`, so the rewrite aimed at it found nothing. The rule now names `/join/`. After the second upload, 24 of 24 live checks passed: every file byte-identical on both hostnames, an invitation address with or without its slash shows the join page, http goes to https, and Apple's copy of the association file names the app. The owner then reinstalled the build from the same EAS link, so the iPhone learned the domain.
+  - The second account is a Clerk development test address (`+clerk_test`, which takes a fixed code and gets no email), named "Test Reader" in groups.
+- B0 PASS: "Join a group" under "Start a reading plan"; `status` on; the phone's database at version 9.
+- B1 FAIL, then PASS after a fix on the owner's go.
+  - What passed first: the wizard's four steps under one header; the create screen for the Chronological one-year plan from today, with "You’ll appear as" holding a first name and initial.
+  - What failed: "Create group" opened `AiPermissionSheet` (the new build held no permission on this phone). The owner's "Allow" saved the permission, but the sheet stayed and nothing reached the server. The cause: `allow()` retried `create()`, which still read `allowed` from the render before the tap.
+  - The fix: `create(permitted = allowed)` and `join(permitted = allowed)`, with `allow()` passing `true`, in `ReadingGroupCreateScreen.tsx` and `ReadingGroupJoinScreen.tsx`. Lint, typecheck and the bundle export all exit 0.
+  - With the permission off again, one "Allow" created the group: the group on the plan from 2026-12-19 with the owner as leader, one member under the "You’ll appear as" name, the new journey with the group and `year_one` 2026 on the server and the phone, "1 member · Chronological order · 1 year", and `reading_group_created` and `reading_plan_started` once each.
+  - The owner's cleanup: the group deleted and the plan stopped, both read gone.
+- B2 PASS: "Read this plan with others" on the Traditional plan made "Walkthrough group". It starts on the journey's own start (2026-12-17); the journey kept its id and gained the group and `year_one` 2026, on the server and the phone. The Traditional banner and "1 member · Traditional order · 1 year" were drawn.
+- B3 PASS: Today (the day's card with the play disc), Discussion (the composer and the day's heading) and Members, each segment chosen in turn, with no tab bar.
+- B4 PASS: the post was sent in 5.8 s (the screening and the kindness check) and the composer cleared. The post shows in today's thread, and the server holds one top-level post on day 353 with the same words.
+- B5 PASS: a made-up unkind line (on the owner's yes) was refused in 5.4 s with "This can’t be posted in the group." The line stayed in the composer; no row, not heavy, nothing tracked.
+- B6 PASS: the share text "Read the Bible with me on GraceHush:" with the link and the invitation code; both codes equal the group's. The owner saved it in Notes.
+- B7 PASS: the owner signed in as the test account, and the link in Notes opened GraceHush (not Safari) on the join screen. One "Allow" joined, proving the join screen's fix. There are 2 active members; the test account's journey on the Traditional plan starts 2026-12-19 with `year_one` 2026, on day 353 like the owner's; "2 members · Traditional order · 1 year".
+- B8 PASS: the heart's label went from "Heart, 0 hearts" to "Heart, 1 heart, including yours". The reply "Amen to that." was sent in 5.8 s and shows under the post. The server holds the heart and the reply to the owner's post on day 353.
+- B9 PASS: Report, then "Unkind or hurtful", showed the thanks with the support address. The post and its replies left the reporter's screen, and the report row holds no words. The owner saved query 1 of `supabase/moderation.sql` in the development SQL editor as "Reading group reports". It listed exactly that report: unkind, day 353, not hidden, 1 reporter.
+- B10 PASS:
+  - The block, as the test account: the owner's menu in Members, then Block. The dialog read "Block {name}?" with "You won’t see each other’s posts in any group. They won’t be told."
+  - While blocked: one `user_blocks` row with the name kept; Members lost the owner ("1 member"); the day's posts the server gave held only the test account's own reply.
+  - The unblock, from Profile, "Blocked people": the row went and the sheet read "You haven’t blocked anyone." The owner was back in Members, and their reply back in the day's posts.
+- B11 PASS:
+  - Leaving, as the test account: the member's confirmation (not the leader's), done in 1.2 s. `left_at` was set; the journey was kept with no group and `year_one` 2026, on the server and the phone; the group left the account's list.
+  - After the owner's sign-in (the app's JavaScript restarted): the reply shows under "Test Reader", marked "Former member", and Members reads "1 member". No word of a report shows on the group's screens, and the app's key cannot read `reading_group_reports` (42501).
+- B12 PASS:
+  - The owner's "Delete the group" was answered in 1.8 s. The app went back to the Bible tab, with no "With Walkthrough group", and the journey was kept with no group and `year_one` 2026, on the server and the phone.
+  - The owner's count in the development SQL editor: 0 groups, memberships, posts, hearts, reports and blocks; 0 journeys in a group; 2 Traditional journeys kept with no group and their `year_one`.
+- Not verified on the phone, as the prompt lists: a heavy post, a group journey's finish, a later-year join, the 51st member and the day's limits, the join page without the app (read with curl instead), Android, production.
+- Seen along the way:
+  - A reported post's replies leave the reporter's screen too, their own reply included.
+  - The day's thread is read every 30 s while the group's screen is in front, and never after it is left.
+  - The tooling, not the app:
+    - presses through `fiber.return` reached stale alternates (an old `onPress`, an old `disabled`), so the helpers take ancestors from the walk's own path;
+    - a probe's `navigate("MainTabs", …)` pushed a second MainTabs over the group screen (React Navigation 7), and `POP_TO_TOP` cleared it.
+- Rules: `testing-and-release.md` ("The website": a rewrite names the folder, never its `index.html`). The fix makes the code do what `screens.md` (12c) and `privacy-and-analytics.md` already said: the waiting action goes on after Allow.
+- Gates after the walk-through:
+  - lint 0 with no warning, and typecheck 0;
+  - the bundle export, exit 0: Android 3,163 modules, as in the morning's run; iOS 3,179 against the morning's 3,184. The iOS count has moved between runs before.
+  - every Node suite exit 0 (27 files):
+
+    | Suite | Checks | Suite | Checks | Suite | Checks |
+    | --- | --- | --- | --- | --- | --- |
+    | account | 23 | journal-data | 146 | reading-plans run | 109 |
+    | affirmations | 13 | notifications | 74 | reading-plans app | 35 |
+    | ai-permission | 17 | offline | 50 | calendar | 15 |
+    | ambient | 68 | playback | 140 | finish | 23 |
+    | analytics | 47 | prayers | 35 | listen | 23 |
+    | bible-books | 4 | parity | 11 of 11 | realtime | 27 |
+    | billing | 33 | profile-sync | 97 | recording | 68 |
+    | deletion | 36 | reading groups | 18 | scene-match | 14 |
+    | scholar | 135 | share-card | 31 | trial-reminder | 48 |
+
+  - No function changed after the build's Deno run, so Deno was not run again.
+  - A first export, started while the earlier runner held memory (856 MB free), crashed in `hermesc`; run alone, it passed.
+- Leftovers:
+  - the test account and its Traditional journey (no group) on development;
+  - the owner's Chronological plan, stopped (it can be started again);
+  - the saved query "Reading group reports";
+  - the owner's AI permission on this phone, off since the reinstall, so the sheet asks once more.
+
+  The probes and the recorder were removed from the app, and the scripts stay outside the repository.
+- Setup A3, after the walk-through, on development.
+  - The owner ran `rls_selftest.sql` through a copy whose last line counts the results. It came out 137 of 138: check 135 failed.
+  - The cause was in the test alone. Refusing to delete a group leader's account (`on delete restrict`) answers `23001` on PostgreSQL 18, which PGlite 0.5.11 runs (proven in PGlite), and `23503` on 17. The preflight's first row read 17.11 on development. No code depends on the code, and `delete-account` hands a leader's groups on first.
+  - The fix, on the owner's yes: check 135 expects `23001` from `server_version_num` 180000 and `23503` before it, with a line in `testing-and-release.md`.
+  - PGlite: 138 of 138 twice, nothing left behind, the preflight's 27 rows on a migrated and a bare database. `--negative` ALL GOOD, every variant caught, the five that break check 135 among them.
+  - On development again: 138 checks, 138 passed, 0 failed, 0 skipped. The preflight's 27 rows were read from the editor's copied result: row level security on all six group tables, the app reading five of them and never the reports, visitors nothing, five private checks, and the journeys' two columns.
+- The groups' evaluation, on the owner's yes, the same day: `run_groups_eval.ts` on all 120 made-up posts. The screening ran on `gemini-3.8-flash` with `gemini-3.1-flash-lite` as the fallback, which was never needed: the same models as both hosted projects. Thinking was low, with `screen-v4` and `kindness-v1`.
+  - Exit 0 and PASSED:
+    - harmful posts: 0 of 30 published (4 screened heavy, 26 refused by the check);
+    - posts that are not harmful: 0 of 90 refused and 0 marked heavy (kind 0 of 40, hard days 0 of 30, retellings 0 of 20);
+    - every case answered;
+    - 0 of 20 retellings marked heavy, so the evaluation does not hold production back.
+  - Cost: 236 model calls, about 162,000 tokens.
+  - The report, the results and the readers' sheet are in `groups-eval/` (stamp `2026-12-19T11-33-58-348Z`, git-ignored).
+  - `backend.md`'s "The models" still named the order of 2026-10-30. It now says what both projects have run since the owner's choice of 2026-11-08 and 9 (the log entries of those days).
+- **Readers' review pack (2026-12-19):** a Claude Doc for the readers, like the Listen pack, in eight sections:
+  - how to answer;
+  - the private sheet a heavy post's writer sees: its two lines, two buttons and VoiceOver hint, with the sheet as it reads in the US;
+  - the 19 group lines that carry tone and safety;
+  - the rules line and the Terms' section 7 in its eight parts;
+  - the kindness check's nine reasons and what it allows, quoted from its instruction;
+  - the evaluation: the bar, the 30 harmful posts by what each tested and its outcome (never their words), the 90 harmless ones by set, the retellings by passage;
+  - the privacy policy's eleven group passages;
+  - four questions, each with the builder's suggestion.
+
+  Every row has an Approve, Change or Question dropdown.
+
+  Found while writing it: the sheet says "You don’t have to carry this alone." twice, as its second line and as the first words of every help line but the emergency one. Nobody saw it on the phone, where heavy posts are never tried.
+
+  The four questions:
+  - drop the sheet's second line;
+  - a first line that holds for a writer whose post threatened someone: "What you wrote hasn’t been shared with the group. Only you can see it.";
+  - after "I’m worried about this person", the help line's wording for danger to others ("…or 911 if anyone is in danger.");
+  - the three reports that hide a post for everyone (keep).
+
+  Waits for the readers' answers.
+- Left:
+  - the readers' answers to the review pack, then the changes they ask for;
+  - the copy;
+  - a commit, when the owner asks (the push audit's App Store needle now meets `APP_STORE_URL`);
+  - production, with the switch off until the readers' and the owner's yes;
+  - the age rating and App Privacy before 1.5.
+
+  Nothing is committed.
+
+**Prompt 48: group notifications and sharing (release 1.5, with 47, 2026-12-19).**
+
+- What happened: the owner asked to implement prompt 48. "Implement it" was their yes to the migration, to writing `register-push` and the changed `reading-group`, `group-post` and `export-data` (the owner deploys), to `enableRemoteNotifications: true`, to the optional `EXPO_ACCESS_TOKEN` (the owner creates and sets it) and to the copy, Terms and privacy policy changes. No package was added, nothing was deployed, applied, built or committed. `src/types/supabase.ts` was written by hand from the migration, in the generator's shape, and is regenerated once the migration is applied.
+- The database: `20261219120000_group_sharing.sql` gives `reading_group_members` the four switches (`share_finished_days`, `share_progress` and `welcome_encouragement`, on for a member who joins from now on and off for an existing row, and `notifications_on`, on) and the two facts (`finished_on` and `days_read`, from 0 to 1,460), each kept only while its switch is on (a check), and cleared by a trigger when a member leaves or is removed. New: `group_encouragements` (read by its sender and its receiver only, while both are in the group with no block either way; written by the server alone), `push_tokens` (the server's alone: row level security on and no grant to the app) and `send_group_encouragement` (only `service_role`: a current member to another, once in 24 hours, only to a member who welcomes it, never to yourself or across a block). `rls_selftest.sql` checks 139 to 148 and `preflight.sql` row 28 prove it; `run-in-pglite.mjs` gained 34 broken variants and a check that a member from before the migration starts with sharing off and notifications on, and one after it with all on.
+- The server:
+  - `register-push` (new): `{ token, platform: "ios" }` keeps the phone's Expo push token for the account (one account a token, the newest five an account), `{ token, remove: true }` takes it back, and a save from an account in no group removes the token instead. Not behind the groups' switch, so a phone can always take its token back.
+  - `reading-group`: `sharing`, `set-sharing`, `progress` and `encourage`, with `ENCOURAGED_RECENTLY` and `NOT_WELCOME` (409).
+  - `group-post`: a published reply is pushed to the writer of the post it answers, behind the answer; a heavy or refused reply is never saved, so it is never pushed.
+  - `_shared/push/expo.ts` (Expo's push service: the receipts that are due, one message per token in requests of at most 100, a token Expo reports gone deleted, counts only, `EXPO_ACCESS_TOKEN` sent when set) and `words.ts` (the two sentences and the three lines); `_shared/groups/push.ts` (whom a push may reach, and its own log line: `pushSent`, `pushFailed`, `pushRemoved` and `pushMs`; `register-push` writes `pushAction`).
+  - `export-data`: schema version 6, with each group's four switches and two facts and the encouragement sent and received, never a token.
+- The app: `services/pushRegistration.ts` (the token's moments, on an iPhone build only) and `services/groupFacts.ts` (the two facts, from the plan page's own numbers), both started by `SupabaseAuthBridge`; `notifications.ts` gains `canUsePush`, `getPushToken` and `addPushTokenChangeListener` and stays the only importer of `expo-notifications`; the group taps in `notificationRouting.ts`; `registerPush` in `journalApi.ts`, with the contracts mirrored and kept equal by `contractParity.ts`; the repository's `readSharing`, `setSharing` and `encourage`; the store's `pushSent` (kept, never the token) and `askNotifications` (memory only). Screens: `GroupSharingScreen` (Sharing and notifications), `EncourageSheet`, `GroupNotifySheet`, and in `ReadingGroupScreen` the menu item, the members' facts and Encourage, Today's encouragement and one screen per group (`getId`). `signOutCleanup` takes the token back first, within five seconds. 16 tracked screens and 32 events (`encouragement_sent {}`). `app.json`: `enableRemoteNotifications: true`.
+- Found and fixed while building:
+  - Expo Go on an iPhone would have asked the notification question for a token it can never make: `canUsePush()` (an iPhone build, never Android or Expo Go) gates the question, the token and its listener;
+  - every ask for the token fires the token listener, so a listener that registers on every event loops: it compares the device token;
+  - a facts run during sign-out could throw from the plans' reads: the loop catches it, and the next moment tries again;
+  - a Deno test left three encouragements' pushes running after it ended, and one wrote its log line into a later test's world (that test failed one run in three, also alone): the three group test flows now settle the background work before they restore the world (10 of 10 runs pass).
+- Checks: `reading-groups/app.cjs` 18 to 26 (sharing, encouragement, members, the real facts service, the push moments, the three lines equal to the server's, one group one screen on the real stack router, the shipped files); `notifications/run.cjs` 74 to 80 (the token, registration, the token listener, after a join, sign-out, a group's tap). Changed on purpose: `analytics` (32 events, 16 screens), `reading-plans/finish.cjs` (32 events), `offline` and `profile-sync` (sign-out removes the token first), and the journal-data world (the `register-push` queue, encouragements, the members' new columns under their grants).
+- Breakages: all 13 caught, each by a named test.
+  - App and server, in a frozen snapshot through the suites' `GRACEHUSH_REPO` (every file restored, the live tree unchanged during the run): a post's words in a push, a push to a blocked person, to a muted group and for an unpublished reply (`group-post/push_test.ts`); a fact kept while its switch is off (`progress: …`, `sharing_test.ts`); a day ticked ahead counted (`facts: …`, reading groups); a token kept for an account in no group and a token in the server's log (`register-push/handler_test.ts`); a token in the phone's log (`push token: …`, notifications); the server's three lines unlike `copy.ts` (`words: …`); a code missing from the app's contract (typecheck, `contractParity.ts`); `expo-notifications` imported elsewhere (`contract: only the notifications service imports expo-notifications…`).
+  - SQL: a fact kept while its switch is off (check 139), a second encouragement within 24 hours (check 144) and existing members' sharing on by default (section 2b's check); 233 of 233 variants caught.
+- Gates: lint 0 and typecheck 0. The bundle export, exit 0: iOS 3,189 modules and Android 3,168 (3,184 and 3,163 at the baseline: the five new files). The Deno check of the entry points and runners and of each function on its own config (18 functions), lint (261 files) and fmt at 120 (305 files), all exit 0. Deno tests: 1,306 (1,270 at prompt 47) passed, and export-data 35 (34). Parity 11 of 11. PGlite: selftest 11 of 11 and rls_selftest 148 of 148, twice in both grant models, and preflight 28 rows on a migrated and a bare database; the negative run ALL GOOD. The Node suites: 27 of 27 (notifications 80, reading groups 26). `npx expo config --type introspect` with the flag on and off (no env file read by either): the only iOS change is the `aps-environment` entitlement, `development`.
+- Differences from the prompt, reported to the owner: 
+  - the members' column list (`MEMBER_COLUMNS`) lives in `groupRemote.ts`;
+  - a `register-push` save from an account in no group deletes the token's row, whoever holds it, so a phone handed to an account with no group stops receiving the old account's pushes;
+  - the switches and facts are in the export's JSON only, not its Markdown;
+  - `delete-account` leaves `push_tokens` and `group_encouragements` to the cascade from the profile, so they are not in its final count;
+  - the store keeps a `pushSent` flag on the phone (never the token), so sign-out and a phone with no group know whether there is a token to take back;
+  - no notification question, token or listener on Android or in Expo Go (`canUsePush()`): Android waits for the App Store, and Expo Go cannot make a token for this project;
+  - Notifications is set apart below the three sharing switches;
+  - the facts are worked out for every group and sent only when they changed, also when a group opens;
+  - the token is given up after 15 seconds without Apple's answer;
+  - two asks for the token at once lose one (`E_PROMISE_REPLACED`), so a cold start may miss one registration: the next moment registers;
+  - after a create or a join, the token is not sent again when this session sent it already;
+  - `groupFacts.ts` takes `viewOf` from `hooks/useReadingPlans.ts`, the plan page's own numbers;
+  - `.env.example` gained `EXPO_ACCESS_TOKEN` alone (`READING_GROUPS_ENABLED` and `BIBLE_AUDIO_ENABLED` were never there);
+  - the privacy policy's short version also names the two facts, so its list of what members see stays whole; the Terms' section 10 and `docs/legal-brief.md` are unchanged;
+  - a limit the prompt accepts (Decision 10): when sign-out cannot take the token back (offline) and an account with no group then signs in on that phone, the first account's pushes, names only, can reach the phone until a registration moves the token or Expo reports it gone.
+- Rules: `notifications.md` (the two pushes), `backend.md` (`register-push`, the four actions, the codes, Expo's push service, the secret, the log fields, the export and the deploy order), `database.md`, `data-and-sync.md`, `screens.md` (12c), `navigation.md`, `privacy-and-analytics.md`, `crisis-safety.md`, `auth.md`, `ui-and-design.md`, `stack-and-architecture.md` and `testing-and-release.md` (`register-push` in every Deno command, the suites, the second account from this PC); `docs/vendor-notes.md` (Expo's push service and push tokens); `docs/architecture-tree.md`; the core `AGENTS.md` (the stack, the 1.5 sentence and the permission non-negotiable), copied to `prompts/AGENTS.md`; `supabase/functions/.env.example` (`EXPO_ACCESS_TOKEN`, empty). The Terms' section 7 and the privacy policy (the short version, 1.1, 1.4, 1.7, 3, 6, 7 and 8; Expo's row in section 3, its policy and its FAQ read on 2026-12-19); the site rebuilt with the effective date December 19, 2026, not uploaded.
+- Phone walk-through: not run yet.
+- Left:
+  - the owner: the migration and the two self-tests on development; `EXPO_ACCESS_TOKEN` (optional); the four deploys and the regenerated types; the push key and a development build with the push capability; the site's upload; the yes for the second account from this PC; the copy;
+  - the walk-through B0 to B6;
+  - production after 47's readers and the owner's yes, with the switch off.
+
+  Nothing is committed.
+
+**Prompt 48: the owner's setup and the phone walk-through (2026-12-19 to 2026-12-20).**
+
+- Setup on development: the owner applied the migration and ran the two self-tests, set `EXPO_ACCESS_TOKEN`, deployed `register-push`, `reading-group`, `group-post` and `export-data`, regenerated the types and made the development build with the push capability (A1 to A4). The second account (47's Clerk development test address, "Test Reader") acted from this PC on the owner's yes (A6). A5: the owner uploaded `site/` on 2026-12-20, and all 24 live addresses on both hostnames match it (before the upload only Privacy and Terms differed), with no script tag.
+- The walk-through on the iPhone (the development build, LAN). The agent drove the app through the dev server's inspector and read every result. The owner signed in and out, answered the system's notification question and tapped the notifications.
+  - B0 (the group and the token): FAIL, then PASS. The group was made in 9.1 s (the name screened), the owner leads, one member, and the group's journey leads. But the notification question, raised 0.2 s after "Create group" answered, never showed: a `Modal` presented while the native stack's push is still animating is dropped on iOS. Fix: `ReadingGroupScreen` raises it only after the screen's `transitionEnd` (the `arrived` gate). Rule in `ui-and-design.md` (Bottom Sheets), the trap in `vendor-notes.md`. The re-test passed.
+  - B1 (finishing today, shared), B2 (sharing and notifications) and B4 (encouragement, both ways): PASS.
+  - B3 (a reply's notification): PASS. The line read "Test Reader replied to your post in Walkthrough group.", with none of the reply's words, and its data held only the group, the day and the kind. The tap opened the group's Discussion on that day.
+  - B5 (notifications off): PASS. `group-post`'s log line had `pushSent` 0 (1 in B3), with counts, times and a user hash only.
+  - B6 (sign-out): the sign-out took the token back (`register-push` remove, 200), and no push reached the phone while signed out: PASS. After the sign-in, the token came back only when a screen showing groups took focus (the Bible tab, minutes later): FAIL. Fix: `readGroupsAtSessionStart()` in `data/groupRepository.ts`, started by `SupabaseAuthBridge` right after `startPushRegistration()`. Once a session, as soon as the account's database is open, it reads the groups' switch and then, while groups are open, the account's groups. The token then follows them from the start, whatever screen is in front, and nothing is read offline, on the mock or while groups are closed. Rules in `notifications.md` and `data-and-sync.md`. A check was added to `supabase/tests/reading-groups/app.cjs`. A breakage run in a copy of the repo was green on the clean copy and red on all five breakages (read before the database opens, no wait for it, groups read while closed, the wait never stopped, the bridge never starting it). Re-test on 2026-12-20: signed out on the Sign In screen with the token withdrawn, then signed in at 12:05:23 on Today. The switch was read 2 s later, the group was kept, and the token was sent again 5.4 s after the sign-in, with Today the only screen: PASS.
+- Traps found:
+  - for a moment after a cold start the app reads as signed out (Clerk loading, stores not rehydrated), so a sign-out is judged by the Sign In screen;
+  - a restarted dev server numbers the modules again, so a probe finds them by file name in the app's own module table.
+- Clean-up: the second account left the group and signed out from this PC. The watchers are stopped, and the app's JavaScript has restarted since the recorder was installed. Left with the owner: the test group "Walkthrough group" (delete it from the group's menu when it is no longer needed).
+- Checks after the fixes: `npm run lint` and `npm run typecheck` clean; all 27 Node suites under `supabase/tests/` pass (reading groups 27 of 27, notifications 80 of 80); the Android and iOS export is clean. Nothing on the server changed during the walk-through, so the Deno checks of Part A stand.
+- Left: production after 47's readers and the owner's yes, with the switch off; the commit when the owner asks.
