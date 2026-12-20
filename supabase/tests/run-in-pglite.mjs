@@ -51,6 +51,8 @@ const PRAYERS = migrations.find((name) => name.includes("prayers_of_their_own"))
 const ENTRY = migrations.find((name) => name.includes("one_entry_two_views"));
 const READING = migrations.find((name) => name.includes("reading_plans"));
 const AUDIO = migrations.find((name) => name.includes("bible_audio"));
+const GROUPS = migrations.find((name) => name.includes("reading_groups"));
+const SHARING = migrations.find((name) => name.includes("group_sharing"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 const lf = (text) => text.replace(/\r\n/g, "\n");
@@ -238,7 +240,15 @@ for (const model of MODELS) {
             (select count(*) from public.scholar_credits)::int as scholar_credits,
             (select count(*) from public.scholar_free_use)::int as scholar_free_use,
             (select count(*) from public.reading_journeys)::int as reading_journeys,
-            (select count(*) from public.reading_progress)::int as reading_progress`,
+            (select count(*) from public.reading_progress)::int as reading_progress,
+            (select count(*) from public.reading_groups)::int as reading_groups,
+            (select count(*) from public.reading_group_members)::int as reading_group_members,
+            (select count(*) from public.reading_group_posts)::int as reading_group_posts,
+            (select count(*) from public.reading_group_hearts)::int as reading_group_hearts,
+            (select count(*) from public.reading_group_reports)::int as reading_group_reports,
+            (select count(*) from public.user_blocks)::int as user_blocks,
+            (select count(*) from public.group_encouragements)::int as group_encouragements,
+            (select count(*) from public.push_tokens)::int as push_tokens`,
   );
   console.log("rows left behind by the tests:", JSON.stringify(left.rows[0]));
   if (Object.values(left.rows[0]).some((count) => count !== 0)) failures += 1;
@@ -272,6 +282,47 @@ for (const model of MODELS) {
   const preflight = await db.exec(read("tests/preflight.sql"));
   console.log(`\ntests/preflight.sql ran on a bare database: ${preflight[preflight.length - 1].rows.length} rows`);
   await db.close();
+}
+
+// ---- 2b. prompt 48: a member row made before group_sharing starts with the three sharing switches off and notifications on,
+// and a member who joins afterwards starts with all four on. The self-test cannot see this (its rows are made after every
+// migration), so it is proven here: the migrations up to group_sharing, a member, then group_sharing (twice) and the rest.
+async function membersBeforeSharing(transform = (sql) => sql) {
+  const db = await freshDatabase(MODELS[0]);
+  const at = migrations.indexOf(SHARING);
+  for (const name of migrations.slice(0, at)) await db.exec(read(`migrations/${name}`));
+  await db.exec(`
+    insert into public.users_profile (id) values ('before_a'), ('before_b');
+    insert into public.reading_groups (id, name, plan_id, starts_on, leader_id, invite_code)
+      values ('9a000000-0000-4000-8000-0000000000b1', 'Before', 'traditional-order', current_date, 'before_a', 'TESTFFF7');
+    insert into public.reading_group_members (group_id, user_id, display_name)
+      values ('9a000000-0000-4000-8000-0000000000b1', 'before_a', 'A');`);
+  const sharing = transform(read(`migrations/${SHARING}`));
+  await db.exec(sharing);
+  await db.exec(sharing);
+  for (const name of migrations.slice(at + 1)) await db.exec(read(`migrations/${name}`));
+  await db.exec(`insert into public.reading_group_members (group_id, user_id, display_name)
+    values ('9a000000-0000-4000-8000-0000000000b1', 'before_b', 'B');`);
+  const { rows } = await db.query(`select user_id, share_finished_days, share_progress, welcome_encouragement, notifications_on
+    from public.reading_group_members order by user_id`);
+  await db.close();
+  const [before, after] = rows;
+  return (
+    rows.length === 2 &&
+    before.share_finished_days === false &&
+    before.share_progress === false &&
+    before.welcome_encouragement === false &&
+    before.notifications_on === true &&
+    after.share_finished_days === true &&
+    after.share_progress === true &&
+    after.welcome_encouragement === true &&
+    after.notifications_on === true
+  );
+}
+{
+  const right = await membersBeforeSharing();
+  console.log(`a member from before group_sharing starts with sharing off and notifications on, a later one with all on: ${right ? "PASS" : "FAIL"}`);
+  if (!right) failures += 1;
 }
 
 // ---- 3. deliberately broken variants: each must make the checks it should fail
@@ -417,7 +468,9 @@ if (process.argv.includes("--negative")) {
     // Reading plans (prompt 45, its own migration).
     ["row level security off on the journeys", "off", (sql) => sql.replace("alter table public.reading_journeys enable row level security;", "alter table public.reading_journeys disable row level security;"), [107], READING],
     ["row level security off on the ticks", "off", (sql) => sql.replace("alter table public.reading_progress enable row level security;", "alter table public.reading_progress disable row level security;"), [108], READING],
-    ["the insert policy on journeys takes any row (no with check of the person)", "off", (sql) => sql.replace("create policy reading_journeys_insert_own on public.reading_journeys\n  for insert to authenticated\n  with check (user_id = (select public.requesting_user_id()));", "create policy reading_journeys_insert_own on public.reading_journeys\n  for insert to authenticated\n  with check (true);"), [115], READING],
+    // 2026-12-18: the groups migration (prompt 47) makes the journeys' insert policy last, so the break is made there (one made
+    // in this migration would be repaired by it).
+    ["the insert policy on journeys does not name the person (only the group rules)", "off", (sql) => sql.replace("  with check (\n    user_id = (select public.requesting_user_id())\n    and ((group_id is null and year_one is null) or private.group_journey_allowed(group_id, plan_id, year_one)));", "  with check (\n    (group_id is null and year_one is null) or private.group_journey_allowed(group_id, plan_id, year_one));"), [115], GROUPS],
     ["the app may write user_id (in the insert grant)", "off", (sql) => sql.replace("grant insert (id, plan_id, starts_on) on public.reading_journeys to authenticated;", "grant insert (id, user_id, plan_id, starts_on) on public.reading_journeys to authenticated;"), [111], READING],
     ["the app may move a journey's start (in the update grant)", "off", (sql) => sql.replace("grant update (finished_at) on public.reading_journeys to authenticated;", "grant update (finished_at, starts_on) on public.reading_journeys to authenticated;"), [111], READING],
     ["no limit of three open journeys (no trigger)", "off", dropLine(/create trigger reading_journeys_open_limit\s+before insert on public\.reading_journeys\s+for each row execute function public\.reading_journeys_open_limit\(\);/), [110], READING],
@@ -434,6 +487,112 @@ if (process.argv.includes("--negative")) {
     ["a storage policy lets the app read the spoken readings", "off", (sql) => sql + " create policy bible_audio_read_any on storage.objects for select to authenticated using (bucket_id = 'bible-audio');", [116], AUDIO],
     ["the spoken readings' bucket takes a file of any size", "off", (sql) => sql.replace("false, 26214400, array['audio/wav', 'audio/mpeg']", "false, null, array['audio/wav', 'audio/mpeg']").replace("      file_size_limit = excluded.file_size_limit,", "      file_size_limit = null,"), [116], AUDIO],
     ["the spoken readings' bucket takes a file of any type", "off", (sql) => sql.replace("array['audio/wav', 'audio/mpeg'])", "null)").replace("      allowed_mime_types = excluded.allowed_mime_types;", "      allowed_mime_types = null;"), [116], AUDIO],
+    // Reading groups (prompt 47, its own migration).
+    ["row level security off on the groups", "off", (sql) => sql.replace("alter table public.reading_groups enable row level security;", "alter table public.reading_groups disable row level security;"), [117, 136], GROUPS],
+    ["row level security off on the posts", "off", (sql) => sql.replace("alter table public.reading_group_posts enable row level security;", "alter table public.reading_group_posts disable row level security;"), [117, 119, 136], GROUPS],
+    ["every member row visible to anyone signed in", "off", (sql) => sql.replace("  using (\n    user_id = (select public.requesting_user_id())\n    or (private.is_group_member(group_id) and not private.blocked_either_way(user_id)));", "  using (true);"), [117, 119, 136], GROUPS],
+    ["a member who left cannot see their own row", "off", (sql) => sql.replace("    user_id = (select public.requesting_user_id())\n    or (private.is_group_member(group_id) and not private.blocked_either_way(user_id)));", "    private.is_group_member(group_id) and not private.blocked_either_way(user_id));"), [117], GROUPS],
+    ["posts shown whatever a block says", "off", (sql) => sql.replace("    and not private.reported_by_me(id)\n    and not private.blocked_either_way(user_id));", "    and not private.reported_by_me(id));"), [119], GROUPS],
+    ["member rows shown whatever a block says", "off", (sql) => sql.replace("    or (private.is_group_member(group_id) and not private.blocked_either_way(user_id)));", "    or private.is_group_member(group_id));"), [119], GROUPS],
+    ["hearts shown whatever a block says", "off", (sql) => sql.replace("  using (private.post_visible(post_id) and not private.blocked_either_way(user_id));", "  using (private.post_visible(post_id));"), [119], GROUPS],
+    ["a block hides only one way", "off", (sql) => sql.replace("    where (b.blocker_id = (select public.requesting_user_id()) and b.blocked_id = p_other)\n       or (b.blocker_id = p_other and b.blocked_id = (select public.requesting_user_id())))", "    where b.blocker_id = (select public.requesting_user_id()) and b.blocked_id = p_other)"), [119], GROUPS],
+    ["the blocked person can read the block", "off", (sql) => sql.replace("create policy user_blocks_select_own on public.user_blocks\n  for select to authenticated\n  using (blocker_id = (select public.requesting_user_id()));", "create policy user_blocks_select_own on public.user_blocks\n  for select to authenticated\n  using (blocker_id = (select public.requesting_user_id()) or blocked_id = (select public.requesting_user_id()));"), [119, 127], GROUPS],
+    ["a reported post stays visible to its reporter", "off", (sql) => sql.replace("    and not private.reported_by_me(id)\n", ""), [120], GROUPS],
+    ["a reported post is hidden from everyone", "off", (sql) => sql.replace("    where r.post_id = p_post and r.reporter_id = (select public.requesting_user_id()))", "    where r.post_id = p_post)"), [120], GROUPS],
+    ["a hidden post stays visible", "off", (sql) => sql.replace("  using (\n    hidden_at is null\n    and private.is_group_member(group_id)", "  using (\n    private.is_group_member(group_id)"), [121], GROUPS],
+    ["a heart on any post", "off", (sql) => sql.replace("  with check (user_id = (select public.requesting_user_id()) and private.post_visible(post_id));", "  with check (user_id = (select public.requesting_user_id()));"), [122], GROUPS],
+    ["the app may take back anyone's heart", "off", (sql) => sql.replace("create policy reading_group_hearts_delete_own on public.reading_group_hearts\n  for delete to authenticated\n  using (user_id = (select public.requesting_user_id()));", "create policy reading_group_hearts_delete_own on public.reading_group_hearts\n  for delete to authenticated\n  using (true);"), [122, 136], GROUPS],
+    ["the app may insert a post", "off", (sql) => sql + "\ngrant insert on public.reading_group_posts to authenticated;\ncreate policy reading_group_posts_insert_any on public.reading_group_posts for insert to authenticated with check (true);", [123, 136], GROUPS],
+    ["the app may add itself to a group", "off", (sql) => sql + "\ngrant insert on public.reading_group_members to authenticated;\ncreate policy reading_group_members_insert_own on public.reading_group_members for insert to authenticated with check (user_id = (select public.requesting_user_id()));", [123, 136], GROUPS],
+    ["the app may read its reports", "off", (sql) => sql + "\ngrant select on public.reading_group_reports to authenticated;\ncreate policy reading_group_reports_read_own on public.reading_group_reports for select to authenticated using (reporter_id = (select public.requesting_user_id()));", [123, 136], GROUPS],
+    ["the app may read who was removed", "off", (sql) => sql.replace("grant select (group_id, user_id, display_name, picture_url, joined_at, left_at) on public.reading_group_members", "grant select (group_id, user_id, display_name, picture_url, joined_at, left_at, removed_at) on public.reading_group_members"), [123], GROUPS],
+    ["the app may write its name in groups", "off", (sql) => sql + "\ngrant update (group_name) on public.users_profile to authenticated;", [124], GROUPS],
+    ["the app may lift its own bar", "off", (sql) => sql + "\ngrant update (groups_barred_at) on public.users_profile to authenticated;", [124], GROUPS],
+    ["the app may move a journey into a group", "off", (sql) => sql + "\ngrant update (group_id, year_one) on public.reading_journeys to authenticated;", [125], GROUPS],
+    ["a journey with any group", "off", (sql) => sql.replace("\n    and ((group_id is null and year_one is null) or private.group_journey_allowed(group_id, plan_id, year_one)));", ");"), [126], GROUPS],
+    ["a journey with a group of another plan", "off", (sql) => sql.replace("      and g.plan_id = p_plan\n", ""), [126], GROUPS],
+    ["a journey with another year one than the group's", "off", (sql) => sql.replace("      and extract(year from g.starts_on)::integer = p_year\n", ""), [126], GROUPS],
+    ["a member who left still counts as one", "off", (sql) => sql.replace("m.user_id = (select public.requesting_user_id()) and m.left_at is null)", "m.user_id = (select public.requesting_user_id()))"), [117, 126], GROUPS],
+    ["the app may record a block", "off", (sql) => sql + "\ngrant insert on public.user_blocks to authenticated;\ncreate policy user_blocks_insert_own on public.user_blocks for insert to authenticated with check (blocker_id = (select public.requesting_user_id()));", [127, 136], GROUPS],
+    ["the app may take back anyone's block", "off", (sql) => sql.replace("create policy user_blocks_delete_own on public.user_blocks\n  for delete to authenticated\n  using (blocker_id = (select public.requesting_user_id()));", "create policy user_blocks_delete_own on public.user_blocks\n  for delete to authenticated\n  using (true);"), [127, 136], GROUPS],
+    ["visitors may use the private checks", "off", (sql) => sql.replace("revoke all on schema private from public, anon;", "grant usage on schema private to anon;").replace("revoke all on function private.is_group_member(uuid) from public, anon;", "grant execute on function private.is_group_member(uuid) to anon;"), [128, 137], GROUPS],
+    ["the private checks in the public schema", "off", (sql) => sql.replace("create schema if not exists private;\nrevoke all on schema private from public, anon;\ngrant usage on schema private to authenticated, service_role;\n", "").replaceAll("private.", "public."), [128, 137], GROUPS],
+    ["a private check runs as the caller", "off", (sql) => sql.replace("create or replace function private.blocked_either_way(p_other text)\nreturns boolean\nlanguage sql\nstable\nsecurity definer", "create or replace function private.blocked_either_way(p_other text)\nreturns boolean\nlanguage sql\nstable\nsecurity invoker"), [119, 137], GROUPS],
+    ["a private check without its empty search path", "off", (sql) => sql.replace("create or replace function private.reported_by_me(p_post uuid)\nreturns boolean\nlanguage sql\nstable\nsecurity definer\nset search_path = ''\n", "create or replace function private.reported_by_me(p_post uuid)\nreturns boolean\nlanguage sql\nstable\nsecurity definer\n"), [137], GROUPS],
+    ["the app may create a group by itself", "off", (sql) => sql + "\ngrant execute on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date) to authenticated;", [129], GROUPS],
+    ["the app may join a group by itself", "off", (sql) => sql + "\ngrant execute on function public.join_reading_group(text, uuid, text, text, date, uuid) to authenticated;", [129], GROUPS],
+    ["the app may remove a member by itself", "off", (sql) => sql + "\ngrant execute on function public.leave_reading_group(text, uuid, boolean, boolean) to authenticated;", [129], GROUPS],
+    ["visitors may bar a person", "off", (sql) => sql + "\ngrant execute on function public.bar_from_reading_groups(text) to anon;", [129], GROUPS],
+    ["no rule for replies (no trigger)", "off", (sql) => sql.replace("create trigger reading_group_posts_reply_check\n  before insert or update of parent_id, group_id, day on public.reading_group_posts\n  for each row execute function public.reading_group_posts_reply_check();", ""), [130], GROUPS],
+    ["a reply to a reply", "off", (sql) => sql.replace("and p.day = new.day and p.parent_id is null) then", "and p.day = new.day) then"), [130], GROUPS],
+    ["a reply on another day", "off", (sql) => sql.replace("and p.group_id = new.group_id and p.day = new.day and", "and p.group_id = new.group_id and"), [130], GROUPS],
+    ["a reply in another group", "off", (sql) => sql.replace("where p.id = new.parent_id and p.group_id = new.group_id and", "where p.id = new.parent_id and"), [130], GROUPS],
+    ["replies outlive their post", "off", (sql) => sql.replace("  parent_id  uuid        references public.reading_group_posts (id) on delete cascade,", "  parent_id  uuid        references public.reading_group_posts (id),"), [130], GROUPS],
+    ["create takes a plan the person already follows", "off", (sql) => sql.replace("    if exists (select 1 from public.reading_journeys r\n               where r.user_id = p_user and r.plan_id = p_plan and r.finished_at is null) then\n      return 'plan_running';\n    end if;\n", ""), [131], GROUPS],
+    ["create takes a code already in use", "off", (sql) => sql.replace("  if exists (select 1 from public.reading_groups g where g.invite_code = p_code) then\n    return 'code_taken';\n  end if;\n", ""), [131], GROUPS],
+    ["create moves a journey from its group", "off", (sql) => sql.replace("    if j.group_id is not null then return 'journey_grouped'; end if;\n", ""), [131], GROUPS],
+    ["create starts the group on a journey's own start when it kept another year one", "off", (sql) => sql.replace("    g_start := case when j.year_one is null or j.year_one = extract(year from j.starts_on)::integer\n                    then j.starts_on else make_date(j.year_one, 1, 1) end;", "    g_start := j.starts_on;"), [131], GROUPS],
+    ["the 51st member joins", "off", (sql) => sql.replace("where r.group_id = p_group and r.left_at is null) >= 50 then", "where r.group_id = p_group and r.left_at is null) >= 51 then"), [132], GROUPS],
+    ["a removed member joins again", "off", (sql) => sql.replace("  if found and m.removed_at is not null then return 'removed'; end if;\n", ""), [132], GROUPS],
+    ["a joined journey's year one from the day of joining", "off", (sql) => sql.replace("values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, g_year);", "values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, extract(year from p_today)::integer);"), [132], GROUPS],
+    ["a join before the group's start starts that day", "off", (sql) => sql.replace("greatest(g.starts_on, p_today)", "p_today"), [132], GROUPS],
+    ["a journey on another day than the group is linked", "off", (sql) => sql.replace("    if (coalesce(j.year_one, extract(year from j.starts_on)::integer) - g_year) % years <> 0 then\n      return 'other_year';\n    end if;\n", ""), [132], GROUPS],
+    ["a journey that reads with another group is taken", "off", (sql) => sql.replace("    if j.group_id is not null then return 'other_group'; end if;\n", ""), [132], GROUPS],
+    ["a join past three running plans (the function's own answer)", "off", (sql) => sql.replace("      return 'plan_limit';\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id", "      null;\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id"), [132], GROUPS],
+    ["leaving deletes the journey without stop", "off", (sql) => sql.replace("  if coalesce(p_stop, false) then\n", "  if true then\n"), [133], GROUPS],
+    ["leaving keeps the journey in the group", "off", (sql) => sql.replace("  update public.reading_journeys set group_id = null where user_id = p_user and group_id = p_group;\n", ""), [133, 134], GROUPS],
+    ["a leader who leaves keeps the group", "off", (sql) => sql.replace("    update public.reading_groups set leader_id = next_leader where id = p_group;\n", ""), [133, 134], GROUPS],
+    ["the group goes to the newest member", "off", (sql) => sql.replace("      order by r.joined_at, r.user_id\n", "      order by r.joined_at desc, r.user_id\n"), [133], GROUPS],
+    ["a group with no member stays", "off", (sql) => sql.replace("      delete from public.reading_groups where id = p_group;\n      return 'deleted';", "      return 'deleted';"), [133], GROUPS],
+    ["release hands nothing on", "off", (sql) => sql.replace("    perform public.leave_reading_group(p_user, g, false, false);", "    null;"), [134, 135], GROUPS],
+    ["a barred person stays in their groups", "off", (sql) => sql.replace("    perform public.leave_reading_group(p_user, g, false, true);", "    null;"), [134], GROUPS],
+    ["a leader's account may go before its groups (cascade)", "off", (sql) => sql.replace("  leader_id   text        not null references public.users_profile (id) on delete restrict,", "  leader_id   text        not null references public.users_profile (id) on delete cascade,"), [135], GROUPS],
+    ["posts stay when their writer's account goes", "off", (sql) => sql.replace("  user_id    text        not null references public.users_profile (id) on delete cascade,\n  day        integer     not null,", "  user_id    text        not null references public.users_profile (id),\n  day        integer     not null,"), [135], GROUPS],
+    ["blocks stay when the blocker's account goes", "off", (sql) => sql.replace("  blocker_id   text        not null references public.users_profile (id) on delete cascade,", "  blocker_id   text        not null references public.users_profile (id),"), [135], GROUPS],
+    ["reports stay when the reporter's account goes", "off", (sql) => sql.replace("  reporter_id      text        not null references public.users_profile (id) on delete cascade,", "  reporter_id      text        not null references public.users_profile (id),"), [135], GROUPS],
+    // A function gives the new text as it is: in a replacement string, "$'" would put the rest of the migration there.
+    ["an invitation code with look-alikes", "off", (sql) => sql.replace("check (invite_code ~ '^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$')", () => "check (invite_code ~ '^[A-Za-z0-9]{7,8}$')"), [138], GROUPS],
+    ["a post of any length", "off", (sql) => sql.replace("check (char_length(body) between 1 and 1000)", "check (char_length(body) >= 0)"), [138], GROUPS],
+    ["a picture from anywhere", "off", (sql) => sql.replace("picture_url ~ '^https://img\\.clerk\\.com/[^[:space:]]+$'", "picture_url ~ '^http'"), [138], GROUPS],
+    ["a person may block themselves", "off", (sql) => sql.replace(",\n  constraint user_blocks_not_self check (blocker_id <> blocked_id)", ""), [138], GROUPS],
+    ["a report of a post and a member at once", "off", (sql) => sql.replace("check (num_nonnulls(post_id, reported_user_id) = 1)", "check (num_nonnulls(post_id, reported_user_id) >= 0)"), [138], GROUPS],
+    ["ON: the group tables keep the API roles' default grants", "on", dropLine("revoke all on public.reading_groups, public.reading_group_members, public.reading_group_posts, public.reading_group_hearts,\n  public.reading_group_reports, public.user_blocks from public, anon, authenticated;"), [123, 128], GROUPS],
+    ["ON: the group functions keep the API roles' default grants", "on", dropLine("revoke all on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date)\n  from public, anon, authenticated;"), [129], GROUPS],
+    // Prompt 48: sharing, encouragement and push tokens (their own migration).
+    ["a finished day kept while its switch is off", "off", (sql) => sql.replace("check (share_finished_days or finished_on is null)", "check (true)"), [139], SHARING],
+    ["a count of days kept while its switch is off", "off", (sql) => sql.replace("check ((share_progress or days_read is null) and (days_read is null or days_read between 0 and 1460))", "check (days_read is null or days_read between 0 and 1460)"), [139], SHARING],
+    ["any count of days", "off", (sql) => sql.replace("days_read between 0 and 1460", "days_read >= -1000000"), [147], SHARING],
+    ["the app may read a member's switches", "off", (sql) => sql.replace("grant select (welcome_encouragement, finished_on, days_read) on public.reading_group_members to authenticated;", "grant select (welcome_encouragement, finished_on, days_read, share_finished_days, share_progress, notifications_on) on public.reading_group_members to authenticated;"), [140], SHARING],
+    ["the app may write its facts", "off", (sql) => sql + "\ngrant update (finished_on, days_read) on public.reading_group_members to authenticated;", [140], SHARING],
+    ["a former member keeps their facts (no trigger)", "off", (sql) => sql.replace("create trigger reading_group_members_former_facts\n  before insert or update on public.reading_group_members\n  for each row execute function public.reading_group_members_former_facts();", ""), [141], SHARING],
+    ["the trigger keeps a former member's facts", "off", (sql) => sql.replace("  if new.left_at is not null then", "  if false then"), [141], SHARING],
+    ["an encouragement read by the whole group", "off", (sql) => sql.replace("  using (\n    private.is_group_member(group_id)\n    and ((sender_id = (select public.requesting_user_id()) and not private.blocked_either_way(recipient_id))\n      or (recipient_id = (select public.requesting_user_id()) and not private.blocked_either_way(sender_id))));", "  using (private.is_group_member(group_id));"), [142, 146], SHARING],
+    ["an encouragement read by anyone signed in", "off", (sql) => sql.replace("  using (\n    private.is_group_member(group_id)\n    and ((sender_id = (select public.requesting_user_id()) and not private.blocked_either_way(recipient_id))\n      or (recipient_id = (select public.requesting_user_id()) and not private.blocked_either_way(sender_id))));", "  using (true);"), [142, 146], SHARING],
+    ["an encouragement read whatever a block says", "off", (sql) => sql.replace("(sender_id = (select public.requesting_user_id()) and not private.blocked_either_way(recipient_id))\n      or (recipient_id = (select public.requesting_user_id()) and not private.blocked_either_way(sender_id))", "sender_id = (select public.requesting_user_id())\n      or recipient_id = (select public.requesting_user_id())"), [142, 146], SHARING],
+    ["a former member still reads their encouragements", "off", (sql) => sql.replace("    private.is_group_member(group_id)\n    and ((sender_id", "    ((sender_id"), [142, 146], SHARING],
+    ["the app may insert an encouragement", "off", (sql) => sql + "\ngrant insert on public.group_encouragements to authenticated;\ncreate policy group_encouragements_insert_own on public.group_encouragements for insert to authenticated with check (sender_id = (select public.requesting_user_id()));", [143, 146], SHARING],
+    ["the app may read its push tokens", "off", (sql) => sql + "\ngrant select on public.push_tokens to authenticated;\ncreate policy push_tokens_select_own on public.push_tokens for select to authenticated using (user_id = (select public.requesting_user_id()));", [143, 146], SHARING],
+    ["row level security off on push tokens", "off", (sql) => sql.replace("alter table public.push_tokens enable row level security;", "alter table public.push_tokens disable row level security;"), [146], SHARING],
+    ["the app may send an encouragement by itself", "off", (sql) => sql + "\ngrant execute on function public.send_group_encouragement(text, uuid, text, text) to authenticated;", [143], SHARING],
+    ["a second encouragement within 24 hours", "off", (sql) => sql.replace("  if exists (select 1 from public.group_encouragements e\n             where e.group_id = p_group and e.sender_id = p_sender and e.recipient_id = p_recipient\n               and e.sent_at > now() - interval '24 hours') then\n    return 'already';\n  end if;\n", ""), [144], SHARING],
+    ["the 24 hours count every sender's encouragement", "off", (sql) => sql.replace("where e.group_id = p_group and e.sender_id = p_sender and e.recipient_id = p_recipient", "where e.group_id = p_group and e.recipient_id = p_recipient"), [144], SHARING],
+    ["encouragement for a member who does not welcome it", "off", (sql) => sql.replace("  if not exists (select 1 from public.reading_group_members m\n                 where m.group_id = p_group and m.user_id = p_recipient and m.welcome_encouragement) then\n    return 'not_welcome';\n  end if;\n", ""), [144], SHARING],
+    ["encouragement between people who blocked each other", "off", (sql) => sql.replace("  if exists (select 1 from public.user_blocks b\n             where (b.blocker_id = p_sender and b.blocked_id = p_recipient)\n                or (b.blocker_id = p_recipient and b.blocked_id = p_sender)) then\n    return 'blocked';\n  end if;\n", ""), [144], SHARING],
+    ["a block stops encouragement only one way", "off", (sql) => sql.replace("\n                or (b.blocker_id = p_recipient and b.blocked_id = p_sender)) then", ") then"), [144], SHARING],
+    ["a former member sends encouragement", "off", (sql) => sql.replace("    where m.group_id = p_group and m.user_id = p_sender and m.left_at is null\n    for update;", "    where m.group_id = p_group and m.user_id = p_sender\n    for update;"), [144], SHARING],
+    ["encouragement for a former member", "off", (sql) => sql.replace("where m.group_id = p_group and m.user_id = p_recipient and m.left_at is null) then", "where m.group_id = p_group and m.user_id = p_recipient) then"), [144], SHARING],
+    ["the function lets a member encourage themselves", "off", (sql) => sql.replace("  if p_recipient = p_sender then return 'no_recipient'; end if;\n", ""), [144], SHARING],
+    ["an encouragement to oneself (no check)", "off", (sql) => sql.replace(",\n  constraint group_encouragements_not_self check (sender_id <> recipient_id)", ""), [147], SHARING],
+    ["an encouragement of any words", "off", (sql) => sql.replace("check (line in ('keep_going', 'praying', 'together'))", "check (line <> '')"), [147], SHARING],
+    ["a push token of any shape", "off", (sql) => sql.replace("char_length(token) <= 200 and token ~ ", "char_length(token) <= 1000 or token ~ "), [147], SHARING],
+    ["a push token for another platform", "off", (sql) => sql.replace("check (platform = 'ios')", "check (platform in ('ios', 'android'))"), [147], SHARING],
+    ["push tokens stay when their account goes", "off", (sql) => sql.replace("  user_id        text        not null references public.users_profile (id) on delete cascade,", "  user_id        text        not null references public.users_profile (id),"), [145], SHARING],
+    ["encouragements stay when their receiver's account goes", "off", (sql) => sql.replace("  recipient_id text        not null references public.users_profile (id) on delete cascade,", "  recipient_id text        not null references public.users_profile (id),"), [145], SHARING],
+    ["the encouragement function runs as its owner", "off", (sql) => sql.replace("function public.send_group_encouragement(p_sender text, p_group uuid, p_recipient text, p_line text)\nreturns text\nlanguage plpgsql\nsecurity invoker", "function public.send_group_encouragement(p_sender text, p_group uuid, p_recipient text, p_line text)\nreturns text\nlanguage plpgsql\nsecurity definer"), [146], SHARING],
+    ["a new member starts with sharing off", "off", (sql) => sql.replace("alter table public.reading_group_members alter column share_finished_days set default true;\nalter table public.reading_group_members alter column share_progress set default true;\nalter table public.reading_group_members alter column welcome_encouragement set default true;\n", ""), [148], SHARING],
+    ["notifications start off", "off", (sql) => sql.replace("notifications_on boolean not null default true", "notifications_on boolean not null default false"), [148], SHARING],
+    ["ON: the new tables keep the API roles' default grants", "on", dropLine("revoke all on public.group_encouragements, public.push_tokens from public, anon, authenticated;"), [143], SHARING],
+    ["ON: the encouragement function keeps the API roles' default grants", "on", dropLine("revoke all on function public.send_group_encouragement(text, uuid, text, text) from public, anon, authenticated;"), [143], SHARING],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],
@@ -473,6 +632,21 @@ if (process.argv.includes("--negative")) {
     }
     console.log(`  ${label.padEnd(66)} ${outcome}`);
     await db.close();
+  }
+  // Prompt 48: the members already there must start with sharing off. A migration that adds the three switches on is caught by
+  // section 2b's own check.
+  {
+    const label = "existing members start with sharing on";
+    const broken = (sql) => sql.replace(/(share_finished_days|share_progress|welcome_encouragement) boolean not null default false/g, "$1 boolean not null default true");
+    const original = read(`migrations/${SHARING}`);
+    if (broken(original) === original) {
+      console.log(`  ${label.padEnd(66)} RUNNER BUG: the variant changed nothing`);
+      failures += 1;
+    } else {
+      const right = await membersBeforeSharing(broken);
+      console.log(`  ${label.padEnd(66)} ${right ? "MISSED" : "CAUGHT"}  (section 2b's check)`);
+      if (right) failures += 1;
+    }
   }
 }
 

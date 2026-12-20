@@ -226,6 +226,58 @@ from (
                               where schemaname = 'storage' and tablename = 'objects'
                                 and (coalesce(qual, '') like '%bible-audio%' or coalesce(with_check, '') like '%bible-audio%'))::text
                   from storage.buckets where id = 'bible-audio'),
-                 'bucket bible-audio: absent'))
+                 'bucket bible-audio: absent')),
+    -- Only catalog functions and privilege checks read the new tables, so this row parses on a database without them.
+    (27, 'Reading groups (prompt 47)',
+        case
+          when to_regclass('public.reading_groups') is null then 'absent'
+          else 'row level security on '
+               || (select count(*) from pg_class c
+                    where c.relrowsecurity
+                      and c.oid in (to_regclass('public.reading_groups'), to_regclass('public.reading_group_members'),
+                                    to_regclass('public.reading_group_posts'), to_regclass('public.reading_group_hearts'),
+                                    to_regclass('public.reading_group_reports'), to_regclass('public.user_blocks')))::text
+               || ' of 6 tables, the app may read: '
+               || coalesce(nullif((select string_agg(t.name, ', ' order by t.name)
+                                   from (values ('reading_groups'), ('reading_group_members'), ('reading_group_posts'),
+                                                ('reading_group_hearts'), ('reading_group_reports'), ('user_blocks')) as t (name)
+                                   where to_regclass('public.' || t.name) is not null
+                                     and has_any_column_privilege('authenticated', 'public.' || t.name, 'select')), ''),
+                           'nothing')
+               || ', visitors may touch: '
+               || coalesce(nullif((select string_agg(t.name, ', ' order by t.name)
+                                   from (values ('reading_groups'), ('reading_group_members'), ('reading_group_posts'),
+                                                ('reading_group_hearts'), ('reading_group_reports'), ('user_blocks')) as t (name)
+                                   where to_regclass('public.' || t.name) is not null
+                                     and has_any_column_privilege('anon', 'public.' || t.name, 'select, insert, update')),
+                                  ''), 'nothing')
+               || ', private checks run as their owner: '
+               || (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                    where n.nspname = 'private' and p.prosecdef)::text
+               || ', journeys gained: '
+               || coalesce((select string_agg(column_name, ', ' order by column_name) from information_schema.columns
+                             where table_schema = 'public' and table_name = 'reading_journeys'
+                               and column_name in ('group_id', 'year_one')), 'nothing')
+        end),
+    -- Prompt 48: the same, for sharing, encouragement and push tokens (catalog functions only, so it parses without them).
+    (28, 'Group sharing and push (prompt 48)',
+        case
+          when to_regclass('public.push_tokens') is null then 'absent'
+          else 'row level security on '
+               || (select count(*) from pg_class c
+                    where c.relrowsecurity
+                      and c.oid in (to_regclass('public.group_encouragements'), to_regclass('public.push_tokens')))::text
+               || ' of 2 tables, the app may read push tokens: '
+               || case when has_any_column_privilege('authenticated', 'public.push_tokens', 'select') then 'yes' else 'no' end
+               || ', the app may read a member''s switches: '
+               || case when has_column_privilege('authenticated', 'public.reading_group_members', 'notifications_on', 'select')
+                         or has_column_privilege('authenticated', 'public.reading_group_members', 'share_progress', 'select')
+                       then 'yes' else 'no' end
+               || ', members gained: '
+               || coalesce((select string_agg(column_name, ', ' order by column_name) from information_schema.columns
+                             where table_schema = 'public' and table_name = 'reading_group_members'
+                               and column_name in ('share_finished_days', 'share_progress', 'welcome_encouragement',
+                                                   'notifications_on', 'finished_on', 'days_read')), 'nothing')
+        end)
 ) as checks (position, item, found)
 order by position;

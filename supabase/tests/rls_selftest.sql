@@ -51,6 +51,25 @@
 -- 2026-12-17 (prompt 46, supabase/migrations/20261217150000_bible_audio.sql): check 116 proves the spoken readings' bucket:
 -- private, WAV and MP3 up to 25 MB, with no storage policy naming it (only the server writes and reads it, and the app is handed
 -- a short-lived link). Run it after that migration.
+--
+-- 2026-12-18 (prompt 47, supabase/migrations/20261218120000_reading_groups.sql): checks 117 to 138 prove the reading groups: a
+-- person outside a group sees nothing of it; a member sees their group, its members (former ones too, for their names) and its
+-- posts and hearts; a block hides each one's posts, hearts and member row from the other and only the blocker reads it; a
+-- reported post is hidden from its reporter alone and a hidden post from everyone; hearts on posts a member can see; the app
+-- writing no group, member, post, report or block and reading no report; only the server writing a person's name in groups,
+-- their bar and a journey's group; the app's group journey (Decision 21) only with the right group, plan and year one; visitors
+-- touching nothing; only the server running the group functions; replies one level deep; the server's functions (create,
+-- join, leave, release, bar) with every answer they give; the cascade from the account; the policies' shape; the private
+-- checks; and the columns' own rules. Every group fixture is made in a rolled-back setup (a group's leader cannot be deleted
+-- before the group is handed on). Run it after that migration.
+--
+-- 2026-12-19 (prompt 48, supabase/migrations/20261219120000_group_sharing.sql): checks 139 to 148 prove sharing and
+-- encouragement: a fact refused while its switch is off; a member's welcome and two facts read by their group, and their
+-- switches by the server alone; a member who leaves or is removed keeping no fact; an encouragement read only by its sender
+-- and its receiver while both are in the group with no block either way; only the server writing an encouragement or touching
+-- a push token; every answer of send_group_encouragement; the cascade from the account; the policies' and the functions'
+-- shape; the columns' own rules; and a new member's switches on. That the members already there start with sharing off is
+-- proven by run-in-pglite.mjs (a member made before the migration). Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -233,6 +252,37 @@ as $$
   select (((now() at time zone tz)::date - days_ago) + time '12:00') at time zone tz
 $$;
 
+-- Prompt 47: runs the setup statements as the table owner, then one call of a server function as service_role, then a query
+-- as the owner (which sees every row), and answers '<the call's answer>|<the query's value>' ('null' for either when there is
+-- none), or the SQLSTATE of the error. It always rolls back.
+create or replace function pg_temp.call_then(setup text[], call text, query text)
+returns text
+language plpgsql
+as $$
+declare
+  stmt text;
+  answer text;
+  v text;
+begin
+  begin
+    foreach stmt in array coalesce(setup, '{}'::text[]) loop
+      execute stmt;
+    end loop;
+    set local role service_role;
+    perform set_config('request.jwt.claims', '{}', true);
+    execute call into answer;
+    reset role;
+    execute query into v;
+    raise exception 'rollback:%', coalesce(nullif(answer, ''), 'null') || '|' || coalesce(v, 'null') using errcode = 'P0001';
+  exception when others then
+    if sqlstate = 'P0001' and sqlerrm like 'rollback:%' then
+      return substr(sqlerrm, 10);
+    end if;
+    return sqlstate;
+  end;
+end
+$$;
+
 do $$
 declare
   claims_a constant text := '{"sub":"selftest_a","role":"authenticated"}';
@@ -263,9 +313,77 @@ declare
   static_ok boolean;
   live boolean;
   note text;
+  -- Prompt 47: reading groups. Group one (traditional-order, from today) is led by a, with b and c (c joined before b); group
+  -- two (the same plan) is d's alone. a and b each wrote a post in group one and hearted the other's; d wrote one in group two
+  -- and hearted it. Nothing here is ever left behind: every setup is rolled back with its check.
+  claims_b constant text := '{"sub":"selftest_b","role":"authenticated"}';
+  claims_c constant text := '{"sub":"selftest_c","role":"authenticated"}';
+  claims_d constant text := '{"sub":"selftest_d","role":"authenticated"}';
+  groups_setup constant text := $q$
+    insert into public.users_profile (id) values ('selftest_c'), ('selftest_d');
+    insert into public.reading_groups (id, name, plan_id, starts_on, leader_id, invite_code) values
+      ('9a000000-0000-4000-8000-000000000001', 'Group one', 'traditional-order', current_date, 'selftest_a', 'TESTAAA2'),
+      ('9a000000-0000-4000-8000-000000000002', 'Group two', 'traditional-order', current_date, 'selftest_d', 'TESTBBB3');
+    insert into public.reading_group_members (group_id, user_id, display_name, joined_at) values
+      ('9a000000-0000-4000-8000-000000000001', 'selftest_a', 'A', now() - interval '3 days'),
+      ('9a000000-0000-4000-8000-000000000001', 'selftest_b', 'B', now() - interval '1 day'),
+      ('9a000000-0000-4000-8000-000000000001', 'selftest_c', 'C', now() - interval '2 days'),
+      ('9a000000-0000-4000-8000-000000000002', 'selftest_d', 'D', now() - interval '1 day');
+    insert into public.reading_group_posts (id, group_id, user_id, day, body) values
+      ('9b000000-0000-4000-8000-000000000001', '9a000000-0000-4000-8000-000000000001', 'selftest_a', 1, 'a post by a'),
+      ('9b000000-0000-4000-8000-000000000002', '9a000000-0000-4000-8000-000000000001', 'selftest_b', 1, 'a post by b'),
+      ('9b000000-0000-4000-8000-000000000003', '9a000000-0000-4000-8000-000000000002', 'selftest_d', 1, 'a post by d');
+    insert into public.reading_group_hearts (post_id, user_id) values
+      ('9b000000-0000-4000-8000-000000000001', 'selftest_b'),
+      ('9b000000-0000-4000-8000-000000000002', 'selftest_a'),
+      ('9b000000-0000-4000-8000-000000000003', 'selftest_d')$q$;
+  -- A two-year group that began on January 1 of last year, and a group that begins on January 1 of next year, both a's alone.
+  more_groups constant text := $q$
+    insert into public.reading_groups (id, name, plan_id, starts_on, leader_id, invite_code) values
+      ('9a000000-0000-4000-8000-000000000003', 'Two years', 'traditional-order-2-year',
+       make_date(extract(year from current_date)::integer - 1, 1, 1), 'selftest_a', 'TESTDDD5'),
+      ('9a000000-0000-4000-8000-000000000004', 'Next year', 'chronological-1-year',
+       make_date(extract(year from current_date)::integer + 1, 1, 1), 'selftest_a', 'TESTEEE6');
+    insert into public.reading_group_members (group_id, user_id, display_name) values
+      ('9a000000-0000-4000-8000-000000000003', 'selftest_a', 'A'),
+      ('9a000000-0000-4000-8000-000000000004', 'selftest_a', 'A')$q$;
+  c_left constant text := $q$update public.reading_group_members set left_at = now()
+    where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$;
+  journey_b_g1 constant text := $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)
+    values ('e2000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date,
+            '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer)$q$;
+  block_a_b constant text := $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name)
+    values ('selftest_a', 'selftest_b', 'B')$q$;
+  report_p2_by_c constant text := $q$insert into public.reading_group_reports (reporter_id, group_id, post_id, reason)
+    values ('selftest_c', '9a000000-0000-4000-8000-000000000001', '9b000000-0000-4000-8000-000000000002', 'unkind')$q$;
+  hide_p2 constant text := $q$update public.reading_group_posts set hidden_at = now()
+    where id = '9b000000-0000-4000-8000-000000000002'$q$;
+  four_counts constant text := $q$select (select count(*) from public.reading_groups)
+    || ',' || (select count(*) from public.reading_group_members)
+    || ',' || (select count(*) from public.reading_group_posts)
+    || ',' || (select count(*) from public.reading_group_hearts)$q$;
+  g1_members constant text := $q$select count(*)::text from public.reading_group_members
+    where group_id = '9a000000-0000-4000-8000-000000000001' and left_at is null$q$;
+  group_count constant text := 'select count(*)::text from public.reading_groups';
+  -- Prompt 48: c shares a finished day and three days read in group one; b encouraged a there; a and b each have a phone.
+  facts_c constant text := $q$update public.reading_group_members set finished_on = current_date, days_read = 3
+    where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$;
+  encourage_b_a constant text := $q$insert into public.group_encouragements (id, group_id, sender_id, recipient_id, line)
+    values ('9c000000-0000-4000-8000-000000000001', '9a000000-0000-4000-8000-000000000001', 'selftest_b', 'selftest_a',
+            'praying')$q$;
+  tokens_a_b constant text := $q$insert into public.push_tokens (token, user_id) values
+    ('ExponentPushToken[selftest-a]', 'selftest_a'), ('ExponentPushToken[selftest-b]', 'selftest_b')$q$;
+  c_facts constant text := $q$select coalesce(finished_on::text, 'null') || ',' || coalesce(days_read::text, 'null')
+    from public.reading_group_members
+    where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$;
+  encouragements constant text := 'select count(*)::text from public.group_encouragements';
+  send_b_a constant text := $q$select public.send_group_encouragement('selftest_b', '9a000000-0000-4000-8000-000000000001',
+    'selftest_a', 'praying')$q$;
 begin
   -- Fixtures, made as the table owner (which bypasses the app's grants and row level security): two users, one entry
   -- and one affirmation each.
+  -- A group led by a self-test user goes first (its leader cannot be deleted before it; the checks leave none).
+  delete from public.reading_groups where leader_id like 'selftest\_%';
   delete from public.users_profile where id like 'selftest\_%';
   insert into public.users_profile (id) values ('selftest_a'), ('selftest_b');
   insert into public.journal_entries
@@ -1920,8 +2038,850 @@ begin
                     where schemaname = 'storage' and tablename = 'objects'
                       and (coalesce(qual, '') like '%bible-audio%' or coalesce(with_check, '') like '%bible-audio%')));
 
+  -- ===== Reading groups (prompt 47) =====
+
+  -- Outside a group: nothing of it, whatever the person knows of it. A member who left keeps only their own row.
+  insert into rls_results values (117, 'a person outside a group sees nothing of it: not the group, its members, its posts or their hearts',
+    pg_temp.value_as('authenticated', claims_d, array[groups_setup],
+      $q$select (select count(*) from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001')
+             || ',' || (select count(*) from public.reading_group_members
+                         where group_id = '9a000000-0000-4000-8000-000000000001')
+             || ',' || (select count(*) from public.reading_group_posts
+                         where group_id = '9a000000-0000-4000-8000-000000000001')
+             || ',' || (select count(*) from public.reading_group_hearts
+                         where post_id in ('9b000000-0000-4000-8000-000000000001', '9b000000-0000-4000-8000-000000000002'))$q$)
+      = 'ok:0,0,0,0'
+    and pg_temp.value_as('authenticated', claims_n, array[groups_setup], four_counts) = 'ok:0,0,0,0'
+    and pg_temp.value_as('authenticated', claims_c, array[groups_setup, c_left], four_counts) = 'ok:0,1,0,0');
+
+  insert into rls_results values (118, 'a member sees their group, its members (one who left too, for their name) and its posts and hearts, and nothing of another group',
+    pg_temp.value_as('authenticated', claims_b, array[groups_setup],
+      four_counts || $q$ || ',' || (select string_agg(name, ' ') from public.reading_groups)$q$) = 'ok:1,3,2,2,Group one'
+    and pg_temp.value_as('authenticated', claims_d, array[groups_setup], four_counts) = 'ok:1,1,1,1'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, c_left],
+      'select count(*)::text from public.reading_group_members') = 'ok:3');
+
+  -- a blocked b: neither sees the other's post, hearts or member row, and only a can read the block. c, in no block, sees both.
+  insert into rls_results values (119, 'a block hides each one''s posts, hearts and member row from the other, both ways, and only the blocker reads it',
+    pg_temp.value_as('authenticated', claims_a, array[groups_setup, block_a_b],
+      $q$select (select string_agg(user_id, ' ' order by user_id) from public.reading_group_posts)
+             || ',' || (select count(*) from public.reading_group_hearts)
+             || ',' || (select string_agg(user_id, ' ' order by user_id) from public.reading_group_members)
+             || ',' || (select count(*) from public.user_blocks)$q$) = 'ok:selftest_a,0,selftest_a selftest_c,1'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, block_a_b],
+      $q$select (select string_agg(user_id, ' ' order by user_id) from public.reading_group_posts)
+             || ',' || (select count(*) from public.reading_group_hearts)
+             || ',' || (select string_agg(user_id, ' ' order by user_id) from public.reading_group_members)
+             || ',' || (select count(*) from public.user_blocks)$q$) = 'ok:selftest_b,0,selftest_b selftest_c,0'
+    and pg_temp.value_as('authenticated', claims_c, array[groups_setup, block_a_b],
+      $q$select (select count(*) from public.reading_group_posts) || ',' || (select count(*) from public.reading_group_hearts)$q$)
+      = 'ok:2,2');
+
+  -- c reported b's post: c no longer sees it or its heart; a and b still do. Reporting a member hides nothing.
+  insert into rls_results values (120, 'a reported post, and its hearts, are hidden from the member who reported it and from no one else',
+    pg_temp.value_as('authenticated', claims_c, array[groups_setup, report_p2_by_c],
+      $q$select (select string_agg(user_id, ' ' order by user_id) from public.reading_group_posts)
+             || ',' || (select count(*) from public.reading_group_hearts)$q$) = 'ok:selftest_a,1'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, report_p2_by_c],
+      'select count(*)::text from public.reading_group_posts') = 'ok:2'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, report_p2_by_c],
+      'select count(*)::text from public.reading_group_posts') = 'ok:2'
+    and pg_temp.value_as('authenticated', claims_c, array[groups_setup,
+      $q$insert into public.reading_group_reports (reporter_id, group_id, reported_user_id, reason)
+         values ('selftest_c', '9a000000-0000-4000-8000-000000000001', 'selftest_b', 'spam')$q$],
+      'select count(*)::text from public.reading_group_posts') = 'ok:2');
+
+  insert into rls_results values (121, 'a post GraceHush hid (at the third report, or by hand) is hidden from everyone, its writer too, with its hearts',
+    pg_temp.value_as('authenticated', claims_a, array[groups_setup, hide_p2],
+      'select count(*)::text from public.reading_group_posts') = 'ok:1'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, hide_p2],
+      'select count(*)::text from public.reading_group_posts') = 'ok:1'
+    and pg_temp.value_as('authenticated', claims_c, array[groups_setup, hide_p2],
+      $q$select (select count(*) from public.reading_group_posts) || ',' || (select count(*) from public.reading_group_hearts)$q$)
+      = 'ok:1,1');
+
+  insert into rls_results values (122, 'a member hearts a post they can see, never one of another group or one hidden from them, once, and takes back only their own',
+    pg_temp.try_as('authenticated', claims_c, groups_setup,
+      $q$insert into public.reading_group_hearts (post_id) values ('9b000000-0000-4000-8000-000000000001')$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup,
+      $q$insert into public.reading_group_hearts (post_id) values ('9b000000-0000-4000-8000-000000000003')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_c, groups_setup || ';' || report_p2_by_c,
+      $q$insert into public.reading_group_hearts (post_id) values ('9b000000-0000-4000-8000-000000000002')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_c, groups_setup,
+      $q$insert into public.reading_group_hearts (post_id, user_id)
+         values ('9b000000-0000-4000-8000-000000000001', 'selftest_a')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_group_hearts (post_id) values ('9b000000-0000-4000-8000-000000000001')$q$) = '23505'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup, 'delete from public.reading_group_hearts') = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup,
+      $q$delete from public.reading_group_hearts where user_id = 'selftest_b'$q$) = 'ok:0'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup,
+      'update public.reading_group_hearts set created_at = now()') = '42501');
+
+  -- Every write but a heart goes through the server's functions; reports are the server's alone; the app reads neither who was
+  -- removed nor what was hidden.
+  all_ok := true;
+  foreach stmt in array array[
+    $q$insert into public.reading_group_posts (group_id, day, body)
+       values ('9a000000-0000-4000-8000-000000000001', 1, 'words')$q$,
+    $q$insert into public.reading_group_members (group_id, user_id, display_name)
+       values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', 'A')$q$,
+    $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+       values ('A group', 'traditional-order', current_date, 'selftest_a', 'TESTCCC4')$q$,
+    $q$insert into public.reading_group_reports (reporter_id, group_id, post_id, reason)
+       values ('selftest_a', '9a000000-0000-4000-8000-000000000001', '9b000000-0000-4000-8000-000000000002', 'spam')$q$,
+    'select count(*) from public.reading_group_reports',
+    $q$update public.reading_group_posts set body = 'changed'$q$,
+    'delete from public.reading_group_posts',
+    $q$update public.reading_group_members set display_name = 'Changed'$q$,
+    'delete from public.reading_group_members',
+    $q$update public.reading_groups set name = 'Changed', leader_id = 'selftest_b'$q$,
+    'delete from public.reading_groups',
+    'select removed_at from public.reading_group_members',
+    'select hidden_at from public.reading_group_posts']
+  loop
+    outcome := pg_temp.try_as('authenticated', claims_a, groups_setup, stmt);
+    all_ok := all_ok and outcome = '42501';
+  end loop;
+  insert into rls_results values (123, 'the app writes no group, member, post or report, reads no report, and cannot see who was removed or what was hidden',
+    all_ok);
+
+  insert into rls_results values (124, 'only the server writes a person''s name in groups and their bar from groups; the app reads its own',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.users_profile set group_name = 'Someone' where id = 'selftest_a'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.users_profile set groups_barred_at = null where id = 'selftest_a'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_n, null,
+      $q$insert into public.users_profile (id, group_name) values ('selftest_new', 'Someone')$q$) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, array[
+      $q$update public.users_profile set group_name = 'Ann B', groups_barred_at = now() where id = 'selftest_a'$q$],
+      $q$select group_name || ',' || (groups_barred_at is not null) from public.users_profile$q$) = 'ok:Ann B,true'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$update public.users_profile set group_name = 'Ann B', groups_barred_at = now() where id = 'selftest_a'$q$) = 'ok:1');
+
+  insert into rls_results values (125, 'the app cannot move a journey into or out of a group or change its year one, and still finishes it',
+    pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || journey_b_g1,
+      $q$update public.reading_journeys set group_id = null where id = 'e2000000-0000-4000-8000-000000000002'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || journey_b_g1,
+      $q$update public.reading_journeys set year_one = 2001 where id = 'e2000000-0000-4000-8000-000000000002'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || journey_b_g1,
+      $q$update public.reading_journeys set finished_at = now() where id = 'e2000000-0000-4000-8000-000000000002'$q$) = 'ok:1');
+
+  -- Decision 21: the next journey of a group journey is the app's insert, so the database checks the group, the plan and the
+  -- year one. b is in group one; c left it.
+  insert into rls_results values (126, 'the app starts a journey with a group only for a group it is in, on the group''s plan, with the group''s year one',
+    pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer)$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000002', extract(year from current_date)::integer)$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'chronological-1-year', current_date,
+                 '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer)$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer + 1)$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 extract(year from current_date)::integer)$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000001')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_c, groups_setup || ';' || c_left,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer)$q$) = '42501');
+
+  -- a blocked b and c blocked a: a reads and takes back only a's own block. The server alone records one, never of oneself.
+  insert into rls_results values (127, 'a person reads and takes back only their own blocks, and only the server records one',
+    pg_temp.value_as('authenticated', claims_a, array[groups_setup, block_a_b,
+      $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_c', 'selftest_a', 'A')$q$],
+      $q$select string_agg(blocker_id || '>' || blocked_id || ':' || blocked_name, ' ') from public.user_blocks$q$)
+      = 'ok:selftest_a>selftest_b:B'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup || ';' || block_a_b || $q$;
+      insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_c', 'selftest_a', 'A')$q$,
+      'delete from public.user_blocks') = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup || ';' || block_a_b || $q$;
+      insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_c', 'selftest_a', 'A')$q$,
+      $q$delete from public.user_blocks where blocker_id = 'selftest_c'$q$) = 'ok:0'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup,
+      $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_a', 'selftest_c', 'C')$q$)
+      = '42501'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup || ';' || block_a_b,
+      $q$update public.user_blocks set blocked_name = 'X'$q$) = '42501'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_a', 'selftest_c', 'C')$q$)
+      = 'ok:1');
+
+  all_ok := true;
+  foreach stmt in array array[
+    'select count(*) from public.reading_groups', 'select count(*) from public.reading_group_members',
+    'select count(*) from public.reading_group_posts', 'select count(*) from public.reading_group_hearts',
+    'select count(*) from public.reading_group_reports', 'select count(*) from public.user_blocks',
+    $q$insert into public.reading_group_hearts (post_id) values ('9b000000-0000-4000-8000-000000000001')$q$,
+    'delete from public.reading_group_hearts', 'delete from public.user_blocks',
+    $q$select private.is_group_member('9a000000-0000-4000-8000-000000000001')$q$,
+    $q$select private.blocked_either_way('selftest_a')$q$,
+    $q$select private.reported_by_me('9b000000-0000-4000-8000-000000000001')$q$,
+    $q$select private.post_visible('9b000000-0000-4000-8000-000000000001')$q$,
+    $q$select private.group_journey_allowed('9a000000-0000-4000-8000-000000000001', 'traditional-order', 2026)$q$]
+  loop
+    outcome := pg_temp.try_as('anon', no_claims, groups_setup, stmt);
+    all_ok := all_ok and outcome = '42501';
+  end loop;
+  insert into rls_results values (128, 'a visitor touches nothing of groups, members, posts, hearts, reports or blocks, and cannot use the private checks',
+    all_ok);
+
+  -- The functions run as their caller, so a call by the app would fail on the tables even with the right to run them: that
+  -- right is read as well (a grant of it to the app or to visitors is the break this check exists for).
+  all_ok := true;
+  foreach stmt in array array[
+    $q$select public.create_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000009', 'A group', 'A', null,
+         'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', 'chronological-1-year', current_date)$q$,
+    $q$select public.join_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000002', 'A', null, current_date,
+         'e2000000-0000-4000-8000-000000000009')$q$,
+    $q$select public.leave_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', false, true)$q$,
+    $q$select public.release_reading_groups('selftest_a')$q$,
+    $q$select public.bar_from_reading_groups('selftest_b')$q$]
+  loop
+    all_ok := all_ok
+      and pg_temp.try_as('authenticated', claims_a, groups_setup, stmt) = '42501'
+      and pg_temp.try_as('anon', no_claims, groups_setup, stmt) = '42501'
+      and pg_temp.try_as('service_role', no_claims, groups_setup, stmt) = 'ok:1';
+  end loop;
+  foreach stmt in array array[
+    'public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date)',
+    'public.join_reading_group(text, uuid, text, text, date, uuid)',
+    'public.leave_reading_group(text, uuid, boolean, boolean)',
+    'public.release_reading_groups(text)',
+    'public.bar_from_reading_groups(text)']
+  loop
+    all_ok := all_ok
+      and not has_function_privilege('authenticated', stmt, 'execute')
+      and not has_function_privilege('anon', stmt, 'execute')
+      and has_function_privilege('service_role', stmt, 'execute');
+  end loop;
+  insert into rls_results values (129, 'only the server runs the group functions (create, join, leave, release, bar): neither the app nor a visitor may run them',
+    all_ok);
+
+  insert into rls_results values (130, 'a reply answers a post of the same group and day that is not itself a reply, and goes with it',
+    pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_posts (id, group_id, user_id, day, parent_id, body)
+         values ('9b000000-0000-4000-8000-000000000011', '9a000000-0000-4000-8000-000000000001', 'selftest_c', 1,
+                 '9b000000-0000-4000-8000-000000000001', 'a reply')$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, groups_setup || $q$;
+      insert into public.reading_group_posts (id, group_id, user_id, day, parent_id, body)
+         values ('9b000000-0000-4000-8000-000000000011', '9a000000-0000-4000-8000-000000000001', 'selftest_c', 1,
+                 '9b000000-0000-4000-8000-000000000001', 'a reply')$q$,
+      $q$insert into public.reading_group_posts (id, group_id, user_id, day, parent_id, body)
+         values ('9b000000-0000-4000-8000-000000000012', '9a000000-0000-4000-8000-000000000001', 'selftest_b', 1,
+                 '9b000000-0000-4000-8000-000000000011', 'a reply to a reply')$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_posts (id, group_id, user_id, day, parent_id, body)
+         values ('9b000000-0000-4000-8000-000000000012', '9a000000-0000-4000-8000-000000000001', 'selftest_b', 1,
+                 '9b000000-0000-4000-8000-000000000003', 'a reply in another group')$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_posts (id, group_id, user_id, day, parent_id, body)
+         values ('9b000000-0000-4000-8000-000000000012', '9a000000-0000-4000-8000-000000000001', 'selftest_b', 2,
+                 '9b000000-0000-4000-8000-000000000001', 'a reply on another day')$q$) = '23514'
+    and pg_temp.value_as('service_role', no_claims, array[groups_setup,
+      $q$insert into public.reading_group_posts (id, group_id, user_id, day, parent_id, body)
+         values ('9b000000-0000-4000-8000-000000000011', '9a000000-0000-4000-8000-000000000001', 'selftest_c', 1,
+                 '9b000000-0000-4000-8000-000000000001', 'a reply')$q$,
+      $q$delete from public.reading_group_posts where id = '9b000000-0000-4000-8000-000000000001'$q$],
+      $q$select count(*)::text from public.reading_group_posts where id = '9b000000-0000-4000-8000-000000000011'$q$) = 'ok:0');
+
+  -- create_reading_group: a new plan, or a plan the person follows; each refusal writes nothing (the two groups of the setup stay
+  -- the only ones).
+  insert into rls_results values (131, 'create_reading_group makes the group, the leader''s membership and the journey together, or answers why not',
+    pg_temp.call_then(array[groups_setup],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', 'chronological-1-year', current_date + 3)$q$,
+      $q$select ((select count(*) = 1 from public.reading_groups where id = '9a000000-0000-4000-8000-000000000009'
+                    and leader_id = 'selftest_b' and plan_id = 'chronological-1-year' and starts_on = current_date + 3
+                    and invite_code = 'TESTCCC4' and name = 'New group')
+             and (select count(*) = 1 from public.reading_group_members
+                   where group_id = '9a000000-0000-4000-8000-000000000009' and user_id = 'selftest_b'
+                     and display_name = 'Bee' and left_at is null)
+             and (select count(*) = 1 from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'
+                   and user_id = 'selftest_b' and plan_id = 'chronological-1-year' and starts_on = current_date + 3
+                   and group_id = '9a000000-0000-4000-8000-000000000009'
+                   and year_one = extract(year from current_date + 3)::integer))::text$q$) = 'ok|true'
+    -- b's own two-year journey, started last March: the group starts then, and the journey keeps its year one.
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values ('e2000000-0000-4000-8000-000000000009',
+           'selftest_b', 'balanced-2-year', make_date(extract(year from current_date)::integer - 1, 3, 1))$q$],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', null, null)$q$,
+      $q$select ((select starts_on = make_date(extract(year from current_date)::integer - 1, 3, 1) and plan_id = 'balanced-2-year'
+                   from public.reading_groups where id = '9a000000-0000-4000-8000-000000000009')
+             and (select group_id = '9a000000-0000-4000-8000-000000000009'
+                         and year_one = extract(year from current_date)::integer - 1
+                   from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'))::text$q$) = 'ok|true'
+    -- A journey that kept the year one of a group it left (two years before its start's): the group begins on January 1 of
+    -- that year, so the journey's day does not move.
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, year_one) values
+           ('e2000000-0000-4000-8000-000000000009', 'selftest_b', 'balanced-2-year',
+            make_date(extract(year from current_date)::integer - 1, 3, 1), extract(year from current_date)::integer - 3)$q$],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', null, null)$q$,
+      $q$select ((select starts_on = make_date(extract(year from current_date)::integer - 3, 1, 1)
+                   from public.reading_groups where id = '9a000000-0000-4000-8000-000000000009')
+             and (select year_one = extract(year from current_date)::integer - 3
+                   from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'))::text$q$) = 'ok|true'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_b', 'chronological-1-year', current_date)$q$],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', 'chronological-1-year', current_date)$q$,
+      group_count) = 'plan_running|2'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e2000000-0000-4000-8000-000000000006', 'selftest_b', 'balanced-1-year', current_date),
+           ('e2000000-0000-4000-8000-000000000007', 'selftest_b', 'balanced-6-month', current_date),
+           ('e2000000-0000-4000-8000-000000000008', 'selftest_b', 'traditional-order', current_date)$q$],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', 'chronological-1-year', current_date)$q$,
+      group_count) = 'plan_limit|2'
+    and pg_temp.call_then(array[groups_setup, journey_b_g1],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000002', null, null)$q$,
+      group_count) = 'journey_grouped|2'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_a', 'chronological-1-year', current_date)$q$],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000008', null, null)$q$,
+      group_count) = 'journey_missing|2'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, finished_at)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_b', 'chronological-1-year', current_date, now())$q$],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000008', null, null)$q$,
+      group_count) = 'journey_missing|2'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTAAA2', 'e2000000-0000-4000-8000-000000000009', 'chronological-1-year', current_date)$q$,
+      $q$select (select count(*) from public.reading_groups)
+             || ',' || (select count(*) from public.reading_journeys where user_id = 'selftest_b')$q$) = 'code_taken|2,0');
+
+  -- join_reading_group (Decision 4). d is in group two only and follows nothing unless the setup says so.
+  insert into rls_results values (132, 'join_reading_group links or starts the journey on the group''s calendar, and turns away the 51st, the removed and the mismatched',
+    -- A two-year group that began last year, joined today: the journey starts today with the group's year one.
+    pg_temp.call_then(array[groups_setup, more_groups],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000003', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select ((select starts_on = current_date and plan_id = 'traditional-order-2-year'
+                         and group_id = '9a000000-0000-4000-8000-000000000003'
+                         and year_one = extract(year from current_date)::integer - 1
+                   from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009')
+             and (select left_at is null and display_name = 'Dee' from public.reading_group_members
+                   where group_id = '9a000000-0000-4000-8000-000000000003' and user_id = 'selftest_d'))::text$q$) = 'ok|true'
+    -- A group that begins next year, joined today: the journey starts on the group's start.
+    and pg_temp.call_then(array[groups_setup, more_groups],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000004', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select (starts_on = make_date(extract(year from current_date)::integer + 1, 1, 1)
+                 and year_one = extract(year from current_date)::integer + 1)::text
+         from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'$q$) = 'ok|true'
+    -- d's own two-year journey from this year is on another day than the group: refused, nothing written.
+    and pg_temp.call_then(array[groups_setup, more_groups,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'traditional-order-2-year', current_date)$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000003', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select (select count(*) from public.reading_group_members where group_id = '9a000000-0000-4000-8000-000000000003')
+             || ',' || (select count(*) from public.reading_journeys where user_id = 'selftest_d')$q$) = 'other_year|1,1'
+    -- One started three years ago is on the same day: linked, with the group's year one.
+    and pg_temp.call_then(array[groups_setup, more_groups,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values ('e2000000-0000-4000-8000-000000000008',
+           'selftest_d', 'traditional-order-2-year', make_date(extract(year from current_date)::integer - 3, 6, 1))$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000003', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select (group_id = '9a000000-0000-4000-8000-000000000003'
+                 and year_one = extract(year from current_date)::integer - 1)::text
+         from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000008'$q$) = 'ok|true'
+    -- A one-year plan agrees whatever the year.
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'traditional-order', current_date - 400)$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select (group_id = '9a000000-0000-4000-8000-000000000001' and year_one = extract(year from current_date)::integer
+                 and starts_on = current_date - 400)::text
+         from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000008'$q$) = 'ok|true'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000002', extract(year from current_date)::integer)$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'other_group|3'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e2000000-0000-4000-8000-000000000006', 'selftest_d', 'chronological-1-year', current_date),
+           ('e2000000-0000-4000-8000-000000000007', 'selftest_d', 'balanced-1-year', current_date),
+           ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'balanced-6-month', current_date)$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'plan_limit|3'
+    -- The 50th member joins; the 51st is turned away.
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.users_profile (id) select 'selftest_m' || n from generate_series(1, 46) as n$q$,
+      $q$insert into public.reading_group_members (group_id, user_id, display_name)
+         select '9a000000-0000-4000-8000-000000000001', 'selftest_m' || n, 'M' from generate_series(1, 46) as n$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'ok|50'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.users_profile (id) select 'selftest_m' || n from generate_series(1, 47) as n$q$,
+      $q$insert into public.reading_group_members (group_id, user_id, display_name)
+         select '9a000000-0000-4000-8000-000000000001', 'selftest_m' || n, 'M' from generate_series(1, 47) as n$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'full|50'
+    -- A removed member cannot join again; one who left can, and joins anew.
+    and pg_temp.call_then(array[groups_setup,
+      $q$update public.reading_group_members set left_at = now(), removed_at = now()
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$],
+      $q$select public.join_reading_group('selftest_c', '9a000000-0000-4000-8000-000000000001', 'Cee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'removed|2'
+    and pg_temp.call_then(array[groups_setup, c_left],
+      $q$select public.join_reading_group('selftest_c', '9a000000-0000-4000-8000-000000000001', 'Cee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select (left_at is null and display_name = 'Cee' and joined_at > now() - interval '1 minute')::text
+         from public.reading_group_members
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$) = 'ok|true'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.join_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', 'Bee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select (select count(*) from public.reading_journeys where user_id = 'selftest_b')
+             || ',' || (select display_name from public.reading_group_members
+                         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_b')$q$)
+      = 'member|0,B'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000009', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'invalid|3');
+
+  -- leave_reading_group: b's journey (and a's leadership) in group one. c joined before b, so c is next after a.
+  insert into rls_results values (133, 'leaving keeps the member''s row and posts, unlinks their journey with its year one, and hands the group on or deletes it',
+    pg_temp.call_then(array[groups_setup, journey_b_g1],
+      $q$select public.leave_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', false, false)$q$,
+      $q$select ((select left_at is not null and removed_at is null from public.reading_group_members
+                   where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_b')
+             and (select group_id is null and year_one = extract(year from current_date)::integer
+                   from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000002')
+             and (select count(*) = 1 from public.reading_group_posts where id = '9b000000-0000-4000-8000-000000000002')
+             and (select leader_id = 'selftest_a' from public.reading_groups
+                   where id = '9a000000-0000-4000-8000-000000000001'))::text$q$) = 'ok|true'
+    -- "Stop this plan": the unfinished journey goes; a finished one read with the group stays, out of the group.
+    and pg_temp.call_then(array[groups_setup, journey_b_g1,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, finished_at, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'selftest_b', 'traditional-order', current_date - 400, now(),
+                 '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer)$q$],
+      $q$select public.leave_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', true, false)$q$,
+      $q$select ((select count(*) = 0 from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000002')
+             and (select group_id is null from public.reading_journeys
+                   where id = 'e2000000-0000-4000-8000-000000000003'))::text$q$) = 'ok|true'
+    and pg_temp.call_then(array[groups_setup, journey_b_g1],
+      $q$select public.leave_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', false, true)$q$,
+      $q$select ((select left_at is not null and removed_at is not null from public.reading_group_members
+                   where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_b')
+             and (select count(*) = 1 from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000002'
+                   and group_id is null))::text$q$) = 'ok|true'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.leave_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000001', false, false)$q$,
+      $q$select leader_id from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001'$q$) = 'ok|selftest_c'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.leave_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000002', false, false)$q$,
+      $q$select ((select count(*) from public.reading_groups where id = '9a000000-0000-4000-8000-000000000002')
+              + (select count(*) from public.reading_group_posts where group_id = '9a000000-0000-4000-8000-000000000002')
+              + (select count(*) from public.reading_group_members where group_id = '9a000000-0000-4000-8000-000000000002'))::text$q$)
+      = 'deleted|0'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.leave_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', false, false)$q$,
+      g1_members) = 'not_member|3'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.leave_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000009', false, false)$q$,
+      g1_members) = 'invalid|3');
+
+  insert into rls_results values (134, 'release_reading_groups hands every group a person leads on, and a barred person is removed from every group',
+    pg_temp.call_then(array[groups_setup, more_groups],
+      $q$select public.release_reading_groups('selftest_a')$q$,
+      $q$select ((select leader_id = 'selftest_c' from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001')
+             and (select count(*) = 0 from public.reading_groups
+                   where id in ('9a000000-0000-4000-8000-000000000003', '9a000000-0000-4000-8000-000000000004'))
+             and (select count(*) = 0 from public.reading_group_members where user_id = 'selftest_a' and left_at is null))::text$q$)
+      = 'null|true'
+    and pg_temp.call_then(array[groups_setup, journey_b_g1],
+      $q$select public.bar_from_reading_groups('selftest_b')$q$,
+      $q$select ((select groups_barred_at is not null from public.users_profile where id = 'selftest_b')
+             and (select left_at is not null and removed_at is not null from public.reading_group_members
+                   where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_b')
+             and (select group_id is null from public.reading_journeys
+                   where id = 'e2000000-0000-4000-8000-000000000002'))::text$q$) = 'null|true');
+
+  -- A leader's account cannot go while it leads (the restrict), so delete-account releases first. Then everything of a's goes:
+  -- posts (with the hearts on them), hearts, memberships, blocks either way and reports by or about a. b's post stays.
+  -- The restrict answers 23001 from PostgreSQL 18 (PGlite 0.5.11) and 23503 before it (the hosted projects run 17; 2026-12-19).
+  insert into rls_results values (135, 'an account''s deletion takes its posts, hearts, memberships, blocks and reports, once its groups are handed on',
+    pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$delete from public.users_profile where id = 'selftest_a'$q$)
+      = case when current_setting('server_version_num')::integer >= 180000 then '23001' else '23503' end
+    and pg_temp.value_as('service_role', no_claims, array[groups_setup, block_a_b,
+      $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_c', 'selftest_a', 'A')$q$,
+      $q$insert into public.reading_group_reports (reporter_id, group_id, post_id, reason)
+         values ('selftest_a', '9a000000-0000-4000-8000-000000000001', '9b000000-0000-4000-8000-000000000002', 'spam')$q$,
+      $q$insert into public.reading_group_reports (reporter_id, group_id, reported_user_id, reason)
+         values ('selftest_c', '9a000000-0000-4000-8000-000000000001', 'selftest_a', 'unkind')$q$,
+      $q$select public.release_reading_groups('selftest_a')$q$,
+      $q$delete from public.users_profile where id = 'selftest_a'$q$],
+      $q$select ((select count(*) from public.reading_group_posts where user_id = 'selftest_a')
+              + (select count(*) from public.reading_group_hearts
+                  where user_id = 'selftest_a' or post_id = '9b000000-0000-4000-8000-000000000001')
+              + (select count(*) from public.reading_group_members where user_id = 'selftest_a')
+              + (select count(*) from public.user_blocks where blocker_id = 'selftest_a' or blocked_id = 'selftest_a')
+              + (select count(*) from public.reading_group_reports
+                  where reporter_id = 'selftest_a' or reported_user_id = 'selftest_a'))::text
+              || ',' || (select count(*) from public.reading_group_posts where id = '9b000000-0000-4000-8000-000000000002')
+              || ',' || (select leader_id from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001')$q$)
+      = 'ok:0,1,selftest_c');
+
+  insert into rls_results values (136, 'every policy on the group tables is for signed-in people and names the person or a private check; reports have none',
+    (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_groups') = 1
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_group_members') = 1
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_group_posts') = 1
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_group_hearts') = 3
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'user_blocks') = 2
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_group_reports') = 0
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'public'
+                      and tablename in ('reading_groups', 'reading_group_members', 'reading_group_posts',
+                                        'reading_group_hearts', 'user_blocks')
+                      and (roles <> '{authenticated}'::name[]
+                        or (cmd in ('SELECT', 'DELETE', 'UPDATE', 'ALL')
+                            and coalesce(qual, '') !~ '(requesting_user_id|private\.)')
+                        or (cmd in ('INSERT', 'UPDATE', 'ALL')
+                            and coalesce(with_check, '') !~ '(requesting_user_id|private\.)')))
+    and (select count(*) from pg_class
+          where oid in ('public.reading_groups'::regclass, 'public.reading_group_members'::regclass,
+                        'public.reading_group_posts'::regclass, 'public.reading_group_hearts'::regclass,
+                        'public.reading_group_reports'::regclass, 'public.user_blocks'::regclass)
+            and relrowsecurity) = 6);
+
+  insert into rls_results values (137, 'the checks that read blocks and reports run as their owner with an empty search path, in a schema visitors cannot use',
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private'
+        and p.proname in ('is_group_member', 'blocked_either_way', 'reported_by_me', 'post_visible', 'group_journey_allowed')
+        and p.prosecdef and p.proconfig @> array['search_path=""']) = 5
+    and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                     where n.nspname = 'public'
+                       and p.proname in ('is_group_member', 'blocked_either_way', 'reported_by_me', 'post_visible',
+                                         'group_journey_allowed'))
+    and not has_schema_privilege('anon', 'private', 'usage')
+    and has_schema_privilege('authenticated', 'private', 'usage')
+    and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public'
+            and p.proname in ('create_reading_group', 'join_reading_group', 'leave_reading_group', 'release_reading_groups',
+                              'bar_from_reading_groups')
+            and not p.prosecdef and p.proconfig @> array['search_path=""']) = 5);
+
+  -- The columns' own rules, as the server (which bypasses row level security): each of these is refused by a check.
+  all_ok := true;
+  foreach stmt in array array[
+    $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+       values ('A group', 'traditional-order', current_date, 'selftest_a', 'TESTOOO2')$q$,
+    $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+       values ('A group', 'traditional-order', current_date, 'selftest_a', 'TESTAA2')$q$,
+    $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+       values ('A group', 'traditional-order', current_date, 'selftest_a', 'testccc4')$q$,
+    $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+       values (repeat('x', 61), 'traditional-order', current_date, 'selftest_a', 'TESTCCC4')$q$,
+    $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+       values ('', 'traditional-order', current_date, 'selftest_a', 'TESTCCC4')$q$,
+    $q$insert into public.reading_group_members (group_id, user_id, display_name)
+       values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', repeat('x', 41))$q$,
+    $q$insert into public.reading_group_members (group_id, user_id, display_name, picture_url)
+       values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', 'A', 'https://example.com/a.png')$q$,
+    $q$insert into public.reading_group_members (group_id, user_id, display_name, picture_url)
+       values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', 'A', 'http://img.clerk.com/a')$q$,
+    $q$insert into public.reading_group_members (group_id, user_id, display_name, removed_at)
+       values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', 'A', now())$q$,
+    $q$insert into public.reading_group_posts (group_id, user_id, day, body)
+       values ('9a000000-0000-4000-8000-000000000001', 'selftest_a', 1, repeat('x', 1001))$q$,
+    $q$insert into public.reading_group_posts (group_id, user_id, day, body)
+       values ('9a000000-0000-4000-8000-000000000001', 'selftest_a', 1, '')$q$,
+    $q$insert into public.reading_group_posts (group_id, user_id, day, body)
+       values ('9a000000-0000-4000-8000-000000000001', 'selftest_a', 1461, 'words')$q$,
+    $q$insert into public.reading_group_reports (reporter_id, group_id, post_id, reason)
+       values ('selftest_c', '9a000000-0000-4000-8000-000000000001', '9b000000-0000-4000-8000-000000000002', 'rude')$q$,
+    $q$insert into public.reading_group_reports (reporter_id, group_id, post_id, reported_user_id, reason)
+       values ('selftest_c', '9a000000-0000-4000-8000-000000000001', '9b000000-0000-4000-8000-000000000002', 'selftest_b',
+               'spam')$q$,
+    $q$insert into public.reading_group_reports (reporter_id, group_id, reason)
+       values ('selftest_c', '9a000000-0000-4000-8000-000000000001', 'spam')$q$,
+    $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_a', 'selftest_a', 'A')$q$,
+    $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name)
+       values ('selftest_a', 'selftest_b', repeat('x', 41))$q$,
+    $q$update public.users_profile set group_name = repeat('x', 41) where id = 'selftest_a'$q$,
+    $q$update public.users_profile set group_name = '' where id = 'selftest_a'$q$,
+    $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id)
+       values ('e2000000-0000-4000-8000-000000000007', 'selftest_b', 'chronological-1-year', current_date,
+               '9a000000-0000-4000-8000-000000000001')$q$,
+    $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, year_one)
+       values ('e2000000-0000-4000-8000-000000000007', 'selftest_b', 'chronological-1-year', current_date, 1999)$q$]
+  loop
+    outcome := pg_temp.try_as('service_role', no_claims, groups_setup, stmt);
+    all_ok := all_ok and outcome = '23514';
+  end loop;
+  insert into rls_results values (138, 'the database refuses a look-alike code, a name or post out of length, a picture from elsewhere, and a malformed report, block or journey',
+    all_ok
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+         values (repeat('x', 60), 'traditional-order', current_date, 'selftest_a', 'TESTCCC4')$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+         values ('A group', 'traditional-order', current_date, 'selftest_a', 'TESTAAA2')$q$) = '23505'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_members (group_id, user_id, display_name, picture_url)
+         values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', repeat('x', 40), 'https://img.clerk.com/selftest-picture')$q$)
+      = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_posts (group_id, user_id, day, body)
+         values ('9a000000-0000-4000-8000-000000000001', 'selftest_a', 1460, repeat('x', 1000))$q$) = 'ok:1');
+
+  -- Prompt 48. A fact is kept only while its switch is on: a switch goes off only in a write that clears its fact too.
+  insert into rls_results values (139, 'a fact is refused while its switch is off, and a switch goes off only with its fact cleared',
+    pg_temp.try_as('service_role', no_claims, groups_setup || ';' || facts_c,
+      $q$update public.reading_group_members set share_progress = false
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, groups_setup || ';' || facts_c,
+      $q$update public.reading_group_members set share_finished_days = false
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, groups_setup || ';' || facts_c,
+      $q$update public.reading_group_members
+         set share_progress = false, days_read = null, share_finished_days = false, finished_on = null
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_members (group_id, user_id, display_name, share_progress, days_read)
+         values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', 'A', false, 2)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_members (group_id, user_id, display_name, share_finished_days, finished_on)
+         values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', 'A', false, current_date)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.reading_group_members (group_id, user_id, display_name, finished_on, days_read)
+         values ('9a000000-0000-4000-8000-000000000002', 'selftest_a', 'A', current_date, 2)$q$) = 'ok:1');
+
+  -- The group reads a member's welcome and two facts as it reads their name; the switches (notifications among them) are the
+  -- server's to read, and the app writes none of it.
+  insert into rls_results values (140, 'a member''s welcome and two facts are read by their group, and their switches by the server alone',
+    pg_temp.value_as('authenticated', claims_a, array[groups_setup, facts_c],
+      $q$select finished_on::text || ',' || days_read || ',' || welcome_encouragement from public.reading_group_members
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c'$q$)
+      = 'ok:' || current_date || ',3,true'
+    and pg_temp.value_as('authenticated', claims_d, array[groups_setup, facts_c],
+      $q$select count(*)::text from public.reading_group_members where user_id = 'selftest_c'$q$) = 'ok:0'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup,
+      'select share_finished_days from public.reading_group_members') = '42501'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup,
+      'select share_progress from public.reading_group_members') = '42501'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup,
+      'select notifications_on from public.reading_group_members') = '42501'
+    and pg_temp.try_as('authenticated', claims_c, groups_setup,
+      $q$select notifications_on from public.reading_group_members where user_id = 'selftest_c'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_c, groups_setup,
+      $q$update public.reading_group_members set days_read = 5 where user_id = 'selftest_c'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_c, groups_setup,
+      $q$update public.reading_group_members set notifications_on = false where user_id = 'selftest_c'$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, groups_setup || ';' || facts_c,
+      'select days_read from public.reading_group_members') = '42501');
+
+  -- Leaving and removal (one function), and any other write that marks a member gone, clear both facts in that same write.
+  insert into rls_results values (141, 'a member who leaves or is removed keeps no fact',
+    pg_temp.call_then(array[groups_setup, facts_c],
+      $q$select public.leave_reading_group('selftest_c', '9a000000-0000-4000-8000-000000000001', false, false)$q$, c_facts)
+      = 'ok|null,null'
+    and pg_temp.call_then(array[groups_setup, facts_c],
+      $q$select public.leave_reading_group('selftest_c', '9a000000-0000-4000-8000-000000000001', false, true)$q$, c_facts)
+      = 'ok|null,null'
+    and pg_temp.call_then(array[groups_setup, facts_c, c_left], $q$select 'left'$q$, c_facts) = 'left|null,null'
+    and pg_temp.call_then(array[groups_setup, c_left],
+      $q$update public.reading_group_members set finished_on = current_date, days_read = 2
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_c' returning 'kept'$q$, c_facts)
+      = 'kept|null,null'
+    and pg_temp.call_then(array[groups_setup, facts_c], $q$select 'stayed'$q$, c_facts) = 'stayed|' || current_date || ',3');
+
+  -- b encouraged a in group one: a and b read it, c (a third member) and d (outside the group) do not, nor do a and b once
+  -- either blocked the other, nor a once a has left the group.
+  insert into rls_results values (142, 'an encouragement is read by its sender and its receiver alone, while in the group and with no block either way',
+    pg_temp.value_as('authenticated', claims_a, array[groups_setup, encourage_b_a],
+      $q$select line || ' ' || sender_id || '>' || recipient_id from public.group_encouragements$q$)
+      = 'ok:praying selftest_b>selftest_a'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, encourage_b_a], encouragements) = 'ok:1'
+    and pg_temp.value_as('authenticated', claims_c, array[groups_setup, encourage_b_a], encouragements) = 'ok:0'
+    and pg_temp.value_as('authenticated', claims_d, array[groups_setup, encourage_b_a], encouragements) = 'ok:0'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, encourage_b_a, block_a_b], encouragements) = 'ok:0'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, encourage_b_a, block_a_b], encouragements) = 'ok:0'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, encourage_b_a,
+      $q$update public.reading_group_members set left_at = now()
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_a'$q$], encouragements) = 'ok:0');
+
+  all_ok := true;
+  foreach stmt in array array[
+    $q$insert into public.group_encouragements (group_id, sender_id, recipient_id, line)
+       values ('9a000000-0000-4000-8000-000000000001', 'selftest_b', 'selftest_a', 'together')$q$,
+    $q$update public.group_encouragements set line = 'together'$q$,
+    'delete from public.group_encouragements',
+    'select count(*) from public.push_tokens',
+    $q$insert into public.push_tokens (token, user_id) values ('ExponentPushToken[selftest-x]', 'selftest_b')$q$,
+    $q$update public.push_tokens set user_id = 'selftest_b'$q$,
+    'delete from public.push_tokens',
+    send_b_a]
+  loop
+    all_ok := all_ok
+      and pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || encourage_b_a || ';' || tokens_a_b, stmt) = '42501'
+      and pg_temp.try_as('anon', no_claims, groups_setup || ';' || encourage_b_a || ';' || tokens_a_b, stmt) = '42501';
+  end loop;
+  insert into rls_results values (143, 'only the server writes an encouragement or touches a push token: neither the app nor a visitor may',
+    all_ok
+    and pg_temp.try_as('anon', no_claims, groups_setup || ';' || encourage_b_a,
+      'select count(*) from public.group_encouragements') = '42501'
+    and pg_temp.try_as('service_role', no_claims, groups_setup, tokens_a_b) = 'ok:2'
+    and pg_temp.try_as('service_role', no_claims, groups_setup, encourage_b_a) = 'ok:1'
+    and not has_function_privilege('authenticated', 'public.send_group_encouragement(text, uuid, text, text)', 'execute')
+    and not has_function_privilege('anon', 'public.send_group_encouragement(text, uuid, text, text)', 'execute')
+    and has_function_privilege('service_role', 'public.send_group_encouragement(text, uuid, text, text)', 'execute'));
+
+  -- Each answer of the function, and a row written only for `sent`. The 24 hours are a rolling window per sender, receiver and
+  -- group: another sender's encouragement and one sent 25 hours ago do not count.
+  insert into rls_results values (144, 'send_group_encouragement answers sent, already, not_welcome, not_member, no_recipient and blocked, and writes only when sent',
+    pg_temp.call_then(array[groups_setup], send_b_a, encouragements) = 'sent|1'
+    and pg_temp.call_then(array[groups_setup, encourage_b_a], send_b_a, encouragements) = 'already|1'
+    and pg_temp.call_then(array[groups_setup, encourage_b_a,
+      $q$update public.group_encouragements set sent_at = now() - interval '25 hours'$q$], send_b_a, encouragements)
+      = 'sent|2'
+    and pg_temp.call_then(array[groups_setup,
+      $q$insert into public.group_encouragements (group_id, sender_id, recipient_id, line)
+         values ('9a000000-0000-4000-8000-000000000001', 'selftest_c', 'selftest_a', 'together')$q$],
+      send_b_a, encouragements) = 'sent|2'
+    and pg_temp.call_then(array[groups_setup,
+      $q$update public.reading_group_members set welcome_encouragement = false
+         where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_a'$q$], send_b_a, encouragements)
+      = 'not_welcome|0'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.send_group_encouragement('selftest_d', '9a000000-0000-4000-8000-000000000001', 'selftest_a',
+         'praying')$q$, encouragements) = 'not_member|0'
+    and pg_temp.call_then(array[groups_setup, c_left],
+      $q$select public.send_group_encouragement('selftest_c', '9a000000-0000-4000-8000-000000000001', 'selftest_a',
+         'praying')$q$, encouragements) = 'not_member|0'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.send_group_encouragement('selftest_b', '9a000000-0000-4000-8000-000000000001', 'selftest_d',
+         'praying')$q$, encouragements) = 'no_recipient|0'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.send_group_encouragement('selftest_b', '9a000000-0000-4000-8000-000000000001', 'selftest_b',
+         'praying')$q$, encouragements) = 'no_recipient|0'
+    and pg_temp.call_then(array[groups_setup, c_left],
+      $q$select public.send_group_encouragement('selftest_b', '9a000000-0000-4000-8000-000000000001', 'selftest_c',
+         'praying')$q$, encouragements) = 'no_recipient|0'
+    and pg_temp.call_then(array[groups_setup, block_a_b], send_b_a, encouragements) = 'blocked|0'
+    and pg_temp.call_then(array[groups_setup, block_a_b],
+      $q$select public.send_group_encouragement('selftest_a', '9a000000-0000-4000-8000-000000000001', 'selftest_b',
+         'keep_going')$q$, encouragements) = 'blocked|0'
+    and pg_temp.call_then(array[groups_setup],
+      $q$select public.send_group_encouragement('selftest_b', '9a000000-0000-4000-8000-000000000001', 'selftest_a',
+         'hello')$q$, encouragements) = '22023');
+
+  -- b's account goes: b's phone and every encouragement b sent or received go with it; a's phone and c's to a stay.
+  insert into rls_results values (145, 'an account''s deletion takes its push tokens and the encouragements it sent or received',
+    pg_temp.call_then(array[groups_setup, encourage_b_a, tokens_a_b,
+      $q$insert into public.group_encouragements (group_id, sender_id, recipient_id, line)
+         values ('9a000000-0000-4000-8000-000000000001', 'selftest_a', 'selftest_b', 'together'),
+                ('9a000000-0000-4000-8000-000000000001', 'selftest_c', 'selftest_a', 'keep_going')$q$,
+      $q$delete from public.users_profile where id = 'selftest_b'$q$],
+      $q$select 'gone'$q$,
+      $q$select (select count(*) from public.push_tokens where user_id = 'selftest_b')
+             || ',' || (select count(*) from public.group_encouragements
+                         where sender_id = 'selftest_b' or recipient_id = 'selftest_b')
+             || ',' || (select count(*) from public.push_tokens)
+             || ',' || (select count(*) from public.group_encouragements)$q$) = 'gone|0,0,1,1');
+
+  insert into rls_results values (146, 'the encouragements'' one policy is for signed-in people and names the person and the private checks; push tokens have none; the function and the trigger run as their caller with an empty search path',
+    (select count(*) from pg_policies where schemaname = 'public' and tablename = 'group_encouragements') = 1
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'push_tokens') = 0
+    and not exists (select 1 from pg_policies
+                     where schemaname = 'public' and tablename = 'group_encouragements'
+                       and (roles <> '{authenticated}'::name[] or cmd <> 'SELECT'
+                         or coalesce(qual, '') !~ 'requesting_user_id'
+                         or coalesce(qual, '') !~ 'is_group_member'
+                         or coalesce(qual, '') !~ 'blocked_either_way'))
+    and (select count(*) from pg_class
+          where oid in ('public.group_encouragements'::regclass, 'public.push_tokens'::regclass) and relrowsecurity) = 2
+    and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public'
+            and p.proname in ('send_group_encouragement', 'reading_group_members_former_facts')
+            and not p.prosecdef and p.proconfig @> array['search_path=""']) = 2);
+
+  -- The columns' own rules, as the server: a token of Expo's shape (at most 200 characters) for an iPhone, a ticket with its
+  -- time, one of the three lines, never to oneself, and a count of days from 0 to 1,460.
+  all_ok := true;
+  foreach stmt in array array[
+    $q$insert into public.push_tokens (token, user_id) values ('not-a-token', 'selftest_a')$q$,
+    $q$insert into public.push_tokens (token, user_id) values ('ExponentPushToken[]', 'selftest_a')$q$,
+    $q$insert into public.push_tokens (token, user_id) values ('ExponentPushToken[a b]', 'selftest_a')$q$,
+    $q$insert into public.push_tokens (token, user_id)
+       values ('ExponentPushToken[' || repeat('x', 182) || ']', 'selftest_a')$q$,
+    $q$insert into public.push_tokens (token, user_id, platform)
+       values ('ExponentPushToken[selftest-a]', 'selftest_a', 'android')$q$,
+    $q$insert into public.push_tokens (token, user_id, last_ticket_id)
+       values ('ExponentPushToken[selftest-a]', 'selftest_a', 'a-ticket')$q$,
+    $q$insert into public.group_encouragements (group_id, sender_id, recipient_id, line)
+       values ('9a000000-0000-4000-8000-000000000001', 'selftest_b', 'selftest_a', 'hello')$q$,
+    $q$insert into public.group_encouragements (group_id, sender_id, recipient_id, line)
+       values ('9a000000-0000-4000-8000-000000000001', 'selftest_a', 'selftest_a', 'praying')$q$,
+    $q$update public.reading_group_members set days_read = 1461 where user_id = 'selftest_a'$q$,
+    $q$update public.reading_group_members set days_read = -1 where user_id = 'selftest_a'$q$]
+  loop
+    outcome := pg_temp.try_as('service_role', no_claims, groups_setup, stmt);
+    all_ok := all_ok and outcome = '23514';
+  end loop;
+  insert into rls_results values (147, 'the database refuses a malformed push token, an unknown line, encouraging oneself and a count of days out of range',
+    all_ok
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$insert into public.push_tokens (token, user_id, last_ticket_id, last_ticket_at)
+         values ('ExponentPushToken[' || repeat('x', 181) || ']', 'selftest_a', null, null),
+                ('ExpoPushToken[selftest-B_2]', 'selftest_a', 'a-ticket', now())$q$) = 'ok:2'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$update public.reading_group_members set days_read = 1460, finished_on = current_date
+         where user_id = 'selftest_a'$q$) = 'ok:1');
+
+  -- A member who joins from now on starts with the three sharing switches on and notifications on. That the members already
+  -- there started with sharing off is proven by run-in-pglite.mjs, which makes a member before this migration runs.
+  insert into rls_results values (148, 'a member who joins from now on starts sharing, welcoming encouragement and with notifications on',
+    pg_temp.call_then(array[groups_setup], $q$select 'joined'$q$,
+      $q$select bool_and(share_finished_days and share_progress and welcome_encouragement and notifications_on
+                         and finished_on is null and days_read is null)::text
+         from public.reading_group_members
+         where group_id in ('9a000000-0000-4000-8000-000000000001', '9a000000-0000-4000-8000-000000000002')$q$)
+      = 'joined|true'
+    and (select count(*) from information_schema.columns
+          where table_schema = 'public' and table_name = 'reading_group_members'
+            and column_name in ('share_finished_days', 'share_progress', 'welcome_encouragement', 'notifications_on')
+            and column_default = 'true' and is_nullable = 'NO') = 4);
+
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.
+  -- A group led by a self-test user goes first (its leader cannot be deleted before it; the checks leave none).
+  delete from public.reading_groups where leader_id like 'selftest\_%';
   delete from public.users_profile where id like 'selftest\_%';
   -- The fixtures fired the broadcast triggers (step 33). Their messages went to self-test topics that no account can join; they go
   -- too where this role may delete them (a hosted project's editor may not: they stay until Supabase drops the day's table).
