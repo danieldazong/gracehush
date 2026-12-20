@@ -7,7 +7,9 @@
 // tier's check did, as one word each with their numbers (step 22), and what billing did, as one word with its time and, for
 // RevenueCat's webhook, the event's type as one word (step 30), and what an export or an account deletion did, as one word with
 // counts (step 31), what became of Sign in with Apple at a deletion, as one word (step 35), and how a reflection is written
-// from the entry, as a count and two words (step 36). Never: a token or its claims, an email, a
+// from the entry, as a count and two words (step 36), and (prompt 47) the action a reading group's request asked for and what
+// the kindness check answered, as one word each, and (prompt 48) what register-push did and a push's counts. Never: a token or
+// its claims, a push token or an Expo ticket, an email, a
 // transcript, entry text, audio, model output, the script that was read aloud, scripture (not even which book or chapter),
 // the categories of concern the screening named, a phrase that matched, a link, a storage path, a key, the service
 // account's address, SQL, a provider's error message (those can quote what the user wrote), a webhook's body, a RevenueCat
@@ -117,6 +119,34 @@ export type PrayerVoiceStatus = "i" | "we" | "none";
 // place after the retries. null: no reflection was saved.
 export type ValidationLineStatus = "ok" | "salvaged";
 
+// Reading groups (prompt 47): the action a request of reading-group or group-post asked for (null for one that named none the
+// function knows), and what the kindness check answered: "clear", "refused" or "failed" (null: it did not run). Never the
+// check's reason, a name, a post's words, or a group's, post's or member's id.
+export type GroupAction =
+  | "status"
+  | "create"
+  | "preview"
+  | "join"
+  | "leave"
+  | "remove"
+  | "hand-over"
+  | "new-code"
+  | "rename"
+  | "delete"
+  | "set-name"
+  | "refresh-picture"
+  | "post"
+  | "report"
+  | "block"
+  | "sharing"
+  | "set-sharing"
+  | "progress"
+  | "encourage";
+export type KindnessStatus = "clear" | "refused" | "failed";
+
+// Push (prompt 48): what a register-push request did, as one word (null for a request that named neither).
+export type PushAction = "save" | "remove";
+
 export type LogLine = {
   requestId: string;
   status: number;
@@ -179,6 +209,19 @@ export type LogLine = {
   // gen-v2.5 (step 37): how many of a saved reflection's three affirmations carry a verse (0 to 3). null when no reflection was
   // saved.
   affirmationVerses: number | null;
+  // Reading groups (prompt 47): only reading-group and group-post write these two, always both (null when they do not apply), so
+  // every other function's line keeps its fields.
+  groupAction?: GroupAction | null;
+  kindness?: KindnessStatus | null;
+  // Push (prompt 48): register-push writes pushAction; a push writes a second line (the same requestId, the reason "push",
+  // the group action that caused it) with how many notifications Expo took, how many failed, how many tokens were deleted
+  // because Apple no longer knows them, and the time spent, also when nothing was sent. Counts only, never a token, a ticket,
+  // a name, a group or a line.
+  pushAction?: PushAction | null;
+  pushSent?: number;
+  pushFailed?: number;
+  pushRemoved?: number;
+  pushMs?: number;
 };
 
 // The first 8 hex characters of SHA-256(value): enough to follow one user through the logs, not to find them.

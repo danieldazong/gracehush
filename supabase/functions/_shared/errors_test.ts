@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
-import { AppError, errorResponse, MESSAGE_BY_CODE } from "./errors.ts";
+import { AppError, type ErrorCode, errorResponse, MESSAGE_BY_CODE } from "./errors.ts";
 
 Deno.test("an error answers { error } and nothing else when it has no details", async () => {
   const response = errorResponse(new AppError("INTERNAL", "db:save_ready:XX000"), "req-1");
@@ -51,4 +51,28 @@ Deno.test("SCHOLAR_ADULTS_ONLY (2026-11-11) is a calm 403 with no details, and i
   assertEquals(body.error.message, MESSAGE_BY_CODE.SCHOLAR_ADULTS_ONLY);
   assert(!JSON.stringify(body).includes("adults_only"));
   assert(!/under 18|age/i.test(body.error.message), "the shared message names no age");
+});
+
+Deno.test("reading groups (prompt 47): each code has its status and a calm message that names no one", async () => {
+  const expected: [ErrorCode, number][] = [
+    ["GROUPS_OFF", 503],
+    ["BARRED", 403],
+    ["LINK", 422],
+    ["INVITE_INVALID", 404],
+    ["GROUP_FULL", 409],
+    ["JOURNEY_OTHER_YEAR", 409],
+    ["JOURNEY_IN_GROUP", 409],
+    ["PLAN_LIMIT", 409],
+    ["NOT_MEMBER", 403],
+  ];
+  for (const [code, status] of expected) {
+    const response = errorResponse(new AppError(code, "groups:test"), "req-5");
+    assertEquals(response.status, status, code);
+    const body = await response.json();
+    assertEquals(Object.keys(body), ["error"]);
+    assertEquals(body.error.message, MESSAGE_BY_CODE[code]);
+    assert(!JSON.stringify(body).includes("groups:test"), "the reason stays out of the body");
+    assert(/’/.test(body.error.message) || !/'/.test(body.error.message), `${code}: typographic apostrophes`);
+  }
+  assert(MESSAGE_BY_CODE.BARRED.includes("support@nouvrix.com"), "a barred person can write to GraceHush");
 });

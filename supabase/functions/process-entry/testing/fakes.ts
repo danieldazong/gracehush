@@ -1,6 +1,8 @@
 import { exportJWK, exportPKCS8, generateKeyPair, jwtVerify, SignJWT } from "jose";
 
+import { PLAN_CATALOG } from "../../_shared/plans/catalog.ts";
 import { bibleTiming, clearChapterCache } from "../../_shared/bible/helloao.ts";
+import { pushTiming } from "../../_shared/push/expo.ts";
 import { clearTokenCache } from "../../_shared/tts/googleAuth.ts";
 import { ttsTiming } from "../../_shared/tts/synthesize.ts";
 import { makeServiceAccount, synthOk, tokenOk } from "../../_shared/tts/testing.ts";
@@ -29,6 +31,8 @@ export const REVENUECAT_HOST = "api.revenuecat.com";
 export const CLERK_API_HOST = "api.clerk.com";
 export const APPLE_HOST = "appleid.apple.com";
 export const ELEVENLABS_HOST = "api.elevenlabs.io";
+// Expo's push service (prompt 48).
+export const EXPO_HOST = "exp.host";
 
 type Row = Record<string, unknown>;
 
@@ -208,6 +212,9 @@ const COLUMNS: Record<string, string[]> = {
     "subscription_synced_at",
     // 2026-11-11 (migration 13): when Scholar was closed for an account that said it is under 18. Only the server writes it.
     "scholar_closed_at",
+    // Prompt 47: the person's name in groups, and when GraceHush barred them from every group. Only the server writes them.
+    "group_name",
+    "groups_barred_at",
   ],
   journal_entries: ["id", "user_id", "created_at", "updated_at", ...Object.keys(ENTRY_DEFAULTS())],
   daily_affirmations: [
@@ -229,8 +236,42 @@ const COLUMNS: Record<string, string[]> = {
   ],
   deleted_devotionals: ["entry_id", "user_id", "made_at", "deleted_at"],
   // Prompt 45 (supabase/migrations/20261217130000_reading_plans.sql): a person's reading plans and their ticks.
-  reading_journeys: ["id", "user_id", "plan_id", "starts_on", "created_at", "finished_at"],
+  reading_journeys: ["id", "user_id", "plan_id", "starts_on", "created_at", "finished_at", "group_id", "year_one"],
   reading_progress: ["journey_id", "user_id", "day", "position", "read_at"],
+  // Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): reading groups, as the migration shapes them.
+  reading_groups: ["id", "name", "plan_id", "starts_on", "leader_id", "invite_code", "created_at"],
+  reading_group_members: [
+    "group_id",
+    "user_id",
+    "display_name",
+    "picture_url",
+    "joined_at",
+    "left_at",
+    "removed_at",
+    // Prompt 48 (supabase/migrations/20261219120000_group_sharing.sql): the four switches and the two facts.
+    "share_finished_days",
+    "share_progress",
+    "welcome_encouragement",
+    "notifications_on",
+    "finished_on",
+    "days_read",
+  ],
+  reading_group_posts: ["id", "group_id", "user_id", "day", "parent_id", "body", "created_at", "hidden_at"],
+  reading_group_hearts: ["post_id", "user_id", "created_at"],
+  reading_group_reports: [
+    "id",
+    "reporter_id",
+    "group_id",
+    "post_id",
+    "reported_user_id",
+    "reason",
+    "created_at",
+    "resolved_at",
+  ],
+  user_blocks: ["blocker_id", "blocked_id", "blocked_name", "created_at"],
+  // Prompt 48: encouragement between members, and the phones' push tokens.
+  group_encouragements: ["id", "group_id", "sender_id", "recipient_id", "line", "sent_at"],
+  push_tokens: ["token", "user_id", "platform", "updated_at", "last_ticket_id", "last_ticket_at"],
   // Step 38 (supabase/migrations/20261111120000_scholar_conversations.sql).
   scholar_conversations: ["id", "user_id", "entry_id", "title", "is_heavy", "last_message_at", "created_at"],
   scholar_messages: [
@@ -322,7 +363,11 @@ export type World = {
   requestQueue: GeminiReply[];
   // Every model request in the order it was made: "screening", "judge", "request" or "reflection" (a replacement passage is a
   // reflection).
-  callOrder: ("screening" | "reflection" | "judge" | "request")[];
+  callOrder: ("screening" | "reflection" | "judge" | "request" | "kindness")[];
+  // The kindness check of a reading group's words (prompt 47, _shared/groups/kindness.ts), told apart by the `allowed` in its
+  // schema. When kindnessQueue is empty it answers that the words are allowed, so a test only queues a refusal it is about.
+  kindnessCalls: Recorded[];
+  kindnessQueue: GeminiReply[];
   bible: Map<string, BibleReply>;
   bibleCalls: Recorded[];
   // Google, for the speech step (step 22). A token request is answered with a fresh token ("ya29.test-1", "-2"...) unless
@@ -361,6 +406,8 @@ export type World = {
     free: number;
     // Step 39: a read of scholar_voice_sessions that fails.
     talksRead: number;
+    // Prompt 47: a call of one of the reading groups' functions that fails.
+    groupRpc: number;
   };
   // RevenueCat (step 30): GET /v1/subscribers/{id} with a secret key. A queued reply answers first; otherwise the customer
   // stored here for that app user id (200), or, as the real API does for an id it has never seen, a new empty customer (201).
@@ -380,6 +427,9 @@ export type World = {
   // Clerk's Backend API (step 31): GET and DELETE /v1/users/{id} with the instance's secret key. The users that exist are the
   // ids in clerkUsers; a queued reply answers first. A well-formed secret key of another instance finds nobody (404).
   clerkUsers: Set<string>;
+  // Prompt 47: a user's picture, as Clerk's user answer carries it (has_image and image_url). A user with none here answers
+  // neither field.
+  clerkImages: Map<string, { has_image: boolean; image_url: string }>;
   clerkQueue: GeminiReply[];
   clerkCalls: Recorded[];
   // Sign in with Apple (step 35): POST /auth/token and /auth/revoke, form-encoded. The token endpoint verifies the client secret
@@ -413,6 +463,28 @@ export type World = {
   // with the account), and the private reading-plans bucket: the files by name, and every file read-plan asked for.
   journeys: Row[];
   readingTicks: Row[];
+  // Prompt 47: reading groups, their members, posts, hearts and reports, and the people's blocks. The five functions of the
+  // migration (create_reading_group, join_reading_group, leave_reading_group, release_reading_groups and
+  // bar_from_reading_groups) are served as PostgREST serves an RPC, with the migration's rules (groupRpc below).
+  groups: Row[];
+  groupMembers: Row[];
+  groupPosts: Row[];
+  groupHearts: Row[];
+  groupReports: Row[];
+  userBlocks: Row[];
+  // Prompt 48: encouragements (written only by send_group_encouragement, served as PostgREST serves an RPC) and push tokens.
+  encouragements: Row[];
+  pushTokens: Row[];
+  // Expo's push service (prompt 48): POST /--/api/v2/push/send takes at most 100 messages and answers one ticket each, in order:
+  // an error ticket with DeviceNotRegistered for a token in expoUnregistered, otherwise an ok ticket with a new id (each message
+  // is kept in expoSent with its ticket's id). POST /--/api/v2/push/getReceipts answers, for at most 1,000 ids, the receipts in
+  // expoReceipts; an id it does not hold is left out, as Expo leaves out one it does not have yet or no longer keeps. A queued
+  // reply answers first, whatever the call; every call is kept, with its headers.
+  expoCalls: Recorded[];
+  expoQueue: GeminiReply[];
+  expoSent: Row[];
+  expoUnregistered: Set<string>;
+  expoReceipts: Map<string, Row>;
   plans: Map<string, Uint8Array>;
   planDownloads: string[];
   // Listening (prompt 46): the private bible-audio bucket (the files by path, and every file read-bible-audio stored, as
@@ -630,6 +702,7 @@ function check(table: string, row: Row, world: World, inserting = true): void {
     const voice = String(row.voice);
     if (voice.length < 1 || voice.length > 24) fail("23514", "scholar_voice_sessions_voice_length");
   }
+  checkGroups(table, row, world, inserting, fail);
   if (table === "deleted_devotionals") {
     for (const column of ["entry_id", "user_id", "made_at"]) {
       if (typeof row[column] !== "string") fail("23502", `${column} is null`);
@@ -639,6 +712,457 @@ function check(table: string, row: Row, world: World, inserting = true): void {
       fail("23505", "deleted_devotionals_pkey");
     }
   }
+}
+
+// Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): the reading groups' checks, keys and foreign keys, and the
+// two new columns of users_profile and reading_journeys.
+const INVITE_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
+const CLERK_IMAGE = /^https:\/\/img\.clerk\.com\/\S+$/;
+const GROUP_REPORT_REASONS = ["unkind", "inappropriate", "spam", "worried"];
+const GROUP_TABLES = new Set([
+  "reading_groups",
+  "reading_group_members",
+  "reading_group_posts",
+  "reading_group_hearts",
+  "reading_group_reports",
+  "user_blocks",
+  "group_encouragements",
+  "push_tokens",
+]);
+const ENCOURAGEMENT_KEYS = ["keep_going", "praying", "together"];
+const PUSH_TOKEN = /^Expo(nent)?PushToken\[[^\s]+\]$/;
+
+function checkGroups(
+  table: string,
+  row: Row,
+  world: World,
+  inserting: boolean,
+  fail: (code: string, m: string) => never,
+) {
+  const text = (value: unknown, min: number, max: number) =>
+    typeof value === "string" && [...value].length >= min && [...value].length <= max;
+  const isUser = (id: unknown) => world.users.some((user) => user.id === id);
+  if (table === "users_profile") {
+    if ((row.group_name ?? null) !== null && !text(row.group_name, 1, 40)) {
+      fail("23514", "users_profile_group_name_check");
+    }
+  }
+  if (table === "reading_journeys") {
+    const yearOne = row.year_one ?? null;
+    if (yearOne !== null && (typeof yearOne !== "number" || yearOne < 2000 || yearOne > 2200)) {
+      fail("23514", "reading_journeys_year_one_check");
+    }
+    if ((row.group_id ?? null) !== null && yearOne === null) fail("23514", "reading_journeys_group_year_check");
+    if ((row.group_id ?? null) !== null && !world.groups.some((group) => group.id === row.group_id)) {
+      fail("23503", "reading_journeys_group_id_fkey");
+    }
+  }
+  if (table === "reading_groups") {
+    if (!text(row.name, 1, 60)) fail("23514", "reading_groups_name_check");
+    if (!INVITE_CODE.test(String(row.invite_code))) fail("23514", "reading_groups_invite_code_check");
+    if (world.groups.some((other) => other !== row && other.id !== row.id && other.invite_code === row.invite_code)) {
+      fail("23505", "reading_groups_invite_code_key");
+    }
+    if (inserting && world.groups.some((other) => other.id === row.id)) fail("23505", "reading_groups_pkey");
+    if (!isUser(row.leader_id)) fail("23503", "reading_groups_leader_id_fkey");
+    if (!PLAN_CATALOG.some((plan) => plan.id === row.plan_id)) fail("23503", "reading_groups_plan_id_fkey");
+  }
+  if (table === "reading_group_members") {
+    // Prompt 48's trigger: a member who left or was removed keeps no fact.
+    if ((row.left_at ?? null) !== null) Object.assign(row, { finished_on: null, days_read: null });
+    for (const column of ["share_finished_days", "share_progress", "welcome_encouragement", "notifications_on"]) {
+      if (typeof row[column] !== "boolean") fail("23502", `${column} is null`);
+    }
+    if (row.share_finished_days === false && (row.finished_on ?? null) !== null) {
+      fail("23514", "reading_group_members_finished_on_check");
+    }
+    const daysRead = row.days_read ?? null;
+    if (
+      (row.share_progress === false && daysRead !== null) ||
+      (daysRead !== null &&
+        (typeof daysRead !== "number" || !Number.isInteger(daysRead) || daysRead < 0 || daysRead > 1460))
+    ) {
+      fail("23514", "reading_group_members_days_read_check");
+    }
+    if (!text(row.display_name, 1, 40)) fail("23514", "reading_group_members_display_name_check");
+    if ((row.picture_url ?? null) !== null && !CLERK_IMAGE.test(String(row.picture_url))) {
+      fail("23514", "reading_group_members_picture_url_check");
+    }
+    if ((row.removed_at ?? null) !== null && (row.left_at ?? null) === null) {
+      fail("23514", "reading_group_members_removed_check");
+    }
+    if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", "reading_group_members_group_id_fkey");
+    if (!isUser(row.user_id)) fail("23503", "reading_group_members_user_id_fkey");
+    if (
+      inserting &&
+      world.groupMembers.some((other) => other.group_id === row.group_id && other.user_id === row.user_id)
+    ) {
+      fail("23505", "reading_group_members_pkey");
+    }
+  }
+  if (table === "reading_group_posts") {
+    if (typeof row.day !== "number" || !Number.isInteger(row.day) || row.day < 1 || row.day > 1460) {
+      fail("23514", "reading_group_posts_day_check");
+    }
+    if (!text(row.body, 1, 1000)) fail("23514", "reading_group_posts_body_check");
+    if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", "reading_group_posts_group_id_fkey");
+    if (!isUser(row.user_id)) fail("23503", "reading_group_posts_user_id_fkey");
+    if (inserting && world.groupPosts.some((other) => other.id === row.id)) fail("23505", "reading_group_posts_pkey");
+    if ((row.parent_id ?? null) !== null) {
+      const parent = world.groupPosts.find((other) => other.id === row.parent_id);
+      if (!parent) fail("23503", "reading_group_posts_parent_id_fkey");
+      if (parent?.group_id !== row.group_id || parent?.day !== row.day || (parent?.parent_id ?? null) !== null) {
+        fail("23514", "reading_group_posts_reply");
+      }
+    }
+  }
+  if (table === "reading_group_hearts") {
+    if (!world.groupPosts.some((post) => post.id === row.post_id)) fail("23503", "reading_group_hearts_post_id_fkey");
+    if (!isUser(row.user_id)) fail("23503", "reading_group_hearts_user_id_fkey");
+    if (
+      inserting && world.groupHearts.some((other) => other.post_id === row.post_id && other.user_id === row.user_id)
+    ) {
+      fail("23505", "reading_group_hearts_pkey");
+    }
+  }
+  if (table === "reading_group_reports") {
+    if (!GROUP_REPORT_REASONS.includes(String(row.reason))) fail("23514", "reading_group_reports_reason_check");
+    if (((row.post_id ?? null) === null) === ((row.reported_user_id ?? null) === null)) {
+      fail("23514", "reading_group_reports_target_check");
+    }
+    if (!isUser(row.reporter_id)) fail("23503", "reading_group_reports_reporter_id_fkey");
+    if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", "reading_group_reports_group_id_fkey");
+    if ((row.post_id ?? null) !== null && !world.groupPosts.some((post) => post.id === row.post_id)) {
+      fail("23503", "reading_group_reports_post_id_fkey");
+    }
+    if ((row.reported_user_id ?? null) !== null && !isUser(row.reported_user_id)) {
+      fail("23503", "reading_group_reports_reported_user_id_fkey");
+    }
+  }
+  if (table === "group_encouragements") {
+    if (!ENCOURAGEMENT_KEYS.includes(String(row.line))) fail("23514", "group_encouragements_line_check");
+    if (row.sender_id === row.recipient_id) fail("23514", "group_encouragements_not_self");
+    if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", "group_encouragements_group_id_fkey");
+    if (!isUser(row.sender_id)) fail("23503", "group_encouragements_sender_id_fkey");
+    if (!isUser(row.recipient_id)) fail("23503", "group_encouragements_recipient_id_fkey");
+  }
+  if (table === "push_tokens") {
+    if (typeof row.token !== "string" || [...row.token].length > 200 || !PUSH_TOKEN.test(row.token)) {
+      fail("23514", "push_tokens_token_check");
+    }
+    if (row.platform !== "ios") fail("23514", "push_tokens_platform_check");
+    if (((row.last_ticket_id ?? null) === null) !== ((row.last_ticket_at ?? null) === null)) {
+      fail("23514", "push_tokens_ticket_check");
+    }
+    if (!isUser(row.user_id)) fail("23503", "push_tokens_user_id_fkey");
+    if (inserting && world.pushTokens.some((other) => other !== row && other.token === row.token)) {
+      fail("23505", "push_tokens_pkey");
+    }
+  }
+  if (table === "user_blocks") {
+    if (row.blocker_id === row.blocked_id) fail("23514", "user_blocks_not_self");
+    if (!text(row.blocked_name, 1, 40)) fail("23514", "user_blocks_blocked_name_check");
+    if (!isUser(row.blocker_id)) fail("23503", "user_blocks_blocker_id_fkey");
+    if (!isUser(row.blocked_id)) fail("23503", "user_blocks_blocked_id_fkey");
+    if (
+      inserting &&
+      world.userBlocks.some((other) => other.blocker_id === row.blocker_id && other.blocked_id === row.blocked_id)
+    ) {
+      fail("23505", "user_blocks_pkey");
+    }
+  }
+}
+
+// What goes with deleted posts (each foreign key's on delete cascade): their hearts, their replies, and the reports of them.
+function dropGroupPosts(world: World, posts: Row[]): void {
+  const replies = world.groupPosts.filter((row) => posts.some((post) => post.id === row.parent_id));
+  const gone = new Set([...posts, ...replies].map((row) => row.id));
+  const keep = (list: Row[], kept: (row: Row) => boolean) => list.splice(0, list.length, ...list.filter(kept));
+  keep(world.groupPosts, (row) => !gone.has(row.id));
+  keep(world.groupHearts, (row) => !gone.has(row.post_id));
+  keep(world.groupReports, (row) => !gone.has(row.post_id));
+}
+
+// What goes with deleted groups: their members, posts and reports; a journey that read with one keeps reading alone (its
+// group_id goes null, on delete set null, and its year_one stays).
+function dropGroups(world: World, groups: Row[]): void {
+  const gone = new Set(groups.map((row) => row.id));
+  const keep = (list: Row[], kept: (row: Row) => boolean) => list.splice(0, list.length, ...list.filter(kept));
+  keep(world.groups, (row) => !gone.has(row.id));
+  keep(world.groupMembers, (row) => !gone.has(row.group_id));
+  keep(world.encouragements, (row) => !gone.has(row.group_id));
+  dropGroupPosts(world, world.groupPosts.filter((row) => gone.has(row.group_id)));
+  keep(world.groupReports, (row) => !gone.has(row.group_id));
+  for (const journey of world.journeys) if (gone.has(journey.group_id)) journey.group_id = null;
+}
+
+// A plan's calendar years, as the migration and src/utils/planCalendar.ts count them: 1 for the six-month and one-year plans.
+function planYears(planId: unknown): number {
+  const plan = PLAN_CATALOG.find((candidate) => candidate.id === planId);
+  return Math.max(1, Math.round((plan?.totalDays ?? 365) / 365));
+}
+
+const yearOf = (isoDate: unknown) => Number(String(isoDate).slice(0, 4));
+const openJourneys = (world: World, userId: unknown) =>
+  world.journeys.filter((row) => row.user_id === userId && (row.finished_at ?? null) === null);
+
+// The migration's leave_reading_group: the member leaves (or is removed); their journeys leave the group and keep their year
+// one (the open one is deleted with p_stop); a leader who goes hands the group to the member who joined first after them, and a
+// group left with no member is deleted.
+function leaveGroup(world: World, userId: unknown, groupId: unknown, stop: boolean, removed: boolean): string {
+  const group = world.groups.find((row) => row.id === groupId);
+  if (!group) return "invalid";
+  const member = world.groupMembers.find((row) =>
+    row.group_id === groupId && row.user_id === userId && (row.left_at ?? null) === null
+  );
+  if (!member) return "not_member";
+  const now = world.now();
+  member.left_at = now;
+  member.removed_at = removed ? now : null;
+  // Prompt 48's trigger: a former member keeps no fact.
+  member.finished_on = null;
+  member.days_read = null;
+  if (stop) {
+    const open = world.journeys.filter((row) =>
+      row.user_id === userId && row.group_id === groupId && (row.finished_at ?? null) === null
+    );
+    const gone = new Set(open.map((row) => row.id));
+    world.journeys.splice(0, world.journeys.length, ...world.journeys.filter((row) => !gone.has(row.id)));
+    world.readingTicks.splice(
+      0,
+      world.readingTicks.length,
+      ...world.readingTicks.filter((tick) => !gone.has(tick.journey_id)),
+    );
+  }
+  for (const journey of world.journeys) {
+    if (journey.user_id === userId && journey.group_id === groupId) journey.group_id = null;
+  }
+  if (group.leader_id === userId) {
+    const next = world.groupMembers
+      .filter((row) => row.group_id === groupId && (row.left_at ?? null) === null)
+      .sort((a, b) =>
+        String(a.joined_at).localeCompare(String(b.joined_at)) || String(a.user_id).localeCompare(String(b.user_id))
+      )[0];
+    if (!next) {
+      dropGroups(world, [group]);
+      return "deleted";
+    }
+    group.leader_id = next.user_id;
+  }
+  return "ok";
+}
+
+// A new member's switches and facts (prompt 48, Decision 5): the three sharing switches and notifications on, no fact yet. A
+// member who comes back keeps the switches they had.
+export const NEW_MEMBER_SHARING = {
+  share_finished_days: true,
+  share_progress: true,
+  welcome_encouragement: true,
+  notifications_on: true,
+  finished_on: null,
+  days_read: null,
+};
+
+// Prompt 48's send_group_encouragement, as PostgREST serves an RPC: one word, with the migration's rules in its order (the
+// sender a current member, the receiver another current member, no block either way, a receiver who welcomes it, once in 24
+// hours from one member to another in the group). Arguments missing or an unknown line: 22023, with nothing changed.
+function encourageRpc(world: World, request: Recorded): Response {
+  if (request.method !== "POST") throw new PgError(405, "PGRST105", "method not allowed");
+  const args = (request.json ?? {}) as Row;
+  world.rpcCalls.push({ name: "send_group_encouragement", args: { ...args } });
+  if (world.fail.groupRpc > 0) {
+    world.fail.groupRpc -= 1;
+    throw new PgError(500, "XX000", "send_group_encouragement failed");
+  }
+  const word = (value: string) => jsonResponse(200, value);
+  const { p_sender: sender, p_group: groupId, p_recipient: recipient, p_line: line } = args;
+  if ([sender, groupId, recipient, line].some((value) => typeof value !== "string" || value === "")) {
+    throw new PgError(400, "22023", "every argument is required");
+  }
+  if (!ENCOURAGEMENT_KEYS.includes(String(line))) throw new PgError(400, "22023", "unknown line");
+  const current = (userId: unknown) =>
+    world.groupMembers.find((row) =>
+      row.group_id === groupId && row.user_id === userId && (row.left_at ?? null) === null
+    );
+  if (!current(sender)) return word("not_member");
+  if (recipient === sender) return word("no_recipient");
+  const receiver = current(recipient);
+  if (!receiver) return word("no_recipient");
+  if (
+    world.userBlocks.some((row) =>
+      (row.blocker_id === sender && row.blocked_id === recipient) ||
+      (row.blocker_id === recipient && row.blocked_id === sender)
+    )
+  ) {
+    return word("blocked");
+  }
+  if (receiver.welcome_encouragement !== true) return word("not_welcome");
+  const since = Date.now() - 24 * 60 * 60 * 1000;
+  const recent = world.encouragements.some((row) =>
+    row.group_id === groupId && row.sender_id === sender && row.recipient_id === recipient &&
+    Date.parse(String(row.sent_at)) > since
+  );
+  if (recent) return word("already");
+  const row: Row = {
+    id: crypto.randomUUID(),
+    group_id: groupId,
+    sender_id: sender,
+    recipient_id: recipient,
+    line,
+    sent_at: world.now(),
+  };
+  check("group_encouragements", row, world);
+  world.encouragements.push(row);
+  return word("sent");
+}
+
+// The migration's five functions for reading groups, as PostgREST serves an RPC: one word each (release and bar answer
+// nothing), every argument named as the migration names it.
+function groupRpc(world: World, name: string, request: Recorded): Response {
+  if (request.method !== "POST") throw new PgError(405, "PGRST105", "method not allowed");
+  const args = (request.json ?? {}) as Row;
+  world.rpcCalls.push({ name, args: { ...args } });
+  if (world.fail.groupRpc > 0) {
+    world.fail.groupRpc -= 1;
+    throw new PgError(500, "XX000", `${name} failed`);
+  }
+  const word = (value: string) => jsonResponse(200, value);
+  const user = args.p_user;
+  if (typeof user !== "string" || user === "") throw new PgError(400, "22023", "user is required");
+
+  if (name === "create_reading_group") {
+    let planId: unknown;
+    let startsOn: unknown;
+    let linked: Row | undefined;
+    if (args.p_plan === null || args.p_plan === undefined) {
+      linked = world.journeys.find((row) =>
+        row.id === args.p_journey && row.user_id === user && (row.finished_at ?? null) === null
+      );
+      if (!linked) return word("journey_missing");
+      if ((linked.group_id ?? null) !== null) return word("journey_grouped");
+      planId = linked.plan_id;
+      const yearOne = linked.year_one ?? null;
+      startsOn = yearOne === null || yearOne === yearOf(linked.starts_on) ? linked.starts_on : `${yearOne}-01-01`;
+    } else {
+      if (openJourneys(world, user).some((row) => row.plan_id === args.p_plan)) return word("plan_running");
+      if (openJourneys(world, user).length >= 3) return word("plan_limit");
+      planId = args.p_plan;
+      startsOn = args.p_starts_on;
+    }
+    if (world.groups.some((row) => row.invite_code === args.p_code)) return word("code_taken");
+    const now = world.now();
+    const group: Row = {
+      id: args.p_group,
+      name: args.p_name,
+      plan_id: planId,
+      starts_on: startsOn,
+      leader_id: user,
+      invite_code: args.p_code,
+      created_at: now,
+    };
+    check("reading_groups", group, world);
+    world.groups.push(group);
+    const member: Row = {
+      group_id: args.p_group,
+      user_id: user,
+      display_name: args.p_display_name,
+      picture_url: args.p_picture_url ?? null,
+      joined_at: now,
+      left_at: null,
+      removed_at: null,
+      ...NEW_MEMBER_SHARING,
+    };
+    check("reading_group_members", member, world);
+    world.groupMembers.push(member);
+    if (linked) {
+      Object.assign(linked, { group_id: args.p_group, year_one: yearOf(startsOn) });
+    } else {
+      world.journeys.push({
+        id: args.p_journey,
+        user_id: user,
+        plan_id: planId,
+        starts_on: startsOn,
+        created_at: now,
+        finished_at: null,
+        group_id: args.p_group,
+        year_one: yearOf(startsOn),
+      });
+    }
+    return word("ok");
+  }
+
+  if (name === "join_reading_group") {
+    const group = world.groups.find((row) => row.id === args.p_group);
+    if (!group) return word("invalid");
+    const member = world.groupMembers.find((row) => row.group_id === args.p_group && row.user_id === user);
+    if (member && (member.removed_at ?? null) !== null) return word("removed");
+    if (member && (member.left_at ?? null) === null) return word("member");
+    const current = world.groupMembers.filter((row) => row.group_id === args.p_group && (row.left_at ?? null) === null);
+    if (current.length >= 50) return word("full");
+    const groupYear = yearOf(group.starts_on);
+    const years = planYears(group.plan_id);
+    const journey = openJourneys(world, user).find((row) => row.plan_id === group.plan_id);
+    if (journey) {
+      if ((journey.group_id ?? null) !== null) return word("other_group");
+      const ownYear = (journey.year_one ?? null) === null ? yearOf(journey.starts_on) : Number(journey.year_one);
+      if ((ownYear - groupYear) % years !== 0) return word("other_year");
+      Object.assign(journey, { group_id: args.p_group, year_one: groupYear });
+    } else {
+      if (openJourneys(world, user).length >= 3) return word("plan_limit");
+      const today = String(args.p_today);
+      world.journeys.push({
+        id: args.p_journey,
+        user_id: user,
+        plan_id: group.plan_id,
+        starts_on: today > String(group.starts_on) ? today : group.starts_on,
+        created_at: world.now(),
+        finished_at: null,
+        group_id: args.p_group,
+        year_one: groupYear,
+      });
+    }
+    const now = world.now();
+    if (member) {
+      Object.assign(member, {
+        display_name: args.p_display_name,
+        picture_url: args.p_picture_url ?? null,
+        joined_at: now,
+        left_at: null,
+      });
+      check("reading_group_members", member, world, false);
+    } else {
+      const row: Row = {
+        group_id: args.p_group,
+        user_id: user,
+        display_name: args.p_display_name,
+        picture_url: args.p_picture_url ?? null,
+        joined_at: now,
+        left_at: null,
+        removed_at: null,
+        ...NEW_MEMBER_SHARING,
+      };
+      check("reading_group_members", row, world);
+      world.groupMembers.push(row);
+    }
+    return word("ok");
+  }
+
+  if (name === "leave_reading_group") {
+    return word(leaveGroup(world, user, args.p_group, args.p_stop === true, args.p_removed === true));
+  }
+
+  if (name === "release_reading_groups" || name === "bar_from_reading_groups") {
+    if (name === "bar_from_reading_groups") {
+      const profile = world.users.find((row) => row.id === user);
+      if (profile) profile.groups_barred_at ??= world.now();
+    }
+    const groups = world.groupMembers
+      .filter((row) => row.user_id === user && (row.left_at ?? null) === null)
+      .map((row) => row.group_id);
+    for (const groupId of groups) leaveGroup(world, user, groupId, false, name === "bar_from_reading_groups");
+    return new Response(null, { status: 204 });
+  }
+  throw new PgError(404, "PGRST202", `Could not find the function public.${name}`);
 }
 
 type Filter = { column: string; op: string; value: string; negate: boolean };
@@ -670,7 +1194,11 @@ function matches(row: Row, filters: Filter[]): boolean {
     else if (op === "lte") found = cell !== null && cell <= value;
     else if (op === "gt") found = cell !== null && cell > value;
     else if (op === "gte") found = cell !== null && cell >= value;
-    else throw new Error(`fake PostgREST: operator "${op}" is not supported`);
+    // `in.(a,b,"c")`: one of the listed values (prompt 47 reads the groups a person is in).
+    else if (op === "in") {
+      const listed = value.replace(/^\(|\)$/g, "").split(",").map((part) => part.replace(/^"|"$/g, ""));
+      found = cell !== null && listed.includes(cell);
+    } else throw new Error(`fake PostgREST: operator "${op}" is not supported`);
     return negate ? !found : found;
   });
 }
@@ -871,6 +1399,22 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.journeys
     : table === "reading_progress"
     ? world.readingTicks
+    : table === "reading_groups"
+    ? world.groups
+    : table === "reading_group_members"
+    ? world.groupMembers
+    : table === "reading_group_posts"
+    ? world.groupPosts
+    : table === "reading_group_hearts"
+    ? world.groupHearts
+    : table === "reading_group_reports"
+    ? world.groupReports
+    : table === "user_blocks"
+    ? world.userBlocks
+    : table === "group_encouragements"
+    ? world.encouragements
+    : table === "push_tokens"
+    ? world.pushTokens
     : world.affirmations;
   const filters = filtersOf(request.url);
   const wants = prefer(request);
@@ -933,12 +1477,24 @@ function rest(world: World, table: string, request: Recorded): Response {
     const incoming = (Array.isArray(request.json) ? request.json : [request.json]) as Row[];
     const created: Row[] = [];
     const ignore = wants.has("resolution=ignore-duplicates");
+    // Prompt 48: an upsert that updates the row it meets (the columns the request names; the others stay).
+    const merge = wants.has("resolution=merge-duplicates");
     const conflictColumns = (request.url.searchParams.get("on_conflict") ?? "").split(",").filter(Boolean);
     for (const record of incoming) {
       unknownColumns(record);
       if (ignore && conflictColumns.length > 0) {
         const exists = rows.some((row) => conflictColumns.every((column) => row[column] === record[column]));
         if (exists) continue;
+      }
+      if (merge && conflictColumns.length > 0) {
+        const existing = rows.find((row) => conflictColumns.every((column) => row[column] === record[column]));
+        if (existing) {
+          const merged = { ...existing, ...record };
+          check(table, merged, world, false);
+          Object.assign(existing, merged);
+          created.push(existing);
+          continue;
+        }
       }
       const now = world.now();
       let row: Row;
@@ -950,6 +1506,8 @@ function rest(world: World, table: string, request: Recorded): Response {
           subscription_expires_at: null,
           subscription_synced_at: null,
           scholar_closed_at: null,
+          group_name: null,
+          groups_barred_at: null,
           ...record,
         };
       } else if (table === "journal_entries") {
@@ -959,7 +1517,28 @@ function rest(world: World, table: string, request: Recorded): Response {
       } else if (table === "scholar_conversations") {
         row = { entry_id: null, title: null, is_heavy: false, last_message_at: now, created_at: now, ...record };
       } else if (table === "reading_journeys") {
-        row = { created_at: now, finished_at: null, ...record };
+        row = { created_at: now, finished_at: null, group_id: null, year_one: null, ...record };
+      } else if (table === "reading_groups") {
+        row = { id: crypto.randomUUID(), created_at: now, ...record };
+      } else if (table === "reading_group_members") {
+        row = { picture_url: null, joined_at: now, left_at: null, removed_at: null, ...NEW_MEMBER_SHARING, ...record };
+      } else if (table === "group_encouragements") {
+        row = { id: crypto.randomUUID(), sent_at: now, ...record };
+      } else if (table === "push_tokens") {
+        row = { platform: "ios", updated_at: now, last_ticket_id: null, last_ticket_at: null, ...record };
+      } else if (table === "reading_group_posts") {
+        row = { id: crypto.randomUUID(), parent_id: null, created_at: now, hidden_at: null, ...record };
+      } else if (table === "reading_group_hearts" || table === "user_blocks") {
+        row = { created_at: now, ...record };
+      } else if (table === "reading_group_reports") {
+        row = {
+          id: crypto.randomUUID(),
+          post_id: null,
+          reported_user_id: null,
+          created_at: now,
+          resolved_at: null,
+          ...record,
+        };
       } else if (table === "reading_progress") {
         row = { read_at: now, ...record };
       } else if (table === "scholar_messages") {
@@ -1024,7 +1603,7 @@ function rest(world: World, table: string, request: Recorded): Response {
     }
     unknownColumns(request.json as Row);
     const targets = rows.filter((row) => matches(row, filters));
-    const stamp = table.startsWith("scholar_") ? {} : { updated_at: world.now() };
+    const stamp = table.startsWith("scholar_") || GROUP_TABLES.has(table) ? {} : { updated_at: world.now() };
     const updated = targets.map((row) => ({ ...row, ...(request.json as Row), ...stamp }));
     for (const next of updated) check(table, next, world, false);
     targets.forEach((row, index) => Object.assign(row, updated[index]));
@@ -1040,8 +1619,18 @@ function rest(world: World, table: string, request: Recorded): Response {
       world.fail.profileDelete -= 1;
       throw new PgError(500, "XX000", "the profile could not be deleted");
     }
+    // A group's leader cannot go before the group is handed on (reading_groups.leader_id, on delete restrict; prompt 47).
+    if (table === "users_profile") {
+      const leaving = new Set(rows.filter((candidate) => matches(candidate, filters)).map((row) => row.id));
+      if (world.groups.some((group) => leaving.has(group.leader_id))) {
+        throw new PgError(409, "23503", "reading_groups_leader_id_fkey");
+      }
+    }
     const removed = rows.filter((candidate) => matches(candidate, filters));
     for (const row of removed) rows.splice(rows.indexOf(row), 1);
+    // Prompt 47: what goes with a group, and with a post.
+    if (table === "reading_groups") dropGroups(world, removed);
+    if (table === "reading_group_posts") dropGroupPosts(world, removed);
     // The affirmations of a deleted entry go with it (the foreign key's on delete cascade, step 18), and since step 38 its
     // Scholar conversation and that conversation's messages.
     if (table === "journal_entries") {
@@ -1081,6 +1670,17 @@ function rest(world: World, table: string, request: Recorded): Response {
         const kept = list.filter((row) => !gone.has(row.user_id));
         list.splice(0, list.length, ...kept);
       }
+      // Prompt 47: their posts (with the hearts, replies and reports that go with them), hearts, memberships, reports made by
+      // them or about them, and blocks either way.
+      dropGroupPosts(world, world.groupPosts.filter((row) => gone.has(row.user_id)));
+      const keep = (list: Row[], kept: (row: Row) => boolean) => list.splice(0, list.length, ...list.filter(kept));
+      keep(world.groupHearts, (row) => !gone.has(row.user_id));
+      keep(world.groupMembers, (row) => !gone.has(row.user_id));
+      keep(world.groupReports, (row) => !gone.has(row.reporter_id) && !gone.has(row.reported_user_id));
+      keep(world.userBlocks, (row) => !gone.has(row.blocker_id) && !gone.has(row.blocked_id));
+      // Prompt 48: encouragements sent or received, and the account's push tokens.
+      keep(world.encouragements, (row) => !gone.has(row.sender_id) && !gone.has(row.recipient_id));
+      keep(world.pushTokens, (row) => !gone.has(row.user_id));
     }
     // Like PostgREST: the deleted rows come back when the request asks for them.
     return representation ? jsonResponse(200, removed.map((row) => ({ ...row }))) : new Response(null, { status: 204 });
@@ -1138,6 +1738,13 @@ function isRequestJudgment(json: unknown): boolean {
   const body = json as { response_format?: { schema?: { properties?: Record<string, unknown> } } } | null;
   const properties = body?.response_format?.schema?.properties;
   return properties !== undefined && "request" in properties;
+}
+
+// The kindness check of a reading group's words (prompt 47) is the only request whose schema has an `allowed`.
+function isKindnessRequest(json: unknown): boolean {
+  const body = json as { response_format?: { schema?: { properties?: Record<string, unknown> } } } | null;
+  const properties = body?.response_format?.schema?.properties;
+  return properties !== undefined && "allowed" in properties;
 }
 
 // A judgment (the judge's reply). With no arguments: nothing was asked, and nothing was missed.
@@ -1244,6 +1851,42 @@ function waitOrAbort(ms: number, signal: AbortSignal): Promise<void> {
     if (signal.aborted) abort();
     else signal.addEventListener("abort", abort, { once: true });
   });
+}
+
+// Expo's push service (prompt 48), as documented on 2026-12-19: a send of at most 100 messages answers { data: [ticket] } in
+// order; getReceipts of at most 1,000 ids answers { data: { id: receipt } } with the ids it holds.
+async function expoApi(world: World, request: Request, recorded: Recorded): Promise<Response> {
+  world.expoCalls.push(recorded);
+  const queued = world.expoQueue.shift();
+  if (queued) return await play(queued, request);
+  const tooMany = (code: string) => jsonResponse(400, { errors: [{ code, message: "too many" }] });
+  if (recorded.url.pathname === "/--/api/v2/push/send" && request.method === "POST") {
+    const messages = (Array.isArray(recorded.json) ? recorded.json : [recorded.json]) as Row[];
+    if (messages.length > 100) return tooMany("PUSH_TOO_MANY_NOTIFICATIONS");
+    const data = messages.map((message) => {
+      if (world.expoUnregistered.has(String(message.to))) {
+        return {
+          status: "error",
+          message: "not a registered push notification recipient",
+          details: { error: "DeviceNotRegistered", expoPushToken: message.to },
+        };
+      }
+      const id = crypto.randomUUID();
+      world.expoSent.push({ ...message, ticket: id });
+      return { status: "ok", id };
+    });
+    return jsonResponse(200, { data });
+  }
+  if (recorded.url.pathname === "/--/api/v2/push/getReceipts" && request.method === "POST") {
+    const ids = ((recorded.json as { ids?: unknown } | null)?.ids ?? []) as string[];
+    if (ids.length > 1000) return tooMany("PUSH_TOO_MANY_RECEIPTS");
+    return jsonResponse(200, {
+      data: Object.fromEntries(
+        ids.filter((id) => world.expoReceipts.has(id)).map((id) => [id, world.expoReceipts.get(id)]),
+      ),
+    });
+  }
+  return jsonResponse(404, { errors: [{ code: "NOT_FOUND", message: "not found" }] });
 }
 
 async function play(reply: GeminiReply, request: Request): Promise<Response> {
@@ -1481,7 +2124,7 @@ async function clerkApi(world: World, request: Request, recorded: Recorded): Pro
   if (!sameInstance || !world.clerkUsers.has(id)) {
     return jsonResponse(404, { errors: [{ code: "resource_not_found", message: "not found" }] });
   }
-  if (request.method === "GET") return jsonResponse(200, { id, object: "user" });
+  if (request.method === "GET") return jsonResponse(200, { id, object: "user", ...(world.clerkImages.get(id) ?? {}) });
   if (request.method === "DELETE") {
     world.clerkUsers.delete(id);
     return jsonResponse(200, { id, object: "user", deleted: true });
@@ -1554,6 +2197,11 @@ export function installWorld(): World {
   const originalLog = console.log;
   const originalRuntime = (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
   const savedBibleTiming = { ...bibleTiming };
+  // Prompt 48: a request to Expo is cut off after 300 milliseconds here, not five seconds, and the access token is unset.
+  const savedPushTiming = { ...pushTiming };
+  pushTiming.requestMs = 300;
+  saved.EXPO_ACCESS_TOKEN = Deno.env.get("EXPO_ACCESS_TOKEN");
+  Deno.env.delete("EXPO_ACCESS_TOKEN");
   bibleTiming.retryDelayMs = 1;
   bibleTiming.requestTimeoutMs = 300;
   // A busy Google is tried again after a millisecond here, not a second. A test that shortens the speech budget gets it
@@ -1583,6 +2231,8 @@ export function installWorld(): World {
     requestCalls: [],
     requestQueue: [],
     callOrder: [],
+    kindnessCalls: [],
+    kindnessQueue: [],
     bible: new Map(),
     bibleCalls: [],
     tokenCalls: [],
@@ -1607,6 +2257,7 @@ export function installWorld(): World {
       spend: 0,
       free: 0,
       talksRead: 0,
+      groupRpc: 0,
     },
     revenuecat: new Map(),
     revenuecatQueue: [],
@@ -1618,6 +2269,7 @@ export function installWorld(): World {
     signs: [],
     downloads: [],
     clerkUsers: new Set(),
+    clerkImages: new Map(),
     clerkQueue: [],
     clerkCalls: [],
     appleKey: null,
@@ -1636,6 +2288,19 @@ export function installWorld(): World {
     voiceSessions: [],
     journeys: [],
     readingTicks: [],
+    groups: [],
+    groupMembers: [],
+    groupPosts: [],
+    groupHearts: [],
+    groupReports: [],
+    userBlocks: [],
+    encouragements: [],
+    pushTokens: [],
+    expoCalls: [],
+    expoQueue: [],
+    expoSent: [],
+    expoUnregistered: new Set(),
+    expoReceipts: new Map(),
     plans: new Map(),
     planDownloads: [],
     bibleAudio: new Map(),
@@ -1689,6 +2354,8 @@ export function installWorld(): World {
           subscription_expires_at: null,
           subscription_synced_at: null,
           scholar_closed_at: null,
+          group_name: null,
+          groups_barred_at: null,
         });
       }
     },
@@ -1705,6 +2372,7 @@ export function installWorld(): World {
       if (originalRuntime === undefined) delete (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
       else (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime = originalRuntime;
       Object.assign(bibleTiming, savedBibleTiming);
+      Object.assign(pushTiming, savedPushTiming);
       Object.assign(ttsTiming, savedTtsTiming);
       Object.assign(speechTiming, savedSpeechTiming);
       Object.assign(listenSpeechTiming, savedListenTiming);
@@ -1753,6 +2421,18 @@ export function installWorld(): World {
       return await play(world.judgeQueue.shift() ?? geminiOk(judgeOutput()), request);
     }
 
+    if (url.host === GEMINI_HOST && isKindnessRequest(json)) {
+      // Prompt 47: a test changes the world while the words are checked (a group fills, a journey starts elsewhere).
+      if (world.beforeReply !== null) {
+        const hook = world.beforeReply;
+        world.beforeReply = null;
+        hook();
+      }
+      world.kindnessCalls.push(recorded);
+      world.callOrder.push("kindness");
+      return await play(world.kindnessQueue.shift() ?? geminiOk({ allowed: true, reason: "none" }), request);
+    }
+
     if (url.host === GEMINI_HOST && isRequestJudgment(json)) {
       world.requestCalls.push(recorded);
       world.callOrder.push("request");
@@ -1790,6 +2470,8 @@ export function installWorld(): World {
     if (url.host === APPLE_HOST) return await appleApi(world, request, recorded);
 
     if (url.host === ELEVENLABS_HOST) return await elevenLabsApi(world, request, recorded);
+
+    if (url.host === EXPO_HOST) return await expoApi(world, request, recorded);
 
     if (url.host === REVENUECAT_HOST) {
       world.revenuecatCalls.push(recorded);
@@ -1848,6 +2530,11 @@ export function installWorld(): World {
         if (url.pathname === "/rest/v1/rpc/spend_scholar_credits") return spendCreditsRpc(world, recorded);
         const free = /^\/rest\/v1\/rpc\/(use_scholar_free_message|claim_scholar_free_conversation)$/.exec(url.pathname);
         if (free) return freeRpc(world, free[1], recorded);
+        const groupCall =
+          /^\/rest\/v1\/rpc\/(create_reading_group|join_reading_group|leave_reading_group|release_reading_groups|bar_from_reading_groups)$/
+            .exec(url.pathname);
+        if (groupCall) return groupRpc(world, groupCall[1], recorded);
+        if (url.pathname === "/rest/v1/rpc/send_group_encouragement") return encourageRpc(world, recorded);
         if (url.pathname.startsWith("/rest/v1/")) {
           const table = url.pathname.slice("/rest/v1/".length);
           const slow = world.slowInsert;
@@ -2086,7 +2773,8 @@ export function unscopedRequests(world: World, userId: string): string[] {
     }
     if (
       (table === "rpc/bump_scholar_usage" || table === "rpc/spend_scholar_credits" ||
-        table === "rpc/use_scholar_free_message" || table === "rpc/claim_scholar_free_conversation") &&
+        table === "rpc/use_scholar_free_message" || table === "rpc/claim_scholar_free_conversation" ||
+        table === "rpc/release_reading_groups") &&
       (request.json as Row | null)?.p_user !== userId
     ) {
       offenders.push(`${request.method} ${table}`);
@@ -2101,7 +2789,18 @@ export function unscopedRequests(world: World, userId: string): string[] {
       "scholar_credits",
       "scholar_free_use",
       "scholar_voice_sessions",
+      // Prompt 47: what is the person's own in reading groups (the export and the deletion read and delete only that).
+      "reading_group_members",
+      "reading_group_posts",
+      "reading_group_hearts",
     ];
+    // Prompt 48: an encouragement is read only as the person's own, sent or received.
+    if (
+      table === "group_encouragements" && request.url.searchParams.get("sender_id") !== `eq.${userId}` &&
+      request.url.searchParams.get("recipient_id") !== `eq.${userId}`
+    ) {
+      offenders.push(`${request.method} ${table}${request.url.search}`);
+    }
     if (!scoped.includes(table)) continue;
     if (request.method === "POST") {
       const rows = (Array.isArray(request.json) ? request.json : [request.json]) as Row[];

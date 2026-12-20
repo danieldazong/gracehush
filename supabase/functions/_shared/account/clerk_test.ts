@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "../../process-entry/testing/assert.ts";
 import { installWorld, type World } from "../../process-entry/testing/fakes.ts";
-import { CLERK_API, deleteClerkUser, getClerkUser, readClerkSecret } from "./clerk.ts";
+import { CLERK_API, deleteClerkUser, getClerkPicture, getClerkUser, readClerkSecret } from "./clerk.ts";
 
 // Clerk's Backend API for account deletion (step 31): the secret key's shape, and what one read or one delete of a user answers
 // in every case. One attempt each, never a retry, and nothing thrown.
@@ -85,5 +85,50 @@ Deno.test(
     assert(!world.clerkUsers.has(USER));
     assert(world.clerkUsers.has("user_other"), "nobody else");
     assertEquals(await deleteClerkUser(KEY, USER), { ok: true, notFound: true });
+  }),
+);
+
+Deno.test(
+  "picture: the person's own picture on Clerk's image host, or none; anything else is no picture",
+  flow(async (world) => {
+    world.clerkUsers.add(USER);
+    world.clerkImages.set(USER, { has_image: true, image_url: "https://img.clerk.com/abc123" });
+    assertEquals(await getClerkPicture(KEY, USER), { ok: true, url: "https://img.clerk.com/abc123" });
+    assertEquals(world.clerkCalls.at(-1)?.method, "GET");
+    // Clerk always gives an address; without a picture of the person's own it is a drawn default, never shown in a group.
+    world.clerkImages.set(USER, { has_image: false, image_url: "https://img.clerk.com/default" });
+    assertEquals(await getClerkPicture(KEY, USER), { ok: true, url: null });
+    for (
+      const url of [
+        "http://img.clerk.com/abc",
+        "https://images.example.com/abc",
+        "https://img.clerk.com.example.com/abc",
+        "https://img.clerk.com/a b",
+        "https://img.clerk.com/",
+        "",
+      ]
+    ) {
+      world.clerkImages.set(USER, { has_image: true, image_url: url });
+      assertEquals(await getClerkPicture(KEY, USER), { ok: true, url: null }, url);
+    }
+    world.clerkImages.delete(USER);
+    assertEquals(await getClerkPicture(KEY, USER), { ok: true, url: null });
+  }),
+);
+
+Deno.test(
+  "picture: a user Clerk does not know, a busy Clerk, an odd reply, a timeout and a dropped connection fail, after one attempt",
+  flow(async (world) => {
+    world.clerkUsers.add(USER);
+    assertEquals(await getClerkPicture(KEY, "user_nobody"), { ok: false, reason: "not_found" });
+    world.clerkQueue.push({ kind: "json", status: 503, body: { errors: [{ message: "SECRET-CLERK-WORDS" }] } });
+    assertEquals(await getClerkPicture(KEY, USER), { ok: false, reason: "http_5xx" });
+    world.clerkQueue.push({ kind: "json", status: 200, body: "not an object" });
+    assertEquals(await getClerkPicture(KEY, USER), { ok: false, reason: "bad_reply" });
+    world.clerkQueue.push({ kind: "hang" });
+    assertEquals(await getClerkPicture(KEY, USER, { timeoutMs: 30 }), { ok: false, reason: "timeout" });
+    world.clerkQueue.push({ kind: "network" });
+    assertEquals(await getClerkPicture(KEY, USER), { ok: false, reason: "network" });
+    assertEquals(world.clerkCalls.length, 5, "one attempt each");
   }),
 );

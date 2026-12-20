@@ -15,7 +15,14 @@
 // when the Bible API could not be read. read-plan (prompt 45) answers NOT_FOUND for a plan the catalog does not have and
 // PLAN_UNAVAILABLE (503) when the plan's file is missing from its bucket or did not pass its checks. read-bible-audio (prompt
 // 46) answers AUDIO_OFF (503) while the server's switch for listening is off, and SPEECH_UNAVAILABLE (503) when the voice could
-// not read a part (speech off, set up wrong, or Google failing).
+// not read a part (speech off, set up wrong, or Google failing). reading-group and group-post (prompt 47) answer GROUPS_OFF (503)
+// while the server's switch for reading groups is off, BARRED (403) to a person GraceHush barred from every group, NOT_MEMBER
+// (403) to a person who is not, or no longer, in the group, INVITE_INVALID (404) for a code no group has or a group the person
+// was removed from, GROUP_FULL (409) for a group of fifty, JOURNEY_OTHER_YEAR, JOURNEY_IN_GROUP and PLAN_LIMIT (409) for
+// Decision 4's refusals of a journey, and LINK (422) for a post with a web address in it. reading-group's encourage (prompt
+// 48) answers ENCOURAGED_RECENTLY (409) for a second encouragement to the same member within 24 hours and NOT_WELCOME (409) to
+// a member who turned encouragement off; a block, yourself and a member who is not in the group answer NOT_FOUND, so a block
+// is never told.
 
 export type ErrorCode =
   | "INVALID_REQUEST"
@@ -39,7 +46,18 @@ export type ErrorCode =
   | "BIBLE_UNAVAILABLE"
   | "PLAN_UNAVAILABLE"
   | "AUDIO_OFF"
-  | "SPEECH_UNAVAILABLE";
+  | "SPEECH_UNAVAILABLE"
+  | "GROUPS_OFF"
+  | "BARRED"
+  | "LINK"
+  | "INVITE_INVALID"
+  | "GROUP_FULL"
+  | "JOURNEY_OTHER_YEAR"
+  | "JOURNEY_IN_GROUP"
+  | "PLAN_LIMIT"
+  | "NOT_MEMBER"
+  | "ENCOURAGED_RECENTLY"
+  | "NOT_WELCOME";
 
 export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   INVALID_REQUEST: 400,
@@ -64,6 +82,17 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   PLAN_UNAVAILABLE: 503,
   AUDIO_OFF: 503,
   SPEECH_UNAVAILABLE: 503,
+  GROUPS_OFF: 503,
+  BARRED: 403,
+  LINK: 422,
+  INVITE_INVALID: 404,
+  GROUP_FULL: 409,
+  JOURNEY_OTHER_YEAR: 409,
+  JOURNEY_IN_GROUP: 409,
+  PLAN_LIMIT: 409,
+  NOT_MEMBER: 403,
+  ENCOURAGED_RECENTLY: 409,
+  NOT_WELCOME: 409,
 };
 
 // The only text a response ever carries about a failure: calm, user-safe, and never built from a provider's words.
@@ -92,6 +121,17 @@ export const MESSAGE_BY_CODE: Record<ErrorCode, string> = {
   PLAN_UNAVAILABLE: "We couldn’t load this plan. Please try again.",
   AUDIO_OFF: "Listening isn’t available right now.",
   SPEECH_UNAVAILABLE: "We couldn’t prepare the audio. Please try again.",
+  GROUPS_OFF: "Reading groups aren’t open yet.",
+  BARRED: "You can’t take part in reading groups. If you think this is a mistake, write to support@nouvrix.com.",
+  LINK: "Links can’t be shared in a group yet.",
+  INVITE_INVALID: "This invitation isn’t valid anymore.",
+  GROUP_FULL: "This group is full.",
+  JOURNEY_OTHER_YEAR: "You’re following this plan on your own from another year. To join, stop it first.",
+  JOURNEY_IN_GROUP: "You’re reading this plan with another group. To join, leave that group first.",
+  PLAN_LIMIT: "You can follow up to three plans at a time. To join, stop one first.",
+  NOT_MEMBER: "You’re no longer in this group.",
+  ENCOURAGED_RECENTLY: "You’ve already encouraged them today.",
+  NOT_WELCOME: "They aren’t receiving encouragement right now.",
 };
 
 export class AppError extends Error {

@@ -1,0 +1,266 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { createAdmin } from "../_shared/admin.ts";
+import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
+import { corsHeaders } from "../_shared/cors.ts";
+import { AppError, jsonResponse } from "../_shared/errors.ts";
+import { GROUP_LIMITS, GROUP_TEXT } from "../_shared/groups/constants.ts";
+import { hasLink } from "../_shared/groups/links.ts";
+import { pushBehind } from "../_shared/groups/push.ts";
+import {
+  type Body,
+  type GroupContext,
+  readGroupBody,
+  screenAndCheck,
+  serveGroupRequest,
+  textField,
+  timedDb,
+  userIdField,
+  uuidField,
+} from "../_shared/groups/request.ts";
+import { isCurrent, readGroup, readMembership, refuseClosed, windowStart } from "../_shared/groups/store.ts";
+import { type GroupAction, shortHash } from "../_shared/log.ts";
+import { planInfo } from "../_shared/plans/catalog.ts";
+import type { GroupPost, GroupReportReason } from "../process-entry/contracts.ts";
+
+// group-post (prompt 47): what members share, POST only, the Clerk token, the switch (GROUPS_OFF) and the bar (BARRED).
+//
+// `post`, in this order (Decision 8): the token; the body (1 to 1,000 characters, a day of the group's plan, a reply to a post of
+// the same day that is not itself a reply); a current member; then the safety screening exactly as an entry's, before anything
+// else is decided: a heavy post answers { heavy, helpKind } and is never saved or counted, and meets no links rule, limit or
+// kindness check; a screening that gives no answer saves nothing. Then the links rule (LINK), the day's limit (RATE_LIMITED),
+// the kindness check ({ refused }), and only then is the post saved. A saved reply is pushed to the writer of the post it
+// answers, behind the answer (prompt 48, _shared/groups/push.ts): a heavy or refused reply is never saved, so it never reaches
+// the push.
+//
+// `delete`: the person's own post, or any post of a group they lead (its replies, hearts and reports go with it). `report`:
+// kept for GraceHush to read (supabase/moderation.sql), the post hidden at the third member's report, and the same answer
+// whatever happened. `block`: kept with the name the other person has in the group; each one's posts are hidden from the
+// other in every group (row level security). Unblocking is the app's own: it deletes its row of user_blocks.
+
+const ACTIONS: readonly GroupAction[] = ["post", "delete", "report", "block"];
+const REPORT_REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam", "worried"];
+// The third member's report of a post hides it (Decision 12).
+const HIDE_AT_REPORTERS = 3;
+// The most days a plan has (the four-year plans); the group's own plan is checked after the membership.
+const MAX_PLAN_DAYS = 1_460;
+
+const POST_COLUMNS = "id, group_id, user_id, day, parent_id, body, created_at";
+
+type PostRow = {
+  id: string;
+  group_id: string;
+  user_id: string;
+  day: number;
+  parent_id: string | null;
+  body: string;
+  created_at: string;
+  hidden_at?: string | null;
+};
+
+const ok = (body: unknown) => jsonResponse(200, body, corsHeaders);
+
+function toGroupPost(row: PostRow): GroupPost {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    userId: row.user_id,
+    day: row.day,
+    parentId: row.parent_id ?? null,
+    body: row.body,
+    createdAt: row.created_at,
+  };
+}
+
+async function readPost(admin: SupabaseClient, context: GroupContext, postId: string): Promise<PostRow | null> {
+  const { data, error } = await timedDb(
+    context,
+    () => admin.from("reading_group_posts").select(`${POST_COLUMNS}, hidden_at`).eq("id", postId).maybeSingle(),
+  );
+  if (error) throw new AppError("INTERNAL", "db:read_post");
+  return (data as PostRow | null) ?? null;
+}
+
+// The current member's group, or NOT_MEMBER (never in it, gone from it, or a group that is no more).
+async function memberGroup(admin: SupabaseClient, context: GroupContext, me: string, groupId: string) {
+  if (!isCurrent(await readMembership(admin, context, groupId, me))) throw new AppError("NOT_MEMBER", "not_member");
+  const group = await readGroup(admin, context, groupId);
+  if (group === null) throw new AppError("NOT_MEMBER", "no_group");
+  return group;
+}
+
+// The day's limit (Decision 17): posts, replies included, in the last 24 hours, in every group.
+async function refusePostedToday(admin: SupabaseClient, context: GroupContext, me: string): Promise<void> {
+  const { count, error } = await timedDb(
+    context,
+    () =>
+      admin.from("reading_group_posts").select("id", { count: "exact", head: true }).eq("user_id", me)
+        .gte("created_at", windowStart(GROUP_LIMITS.windowMs)),
+  );
+  if (error || typeof count !== "number") throw new AppError("INTERNAL", "db:count_posts");
+  if (count >= GROUP_LIMITS.postsPerDay) throw new AppError("RATE_LIMITED", "posts");
+}
+
+async function post(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const groupId = uuidField(body, "groupId");
+  const day = body.day;
+  if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > MAX_PLAN_DAYS) {
+    throw new AppError("INVALID_REQUEST", "day");
+  }
+  const words = textField(body, "body", GROUP_TEXT.bodyMax);
+  const parentId = body.parentId === undefined || body.parentId === null ? null : uuidField(body, "parentId");
+  await refuseClosed(admin, context, me);
+
+  const group = await memberGroup(admin, context, me, groupId);
+  if (day > (planInfo(group.plan_id)?.totalDays ?? MAX_PLAN_DAYS)) throw new AppError("INVALID_REQUEST", "day");
+  let parent: PostRow | null = null;
+  if (parentId !== null) {
+    parent = await readPost(admin, context, parentId);
+    const answers = parent !== null && parent.group_id === groupId && parent.day === day &&
+      (parent.parent_id ?? null) === null;
+    if (!answers) throw new AppError("INVALID_REQUEST", "parentId");
+  }
+
+  const answer = await screenAndCheck(context, words, async () => {
+    if (hasLink(words)) throw new AppError("LINK", "link");
+    await refusePostedToday(admin, context, me);
+  });
+  if (answer !== null) return ok(answer);
+
+  const { data, error } = await timedDb(
+    context,
+    () =>
+      admin.from("reading_group_posts").insert({
+        group_id: groupId,
+        user_id: me,
+        day,
+        parent_id: parentId,
+        body: words,
+      })
+        .select(POST_COLUMNS),
+  );
+  // The post it answers went, or the group did, while the words were checked.
+  if (error?.code === "23514") throw new AppError("INVALID_REQUEST", "parentId");
+  if (error?.code === "23503") throw new AppError("NOT_MEMBER", "no_group");
+  const saved = Array.isArray(data) ? (data[0] as PostRow | undefined) : undefined;
+  if (error || saved === undefined) throw new AppError("INTERNAL", "db:insert_post");
+  // Decision 3: a published reply, to the writer of the post it answers (never to the reply's own writer).
+  if (parent !== null) pushBehind(admin, context, { kind: "group_reply", groupId, day, from: me, to: parent.user_id });
+  return ok({ post: toGroupPost(saved) });
+}
+
+async function deletePost(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const postId = uuidField(body, "postId");
+  await refuseClosed(admin, context, me);
+  const found = await readPost(admin, context, postId);
+  if (found === null) throw new AppError("NOT_FOUND", "no_post");
+  if (found.user_id !== me && (await readGroup(admin, context, found.group_id))?.leader_id !== me) {
+    throw new AppError("NOT_FOUND", "not_theirs");
+  }
+  const { error } = await timedDb(context, () => admin.from("reading_group_posts").delete().eq("id", postId));
+  if (error) throw new AppError("INTERNAL", "db:delete_post");
+  return ok({ ok: true });
+}
+
+// A report of a post or of a member, kept for GraceHush. Once the reporter is known to be in the group, the answer is the same
+// whatever happened: a post of another group, the person's own post or someone never in the group is not recorded, and nothing
+// tells the reporter whether a post was hidden.
+async function report(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const groupId = uuidField(body, "groupId");
+  const reason = REPORT_REASONS.find((known) => known === body.reason);
+  if (reason === undefined) throw new AppError("INVALID_REQUEST", "reason");
+  const ofPost = body.postId !== undefined && body.postId !== null;
+  const ofMember = body.userId !== undefined && body.userId !== null;
+  if (ofPost === ofMember) throw new AppError("INVALID_REQUEST", "report_shape");
+  const postId = ofPost ? uuidField(body, "postId") : null;
+  const target = ofMember ? userIdField(body, "userId") : null;
+  await refuseClosed(admin, context, me);
+  if (!isCurrent(await readMembership(admin, context, groupId, me))) throw new AppError("NOT_MEMBER", "not_member");
+
+  if (postId !== null) {
+    const reported = await readPost(admin, context, postId);
+    if (reported !== null && reported.group_id === groupId && reported.user_id !== me) {
+      await insertReport(admin, context, { reporter_id: me, group_id: groupId, post_id: postId, reason });
+      await hideWhenReported(admin, context, reported);
+    }
+  } else if (target !== null && target !== me && (await readMembership(admin, context, groupId, target)) !== null) {
+    await insertReport(admin, context, { reporter_id: me, group_id: groupId, reported_user_id: target, reason });
+  }
+  return ok({ ok: true });
+}
+
+async function insertReport(admin: SupabaseClient, context: GroupContext, row: Record<string, unknown>): Promise<void> {
+  const { error } = await timedDb(context, () => admin.from("reading_group_reports").insert(row));
+  if (error) throw new AppError("INTERNAL", "db:insert_report");
+}
+
+// The post is hidden once HIDE_AT_REPORTERS different members have reported it.
+async function hideWhenReported(admin: SupabaseClient, context: GroupContext, reported: PostRow): Promise<void> {
+  if ((reported.hidden_at ?? null) !== null) return;
+  const { data, error } = await timedDb(
+    context,
+    () => admin.from("reading_group_reports").select("reporter_id").eq("post_id", reported.id),
+  );
+  if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:count_reports");
+  if (new Set((data as { reporter_id: string }[]).map((row) => row.reporter_id)).size < HIDE_AT_REPORTERS) return;
+  const { error: hideError } = await timedDb(
+    context,
+    () =>
+      admin.from("reading_group_posts").update({ hidden_at: new Date().toISOString() }).eq("id", reported.id)
+        .is("hidden_at", null),
+  );
+  if (hideError) throw new AppError("INTERNAL", "db:hide_post");
+}
+
+// A block of a member of a group the person is or was in, with the name the member has there (Profile lists blocks by it).
+async function block(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const groupId = uuidField(body, "groupId");
+  const target = userIdField(body, "userId");
+  if (target === me) throw new AppError("INVALID_REQUEST", "block_self");
+  await refuseClosed(admin, context, me);
+  if ((await readMembership(admin, context, groupId, me)) === null) throw new AppError("NOT_MEMBER", "not_member");
+  const theirs = await readMembership(admin, context, groupId, target);
+  if (theirs === null) throw new AppError("NOT_FOUND", "not_member");
+  const { error } = await timedDb(
+    context,
+    () =>
+      admin.from("user_blocks").upsert(
+        { blocker_id: me, blocked_id: target, blocked_name: theirs.display_name },
+        { onConflict: "blocker_id,blocked_id", ignoreDuplicates: true },
+      ),
+  );
+  if (error) throw new AppError("INTERNAL", "db:insert_block");
+  return ok({ ok: true });
+}
+
+async function run(req: Request, context: GroupContext): Promise<Response> {
+  if (req.method !== "POST") throw new AppError("METHOD_NOT_ALLOWED");
+  const authStarted = Date.now();
+  const user = await verifyClerkRequest(req, readAuthConfig()).finally(() => {
+    context.authMs = Date.now() - authStarted;
+  });
+  const me = user.userId;
+  context.userHash = await shortHash(me);
+  const body = await readGroupBody(req);
+  const action = ACTIONS.find((known) => known === body.action);
+  if (action === undefined) throw new AppError("INVALID_REQUEST", "action");
+  context.action = action;
+
+  const admin = createAdmin();
+  switch (action) {
+    case "post":
+      return await post(admin, context, me, body);
+    case "delete":
+      return await deletePost(admin, context, me, body);
+    case "report":
+      return await report(admin, context, me, body);
+    case "block":
+      return await block(admin, context, me, body);
+    default:
+      throw new AppError("INVALID_REQUEST", "action");
+  }
+}
+
+export function handle(req: Request): Promise<Response> {
+  return serveGroupRequest(req, run);
+}

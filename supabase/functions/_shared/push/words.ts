@@ -1,0 +1,25 @@
+import type { GroupEncouragementLine } from "../../process-entry/contracts.ts";
+
+// The words of a notification (prompt 48, Decisions 3 and 8): the only server copy of them. A notification says who did what in
+// which group, and never what anyone wrote: no post's or reply's words, no verse. A member's name and a group's name were
+// screened when they were set (prompt 47). The three lines of encouragement are fixed, never free text, so they need no
+// screening; the app shows the same three (src/constants/copy.ts, kept equal by supabase/tests/reading-groups/app.cjs).
+
+export const ENCOURAGEMENT_LINES: Readonly<Record<GroupEncouragementLine, string>> = {
+  keep_going: "Keep going. You’re doing well.",
+  praying: "Praying for you today.",
+  together: "So glad we’re reading together.",
+};
+
+export const isEncouragementLine = (value: unknown): value is GroupEncouragementLine =>
+  typeof value === "string" && Object.hasOwn(ENCOURAGEMENT_LINES, value);
+
+// "{name} replied to your post in {group}."
+export function replyWords(name: string, group: string): string {
+  return `${name} replied to your post in ${group}.`;
+}
+
+// "{name} sent you encouragement: {line}"
+export function encouragementWords(name: string, line: GroupEncouragementLine): string {
+  return `${name} sent you encouragement: ${ENCOURAGEMENT_LINES[line]}`;
+}

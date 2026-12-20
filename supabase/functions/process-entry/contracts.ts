@@ -551,3 +551,167 @@ export type ReadBibleAudioErrorCode =
 export interface ReadBibleAudioError {
   error: { code: ReadBibleAudioErrorCode; message: string; requestId: string };
 }
+
+// reading-group (prompt 47): private reading groups, one function with actions, POST only. `status` says whether groups are
+// open (the server's switch). A name (a group's, or the person's name in groups) is screened like an entry, then checked for
+// kindness, before anything is written: a heavy one answers { heavy: true, helpKind } and saves nothing; a refused one answers
+// { refused: true }. A journey in an answer is the person's journey on the group's plan as the server now holds it. A preview
+// names the group, its plan and its member count, and the group's id only to a person already in it. GROUPS_OFF: the switch is
+// off. BARRED: GraceHush barred the person from every group. INVITE_INVALID: no group has the code, or the person was removed
+// from it. GROUP_FULL: the group has 50 members. JOURNEY_OTHER_YEAR, JOURNEY_IN_GROUP and PLAN_LIMIT: Decision 4's refusals.
+// NOT_MEMBER: the person is no longer in the group. NOT_FOUND: no such group or journey, or not one the person may change.
+// RATE_LIMITED: the day's limit of groups created or joined. AI_UNAVAILABLE: the screening or the kindness check gave no answer.
+// Prompt 48: `sharing` answers the person's four switches in the group, and `set-sharing` writes any of them and answers the
+// four (a fact whose switch goes off is cleared in the same write). `progress` keeps the facts whose switch is on and ignores the
+// others: finishedOn is the phone's own date when today's day of the plan is complete (else null), daysRead the days read on the
+// plan's page. `encourage` sends one of three fixed lines to a member: ENCOURAGED_RECENTLY for a second one to the same member
+// within 24 hours, NOT_WELCOME to a member who turned encouragement off, and NOT_FOUND for a block either way, yourself or a
+// member who is not in the group, so a block is never told.
+export type GroupEncouragementLine = "keep_going" | "praying" | "together";
+export type ReadingGroupRequest =
+  | { action: "status" }
+  | { action: "create"; name: string; displayName: string; planId: string; startsOn: string }
+  | { action: "create"; name: string; displayName: string; journeyId: string }
+  | { action: "preview"; code: string }
+  | { action: "join"; code: string; displayName: string; today: string }
+  | { action: "leave"; groupId: string; stop?: boolean }
+  | { action: "remove"; groupId: string; userId: string }
+  | { action: "hand-over"; groupId: string; userId: string }
+  | { action: "new-code"; groupId: string }
+  | { action: "rename"; groupId: string; name: string }
+  | { action: "delete"; groupId: string }
+  | { action: "set-name"; displayName: string }
+  | { action: "refresh-picture" }
+  | { action: "sharing"; groupId: string }
+  | {
+    action: "set-sharing";
+    groupId: string;
+    shareFinishedDays?: boolean;
+    shareProgress?: boolean;
+    welcomeEncouragement?: boolean;
+    notificationsOn?: boolean;
+  }
+  | { action: "progress"; groupId: string; finishedOn: string | null; daysRead: number }
+  | { action: "encourage"; groupId: string; recipientId: string; line: GroupEncouragementLine };
+export type ScreenedRefusal = { heavy: true; helpKind: HelpKind } | { refused: true };
+export interface GroupJourney {
+  id: string;
+  planId: string;
+  startsOn: string;
+  createdAt: string;
+  finishedAt: string | null;
+  groupId: string | null;
+  yearOne: number | null;
+}
+export interface ReadingGroupStatusResponse {
+  enabled: boolean;
+}
+export type ReadingGroupJoinedResponse = { groupId: string; journey: GroupJourney } | ScreenedRefusal; // create, join
+export interface ReadingGroupPreviewResponse {
+  name: string;
+  planId: string;
+  members: number;
+  groupId: string | null;
+}
+export interface ReadingGroupCodeResponse {
+  inviteCode: string;
+}
+export interface ReadingGroupPictureResponse {
+  pictureUrl: string | null;
+}
+export type ReadingGroupDoneResponse = { ok: true } | ScreenedRefusal; // leave, remove, hand-over, rename, delete, set-name
+// sharing, set-sharing
+export interface ReadingGroupSharingResponse {
+  shareFinishedDays: boolean;
+  shareProgress: boolean;
+  welcomeEncouragement: boolean;
+  notificationsOn: boolean;
+}
+// progress, encourage
+export interface ReadingGroupOkResponse {
+  ok: true;
+}
+export type ReadingGroupErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "PAYLOAD_TOO_LARGE"
+  | "RATE_LIMITED"
+  | "AI_UNAVAILABLE"
+  | "GROUPS_OFF"
+  | "BARRED"
+  | "INVITE_INVALID"
+  | "GROUP_FULL"
+  | "JOURNEY_OTHER_YEAR"
+  | "JOURNEY_IN_GROUP"
+  | "PLAN_LIMIT"
+  | "NOT_MEMBER"
+  | "ENCOURAGED_RECENTLY"
+  | "NOT_WELCOME"
+  | "INTERNAL";
+export interface ReadingGroupError {
+  error: { code: ReadingGroupErrorCode; message: string; requestId: string };
+}
+
+// group-post (prompt 47): what members share. `post` is screened like an entry before anything else (a heavy post answers
+// { heavy: true, helpKind }, is never saved and meets no other check), then the links rule (LINK), the day's limit
+// (RATE_LIMITED) and the kindness check ({ refused: true }), and only then saved. A post belongs to a day of the group's plan; a
+// reply answers a post of the same day that is not itself a reply. `delete`: the person's own post, or any post of a group
+// they lead. `report` answers the same whatever it was; `block` hides each one's posts from the other in every group and is
+// never told. NOT_MEMBER: the person is not in the group. NOT_FOUND: no such post, or not one the person may delete.
+export type GroupReportReason = "unkind" | "inappropriate" | "spam" | "worried";
+export type GroupPostRequest =
+  | { action: "post"; groupId: string; day: number; body: string; parentId?: string }
+  | { action: "delete"; postId: string }
+  | { action: "report"; groupId: string; postId: string; reason: GroupReportReason }
+  | { action: "report"; groupId: string; userId: string; reason: GroupReportReason }
+  | { action: "block"; groupId: string; userId: string };
+export interface GroupPost {
+  id: string;
+  groupId: string;
+  userId: string;
+  day: number;
+  parentId: string | null;
+  body: string;
+  createdAt: string;
+}
+export type GroupPostResponse = { post: GroupPost } | ScreenedRefusal; // post
+// delete, report, block
+export interface GroupPostDoneResponse {
+  ok: true;
+}
+export type GroupPostErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "PAYLOAD_TOO_LARGE"
+  | "RATE_LIMITED"
+  | "AI_UNAVAILABLE"
+  | "GROUPS_OFF"
+  | "BARRED"
+  | "NOT_MEMBER"
+  | "LINK"
+  | "INTERNAL";
+export interface GroupPostError {
+  error: { code: GroupPostErrorCode; message: string; requestId: string };
+}
+
+// register-push (prompt 48): the phone's Expo push token, POST only. `{ token, platform: "ios" }` saves it for the account: kept
+// only while the account is in a reading group, at most five an account (the oldest goes), one account a token (it moves to the
+// account registering it). `{ token, remove: true }` removes it when it is this account's. Both answer { ok: true }.
+// INVALID_REQUEST: not a token of the shape Expo gives, or neither a platform nor remove.
+export type RegisterPushRequest = { token: string; platform: "ios" } | { token: string; remove: true };
+export interface RegisterPushResponse {
+  ok: true;
+}
+export type RegisterPushErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "METHOD_NOT_ALLOWED"
+  | "PAYLOAD_TOO_LARGE"
+  | "INTERNAL";
+export interface RegisterPushError {
+  error: { code: RegisterPushErrorCode; message: string; requestId: string };
+}

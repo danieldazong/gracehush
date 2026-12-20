@@ -1,5 +1,5 @@
 import { createAdmin } from "../_shared/admin.ts";
-import { assertEquals, expectAppError } from "../process-entry/testing/assert.ts";
+import { assert, assertEquals, expectAppError } from "../process-entry/testing/assert.ts";
 import {
   installWorld,
   seedDeletedDevotional,
@@ -8,6 +8,7 @@ import {
   unscopedStorage,
   type World,
 } from "../process-entry/testing/fakes.ts";
+import { hoursAgo, seedGroup, seedMember, seedPost } from "../_shared/groups/testing.ts";
 import { deleteUserRows, removeUserFiles } from "./lifecycle.ts";
 
 // The storage and database halves of delete-account (step 31): every file of the person in both buckets, and every row, with the
@@ -30,6 +31,74 @@ function seedReading(world: World, userId: string): void {
   for (const position of [0, 1]) {
     world.readingTicks.push({ journey_id: journeyId, user_id: userId, day: 73, position, read_at: world.now() });
   }
+}
+
+// Prompt 47: the person leads a group with another member in it and a group of their own alone, is a member of another's
+// group, has posted, hearted, reported and blocked, and was reported and blocked. Two people who are not the person have a
+// group, a post, a heart, a report and a block of their own. Answers the groups.
+function seedGroups(world: World, userId: string): { led: Record<string, unknown>; alone: Record<string, unknown> } {
+  const led = seedGroup(world, userId);
+  seedMember(world, String(led.id), "user_other", { joined_at: hoursAgo(5) });
+  const alone = seedGroup(world, userId);
+  const theirs = seedGroup(world, "user_other");
+  seedMember(world, String(theirs.id), userId);
+  seedMember(world, String(theirs.id), "user_third");
+  const mine = seedPost(world, String(theirs.id), userId);
+  const reply = seedPost(world, String(theirs.id), "user_other", { parent_id: mine.id });
+  const other = seedPost(world, String(theirs.id), "user_other");
+  const third = seedPost(world, String(theirs.id), "user_third");
+  const at = world.now();
+  world.groupHearts.push({ post_id: other.id, user_id: userId, created_at: at });
+  world.groupHearts.push({ post_id: mine.id, user_id: "user_other", created_at: at });
+  world.groupHearts.push({ post_id: third.id, user_id: "user_other", created_at: at });
+  const report = (fields: Record<string, unknown>) =>
+    world.groupReports.push({
+      id: crypto.randomUUID(),
+      group_id: theirs.id,
+      post_id: null,
+      reported_user_id: null,
+      reason: "unkind",
+      created_at: at,
+      resolved_at: null,
+      ...fields,
+    });
+  report({ reporter_id: userId, post_id: other.id });
+  report({ reporter_id: "user_other", reported_user_id: userId });
+  report({ reporter_id: "user_third", post_id: reply.id });
+  report({ reporter_id: "user_third", post_id: other.id });
+  world.userBlocks.push({ blocker_id: userId, blocked_id: "user_other", blocked_name: "Reader ther", created_at: at });
+  world.userBlocks.push({ blocker_id: "user_third", blocked_id: userId, blocked_name: "Reader test", created_at: at });
+  world.userBlocks.push({
+    blocker_id: "user_third",
+    blocked_id: "user_other",
+    blocked_name: "Reader ther",
+    created_at: at,
+  });
+  // Prompt 48: encouragement sent and received, and a push token each.
+  const cheer = (sender: string, recipient: string) =>
+    world.encouragements.push({
+      id: crypto.randomUUID(),
+      group_id: theirs.id,
+      sender_id: sender,
+      recipient_id: recipient,
+      line: "praying",
+      sent_at: at,
+    });
+  cheer(userId, "user_other");
+  cheer("user_third", userId);
+  cheer("user_third", "user_other");
+  const token = (owner: string, n: number) =>
+    world.pushTokens.push({
+      token: `ExponentPushToken[deletetest-${n}]`,
+      user_id: owner,
+      platform: "ios",
+      updated_at: at,
+      last_ticket_id: null,
+      last_ticket_at: null,
+    });
+  token(userId, 1);
+  token("user_other", 2);
+  return { led, alone };
 }
 
 function seedScholar(world: World, userId: string): void {
@@ -133,8 +202,9 @@ Deno.test(
     seedScholar(world, "user_other");
     seedReading(world, USER);
     seedReading(world, "user_other");
+    const { led, alone } = seedGroups(world, USER);
     assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 0 });
-    assertEquals(world.users.map((row) => row.id), ["user_other"]);
+    assertEquals(world.users.map((row) => row.id), ["user_other", "user_third"]);
     assertEquals(world.entries.map((row) => row.user_id), ["user_other"]);
     assertEquals(world.deletedDevotionals.length, 0);
     // Scholar (step 38): the person's conversations, messages and usage go too, and nobody else's.
@@ -147,6 +217,41 @@ Deno.test(
     assertEquals(world.voiceSessions.map((row) => row.user_id), ["user_other"]);
     assertEquals(world.journeys.map((row) => row.user_id), ["user_other"]);
     assertEquals(world.readingTicks.map((row) => row.user_id), ["user_other", "user_other"]);
+    // Reading groups (prompt 47): the groups the person led are handed to the member who joined first, or deleted when no one
+    // else is in them, before anything else; then everything of theirs goes, with the replies to their posts and the
+    // reports of those posts, and nothing of anyone else's.
+    const release = world.requests.findIndex((request) =>
+      request.url.pathname === "/rest/v1/rpc/release_reading_groups"
+    );
+    const profile = world.requests.findIndex((request) => request.url.pathname === "/rest/v1/users_profile");
+    assert(release >= 0 && release < profile, "the groups are released before the profile goes");
+    assertEquals(world.rpcCalls.find((call) => call.name === "release_reading_groups")?.args, { p_user: USER });
+    assertEquals(led.leader_id, "user_other");
+    assert(world.groups.includes(led) && !world.groups.includes(alone));
+    const mentions = (row: Record<string, unknown>) => Object.values(row).includes(USER);
+    for (
+      const [name, rows] of Object.entries({
+        groups: world.groups,
+        members: world.groupMembers,
+        posts: world.groupPosts,
+        hearts: world.groupHearts,
+        reports: world.groupReports,
+        blocks: world.userBlocks,
+        encouragements: world.encouragements,
+        tokens: world.pushTokens,
+      })
+    ) {
+      assertEquals(rows.filter(mentions).length, 0, name);
+    }
+    // The group handed on keeps its other member, the group the person was alone in is gone, and another's keeps its two.
+    assertEquals(world.groupMembers.length, 3, "the other members stay");
+    assertEquals(world.groupPosts.length, 2, "the replies to the person's posts went with them");
+    assertEquals(world.groupHearts.length, 1);
+    assertEquals(world.groupReports.length, 1, "the report of a reply that went went with it");
+    assertEquals(world.userBlocks.map((row) => [row.blocker_id, row.blocked_id]), [["user_third", "user_other"]]);
+    // Prompt 48: the person's push tokens and their encouragements went with the profile, and nobody else's.
+    assertEquals(world.encouragements.map((row) => [row.sender_id, row.recipient_id]), [["user_third", "user_other"]]);
+    assertEquals(world.pushTokens.map((row) => row.user_id), ["user_other"]);
     assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 0, leftover: 0 });
     assertEquals(unscopedRequests(world, USER), []);
   }),
@@ -171,34 +276,47 @@ Deno.test(
     seedDeletedDevotional(world, USER, world.now());
     seedScholar(world, USER);
     seedReading(world, USER);
+    seedGroups(world, USER);
     world.cascade = false;
     assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 12 });
     assertEquals([world.entries.length, world.affirmations.length, world.deletedDevotionals.length], [0, 0, 0]);
     assertEquals([world.conversations.length, world.messages.length, world.scholarUsage.length], [0, 0, 0]);
     assertEquals([world.scholarCredits.length, world.scholarFree.length, world.voiceSessions.length], [0, 0, 0]);
     assertEquals([world.journeys.length, world.readingTicks.length], [0, 0]);
+    // Reading groups (prompt 47) are cleared before the profile goes: hearts, posts, the reports the person made and the
+    // reports of them, the blocks either way, then the memberships. They were not left behind, so they are no leftover.
     // A message goes before its conversation, a plan's ticks before the plan, and an affirmation before its entry.
+    assertEquals(world.groupMembers.filter((row) => row.user_id === USER).length, 0);
     const deletes = world.requests.filter((request) => request.method === "DELETE").map((request) =>
-      request.url.pathname.replace("/rest/v1/", "")
+      `${request.url.pathname.replace("/rest/v1/", "")}${
+        [...request.url.searchParams.keys()].filter((key) => key.endsWith("_id")).map((key) => `:${key}`).join("")
+      }`
     );
     assertEquals(deletes, [
+      "reading_group_hearts:user_id",
+      "reading_group_posts:user_id",
+      "reading_group_reports:reporter_id",
+      "reading_group_reports:reported_user_id",
+      "user_blocks:blocker_id",
+      "user_blocks:blocked_id",
+      "reading_group_members:user_id",
       "users_profile",
-      "scholar_messages",
-      "scholar_conversations",
-      "scholar_usage",
-      "scholar_credits",
-      "scholar_free_use",
-      "scholar_voice_sessions",
-      "reading_progress",
-      "reading_journeys",
-      "daily_affirmations",
-      "journal_entries",
-      "deleted_devotionals",
+      "scholar_messages:user_id",
+      "scholar_conversations:user_id",
+      "scholar_usage:user_id",
+      "scholar_credits:user_id",
+      "scholar_free_use:user_id",
+      "scholar_voice_sessions:user_id",
+      "reading_progress:user_id",
+      "reading_journeys:user_id",
+      "daily_affirmations:user_id",
+      "journal_entries:user_id",
+      "deleted_devotionals:user_id",
     ]);
 
     world.seedUser(USER);
     world.fail.profileDelete = 1;
     await expectAppError(() => deleteUserRows(createAdmin(), USER), "INTERNAL", "db:delete_profile");
-    assertEquals(world.users.length, 1);
+    assertEquals(world.users.filter((row) => row.id === USER).length, 1);
   }),
 );

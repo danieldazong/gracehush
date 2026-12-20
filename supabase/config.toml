@@ -67,3 +67,15 @@ verify_jwt = false
 [functions.read-bible-audio]
 # Listening to a plan's readings (prompt 46): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
 verify_jwt = false
+
+[functions.reading-group]
+# Reading groups (prompt 47): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
+verify_jwt = false
+
+[functions.group-post]
+# A reading group's posts (prompt 47): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
+verify_jwt = false
+
+[functions.register-push]
+# The phone's push token (prompt 48): the same Clerk session token, checked the same way (_shared/auth.ts), so the same setting.
+verify_jwt = false

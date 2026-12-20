@@ -4,10 +4,23 @@ import { listAllFiles, removeAll } from "../_shared/account/storageFiles.ts";
 import { AppError } from "../_shared/errors.ts";
 
 // The storage and database halves of delete-account (step 31). The service role bypasses row level security, so every query
-// filters by the verified user id: the profile by its id, the other tables by user_id, and every path removed is inside the
-// person's own folder ({userId}/) of a bucket.
+// filters by the verified user id: the profile by its id, the other tables by user_id (a reading group's reports and blocks by
+// the column that holds the person), and every path removed is inside the person's own folder ({userId}/) of a bucket.
 
 const BUCKETS = ["journal_media", "exports"] as const;
+// Prompt 47: what the person has in reading groups, cleared in this order before the profile goes, each by the column that holds
+// them: their hearts, their posts (with the replies to them, and the hearts and reports of both), the reports they made and the
+// reports of them, the blocks either way, then their memberships. The groups they lead were handed on or deleted first
+// (release_reading_groups, Decision 14), so the profile's delete is never refused for a group's leader.
+const GROUP_TABLES = [
+  ["reading_group_hearts", "user_id"],
+  ["reading_group_posts", "user_id"],
+  ["reading_group_reports", "reporter_id"],
+  ["reading_group_reports", "reported_user_id"],
+  ["user_blocks", "blocker_id"],
+  ["user_blocks", "blocked_id"],
+  ["reading_group_members", "user_id"],
+] as const;
 // Deleted one by one when the profile's cascade left rows behind. A Scholar message goes before its conversation (step 38), a
 // reading plan's ticks before the plan itself (prompt 45), and an affirmation before its entry. The credits (2026-11-18), the
 // free conversation (2026-11-20) and the record of live talks (step 39) depend on nothing but the profile.
@@ -35,16 +48,23 @@ export async function removeUserFiles(admin: SupabaseClient, userId: string): Pr
   return removed;
 }
 
-// The profile row, and with it (each table's user_id foreign key, on delete cascade) every entry, affirmation, record of a
-// deleted devotional, Scholar conversation, message, day of usage, row of credits and record of a live talk, and every reading
-// plan with its ticks (prompt 45). Then each table
-// is counted for this user, and anything left is deleted by hand: a cascade that did not happen is reported (`leftover`), never
-// hidden.
+// First the reading groups (prompt 47): the groups the person leads are handed to the member who joined first after them, or
+// deleted when no one else is in them, and everything of theirs in groups is cleared (GROUP_TABLES). Then the profile row, and
+// with it (each table's user_id foreign key, on delete cascade) every entry, affirmation, record of a deleted devotional,
+// Scholar conversation, message, day of usage, row of credits and record of a live talk, and every reading plan with its ticks
+// (prompt 45). Then each table is counted for this user, and anything left is deleted by hand: a cascade that did not happen is
+// reported (`leftover`), never hidden.
 // `profiles` is how many profile rows went: 1 the first time, 0 after.
 export async function deleteUserRows(
   admin: SupabaseClient,
   userId: string,
 ): Promise<{ profiles: number; leftover: number }> {
+  const { error: releaseError } = await admin.rpc("release_reading_groups", { p_user: userId });
+  if (releaseError) throw new AppError("INTERNAL", "db:release_reading_groups");
+  for (const [table, column] of GROUP_TABLES) {
+    const { error: groupError } = await admin.from(table).delete().eq(column, userId);
+    if (groupError) throw new AppError("INTERNAL", `db:delete_${table}`);
+  }
   const { data, error } = await admin.from("users_profile").delete().eq("id", userId).select("id");
   if (error) throw new AppError("INTERNAL", "db:delete_profile");
   let leftover = 0;

@@ -48,6 +48,8 @@ tts-audition/
 tone-eval/
 # Step 38: Scholar's evaluation outputs (the made-up conversations' answers, their judgments and the readers' review pack)
 scholar-eval/
+# Prompt 47: the reading groups' evaluation outputs (the made-up posts' screenings and kindness checks, and the readers' sheet)
+groups-eval/
 *-service-account*.json
 gracehush-tts*.json
 

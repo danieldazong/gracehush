@@ -1,6 +1,7 @@
 import { createAdmin } from "../admin.ts";
 import { assert, assertEquals, expectAppError } from "../../process-entry/testing/assert.ts";
 import { installWorld, seedDevotional, unscopedRequests, type World } from "../../process-entry/testing/fakes.ts";
+import { hoursAgo, seedGroup, seedMember, seedPost } from "../groups/testing.ts";
 import { collectUserData } from "./userData.ts";
 
 // Reading everything of one person for the export (step 31): the profile, every entry oldest first in pages of 500, and each
@@ -70,8 +71,10 @@ Deno.test(
   "collect: a person with no profile row and no entries reads as nothing, after one request per table",
   flow(async (world) => {
     const data = await collectUserData(createAdmin(), USER);
-    assertEquals(data, { profile: null, entries: [], conversations: [], readingPlans: [] });
-    assertEquals(world.requests.length, 7);
+    assertEquals(data, { profile: null, entries: [], conversations: [], readingPlans: [], readingGroups: [] });
+    // Prompt 47: the memberships and the posts are read too; with no membership, no group is. Prompt 48: and the encouragements
+    // sent and received.
+    assertEquals(world.requests.length, 11);
   }),
 );
 
@@ -172,6 +175,86 @@ Deno.test(
     assertEquals(journeys.length, 1);
     assertEquals(journeys[0].url.searchParams.get("order"), "created_at.asc,id.asc");
     assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 47): every group the person is or was in, oldest first, with its name and their own posts, and no one else's",
+  flow(async (world) => {
+    world.seedUser(USER);
+    const morning = seedGroup(world, "user_leader", { name: "Morning readers" });
+    seedMember(world, String(morning.id), USER, { joined_at: hoursAgo(5), display_name: "Dana R." });
+    const led = seedGroup(world, USER, { name: "Evening readers", created_at: hoursAgo(2) });
+    const left = seedGroup(world, "user_leader", { name: "Lunch readers" });
+    seedMember(world, String(left.id), USER, { joined_at: hoursAgo(10), left_at: hoursAgo(1) });
+    const elsewhere = seedGroup(world, "user_other", { name: "Not theirs" });
+    seedPost(world, String(morning.id), USER, { body: "Mine, first.", created_at: hoursAgo(4) });
+    seedPost(world, String(morning.id), "user_leader", { body: "The leader's words." });
+    seedPost(world, String(morning.id), USER, { body: "Mine, second.", created_at: hoursAgo(3) });
+    seedPost(world, String(left.id), USER, { body: "Before I left.", created_at: hoursAgo(9) });
+    seedPost(world, String(elsewhere.id), "user_other", { body: "Someone else's." });
+
+    const data = await collectUserData(createAdmin(), USER);
+    assertEquals(data.readingGroups.map((row) => row.name), ["Lunch readers", "Morning readers", "Evening readers"]);
+    assertEquals(data.readingGroups.map((row) => row.leader), [false, false, true]);
+    assertEquals(data.readingGroups.map((row) => row.group_id), [left.id, morning.id, led.id]);
+    assertEquals(data.readingGroups[1].display_name, "Dana R.");
+    assertEquals(data.readingGroups.map((row) => row.posts.map((post) => post.body)), [
+      ["Before I left."],
+      ["Mine, first.", "Mine, second."],
+      [],
+    ]);
+    const text = JSON.stringify(data.readingGroups);
+    for (const other of ["user_leader", "user_other", "The leader's words.", "Someone else's.", "Not theirs"]) {
+      assert(!text.includes(other), other);
+    }
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 48): each group's encouragement sent and received, oldest first, as the line and the time, never who",
+  flow(async (world) => {
+    world.seedUser(USER);
+    const morning = seedGroup(world, "user_leader", { name: "Morning readers" });
+    seedMember(world, String(morning.id), USER, { joined_at: hoursAgo(50), share_progress: false, days_read: null });
+    seedMember(world, String(morning.id), "user_third", { joined_at: hoursAgo(49) });
+    const evening = seedGroup(world, USER, { name: "Evening readers", created_at: hoursAgo(40) });
+    const cheer = (group: unknown, sender: string, recipient: string, line: string, hours: number) =>
+      world.encouragements.push({
+        id: crypto.randomUUID(),
+        group_id: group,
+        sender_id: sender,
+        recipient_id: recipient,
+        line,
+        sent_at: hoursAgo(hours),
+      });
+    cheer(morning.id, "user_leader", USER, "praying", 30);
+    cheer(morning.id, USER, "user_leader", "keep_going", 40);
+    cheer(morning.id, "user_third", USER, "together", 10);
+    cheer(morning.id, "user_leader", "user_third", "praying", 5);
+
+    const data = await collectUserData(createAdmin(), USER);
+    const morningRow = data.readingGroups.find((row) => row.group_id === morning.id);
+    assertEquals(morningRow?.encouragements, [
+      { direction: "sent", line: "keep_going", sent_at: world.encouragements[1].sent_at },
+      { direction: "received", line: "praying", sent_at: world.encouragements[0].sent_at },
+      { direction: "received", line: "together", sent_at: world.encouragements[2].sent_at },
+    ]);
+    assertEquals(
+      [morningRow?.share_progress, morningRow?.welcome_encouragement],
+      [false, true],
+      "the switches come along",
+    );
+    assertEquals(data.readingGroups.find((row) => row.group_id === evening.id)?.encouragements, []);
+    const text = JSON.stringify(data.readingGroups.map((row) => row.encouragements));
+    for (const other of ["user_leader", "user_third"]) assert(!text.includes(other), other);
+    assertEquals(unscopedRequests(world, USER), []);
+    const reads = world.requests.filter((request) => request.url.pathname === "/rest/v1/group_encouragements");
+    assertEquals(reads.map((request) => request.url.searchParams.get("select")), [
+      "group_id,line,sent_at",
+      "group_id,line,sent_at",
+    ]);
   }),
 );
 

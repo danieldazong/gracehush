@@ -1,7 +1,15 @@
 import { type Zippable, zipSync } from "fflate";
 
-import type { UserConversation, UserData, UserEntry, UserJourney, UserRow } from "../_shared/account/userData.ts";
+import type {
+  UserConversation,
+  UserData,
+  UserEntry,
+  UserGroup,
+  UserJourney,
+  UserRow,
+} from "../_shared/account/userData.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
+import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.ts";
 
 // The pure half of export-data (step 31): the README, the JSON and the Markdown, which audio goes first and under what name,
 // how many bytes a ZIP will take, and the ZIP itself. Nothing here reads, writes or logs.
@@ -18,12 +26,22 @@ import { planInfo } from "../_shared/plans/catalog.ts";
 // A reading plan (prompt 45) is a journey row with the readings the person marked as read under it. In the JSON every column
 // but user_id, with each tick as its day, position and time; in the Markdown the plan's name, the day it started, how many
 // readings are marked as read and the day it finished. Schema version 4 adds `readingPlans`.
+//
+// A reading group (prompt 47) is a membership of the person's: in the JSON the group's name, plan and start, whether the person
+// leads it, every column of the membership but user_id, and the person's own posts under it (every column but user_id and
+// group_id); in the Markdown the group's name, its plan, the day they joined and the name they had there, the day they left (or
+// were removed), and their posts in order with the plan's day. Nothing another member wrote, and no other member's id.
+// Schema version 5 adds `readingGroups`.
+//
+// Prompt 48: a membership's columns now hold the person's four switches in the group (and the facts they share), so each group in
+// the JSON carries them; and each group gains `encouragements`, the ones the person sent and received there, as which way it went,
+// the line and the time, never the other person's id or name (in the Markdown, the line's words and the day). Schema version 6.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 6;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -153,7 +171,12 @@ function exportRow(row: UserRow, included: ReadonlyMap<string, string>): UserRow
   const out: UserRow = {};
   const file = (value: unknown) => (typeof value === "string" ? included.get(value) ?? null : null);
   for (const [key, value] of Object.entries(row)) {
-    if (key === "user_id" || key === "affirmations" || key === "messages" || key === "ticks") continue;
+    if (
+      key === "user_id" || key === "affirmations" || key === "messages" || key === "ticks" || key === "posts" ||
+      key === "encouragements"
+    ) {
+      continue;
+    }
     if (key === "audio_path") out.recording_file = file(value);
     else if (key === "devotional_audio_path") out.devotional_audio_file = file(value);
     else out[key] = value;
@@ -179,6 +202,18 @@ export function buildJson(
     ...exportRow(row, options.included),
     ticks: row.ticks.map((tick) => ({ day: tick.day, position: tick.position, read_at: tick.read_at })),
   }));
+  // Prompt 47: every reading group the person is or was in, oldest first as read, with their own posts under it.
+  const readingGroups = data.readingGroups.map((row) => ({
+    ...exportRow(row, options.included),
+    posts: row.posts.map((post) =>
+      Object.fromEntries(Object.entries(exportRow(post, options.included)).filter(([key]) => key !== "group_id"))
+    ),
+    encouragements: row.encouragements.map((item) => ({
+      direction: item.direction,
+      line: item.line,
+      sent_at: item.sent_at,
+    })),
+  }));
   const document = {
     exportedAt: options.exportedAt,
     schemaVersion: SCHEMA_VERSION,
@@ -187,6 +222,7 @@ export function buildJson(
     entries,
     conversations,
     readingPlans,
+    readingGroups,
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -366,6 +402,42 @@ function planSection(row: UserJourney, zone: string): string[] {
   return out;
 }
 
+// ---- reading groups (prompt 47) ----------------------------------------------------------------------------------------
+const joinedMs = (row: UserGroup) => {
+  const ms = Date.parse(String(row.joined_at));
+  return Number.isFinite(ms) ? ms : 0;
+};
+
+// One group: its name, its plan, the day the person joined and the name they had there, the day they left or were removed (or
+// that they lead it), and their own posts in order, each with the plan's day, the day it was written and whether it is a reply,
+// then (prompt 48) the encouragement they sent and received there, each with its day and its line.
+function groupSection(row: UserGroup, zone: string): string[] {
+  const out = [`## ${words(row.name) ?? "A reading group"}`, "", planName(row.plan_id)];
+  const joined = momentOf(row.joined_at);
+  const name = words(row.display_name);
+  if (joined !== null) out.push("", `Joined on ${longDay(joined, zone)}${name === null ? "" : ` as ${name}`}`);
+  const removed = momentOf(row.removed_at);
+  const left = momentOf(row.left_at);
+  if (removed !== null) out.push("", `Removed on ${longDay(removed, zone)}`);
+  else if (left !== null) out.push("", `Left on ${longDay(left, zone)}`);
+  else if (row.leader === true) out.push("", "You lead this group.");
+  for (const post of row.posts) {
+    const said = words(post.body);
+    if (said === null) continue;
+    const at = momentOf(post.created_at);
+    const when = [`Day ${post.day}`, at === null ? null : longDay(at, zone), post.parent_id ? "a reply" : null]
+      .filter((part) => part !== null).join(" · ");
+    out.push("", `**${when}**`, "", said);
+  }
+  for (const item of row.encouragements) {
+    if (!isEncouragementLine(item.line)) continue;
+    const at = momentOf(item.sent_at);
+    const what = item.direction === "sent" ? "Encouragement you sent" : "Encouragement you received";
+    out.push("", `**${at === null ? what : `${what} · ${longDay(at, zone)}`}**`, "", ENCOURAGEMENT_LINES[item.line]);
+  }
+  return out;
+}
+
 export function buildMarkdown(data: UserData, options: { exportedAt: string; zone: string }): string {
   const lines = [
     "# Your GraceHush journal",
@@ -386,6 +458,13 @@ export function buildMarkdown(data: UserData, options: { exportedAt: string; zon
       startedMs(b) - startedMs(a) || String(b.id).localeCompare(String(a.id))
     );
     for (const row of newest) lines.push("", ...planSection(row, options.zone));
+  }
+  if (data.readingGroups.length > 0) {
+    lines.push("", "# Reading groups");
+    const newest = [...data.readingGroups].sort((a, b) =>
+      joinedMs(b) - joinedMs(a) || String(b.group_id).localeCompare(String(a.group_id))
+    );
+    for (const row of newest) lines.push("", ...groupSection(row, options.zone));
   }
   return `${lines.join("\n")}\n`;
 }
@@ -415,6 +494,7 @@ export function buildReadme(options: {
     "- audio/devotionals: your spoken devotionals.",
     "- Scholar conversations: your conversations with Scholar, at the end of journal.md and in journal.json.",
     "- Reading plans: the Bible reading plans you follow and the readings you marked as read, at the end of journal.md and in journal.json.",
+    "- Reading groups: the reading groups you are or were in, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${
       count(options.included, "audio file", "audio files")
