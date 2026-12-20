@@ -117,7 +117,8 @@ export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewE
   const [clientEntryId, setClientEntryId] = useState(() => route.params.resend ?? randomUUID());
   const recorder = useRecorder(clientEntryId);
   const [mode, setMode] = useState(editId === undefined ? route.params.mode : "write");
-  const [text, setText] = useState("");
+  // A heavy group post's "Keep it in my journal" (prompt 47) opens with its words in the box.
+  const [text, setText] = useState(route.params.words ?? "");
   // "Write about this reading" (prompt 45) opens with the day's title as the entry's name; the person can change it.
   const [name, setName] = useState(route.params.title ?? "");
   const [editStart, setEditStart] = useState<EditStart | null>(null);

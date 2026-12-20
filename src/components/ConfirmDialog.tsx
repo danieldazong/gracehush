@@ -17,6 +17,7 @@ import { colors } from "@/constants/theme";
 type ConfirmDialogProps = {
   visible: boolean;
   title: string;
+  // Empty when the title says it all (prompt 47: a new invitation code, a hand-over, a post deleted): no line is drawn.
   body: string;
   confirmLabel: string;
   cancelLabel: string;
@@ -97,7 +98,7 @@ export function ConfirmDialog({
             <Text accessibilityRole="header" className="text-center text-section text-plum-deep">
               {title}
             </Text>
-            <Text className="mt-2 text-center text-body text-ink/80">{body}</Text>
+            {body !== "" ? <Text className="mt-2 text-center text-body text-ink/80">{body}</Text> : null}
             {children}
             <View className="mt-6 w-full gap-3">
               <Pressable

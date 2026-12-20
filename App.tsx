@@ -26,6 +26,7 @@ import { useStoreHydrated } from "@/hooks/useStoreHydrated";
 import { RootNavigator } from "@/navigation/RootNavigator";
 import { navigationRef } from "@/navigation/navigationRef";
 import { startAnalytics, trackCurrentScreen } from "@/services/analytics";
+import { openPendingInvite, startGroupLinks } from "@/services/groupLinks";
 import { openPendingTap, startNotificationRouting } from "@/services/notificationRouting";
 import { useOnboardingStore } from "@/store/onboardingStore";
 import { useProfilePrefsStore } from "@/store/profilePrefsStore";
@@ -41,10 +42,11 @@ LogBox.ignoreLogs(["Error while flushing PostHog"]);
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
-// The navigator, ready or changed: a tapped notification waiting for the signed-in screens opens (step 28), and the screen is
-// counted when the person shares usage data (step 34).
+// The navigator, ready or changed: a tapped notification waiting for the signed-in screens opens (step 28), and so does a reading
+// group's invitation link (prompt 47), and the screen is counted when the person shares usage data (step 34).
 function onNavigationChange() {
   openPendingTap();
+  openPendingInvite();
   trackCurrentScreen();
 }
 
@@ -72,6 +74,10 @@ function AppShell() {
   // From the very start, so the tap on a notification that opened the app is not lost: the reflection opens once the
   // signed-in screens are up (step 28).
   useEffect(() => startNotificationRouting(), []);
+
+  // A reading group's invitation link (prompt 47): the one that opened the app, and any while it is open. Its code waits until
+  // the signed-in screens are up.
+  useEffect(() => startGroupLinks(), []);
 
   // Analytics follow the saved answer once the onboarding store has loaded it (step 34). Nothing reaches PostHog before the
   // person says yes.

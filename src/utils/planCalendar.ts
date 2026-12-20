@@ -5,7 +5,8 @@ import { addDays, type CalendarDay } from "@/utils/zonedTime";
 // The reading plans' calendar (prompt 45, Decisions 1, 2, 4 and 5). The guide fixes every plan to the calendar: day 1 is
 // January 1, day 365 is December 31, and February 29 has no reading (a rest). A six-month plan runs twice a year: the second
 // run begins July 1, its day 181 is December 28, and December 29 to 31 rest. A multi-year plan's year one is the calendar year
-// the journey started in; after its last year, year one comes round again. Nothing here reads a clock: the caller gives the
+// the journey started in, or, for a journey read with a group (prompt 47), the journey's `yearOne`: the calendar year of the
+// group's start, so every member is on the group's day; after its last year, year one comes round again. Nothing here reads a clock: the caller gives the
 // calendar day of the phone's zone (utils/zonedTime.ts), so every function is pure.
 
 export type PlanDayState =
@@ -62,8 +63,14 @@ export function nextStartDate(plan: ReadingPlanInfo, today: CalendarDay): Calend
   return { year: today.year + 1, month: 1, day: 1 };
 }
 
-// Which day of the plan a calendar date is, for a journey that started on `startsOn`.
-export function dayOn(plan: ReadingPlanInfo, startsOn: CalendarDay, date: CalendarDay): PlanDayState {
+// Which day of the plan a calendar date is, for a journey that started on `startsOn`, whose year one is `yearOne` when it has one
+// (a group journey's) and else its start's year.
+export function dayOn(
+  plan: ReadingPlanInfo,
+  startsOn: CalendarDay,
+  date: CalendarDay,
+  yearOne: number | null = null,
+): PlanDayState {
   if (compareDays(date, startsOn) < 0) return { kind: "notYet", startsOn };
   const ordinal = dayOfYear(date);
   if (ordinal === null) return { kind: "rest" };
@@ -72,16 +79,21 @@ export function dayOn(plan: ReadingPlanInfo, startsOn: CalendarDay, date: Calend
     return day <= HALF_YEAR_DAYS ? { kind: "day", day } : { kind: "rest" };
   }
   const years = yearsOf(plan);
-  const yearIndex = (((date.year - startsOn.year) % years) + years) % years;
+  const yearIndex = (((date.year - (yearOne ?? startsOn.year)) % years) + years) % years;
   return { kind: "day", day: yearIndex * YEAR_DAYS + ordinal };
 }
 
 // The days that have come round since the start, today excluded, the newest first, each with the latest date it came round
 // on. The caller leaves out the ones that are fully read ("Earlier readings", Decision 3). A rest day never comes round.
-export function cameRound(plan: ReadingPlanInfo, startsOn: CalendarDay, today: CalendarDay): CameRoundDay[] {
+export function cameRound(
+  plan: ReadingPlanInfo,
+  startsOn: CalendarDay,
+  today: CalendarDay,
+  yearOne: number | null = null,
+): CameRoundDay[] {
   const latest = new Map<number, CalendarDay>();
   for (let date = startsOn; compareDays(date, today) < 0; date = addDays(date, 1)) {
-    const state = dayOn(plan, startsOn, date);
+    const state = dayOn(plan, startsOn, date, yearOne);
     if (state.kind === "day") latest.set(state.day, date);
   }
   return [...latest].map(([day, date]) => ({ day, date })).sort((a, b) => compareDays(b.date, a.date));
@@ -90,16 +102,22 @@ export function cameRound(plan: ReadingPlanInfo, startsOn: CalendarDay, today: C
 // The calendar date a day of the plan falls on for this journey: the latest date it came round on (today included), or else the
 // next date it will. A six-month plan's second run and a multi-year plan's later years are `dayOn`'s business, so this asks it
 // day by day; a plan is at most 1460 days, so the look ahead stops there.
-export function dateOfDay(plan: ReadingPlanInfo, startsOn: CalendarDay, today: CalendarDay, day: number): CalendarDay {
+export function dateOfDay(
+  plan: ReadingPlanInfo,
+  startsOn: CalendarDay,
+  today: CalendarDay,
+  day: number,
+  yearOne: number | null = null,
+): CalendarDay {
   let latest: CalendarDay | null = null;
   for (let date = startsOn; compareDays(date, today) <= 0; date = addDays(date, 1)) {
-    const state = dayOn(plan, startsOn, date);
+    const state = dayOn(plan, startsOn, date, yearOne);
     if (state.kind === "day" && state.day === day) latest = date;
   }
   if (latest !== null) return latest;
   let date = compareDays(today, startsOn) < 0 ? startsOn : addDays(today, 1);
   for (let ahead = 0; ahead <= 1460; ahead += 1, date = addDays(date, 1)) {
-    const state = dayOn(plan, startsOn, date);
+    const state = dayOn(plan, startsOn, date, yearOne);
     if (state.kind === "day" && state.day === day) return date;
   }
   return startsOn;
@@ -107,10 +125,15 @@ export function dateOfDay(plan: ReadingPlanInfo, startsOn: CalendarDay, today: C
 
 // The first day with a reading on or after a date: today's day, or on a rest day the next day that has one (the wizard's
 // "Start today" names it). Null only when the plan never reaches one from there, which no plan does.
-export function firstReadingDayFrom(plan: ReadingPlanInfo, startsOn: CalendarDay, date: CalendarDay): CameRoundDay | null {
+export function firstReadingDayFrom(
+  plan: ReadingPlanInfo,
+  startsOn: CalendarDay,
+  date: CalendarDay,
+  yearOne: number | null = null,
+): CameRoundDay | null {
   let candidate = compareDays(date, startsOn) < 0 ? startsOn : date;
   for (let ahead = 0; ahead <= 7; ahead += 1, candidate = addDays(candidate, 1)) {
-    const state = dayOn(plan, startsOn, candidate);
+    const state = dayOn(plan, startsOn, candidate, yearOne);
     if (state.kind === "day") return { day: state.day, date: candidate };
   }
   return null;

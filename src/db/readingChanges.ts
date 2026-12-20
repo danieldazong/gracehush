@@ -6,16 +6,20 @@ import { getDb } from "@/db/database";
 // one and counts a revision, so the engine removes a row only when nothing was merged into it while it was on its way: a tick
 // taken back while the tick was being sent goes next, as an untick. A change of a journey waits for the journey's own start, so
 // a tick never reaches the server before the journey it belongs to; a stop takes the journey's other waiting changes with it.
-// Plan ids, days and dates only: nothing sealed. The sync engine sends due rows before the prayer changes and the outbox, and
+// Since version 9 (prompt 47) a start can also wait for another journey's finish (after_journey_id): the next journey of a group
+// journey's finish starts behind it, because the server allows one unfinished journey of a plan. Plan ids, days and dates only:
+// nothing sealed. The sync engine sends due rows before the prayer changes and the outbox, and
 // never holds them for the AI permission: they go to no AI (services/syncEngine.ts).
 
 export type ReadingChangeKind = "start" | "finish" | "stop" | "tick" | "untick";
 
-// What a change carries besides its key: a start's plan and first day, a finish's time, a tick's time. A stop and an untick
-// carry nothing.
+// What a change carries besides its key: a start's plan and first day (and its group and year one, prompt 47), a finish's time,
+// a tick's time. A stop and an untick carry nothing.
 export type ReadingChangeValue = {
   planId?: string;
   startsOn?: string;
+  groupId?: string;
+  yearOne?: number;
   finishedAt?: string;
   readAt?: string;
 };
@@ -52,10 +56,13 @@ type Row = {
 
 const COLUMNS = "key, journey_id, kind, day, position, value_json, revision, attempts, next_attempt_at, last_error_code";
 
-// A change of a journey whose start still waits is not due: it goes after the start. The start itself is never held.
+// A change of a journey whose start still waits is not due: it goes after the start. A start that follows another journey's
+// finish (after_journey_id) waits while that finish waits; any other start is never held.
 const NOT_HELD = `NOT EXISTS (
   SELECT 1 FROM reading_changes s WHERE s.kind = 'start' AND s.journey_id = c.journey_id AND s.key != c.key
-)`;
+) AND (c.after_journey_id IS NULL OR NOT EXISTS (
+  SELECT 1 FROM reading_changes f WHERE f.key = 'finish:' || c.after_journey_id
+))`;
 
 export const journeyKey = (journeyId: string): string => `journey:${journeyId}`;
 export const finishKey = (journeyId: string): string => `finish:${journeyId}`;
@@ -73,6 +80,8 @@ function readValue(json: string): ReadingChangeValue {
     const value: ReadingChangeValue = {};
     if (typeof parsed.planId === "string") value.planId = parsed.planId;
     if (typeof parsed.startsOn === "string") value.startsOn = parsed.startsOn;
+    if (typeof parsed.groupId === "string") value.groupId = parsed.groupId;
+    if (typeof parsed.yearOne === "number" && Number.isInteger(parsed.yearOne)) value.yearOne = parsed.yearOne;
     if (typeof parsed.finishedAt === "string") value.finishedAt = parsed.finishedAt;
     if (typeof parsed.readAt === "string") value.readAt = parsed.readAt;
     return value;
@@ -110,14 +119,15 @@ async function upsert(
   position: number | null,
   value: ReadingChangeValue,
   now: number,
+  afterJourneyId: string | null = null,
 ): Promise<void> {
   await getDb().runAsync(
     `INSERT INTO reading_changes (key, journey_id, kind, day, position, value_json, revision, attempts, next_attempt_at,
-       last_error_code, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, NULL, ?)
+       last_error_code, updated_at, after_journey_id)
+     VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, NULL, ?, ?)
      ON CONFLICT (key) DO UPDATE SET kind = excluded.kind, value_json = excluded.value_json,
        revision = reading_changes.revision + 1, attempts = 0, next_attempt_at = excluded.next_attempt_at,
-       last_error_code = NULL, updated_at = excluded.updated_at`,
+       last_error_code = NULL, updated_at = excluded.updated_at, after_journey_id = excluded.after_journey_id`,
     key,
     journeyId,
     kind,
@@ -126,17 +136,23 @@ async function upsert(
     JSON.stringify(value),
     now,
     now,
+    afterJourneyId,
   );
 }
 
-// A journey started on this phone: its id, plan and first day go to the server as one row.
+// A journey started on this phone: its id, plan and first day (and its group and year one) go to the server as one row. With
+// `afterJourneyId` it waits until that journey's finish has been sent (prompt 47, Decision 21).
 export function enqueueStart(
-  journey: { id: string; planId: string; startsOn: string },
+  journey: { id: string; planId: string; startsOn: string; groupId?: string | null; yearOne?: number | null },
   now: number = Date.now(),
+  afterJourneyId: string | null = null,
 ): Promise<void> {
-  return serial(() =>
-    upsert(journeyKey(journey.id), journey.id, "start", null, null, { planId: journey.planId, startsOn: journey.startsOn }, now),
-  );
+  const value: ReadingChangeValue = { planId: journey.planId, startsOn: journey.startsOn };
+  if (typeof journey.groupId === "string" && typeof journey.yearOne === "number") {
+    value.groupId = journey.groupId;
+    value.yearOne = journey.yearOne;
+  }
+  return serial(() => upsert(journeyKey(journey.id), journey.id, "start", null, null, value, now, afterJourneyId));
 }
 
 export function enqueueFinish(journeyId: string, finishedAt: string, now: number = Date.now()): Promise<void> {

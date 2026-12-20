@@ -14,6 +14,12 @@ export type ScholarCreditsRow = GeneratedTables["scholar_credits"]["Row"];
 export type ScholarFreeUseRow = GeneratedTables["scholar_free_use"]["Row"];
 export type ReadingJourneyRow = GeneratedTables["reading_journeys"]["Row"];
 export type ReadingProgressRow = GeneratedTables["reading_progress"]["Row"];
+export type ReadingGroupRow = GeneratedTables["reading_groups"]["Row"];
+export type ReadingGroupMemberRow = GeneratedTables["reading_group_members"]["Row"];
+export type ReadingGroupPostRow = GeneratedTables["reading_group_posts"]["Row"];
+export type ReadingGroupHeartRow = GeneratedTables["reading_group_hearts"]["Row"];
+export type UserBlockRow = GeneratedTables["user_blocks"]["Row"];
+export type GroupEncouragementRow = GeneratedTables["group_encouragements"]["Row"];
 
 // The columns the `authenticated` role is granted (supabase/migrations/20261022120100_gracehush_v1_schema.sql, section 6).
 // subscription_tier, created_at, updated_at and last_active_at are not here on purpose: only the server writes them.
@@ -40,7 +46,12 @@ export type DailyAffirmationUpdate = Pick<GeneratedTables["daily_affirmations"][
 // Reading plans (prompt 45, supabase/migrations/20261217130000_reading_plans.sql): the app starts a journey with the id the phone
 // made (user_id is the token's, by default), finishes it (finished_at alone), and ticks and unticks readings; it never updates a
 // tick. The catalog table (reading_plans) is not here: the app holds the same list in its code and has no grant on it.
-export type ReadingJourneyInsert = Pick<GeneratedTables["reading_journeys"]["Insert"], "id" | "plan_id" | "starts_on">;
+// Since prompt 47 (supabase/migrations/20261218120000_reading_groups.sql) a start may carry a group and its year one: only for a
+// group the person is in, on the journey’s plan (the next journey of a group journey’s finish); the server sets them otherwise.
+export type ReadingJourneyInsert = Pick<
+  GeneratedTables["reading_journeys"]["Insert"],
+  "id" | "plan_id" | "starts_on" | "group_id" | "year_one"
+>;
 export type ReadingJourneyUpdate = Pick<GeneratedTables["reading_journeys"]["Update"], "finished_at">;
 export type ReadingProgressInsert = Pick<
   GeneratedTables["reading_progress"]["Insert"],
@@ -90,6 +101,35 @@ export type Database = Omit<GeneratedDatabase, "public"> & {
       };
       reading_progress: Omit<GeneratedTables["reading_progress"], "Insert" | "Update"> & {
         Insert: ReadingProgressInsert;
+        Update: never;
+      };
+      // Reading groups (prompt 47): the app reads its groups, their members, posts and hearts under row level security, inserts
+      // and deletes its own hearts (the post alone; user_id is the token’s), and reads and deletes its own blocks. Everything
+      // else is written by the reading-group and group-post functions; the reports table is not here at all.
+      reading_groups: Omit<GeneratedTables["reading_groups"], "Insert" | "Update"> & {
+        Insert: never;
+        Update: never;
+      };
+      reading_group_members: Omit<GeneratedTables["reading_group_members"], "Insert" | "Update"> & {
+        Insert: never;
+        Update: never;
+      };
+      reading_group_posts: Omit<GeneratedTables["reading_group_posts"], "Insert" | "Update"> & {
+        Insert: never;
+        Update: never;
+      };
+      reading_group_hearts: Omit<GeneratedTables["reading_group_hearts"], "Insert" | "Update"> & {
+        Insert: Pick<GeneratedTables["reading_group_hearts"]["Insert"], "post_id">;
+        Update: never;
+      };
+      user_blocks: Omit<GeneratedTables["user_blocks"], "Insert" | "Update"> & {
+        Insert: never;
+        Update: never;
+      };
+      // Prompt 48: the encouragement the person sent and received, read only (reading-group writes it). The push tokens are
+      // not here at all: only register-push and the pushes touch them.
+      group_encouragements: Omit<GeneratedTables["group_encouragements"], "Insert" | "Update"> & {
+        Insert: never;
         Update: never;
       };
     };

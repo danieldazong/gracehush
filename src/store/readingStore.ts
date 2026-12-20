@@ -1,22 +1,25 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { READING_REMINDER_DEFAULT } from "@/constants/app";
+import { READING_CLOSED_FINISHES_KEPT, READING_REMINDER_DEFAULT } from "@/constants/app";
 
 import { safeStorage } from "./safeStorage";
 
 // The reading plans' settings on this phone (prompt 45): which plan the person opened last (it leads the Bible tab's hero, Today's
-// card and the reminder), and the daily reminder's switch and time. Ids and a time of day, no words. The plans themselves live in
-// the database (db/readingDb.ts). What a person reads is theirs, so it goes at sign-out (signOutCleanup), as the Bible's last
-// chapter does.
+// card and the reminder), the daily reminder's switch and time, and (prompt 49) the finished journeys whose celebration was
+// closed on Today. Ids and a time of day, no words. The plans themselves live in the database (db/readingDb.ts). What a person
+// reads is theirs, so it goes at sign-out (signOutCleanup), as the Bible's last chapter does.
 type ReadingState = {
   leadJourneyId: string | null;
   reminderOn: boolean;
   // "HH:mm" on the phone's clock.
   reminderTime: string;
+  // The journeys whose finish card was closed on Today, the latest READING_CLOSED_FINISHES_KEPT: it never comes back there.
+  closedFinishes: string[];
   setLead: (journeyId: string | null) => void;
   setReminderOn: (on: boolean) => void;
   setReminderTime: (time: string) => void;
+  closeFinish: (journeyId: string) => void;
   forget: () => void;
 };
 
@@ -32,10 +35,18 @@ export const useReadingStore = create<ReadingState>()(
       leadJourneyId: null,
       reminderOn: false,
       reminderTime: READING_REMINDER_DEFAULT,
+      closedFinishes: [],
       setLead: (leadJourneyId) => set((state) => (state.leadJourneyId === leadJourneyId ? state : { leadJourneyId })),
       setReminderOn: (reminderOn) => set({ reminderOn }),
       setReminderTime: (reminderTime) => set(TIME.test(reminderTime) ? { reminderTime } : {}),
-      forget: () => set({ leadJourneyId: null, reminderOn: false, reminderTime: READING_REMINDER_DEFAULT }),
+      closeFinish: (journeyId) =>
+        set((state) =>
+          state.closedFinishes.includes(journeyId)
+            ? state
+            : { closedFinishes: [...state.closedFinishes, journeyId].slice(-READING_CLOSED_FINISHES_KEPT) },
+        ),
+      forget: () =>
+        set({ leadJourneyId: null, reminderOn: false, reminderTime: READING_REMINDER_DEFAULT, closedFinishes: [] }),
     }),
     {
       name: "gracehush.reading",
@@ -45,8 +56,9 @@ export const useReadingStore = create<ReadingState>()(
         leadJourneyId: state.leadJourneyId,
         reminderOn: state.reminderOn,
         reminderTime: state.reminderTime,
+        closedFinishes: state.closedFinishes,
       }),
-      // A damaged save is read as the defaults, field by field.
+      // A damaged save is read as the defaults, field by field: of the closed finishes, the ids alone, the latest kept.
       merge: (persisted, current) => {
         const saved = isRecord(persisted) ? persisted : {};
         return {
@@ -56,6 +68,11 @@ export const useReadingStore = create<ReadingState>()(
           reminderTime: typeof saved.reminderTime === "string" && TIME.test(saved.reminderTime)
             ? saved.reminderTime
             : READING_REMINDER_DEFAULT,
+          closedFinishes: Array.isArray(saved.closedFinishes)
+            ? saved.closedFinishes
+                .filter((id): id is string => typeof id === "string")
+                .slice(-READING_CLOSED_FINISHES_KEPT)
+            : [],
         };
       },
     },

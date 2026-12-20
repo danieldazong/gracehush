@@ -24,16 +24,27 @@ export type RootStackParamList = {
   // number, from the picker) or a reflection's stored reference (`reference`, "Read the whole chapter"), whose passage is marked;
   // with no params it opens the chapter read last.
   BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;
-  // The reading plans (prompt 45): the wizard that starts one, a plan the person follows, and one day of it.
-  ReadingPlanStart: undefined;
+  // The reading plans (prompt 45): the wizard that starts one, a plan the person follows, and one day of it. `planId` (prompt
+  // 49, "Begin the next journey") opens the wizard on its last step with that plan chosen, when it is known and does not run.
+  ReadingPlanStart: { planId?: string } | undefined;
   ReadingPlan: { journeyId: string };
   ReadingDay: { journeyId: string; day: number };
+  // Reading groups (prompt 47). Create: on a plan being started in the wizard ("Read together": its plan and start), or on a plan
+  // the person already follows ("Read this plan with others": its journey). Join: from an invitation link (its code) or from
+  // "Join a group" on the Bible tab (no code: a field takes it). The group's own space, by its id. Prompt 48: a tapped group
+  // notification opens it on a section (a reply's on its day's Discussion, encouragement's on Today), and one group is one screen
+  // (getId), so a tap reaches a group already open; its Sharing and notifications is pushed from the group's menu.
+  ReadingGroupCreate: { planId: string; startsOn: string } | { journeyId: string };
+  ReadingGroupJoin: { code?: string } | undefined;
+  ReadingGroup: { groupId: string; section?: "today" | "discussion"; day?: number };
+  GroupSharing: { groupId: string };
   // `resend` is the client entry id of a refused written reflection: New Entry opens with its words (Journal's
   // "Edit and resend") and sends them again under the same id. `origin` (prompt 44, in place of prompt 42's `purpose: "prayer"`)
   // is New Entry for an entry of the person's own, saved with nothing made from it, from the tab it names (Today or Prayers),
   // where the person lands again; with `editId`, the saved entry it edits (its entry id). Without `origin` it is New Reflection.
   // `title` (prompt 45, "Write about this reading") fills the name field, and `returnTo: "back"` sends Save back to the screen
-  // that opened New Entry in place of the tab.
+  // that opened New Entry in place of the tab. `words` (prompt 47, a heavy group post's "Keep it in my journal") fills the text
+  // box; New Entry's own path screens them again.
   NewEntry: {
     mode: "speak" | "write";
     resend?: string;
@@ -41,6 +52,7 @@ export type RootStackParamList = {
     editId?: string;
     title?: string;
     returnTo?: "back";
+    words?: string;
   };
   // `tab` opens the carousel on that tab: a tapped affirmation notification passes "affirmations" (step 28).
   Reflection: { entryId: string; tab?: ReflectionTab };
@@ -63,6 +75,8 @@ export type RootStackParamList = {
   // Every entry, newest first, grouped by day, with the filter and a search kept on this phone (2026-12-18): Today shows only
   // the newest three and opens this from "See all".
   Entries: undefined;
+  // Earlier journeys (prompt 49): every finished reading plan, the latest finish first, each opening its plan's screen.
+  ReadingHistory: undefined;
   // Scholar's live talk (step 39): a full-screen page over the conversation it belongs to. `entryId` only when that
   // conversation was opened from a reflection.
   ScholarTalk: { conversationId: string; entryId?: string };

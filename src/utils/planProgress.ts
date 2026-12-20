@@ -1,7 +1,11 @@
-import type { ReadingTick, ReadPlanResponse } from "@/types";
+import { BIBLE_BOOKS } from "@/constants/bibleBooks";
+import { planById, type ReadingPlanInfo } from "@/constants/readingPlans";
+import type { ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
 
-// How far a journey has come (prompt 45, Decision 7). A day is complete when every reading of it is marked as read, the plan when
-// every day is, and the bar shows the complete days over the plan's days, rounded down. Pure: ticks in, numbers out.
+// How far a journey has come (prompt 45, Decision 7). A day is complete when every reading of it is marked as read, and the plan
+// when every day is. Since 2026-12-18 the bar shows the days read of those that have come round since the start, not of the
+// whole plan (the owner's redesign: progress says what was done, and someone who began today is never shown 0%). Prompt 49 adds
+// a finished journey's numbers, the plan that leads and a plan that may begin again. Pure: data in, answers out.
 
 // The positions ticked on each day.
 export function ticksByDay(ticks: readonly ReadingTick[]): Map<number, Set<number>> {
@@ -31,8 +35,46 @@ export function completedDays(file: ReadPlanResponse, ticks: readonly ReadingTic
   return complete;
 }
 
-// Whole percent, rounded down: 364 days of 365 is 99, never 100 before the plan is complete.
-export function percentRead(daysComplete: number, totalDays: number): number {
-  if (totalDays <= 0) return 0;
-  return Math.min(100, Math.max(0, Math.floor((daysComplete / totalDays) * 100)));
+export type DaysRead = { read: number; due: number; percent: number };
+
+// Of the days that have come round (`due`: since the start, today included when it has a reading), how many are complete, and
+// that share as a whole percent rounded down, so the bar is full only when every one is read. A day ticked ahead of its date
+// is not counted, and before the start nothing has come round.
+export function daysRead(due: ReadonlySet<number>, complete: ReadonlySet<number>): DaysRead {
+  let read = 0;
+  for (const day of due) if (complete.has(day)) read += 1;
+  return { read, due: due.size, percent: due.size === 0 ? 0 : Math.floor((read / due.size) * 100) };
+}
+
+// A finished journey at a glance (prompt 49, Decision 3): the plan's days, and the Bible's books and chapters as the book list
+// counts them (66 and 1,189). True numbers only: none is typed. The card adds the thousands comma.
+export type JourneyGlance = { days: number; books: number; chapters: number };
+
+export function journeyGlance(plan: Pick<ReadingPlanInfo, "totalDays">): JourneyGlance {
+  return {
+    days: plan.totalDays,
+    books: BIBLE_BOOKS.length,
+    chapters: BIBLE_BOOKS.reduce((sum, book) => sum + book.chapters, 0),
+  };
+}
+
+// The plan that leads by default (prompt 49, Decision 7): the one named while it runs, else the newest running one by when it
+// was started, else none. A finished journey never leads by default: the reminder, Today's card and the Bible home's fallback
+// all follow this.
+export function runningLead(journeys: readonly ReadingJourney[], leadId: string | null): ReadingJourney | null {
+  const runs = journeys.filter((journey) => journey.finishedAt === null);
+  const named = runs.find((journey) => journey.id === leadId);
+  if (named !== undefined) return named;
+  return [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+}
+
+// A plan the finish card may begin again, and the wizard open on (Decision 4): one the catalog has and no journey of it runs.
+// A finished journey of the same plan does not count.
+export function startablePlan(
+  planId: string | undefined,
+  journeys: readonly Pick<ReadingJourney, "planId" | "finishedAt">[],
+): ReadingPlanInfo | null {
+  const plan = planId === undefined ? null : planById(planId);
+  if (plan === null) return null;
+  return journeys.some((journey) => journey.planId === plan.id && journey.finishedAt === null) ? null : plan;
 }

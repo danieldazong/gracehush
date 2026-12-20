@@ -12,12 +12,17 @@ import { isTrialReminderTap } from "@/utils/trialReminder";
 // needs only the signed-in screens. Since prompt 43 Profile is a screen on the root stack, no longer a tab.
 // A tapped reading reminder (prompt 45) opens the day's readings, when its plan is still on this phone (the reading reminder
 // service says, once the account's database is open), and otherwise the Bible tab.
+// A tapped group notification (prompt 48, pushed by the server) opens its group, a reply's on that day's Discussion and
+// encouragement's on Today, only when the group is one of the signed-in account's groups (the push registration says, once the
+// account's database is open); otherwise nothing opens.
 
 let tapUser: string | null = null; // the signed-in account's hash (database.ts userHash), set by the scheduler
 let pending: AffirmationTapData | null = null;
 let pendingProfile = false; // a trial reminder was tapped
 let pendingReading: { journeyId: string; day: number } | null = null; // a reading reminder was tapped
 let readingLookup: ((journeyId: string) => Promise<boolean>) | null = null;
+let pendingGroup: GroupTap | null = null; // a group notification was tapped
+let groupLookup: ((groupId: string) => Promise<boolean>) | null = null;
 const handled: string[] = []; // the listener and the last response can both report one tap: it is acted on once
 
 // Once, when the app starts (App.tsx). The tap that opened the app is read here; later taps come through the listener.
@@ -44,6 +49,12 @@ function receive(tap: NotificationTap): void {
     openPendingTap();
     return;
   }
+  const group = readGroupTap(tap.data);
+  if (group !== null) {
+    pendingGroup = group;
+    openPendingTap();
+    return;
+  }
   const data = readTapData(tap.data);
   if (data === null) return;
   pending = data;
@@ -61,6 +72,45 @@ export function setTapUser(hash: string | null): void {
 export function setReadingTapLookup(lookup: ((journeyId: string) => Promise<boolean>) | null): void {
   readingLookup = lookup;
   openPendingTap();
+}
+
+// A group notification's data, as the server makes it (supabase/functions/_shared/groups/push.ts): { kind: "group_reply",
+// groupId, day } or { kind: "group_encouragement", groupId }. Anything else is not one.
+type GroupTap = { groupId: string; section: "discussion"; day: number } | { groupId: string; section: "today" };
+
+export function readGroupTap(data: unknown): GroupTap | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { kind, groupId, day } = data as Record<string, unknown>;
+  if (typeof groupId !== "string" || groupId === "") return null;
+  if (kind === "group_encouragement") return { groupId, section: "today" };
+  if (kind !== "group_reply" || typeof day !== "number" || !Number.isInteger(day) || day < 1) return null;
+  return { groupId, section: "discussion", day };
+}
+
+// The push registration (prompt 48) says how to tell whether a tapped notification's group is one of the account's, once the
+// account's database is open, and takes it back when the session ends. A tap waits until it is known.
+export function setGroupTapLookup(lookup: ((groupId: string) => Promise<boolean>) | null): void {
+  groupLookup = lookup;
+  openPendingTap();
+}
+
+async function openGroupTap(tap: GroupTap, lookup: (groupId: string) => Promise<boolean>) {
+  let mine = false;
+  try {
+    mine = await lookup(tap.groupId);
+  } catch {
+    // The database closed: nothing opens.
+  }
+  if (!mine || !navigationRef.isReady() || !navigationRef.getRootState()?.routeNames.includes("ReadingGroup")) return;
+  // pop: true goes back to the group's screen when it is already open (one group is one screen: getId) and follows the section
+  // there, and otherwise pushes it over whatever is in front.
+  navigationRef.navigate(
+    "ReadingGroup",
+    tap.section === "discussion"
+      ? { groupId: tap.groupId, section: "discussion", day: tap.day }
+      : { groupId: tap.groupId, section: "today" },
+    { pop: true },
+  );
 }
 
 async function openReading(tap: { journeyId: string; day: number }, lookup: (journeyId: string) => Promise<boolean>) {
@@ -90,6 +140,11 @@ export function openPendingTap(): void {
     const tap = pendingReading;
     pendingReading = null;
     void openReading(tap, readingLookup);
+  }
+  if (pendingGroup !== null && groupLookup !== null && routeNames?.includes("ReadingGroup")) {
+    const tap = pendingGroup;
+    pendingGroup = null;
+    void openGroupTap(tap, groupLookup);
   }
   if (pending === null || tapUser === null || !routeNames?.includes("Reflection")) return;
   const tap = pending;

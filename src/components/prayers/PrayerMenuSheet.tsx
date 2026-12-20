@@ -9,14 +9,16 @@ import type { ListedPrayer } from "@/types";
 import { getPrayerName } from "@/utils/format";
 import type { PrayerMenuAction, PrayerMenuItem } from "@/utils/prayerMenu";
 
-type PrayerMenuSheetProps = {
+type PrayerMenuSheetProps<A extends string> = {
   visible: boolean;
   // Whose menu it is: its name heads the sheet. Null draws no caption.
-  prayer: ListedPrayer | null;
+  prayer?: ListedPrayer | null;
+  // A caption of its own in place of a prayer's name (prompt 47: a group member's name). Null draws none.
+  caption?: string | null;
   // The rows, in order (utils/prayerMenu.ts).
-  items: PrayerMenuItem[];
+  items: PrayerMenuItem<A>[];
   // The choice, once the sheet has gone (iOS) or at once (Android).
-  onPick: (action: PrayerMenuAction) => void;
+  onPick: (action: A) => void;
   onClose: () => void;
 };
 
@@ -24,8 +26,17 @@ type PrayerMenuSheetProps = {
 // iPhone's native action sheet: that one draws system blue and system red, which are not in the palette (DESIGN.md: sheets are
 // blush, and the destructive colour is Crisis Red). Most choices open another Modal (a dialog, the Mark Answered sheet), and iOS
 // cannot present one while another is still on its way out, so there the choice goes on from the sheet's onDismiss (or from a
-// timer, if iOS never reports it). Android overlaps its dialogs fine and goes on at once.
-export function PrayerMenuSheet({ visible, prayer, items, onPick, onClose }: PrayerMenuSheetProps) {
+// timer, if iOS never reports it). Android overlaps its dialogs fine and goes on at once. Since prompt 47 it is also a group's
+// post, member and group menu, with a caption of its own.
+export function PrayerMenuSheet<A extends string = PrayerMenuAction>({
+  visible,
+  prayer = null,
+  caption = null,
+  items,
+  onPick,
+  onClose,
+}: PrayerMenuSheetProps<A>) {
+  const heading = prayer !== null ? getPrayerName(prayer) : caption;
   // What was chosen, waiting for the sheet to finish closing.
   const afterClose = useRef<(() => void) | null>(null);
   // The widest label of the menu so far. Every label gets that width as a minimum, so the icons line up in one column and the
@@ -39,7 +50,7 @@ export function PrayerMenuSheet({ visible, prayer, items, onPick, onClose }: Pra
     run?.();
   }
 
-  function pick(action: PrayerMenuAction) {
+  function pick(action: A) {
     onClose();
     afterClose.current = () => onPick(action);
     if (Platform.OS === "ios") setTimeout(runAfterClose, MODAL_HANDOFF_FALLBACK_MS);
@@ -48,9 +59,9 @@ export function PrayerMenuSheet({ visible, prayer, items, onPick, onClose }: Pra
 
   return (
     <BottomSheet visible={visible} onClose={onClose} onDismiss={runAfterClose}>
-      {prayer !== null ? (
+      {heading !== null ? (
         <Text numberOfLines={2} className="mb-3 text-center text-body-sm text-mauve">
-          {getPrayerName(prayer)}
+          {heading}
         </Text>
       ) : null}
       {/* The rows sit in one white card with a hairline between them, like Profile's groups (DESIGN.md: cards are white with a

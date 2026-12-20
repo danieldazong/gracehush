@@ -17,13 +17,15 @@ import {
 } from "@/data/readingRepository";
 import { track } from "@/services/analytics";
 import { haptics } from "@/services/haptics";
+import { startReadings } from "@/services/readingPlayer";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import { useReadingStore } from "@/store/readingStore";
 import type { BibleBlock, PlanDay, PlanReading, ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
-import { dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
+import { cameRound, dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
 import { planName } from "@/utils/planName";
 import { passageBlocks } from "@/utils/planPassage";
-import { completedDays, percentRead, ticksByDay } from "@/utils/planProgress";
+import { completedDays, daysRead, runningLead, startablePlan, ticksByDay } from "@/utils/planProgress";
+import { readingsWithTicks } from "@/utils/readingAudio";
 import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 
 // The reading plans' hooks (prompt 45). Everything shown comes from the phone (data/readingRepository.ts): the journeys and
@@ -124,15 +126,23 @@ export type JourneyView = {
   // Today's day's title, when today has a reading and the file is here.
   todayTitle: string | null;
   daysComplete: number;
+  // The days read of those that have come round since the start, today included when it has a reading (2026-12-18): "2 of 3
+  // days read". `percent` is that share for the bar, rounded down, and full once the plan is finished.
+  daysRead: number;
+  daysDue: number;
   percent: number;
   todayComplete: boolean;
   finished: boolean;
+  // The day the plan was finished, on the phone's calendar (prompt 49): the finish card's and Earlier journeys' dates.
+  finishedOn: CalendarDay | null;
   ticks: ReadingTick[];
 };
 
 type Loaded = { journeys: ReadingJourney[]; ticks: Map<string, ReadingTick[]> };
 
-function viewOf(
+// One journey's view. Exported for the group facts (prompt 48: services/groupFacts.ts shares today's completion and the days
+// read as the plan's page shows them).
+export function viewOf(
   journey: ReadingJourney,
   ticks: ReadingTick[],
   fileState: PlanFileState | undefined,
@@ -141,10 +151,14 @@ function viewOf(
   const plan = planById(journey.planId);
   if (plan === null) return null;
   const startsOn = parseIsoDate(journey.startsOn);
-  const todayState = dayOn(plan, startsOn, today);
+  const todayState = dayOn(plan, startsOn, today, journey.yearOne);
   const file = fileState?.status === "ready" ? fileState.file : null;
   const complete = file === null ? new Set<number>() : completedDays(file, ticks);
   const todayDay = todayState.kind === "day" ? (file?.days[todayState.day - 1] ?? null) : null;
+  const due = new Set(cameRound(plan, startsOn, today, journey.yearOne).map((item) => item.day));
+  if (todayState.kind === "day") due.add(todayState.day);
+  const read = daysRead(due, complete);
+  const finished = journey.finishedAt !== null;
   return {
     journey,
     plan,
@@ -154,9 +168,12 @@ function viewOf(
     today: todayState,
     todayTitle: todayDay === null ? null : dayTitle(todayDay),
     daysComplete: complete.size,
-    percent: percentRead(complete.size, plan.totalDays),
+    daysRead: read.read,
+    daysDue: read.due,
+    percent: finished ? 100 : read.percent,
     todayComplete: todayState.kind === "day" && complete.has(todayState.day),
-    finished: journey.finishedAt !== null,
+    finished,
+    finishedOn: journey.finishedAt === null ? null : calendarDayIn(new Date(journey.finishedAt), getDeviceTimezone()),
     ticks,
   };
 }
@@ -181,7 +198,7 @@ export function heroStateOf(view: JourneyView): HeroState {
   }
   if (view.today.kind === "notYet") {
     const startsOn = parseIsoDate(view.journey.startsOn);
-    const first = dayOn(view.plan, startsOn, startsOn);
+    const first = dayOn(view.plan, startsOn, startsOn, view.journey.yearOne);
     const day = view.file.days[(first.kind === "day" ? first.day : 1) - 1];
     return { kind: "notYet", title: day === undefined ? "" : dayTitle(day) };
   }
@@ -189,12 +206,32 @@ export function heroStateOf(view: JourneyView): HeroState {
   return { kind: "reading", day: view.today.day, title: view.todayTitle ?? "" };
 }
 
+// Listening from a card (prompt 46; since 2026-12-18 the round play button of the Bible home's hero, Today's card and a plan's
+// today card): the day's readings not yet read, aloud from the first, through the reading player. The caller then opens the
+// day's screen, where the player is. A day the plan's file does not have starts nothing.
+export function listenToDay(view: JourneyView, day: number): void {
+  const planDay = view.file?.days[day - 1];
+  if (planDay === undefined) return;
+  void startReadings({
+    journeyId: view.journey.id,
+    planId: view.plan.id,
+    planName: view.name,
+    day,
+    finished: view.finished,
+    readings: readingsWithTicks(planDay.readings, view.ticks, day),
+  });
+}
+
 export type ReadingPlansState = {
   loading: boolean;
   // Every journey on this phone, the oldest first, finished ones included.
   journeys: JourneyView[];
-  // The plan opened last (the hero's, Today's and the reminder's), or the newest when none was.
+  // The plan opened last while it is on this phone, finished or not (the Bible home's hero); when none is, the newest running
+  // plan, or none (prompt 49: never an old finished one).
   lead: JourneyView | null;
+  // Today's reading card (prompt 49): the lead while it runs; its finish while it is finished and the card was not closed;
+  // otherwise the newest running plan, or no card.
+  todayPlan: { view: JourneyView; finish: boolean } | null;
   // Whether one more plan may be started: at most READING_PLANS_MAX_OPEN unfinished at a time.
   canStart: boolean;
   today: CalendarDay;
@@ -208,6 +245,7 @@ export function useReadingPlans(): ReadingPlansState {
   const dbFailed = useOfflineStore((state) => state.dbFailed);
   const leadId = useReadingStore((state) => state.leadJourneyId);
   const setLead = useReadingStore((state) => state.setLead);
+  const closedFinishes = useReadingStore((state) => state.closedFinishes);
   // True while mounted: an answer that arrives after the component is gone is dropped.
   const mounted = useRef(false);
   useEffect(() => {
@@ -261,13 +299,22 @@ export function useReadingPlans(): ReadingPlansState {
     [loaded, files, today],
   );
 
-  // The lead: the one the store names while it is here; otherwise the newest unfinished plan, then the newest of all.
+  // The lead: the one the store names while it is here, finished or not; otherwise the newest running plan, or none (Decision 7).
   const lead = useMemo(() => {
     const named = journeys.find((view) => view.journey.id === leadId);
     if (named !== undefined) return named;
-    const newest = [...journeys].sort((a, b) => b.journey.createdAt.localeCompare(a.journey.createdAt));
-    return newest.find((view) => !view.finished) ?? newest[0] ?? null;
+    const running = runningLead(journeys.map((view) => view.journey), leadId);
+    return journeys.find((view) => view.journey.id === running?.id) ?? null;
   }, [journeys, leadId]);
+
+  // Today's card: the lead while it runs, its finish until the card is closed, then the newest running plan (Decision 1).
+  const todayPlan = useMemo(() => {
+    if (lead !== null && !lead.finished) return { view: lead, finish: false };
+    if (lead !== null && !closedFinishes.includes(lead.journey.id)) return { view: lead, finish: true };
+    const running = runningLead(journeys.map((view) => view.journey), leadId);
+    const view = journeys.find((item) => item.journey.id === running?.id);
+    return view === undefined ? null : { view, finish: false };
+  }, [lead, closedFinishes, journeys, leadId]);
 
   useEffect(() => {
     if (loaded !== null && lead !== null && lead.journey.id !== leadId) setLead(lead.journey.id);
@@ -278,11 +325,29 @@ export function useReadingPlans(): ReadingPlansState {
     loading: loaded === null && !dbFailed,
     journeys,
     lead,
+    todayPlan,
     canStart: open < READING_PLANS_MAX_OPEN,
     today,
     setLead,
     retryFile: retry,
   };
+}
+
+// The finish card's two ways on (prompt 49, Decision 4): the same plan again while no journey of it runs, and another plan,
+// each only while fewer than three plans run.
+export function nextJourneys(
+  view: Pick<JourneyView, "plan">,
+  plans: { journeys: readonly Pick<JourneyView, "journey">[]; canStart: boolean },
+): { again: boolean; another: boolean } {
+  const free = startablePlan(view.plan.id, plans.journeys.map((item) => item.journey)) !== null;
+  return { again: plans.canStart && free, another: plans.canStart };
+}
+
+// The finished journeys, the latest finish first: Earlier journeys (Decision 5).
+export function finishedViews<T extends Pick<JourneyView, "journey" | "finished">>(journeys: readonly T[]): T[] {
+  return journeys
+    .filter((view) => view.finished)
+    .sort((a, b) => (b.journey.finishedAt ?? "").localeCompare(a.journey.finishedAt ?? ""));
 }
 
 // ---------------------------------------------------------------------------------------------------------------- one day
@@ -306,6 +371,8 @@ export type ReadingDayView = {
   readings: ReadingView[];
   complete: boolean;
   finished: boolean;
+  daysRead: number;
+  daysDue: number;
   percent: number;
 };
 
@@ -329,7 +396,8 @@ const NO_TICKS: ReadonlySet<number> = new Set();
 // One day of a plan: its readings with their passages (loaded a few at a time, the first ones first) and their ticks. A tick
 // shows at once and is saved on the phone; the day is complete when every reading is ticked, and "Mark as complete" ticks the
 // rest. A changed tick is one selection haptic; a day that becomes complete here is one `reading_day_completed` event, with
-// nothing about the plan or the day.
+// nothing about the plan or the day, and a plan finished by it one `reading_plan_finished` after it, with the plan's order and
+// pace alone (prompt 49).
 export function useReadingDay(journeyId: string, day: number): ReadingDayState {
   const plans = useReadingPlans();
   const view = plans.journeys.find((item) => item.journey.id === journeyId) ?? null;
@@ -421,16 +489,23 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
     [planDay],
   );
 
-  // A change: shown at once, written to the phone, and let go once the phone's ticks have been read again with it.
+  // A change: shown at once, written to the phone, and let go once the phone's ticks have been read again with it. A write that
+  // finished the plan is counted once, after the day's event, which was sent when the change was made.
+  const plan = view?.plan ?? null;
   const change = useCallback(
-    (positions: readonly number[], read: boolean, write: () => Promise<void>) => {
+    (positions: readonly number[], read: boolean, write: () => Promise<boolean>) => {
       setLocal((shown) => {
         const next = new Map(shown);
         for (const position of positions) next.set(position, read);
         return next;
       });
       void write()
-        .then(reloadTicks)
+        .then((finishedPlan) => {
+          if (finishedPlan && plan !== null) {
+            track("reading_plan_finished", { arrangement: plan.arrangement, span: plan.span });
+          }
+          return reloadTicks();
+        })
         .then(() => {
           if (!mounted.current) return;
           setLocal((shown) => {
@@ -440,7 +515,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
           });
         });
     },
-    [reloadTicks],
+    [reloadTicks, plan],
   );
 
   const setRead = useCallback(
@@ -485,10 +560,12 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
       name: view.name,
       planDay,
       title: dayTitle(planDay),
-      date: dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day),
+      date: dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day, view.journey.yearOne),
       readings,
       complete: completeWith(isRead),
       finished: view.finished,
+      daysRead: view.daysRead,
+      daysDue: view.daysDue,
       percent: view.percent,
     },
     setRead,

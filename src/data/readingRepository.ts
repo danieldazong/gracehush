@@ -4,6 +4,7 @@ import { readPlan } from "@/api/journalApi";
 import { READING_PLAN_FILE_MAX_AGE_MS, READING_PLAN_REFRESH_MS, READING_PLANS_MAX_OPEN } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { planById } from "@/constants/readingPlans";
+import { getDeviceTimezone } from "@/data/mappers";
 import { getDataSource } from "@/data/mock/scenario";
 import { selectJourneys, selectTicks } from "@/data/readingRemote";
 import { isDatabaseOpen } from "@/db/database";
@@ -12,9 +13,9 @@ import * as readingDb from "@/db/readingDb";
 import { subscribe as subscribeSync, syncNow } from "@/services/syncEngine";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type { ReadingJourney, ReadingTick, ReadPlanResponse, RepoResult } from "@/types";
-import { isoDate } from "@/utils/planCalendar";
+import { dayOn, isoDate } from "@/utils/planCalendar";
 import { completedDays } from "@/utils/planProgress";
-import type { CalendarDay } from "@/utils/zonedTime";
+import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 
 // The reading plans (prompt 45). The phone's copy is what every screen shows (db/readingDb.ts), and every change is made there
 // first and queued for the server (db/readingChanges.ts, sent by the sync engine): a plan is started, a reading ticked and a plan
@@ -93,6 +94,9 @@ export async function readTicks(journeyId: string): Promise<ReadingTick[]> {
 
 let lastRefreshAt = 0;
 let refreshing: Promise<void> | null = null;
+// Journeys written on the phone from a function's answer (a group created, joined or left, prompt 47), which no waiting change
+// protects: a server answer read before such a write is older than the phone's copy, so it is not laid down.
+let answerWrites = 0;
 
 // Lays the server's journeys and ticks under this phone's unsent changes, at most once every READING_PLAN_REFRESH_MS unless
 // forced: a journey the server no longer has goes (unless its start still waits here), a journey it has comes (unless its stop
@@ -108,11 +112,19 @@ export function refreshReading(force = false): Promise<void> {
   return refreshing;
 }
 
+// The server is read once more when a journey was written from a function's answer while it was read (answerWrites).
 async function reconcile(): Promise<void> {
+  if (!(await reconcileOnce())) await reconcileOnce();
+}
+
+// False when a journey was written from a function's answer while it ran: nothing more is laid down from its older answer.
+async function reconcileOnce(): Promise<boolean> {
+  const seen = answerWrites;
   const [journeys, ticks] = await Promise.all([selectJourneys(), selectTicks()]);
-  if (!journeys.ok || !ticks.ok) return;
+  if (!journeys.ok || !ticks.ok) return true;
   lastRefreshAt = Date.now();
   let changed = false;
+  let current = true;
   try {
     const pending = await readingChanges.listReadingChanges();
     const starting = new Set(pending.filter((change) => change.kind === "start").map((change) => change.journeyId));
@@ -124,6 +136,10 @@ async function reconcile(): Promise<void> {
     const local = await readingDb.listJourneys();
     const serverIds = new Set(journeys.data.map((journey) => journey.id));
     for (const journey of local) {
+      if (answerWrites !== seen) {
+        current = false;
+        break;
+      }
       if (!serverIds.has(journey.id) && !starting.has(journey.id)) {
         await readingDb.removeJourney(journey.id);
         changed = true;
@@ -131,6 +147,10 @@ async function reconcile(): Promise<void> {
     }
     const localById = new Map(local.map((journey) => [journey.id, journey]));
     for (const journey of journeys.data) {
+      if (answerWrites !== seen) {
+        current = false;
+        break;
+      }
       if (stopping.has(journey.id) || starting.has(journey.id)) continue;
       const mine = localById.get(journey.id);
       const next = finishing.has(journey.id) && mine !== undefined ? { ...journey, finishedAt: mine.finishedAt } : journey;
@@ -159,12 +179,18 @@ async function reconcile(): Promise<void> {
     // The database closed (sign-out) while the answer was being laid down.
   }
   if (changed) emit();
+  return current;
 }
 
 const keyOf = (tick: ReadingTick): string => readingChanges.tickKey(tick.journeyId, tick.day, tick.position);
 
 const sameJourney = (a: ReadingJourney, b: ReadingJourney): boolean =>
-  a.planId === b.planId && a.startsOn === b.startsOn && a.createdAt === b.createdAt && a.finishedAt === b.finishedAt;
+  a.planId === b.planId &&
+  a.startsOn === b.startsOn &&
+  a.createdAt === b.createdAt &&
+  a.finishedAt === b.finishedAt &&
+  a.groupId === b.groupId &&
+  a.yearOne === b.yearOne;
 
 // ---------------------------------------------------------------------------------------------------------------- the plan file
 
@@ -227,6 +253,8 @@ export async function startReadingJourney(planId: string, startsOn: CalendarDay)
       startsOn: isoDate(startsOn),
       createdAt: new Date().toISOString(),
       finishedAt: null,
+      groupId: null,
+      yearOne: null,
     };
     await readingDb.putJourney(journey);
     if (sends()) await readingChanges.enqueueStart(journey);
@@ -239,8 +267,10 @@ export async function startReadingJourney(planId: string, startsOn: CalendarDay)
 }
 
 // One reading marked as read, or taken back. Saved on the phone at once and sent later; the plan is finished when this completes
-// its last day.
-export async function setReadingRead(journeyId: string, day: number, position: number, read: boolean): Promise<void> {
+// its last day, and only then is the answer true (prompt 49: the phone that finishes it says so, once). Every other path answers
+// false, the closed database included.
+export async function setReadingRead(journeyId: string, day: number, position: number, read: boolean): Promise<boolean> {
+  let finished = false;
   try {
     const readAt = new Date().toISOString();
     if (read) await readingDb.putTick({ journeyId, day, position, readAt });
@@ -249,16 +279,18 @@ export async function setReadingRead(journeyId: string, day: number, position: n
       if (read) await readingChanges.enqueueTick(journeyId, day, position, readAt);
       else await readingChanges.enqueueUntick(journeyId, day, position);
     }
-    await finishIfComplete(journeyId);
+    finished = await finishIfComplete(journeyId);
   } catch {
     // The database closed (sign-out).
   }
   emit();
   if (sends()) void syncNow("mutation");
+  return finished;
 }
 
-// "Mark as complete": every reading of the day that is not ticked yet is ticked.
-export async function completeReadingDay(journeyId: string, day: number, positions: readonly number[]): Promise<void> {
+// "Mark as complete": every reading of the day that is not ticked yet is ticked. True only when this finished the plan.
+export async function completeReadingDay(journeyId: string, day: number, positions: readonly number[]): Promise<boolean> {
+  let finished = false;
   try {
     const readAt = new Date().toISOString();
     const ticked = new Set((await readingDb.listTicks(journeyId)).filter((tick) => tick.day === day).map((tick) => tick.position));
@@ -267,25 +299,67 @@ export async function completeReadingDay(journeyId: string, day: number, positio
       await readingDb.putTick({ journeyId, day, position, readAt });
       if (sends()) await readingChanges.enqueueTick(journeyId, day, position, readAt);
     }
-    await finishIfComplete(journeyId);
+    finished = await finishIfComplete(journeyId);
   } catch {
     // The database closed (sign-out).
   }
   emit();
   if (sends()) void syncNow("mutation");
+  return finished;
 }
 
-// A journey whose every day is complete is finished (Decision 17), once: a finished journey stays finished.
-async function finishIfComplete(journeyId: string): Promise<void> {
+// A journey whose every day is complete is finished (Decision 17), once: a finished journey stays finished. True when this call
+// set the finish. One check at a time, so two ticks made at once never finish a journey (or start its next one) twice.
+let finishing: Promise<unknown> = Promise.resolve();
+function finishIfComplete(journeyId: string): Promise<boolean> {
+  const run = finishing.then(
+    () => finishOnce(journeyId),
+    () => finishOnce(journeyId),
+  );
+  finishing = run.catch(() => undefined);
+  return run;
+}
+
+async function finishOnce(journeyId: string): Promise<boolean> {
   const journey = await readingDb.getJourney(journeyId);
-  if (journey === null || journey.finishedAt !== null) return;
+  if (journey === null || journey.finishedAt !== null) return false;
   const kept = await readingDb.getKeptPlan(journey.planId);
-  if (kept === null) return;
+  if (kept === null) return false;
   const ticks = await readingDb.listTicks(journeyId);
-  if (completedDays(kept.file, ticks).size < kept.file.totalDays) return;
+  if (completedDays(kept.file, ticks).size < kept.file.totalDays) return false;
   const finishedAt = new Date().toISOString();
   await readingDb.setJourneyFinished(journeyId, finishedAt);
   if (sends()) await readingChanges.enqueueFinish(journeyId, finishedAt);
+  if (journey.groupId !== null && journey.yearOne !== null) await startNextGroupJourney(journey, ticks);
+  return true;
+}
+
+// A journey read with a group goes on (prompt 47, Decision 21): the member stays in the group, so their next journey on the
+// group's plan starts at once, from today, with the group and its year one, and with today's readings ticked as they were on the
+// finished journey. It is queued like any start, offline too, and waits behind the finish (the server allows one unfinished
+// journey of a plan); the finished journey frees its place among the three. A journey read alone never gets one.
+async function startNextGroupJourney(finished: ReadingJourney, ticks: readonly ReadingTick[]): Promise<void> {
+  const plan = planById(finished.planId);
+  if (plan === null) return;
+  const today = calendarDayIn(new Date(), getDeviceTimezone());
+  const next: ReadingJourney = {
+    id: randomUUID(),
+    planId: finished.planId,
+    startsOn: isoDate(today),
+    createdAt: new Date().toISOString(),
+    finishedAt: null,
+    groupId: finished.groupId,
+    yearOne: finished.yearOne,
+  };
+  await readingDb.putJourney(next);
+  if (sends()) await readingChanges.enqueueStart(next, Date.now(), finished.id);
+  const state = dayOn(plan, today, today, finished.yearOne);
+  if (state.kind !== "day") return;
+  for (const tick of ticks) {
+    if (tick.day !== state.day) continue;
+    await readingDb.putTick({ ...tick, journeyId: next.id });
+    if (sends()) await readingChanges.enqueueTick(next.id, tick.day, tick.position, tick.readAt);
+  }
 }
 
 // "Stop this plan" (Decision 18): the journey and its ticks leave the phone now and the server when the stop is sent. There is no
@@ -299,6 +373,52 @@ export async function stopReadingJourney(journeyId: string): Promise<void> {
   }
   emit();
   if (sends()) void syncNow("mutation");
+}
+
+// ---------------------------------------------------------------------------------------------------------------- groups
+
+// A journey as the server now holds it, after reading-group created or joined a group with it (prompt 47): it takes the place of
+// the phone's copy (the same id when a journey read alone was linked, a new one when the server started it).
+export async function keepServerJourney(journey: ReadingJourney): Promise<void> {
+  answerWrites += 1;
+  try {
+    await readingDb.putJourney(journey);
+  } catch {
+    // The database closed (sign-out).
+  }
+  emit();
+}
+
+// The person left a group, was removed, or the group was deleted (prompt 47): its journeys on the phone read on alone, keeping
+// their year one, so their day never moves. With `stop` ("Stop this plan", which the server has already done) the unfinished one
+// goes, with its ticks and its waiting changes.
+export async function detachGroupJourneys(groupId: string, stop: boolean): Promise<void> {
+  answerWrites += 1;
+  try {
+    for (const journey of await readingDb.listJourneys()) {
+      if (journey.groupId !== groupId) continue;
+      if (stop && journey.finishedAt === null) {
+        await readingChanges.dropJourneyChanges(journey.id);
+        await readingDb.removeJourney(journey.id);
+      } else {
+        await readingDb.putJourney({ ...journey, groupId: null });
+      }
+    }
+  } catch {
+    // The database closed (sign-out).
+  }
+  emit();
+}
+
+// Whether a journey's start still waits for the server: a group can be made from it only once the server has it.
+export async function journeyStartWaits(journeyId: string): Promise<boolean> {
+  try {
+    return (await readingChanges.listReadingChanges()).some(
+      (change) => change.journeyId === journeyId && change.kind === "start",
+    );
+  } catch {
+    return false;
+  }
 }
 
 // For the developer panel and the tests: how many reading changes wait for the server.

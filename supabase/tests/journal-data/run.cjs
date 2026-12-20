@@ -1461,8 +1461,8 @@ async function engineChecks() {
     const db = database.getDb();
     // What version 1 did not have yet: version 2's column, version 3's table and column (step 29), version 4's table (the
     // Word Deck's calendar, 2026-11-17), version 5's two columns (prompt 42), version 6's table (the Bible's kept chapters,
-    // prompt 43), version 7's column (where an entry was saved from, prompt 44) and version 8's four tables (the reading plans,
-    // prompt 45).
+    // prompt 43), version 7's column (where an entry was saved from, prompt 44), version 8's four tables (the reading plans,
+    // prompt 45) and version 9's table (the person's reading groups, prompt 47; its three columns are on version 8's tables).
     await db.execAsync("ALTER TABLE outbox DROP COLUMN origin");
     await db.execAsync("ALTER TABLE outbox DROP COLUMN uploaded");
     await db.execAsync("ALTER TABLE outbox DROP COLUMN kind");
@@ -1471,15 +1471,20 @@ async function engineChecks() {
     await db.execAsync("ALTER TABLE entries_cache DROP COLUMN is_prayer");
     await db.execAsync("DROP TABLE word_calendar");
     await db.execAsync("DROP TABLE bible_chapters");
-    for (const table of ["reading_changes", "reading_progress", "reading_journeys", "reading_plans"]) await db.execAsync(`DROP TABLE ${table}`);
+    for (const table of ["reading_groups", "reading_changes", "reading_progress", "reading_journeys", "reading_plans"]) await db.execAsync(`DROP TABLE ${table}`);
     await db.execAsync("PRAGMA user_version = 1");
     await database.closeUserDatabase();
     await database.openUserDatabase("user_a");
-    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 8);
+    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 9);
     const names = (await database.getDb().getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
     assert.ok(names.includes("word_calendar"), "version 4's table is made");
     assert.ok(names.includes("bible_chapters"), "version 6's table is made");
     for (const table of ["reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) assert.ok(names.includes(table), `version 8's ${table} is made`);
+    assert.ok(names.includes("reading_groups"), "version 9's table is made");
+    const columnsOf = async (table) => (await database.getDb().getAllAsync(`PRAGMA table_info(${table})`)).map((row) => row.name);
+    assert.ok((await columnsOf("reading_journeys")).includes("group_id"), "version 9's group_id");
+    assert.ok((await columnsOf("reading_journeys")).includes("year_one"), "version 9's year_one");
+    assert.ok((await columnsOf("reading_changes")).includes("after_journey_id"), "version 9's after_journey_id");
     assert.equal((await outbox.get("c1")).text, WORDS, "the words are still readable with the same key");
     assert.deepEqual([(await outbox.get("c1")).kind, (await outbox.get("a1")).kind], ["reflection", "reflection"], "version 5: what waited is a reflection");
     assert.deepEqual([(await outbox.get("c1")).origin, (await outbox.get("a1")).origin], [null, null], "version 7: a reflection has no origin");
@@ -3466,6 +3471,22 @@ async function bibleChecks() {
     for (const [bookId, chapter] of [["PSA", 151], ["PSA", 0], ["PSA", 1.5], ["XYZ", 1], [3, 1], ["PSA", "1"], [null, null]]) {
       assert.equal(bible.isChapterPlace(bookId, chapter), false, `${bookId} ${chapter}`);
     }
+  });
+
+  await test("bible: a book is found by the start of its name or of one of its words, whatever the case and the spaces, in the Bible's order; an empty search is every book", async (w) => {
+    const { findBooks } = w.use("@/utils/bible");
+    const names = (query) => findBooks(query).map((book) => book.name);
+    assert.deepEqual(names("john"), ["John", "1 John", "2 John", "3 John"]);
+    assert.deepEqual(names("1jo"), ["1 John"]);
+    assert.deepEqual(names(" 1 Jo "), ["1 John"]);
+    assert.deepEqual(names("PS"), ["Psalms"]);
+    assert.deepEqual(names("phil"), ["Philippians", "Philemon"]);
+    assert.deepEqual(names("song of"), ["Song of Solomon"]);
+    assert.deepEqual(names("solomon"), ["Song of Solomon"]);
+    assert.deepEqual(names("kings"), ["1 Kings", "2 Kings"]);
+    assert.deepEqual(names("xyz"), []);
+    assert.equal(findBooks("").length, 66);
+    assert.equal(findBooks("   ").length, 66);
   });
 }
 

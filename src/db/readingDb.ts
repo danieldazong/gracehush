@@ -4,16 +4,25 @@ import { readPlanResponse } from "@/utils/planFile";
 
 // The reading plans on this phone (prompt 45, schema version 8): the plan files read-plan sent, the person's journeys and the
 // readings they marked as read, as the server has them with this phone's unsent changes on top (db/readingChanges.ts holds
-// those). Plan ids, days, positions and dates: no words, nothing sealed. Every query binds its values. Everything here throws
+// those). Plan ids, days, positions and dates: no words, nothing sealed. Since version 9 (prompt 47) a journey keeps its group's
+// id and year one; the groups themselves are kept by db/groupDb.ts. Every query binds its values. Everything here throws
 // when the database is not open: the repository (data/readingRepository.ts) treats that as "nothing kept".
 
 type PlanRow = { version: string; days_json: string; fetched_at: number };
-type JourneyRow = { id: string; plan_id: string; starts_on: string; created_at: string; finished_at: string | null };
+type JourneyRow = {
+  id: string;
+  plan_id: string;
+  starts_on: string;
+  created_at: string;
+  finished_at: string | null;
+  group_id: string | null;
+  year_one: number | null;
+};
 type TickRow = { journey_id: string; day: number; position: number; read_at: string };
 
 export type KeptPlan = { file: ReadPlanResponse; fetchedAt: number };
 
-const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at";
+const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one";
 const TICK_COLUMNS = "journey_id, day, position, read_at";
 
 const toJourney = (row: JourneyRow): ReadingJourney => ({
@@ -22,6 +31,8 @@ const toJourney = (row: JourneyRow): ReadingJourney => ({
   startsOn: row.starts_on,
   createdAt: row.created_at,
   finishedAt: row.finished_at,
+  groupId: row.group_id,
+  yearOne: row.year_one,
 });
 
 const toTick = (row: TickRow): ReadingTick => ({
@@ -79,12 +90,15 @@ export async function getJourney(id: string): Promise<ReadingJourney | null> {
 // Adds a journey, or replaces the kept one with the same id.
 export async function putJourney(journey: ReadingJourney): Promise<void> {
   await getDb().runAsync(
-    "INSERT OR REPLACE INTO reading_journeys (id, plan_id, starts_on, created_at, finished_at) VALUES (?, ?, ?, ?, ?)",
+    `INSERT OR REPLACE INTO reading_journeys (id, plan_id, starts_on, created_at, finished_at, group_id, year_one)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     journey.id,
     journey.planId,
     journey.startsOn,
     journey.createdAt,
     journey.finishedAt,
+    journey.groupId,
+    journey.yearOne,
   );
 }
 

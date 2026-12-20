@@ -133,6 +133,56 @@ export type Database = {
           },
         ]
       }
+      group_encouragements: {
+        Row: {
+          group_id: string
+          id: string
+          line: string
+          recipient_id: string
+          sender_id: string
+          sent_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          group_id: string
+          id?: string
+          line: string
+          recipient_id: string
+          sender_id: string
+          sent_at?: string
+        }
+        Update: {
+          group_id?: string
+          id?: string
+          line?: string
+          recipient_id?: string
+          sender_id?: string
+          sent_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "group_encouragements_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "reading_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "group_encouragements_recipient_id_fkey"
+            columns: ["recipient_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "group_encouragements_sender_id_fkey"
+            columns: ["sender_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       journal_entries: {
         Row: {
           answered_at: string | null
@@ -241,33 +291,345 @@ export type Database = {
           },
         ]
       }
-      reading_journeys: {
+      push_tokens: {
+        Row: {
+          last_ticket_at: string | null
+          last_ticket_id: string | null
+          platform: string
+          token: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          last_ticket_at?: string | null
+          last_ticket_id?: string | null
+          platform?: string
+          token: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          last_ticket_at?: string | null
+          last_ticket_id?: string | null
+          platform?: string
+          token?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_tokens_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_group_hearts: {
         Row: {
           created_at: string
-          finished_at: string | null
-          id: string
-          plan_id: string
-          starts_on: string
+          post_id: string
           user_id: string
         }
         ComputedFields: never
         Insert: {
           created_at?: string
-          finished_at?: string | null
-          id: string
-          plan_id: string
-          starts_on: string
+          post_id: string
           user_id?: string
         }
         Update: {
           created_at?: string
+          post_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_group_hearts_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "reading_group_posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_hearts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_group_members: {
+        Row: {
+          days_read: number | null
+          display_name: string
+          finished_on: string | null
+          group_id: string
+          joined_at: string
+          left_at: string | null
+          notifications_on: boolean
+          picture_url: string | null
+          removed_at: string | null
+          share_finished_days: boolean
+          share_progress: boolean
+          user_id: string
+          welcome_encouragement: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          days_read?: number | null
+          display_name: string
+          finished_on?: string | null
+          group_id: string
+          joined_at?: string
+          left_at?: string | null
+          notifications_on?: boolean
+          picture_url?: string | null
+          removed_at?: string | null
+          share_finished_days?: boolean
+          share_progress?: boolean
+          user_id: string
+          welcome_encouragement?: boolean
+        }
+        Update: {
+          days_read?: number | null
+          display_name?: string
+          finished_on?: string | null
+          group_id?: string
+          joined_at?: string
+          left_at?: string | null
+          notifications_on?: boolean
+          picture_url?: string | null
+          removed_at?: string | null
+          share_finished_days?: boolean
+          share_progress?: boolean
+          user_id?: string
+          welcome_encouragement?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_group_members_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "reading_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_members_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_group_posts: {
+        Row: {
+          body: string
+          created_at: string
+          day: number
+          group_id: string
+          hidden_at: string | null
+          id: string
+          parent_id: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body: string
+          created_at?: string
+          day: number
+          group_id: string
+          hidden_at?: string | null
+          id?: string
+          parent_id?: string | null
+          user_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          day?: number
+          group_id?: string
+          hidden_at?: string | null
+          id?: string
+          parent_id?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_group_posts_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "reading_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_posts_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "reading_group_posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_posts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_group_reports: {
+        Row: {
+          created_at: string
+          group_id: string
+          id: string
+          post_id: string | null
+          reason: string
+          reported_user_id: string | null
+          reporter_id: string
+          resolved_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          group_id: string
+          id?: string
+          post_id?: string | null
+          reason: string
+          reported_user_id?: string | null
+          reporter_id: string
+          resolved_at?: string | null
+        }
+        Update: {
+          created_at?: string
+          group_id?: string
+          id?: string
+          post_id?: string | null
+          reason?: string
+          reported_user_id?: string | null
+          reporter_id?: string
+          resolved_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_group_reports_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "reading_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_reports_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "reading_group_posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_reports_reported_user_id_fkey"
+            columns: ["reported_user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_reports_reporter_id_fkey"
+            columns: ["reporter_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_groups: {
+        Row: {
+          created_at: string
+          id: string
+          invite_code: string
+          leader_id: string
+          name: string
+          plan_id: string
+          starts_on: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          invite_code: string
+          leader_id: string
+          name: string
+          plan_id: string
+          starts_on: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          invite_code?: string
+          leader_id?: string
+          name?: string
+          plan_id?: string
+          starts_on?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_groups_leader_id_fkey"
+            columns: ["leader_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_groups_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "reading_plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_journeys: {
+        Row: {
+          created_at: string
+          finished_at: string | null
+          group_id: string | null
+          id: string
+          plan_id: string
+          starts_on: string
+          user_id: string
+          year_one: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
           finished_at?: string | null
+          group_id?: string | null
+          id: string
+          plan_id: string
+          starts_on: string
+          user_id?: string
+          year_one?: number | null
+        }
+        Update: {
+          created_at?: string
+          finished_at?: string | null
+          group_id?: string | null
           id?: string
           plan_id?: string
           starts_on?: string
           user_id?: string
+          year_one?: number | null
         }
         Relationships: [
+          {
+            foreignKeyName: "reading_journeys_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "reading_groups"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "reading_journeys_plan_id_fkey"
             columns: ["plan_id"]
@@ -640,12 +1002,51 @@ export type Database = {
           },
         ]
       }
+      user_blocks: {
+        Row: {
+          blocked_id: string
+          blocked_name: string
+          blocker_id: string
+          created_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          blocked_id: string
+          blocked_name: string
+          blocker_id: string
+          created_at?: string
+        }
+        Update: {
+          blocked_id?: string
+          blocked_name?: string
+          blocker_id?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_blocks_blocked_id_fkey"
+            columns: ["blocked_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_blocks_blocker_id_fkey"
+            columns: ["blocker_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       users_profile: {
         Row: {
           affirmations_enabled: boolean
           ambient_sound: string
           ambient_volume: number
           created_at: string
+          group_name: string | null
+          groups_barred_at: string | null
           id: string
           last_active_at: string | null
           reminder_afternoon: string
@@ -664,6 +1065,8 @@ export type Database = {
           ambient_sound?: string
           ambient_volume?: number
           created_at?: string
+          group_name?: string | null
+          groups_barred_at?: string | null
           id: string
           last_active_at?: string | null
           reminder_afternoon?: string
@@ -681,6 +1084,8 @@ export type Database = {
           ambient_sound?: string
           ambient_volume?: number
           created_at?: string
+          group_name?: string | null
+          groups_barred_at?: string | null
           id?: string
           last_active_at?: string | null
           reminder_afternoon?: string
@@ -700,6 +1105,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      bar_from_reading_groups: { Args: { p_user: string }; Returns: undefined }
       bump_scholar_safety: {
         Args: { p_counter: string; p_day: string }
         Returns: undefined
@@ -717,12 +1123,56 @@ export type Database = {
         Args: { p_conversation: string; p_user: string }
         Returns: string
       }
+      create_reading_group: {
+        Args: {
+          p_code: string
+          p_display_name: string
+          p_group: string
+          p_journey: string
+          p_name: string
+          p_picture_url: string
+          p_plan: string
+          p_starts_on: string
+          p_user: string
+        }
+        Returns: string
+      }
       feature_affirmation: {
         Args: { p_affirmation: string; p_entry: string; p_slot: string }
         Returns: undefined
       }
+      join_reading_group: {
+        Args: {
+          p_display_name: string
+          p_group: string
+          p_journey: string
+          p_picture_url: string
+          p_today: string
+          p_user: string
+        }
+        Returns: string
+      }
+      leave_reading_group: {
+        Args: {
+          p_group: string
+          p_removed: boolean
+          p_stop: boolean
+          p_user: string
+        }
+        Returns: string
+      }
       reflection_streak_days: { Args: { tz: string }; Returns: number }
+      release_reading_groups: { Args: { p_user: string }; Returns: undefined }
       requesting_user_id: { Args: Record<PropertyKey, never>; Returns: string }
+      send_group_encouragement: {
+        Args: {
+          p_group: string
+          p_line: string
+          p_recipient: string
+          p_sender: string
+        }
+        Returns: string
+      }
       spend_scholar_credits: {
         Args: {
           p_allowance: number

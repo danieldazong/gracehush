@@ -1081,6 +1081,275 @@ async function scheduleChecks() {
   });
 }
 
+// ================================================================== prompt 48: the push token and the group notifications' taps
+// The real push registration and routing over the fake expo-notifications, with register-push's answers and the account's kept
+// groups as stand-ins: state.answers queues what register-push answers (a FunctionResult, or a function of the request), and
+// state.sent records each request.
+const GRANTED = { granted: true, status: "granted", canAskAgain: true, ios: { status: 2 } };
+const DENIED = { granted: false, status: "denied", canAskAgain: false, ios: { status: 1 } };
+const UNDETERMINED = { granted: false, status: "undetermined", canAskAgain: true, ios: { status: 0 } };
+const TOKEN_ONE = "ExponentPushToken[phone-one]";
+function pushWorld(options = {}) {
+  const state = { groups: (options.groups ?? [{ id: "g-one" }]).map((group) => ({ ...group })), answers: [], sent: [] };
+  const w = W.world({
+    ...options,
+    extraFakes: {
+      "@/api/journalApi": {
+        __esModule: true,
+        registerPush: async (request) => {
+          state.sent.push(request);
+          const next = state.answers.shift();
+          if (typeof next === "function") return next(request);
+          return next ?? { ok: true, data: { ok: true } };
+        },
+      },
+      "@/db/groupDb": { __esModule: true, listGroups: async () => state.groups.map((group) => ({ ...group })) },
+    },
+  });
+  W.clock.now = T0;
+  return {
+    w,
+    state,
+    push: () => w.use("@/services/pushRegistration"),
+    store: () => w.use("@/store/groupStore").useGroupStore,
+  };
+}
+
+async function pushChecks() {
+  await test("push token: asked with the build's project id on an iPhone build only, never on Android, in Expo Go or without a project id; a failure logs its code alone and gives none; an answer that never comes is given up after fifteen seconds; no token reaches the log", async () => {
+    const { w } = pushWorld();
+    const n = w.use("@/services/notifications");
+    assert.equal(n.canUsePush(), true);
+    assert.equal(await n.getPushToken(), TOKEN_ONE);
+    assert.deepEqual(w.notifications.calls.pushTokens, ["eas-project-test"]);
+    w.device.projectId = null;
+    assert.equal(await n.getPushToken(), null);
+    assert.equal(w.notifications.calls.pushTokens.length, 1, "no project id: not asked");
+    w.device.projectId = "eas-project-test";
+    w.notifications.state.pushError = "E_REGISTRATION_FAILED";
+    assert.equal(await n.getPushToken(), null);
+    assert.ok(output.some((line) => line.includes("could not get the push token") && line.includes("E_REGISTRATION_FAILED")), "its code");
+    assert.ok(!output.some((line) => line.includes("a private detail")), "never the error's message");
+    w.notifications.state.pushError = null;
+    w.notifications.state.pushNever = true;
+    let answered = false;
+    const late = n.getPushToken().then((token) => {
+      answered = true;
+      return token;
+    });
+    await W.advance(14_999);
+    assert.equal(answered, false);
+    await W.advance(1);
+    assert.equal(await late, null, "given up after fifteen seconds");
+    for (const options of [{ platform: "android" }, { platform: "ios", expoGo: true }]) {
+      const other = pushWorld(options).w;
+      const service = other.use("@/services/notifications");
+      assert.equal(service.canUsePush(), false, JSON.stringify(options));
+      assert.equal(await service.getPushToken(), null);
+      assert.deepEqual(other.notifications.calls.pushTokens, [], JSON.stringify(options));
+    }
+    for (const line of output) {
+      assert.ok(!line.includes("ExponentPushToken") && !line.includes("device-token"), `a token in the log: ${line}`);
+    }
+  });
+
+  await test("push registration: nothing before the session starts or without permission; the groups read with a group send the token once a session, with the platform; a failure keeps nothing and the next moment tries again; with no group the token this phone sent is taken back, and nothing is sent when it sent none", async () => {
+    const { w, state, push, store } = pushWorld();
+    const p = push();
+    p.pushGroupsRead(1);
+    await W.settle();
+    assert.deepEqual(state.sent, [], "before the session starts");
+    const stop = p.startPushRegistration();
+    w.notifications.state.permission = { ...DENIED };
+    p.pushGroupsRead(1);
+    await W.settle();
+    assert.deepEqual(state.sent, [], "notifications not allowed");
+    assert.deepEqual(w.notifications.calls.pushTokens, [], "and no token asked for");
+    w.notifications.state.permission = { ...GRANTED };
+    state.answers.push({ ok: false, status: 0, code: "NETWORK", body: null });
+    p.pushGroupsRead(1);
+    await W.settle();
+    assert.deepEqual(state.sent, [{ token: TOKEN_ONE, platform: "ios" }]);
+    assert.equal(store().getState().pushSent, false, "a failure keeps nothing");
+    p.pushGroupsRead(1);
+    await W.settle();
+    assert.equal(state.sent.length, 2, "the next moment tries again");
+    assert.equal(store().getState().pushSent, true);
+    p.pushGroupsRead(2);
+    p.pushGroupsRead(1);
+    await W.settle();
+    assert.equal(state.sent.length, 2, "once a session");
+    p.pushGroupsRead(0);
+    await W.settle();
+    assert.deepEqual(state.sent.at(-1), { token: TOKEN_ONE, remove: true }, "in no group: taken back");
+    assert.equal(store().getState().pushSent, false);
+    p.pushGroupsRead(0);
+    await W.settle();
+    assert.equal(state.sent.length, 3, "nothing to take back");
+    p.pushGroupsRead(1);
+    await W.settle();
+    assert.deepEqual(state.sent.at(-1), { token: TOKEN_ONE, platform: "ios" }, "in a group again: sent again");
+    stop();
+  });
+
+  await test("push registration: a new device token from Apple sends the new token while the account is in a group, and nothing when it is in none; the token every ask reports is not a change; the session's end stops listening", async () => {
+    const { w, state, push } = pushWorld();
+    const p = push();
+    const stop = p.startPushRegistration();
+    p.pushGroupsRead(1);
+    await W.settle();
+    assert.equal(state.sent.length, 1);
+    await w.use("@/services/notifications").getPushToken();
+    await W.settle();
+    assert.equal(state.sent.length, 1, "the same device token reported again is no change");
+    w.notifications.newDeviceToken("device-token-2", "ExponentPushToken[phone-two]");
+    await W.settle();
+    assert.deepEqual(state.sent.at(-1), { token: "ExponentPushToken[phone-two]", platform: "ios" });
+    state.groups = [];
+    w.notifications.newDeviceToken("device-token-3", "ExponentPushToken[phone-three]");
+    await W.settle();
+    assert.equal(state.sent.length, 2, "in no group: nothing");
+    stop();
+    assert.equal(w.notifications.tokenListeners.size, 0);
+  });
+
+  await test("push after a join: a phone that never answered gets the question on the group's screen and nothing is sent; Allow asks the system and sends the token on a yes; a phone that allowed sends it unless this session did; a no, before or at the question, is never asked again and sends nothing; Android and Expo Go never ask", async () => {
+    const first = pushWorld();
+    const p = first.push();
+    const stop = p.startPushRegistration();
+    first.w.notifications.state.permission = { ...UNDETERMINED };
+    await p.pushAfterJoin();
+    assert.equal(first.store().getState().askNotifications, true, "the question waits for the group's screen");
+    assert.deepEqual(first.state.sent, []);
+    assert.deepEqual(first.w.notifications.calls.requests, [], "the system's question is not asked by itself");
+    first.w.notifications.state.requestAnswer = { ...GRANTED };
+    await p.allowGroupNotifications();
+    assert.equal(first.store().getState().askNotifications, false);
+    assert.equal(first.w.notifications.calls.requests.length, 1);
+    assert.deepEqual(first.state.sent, [{ token: TOKEN_ONE, platform: "ios" }]);
+    await p.pushAfterJoin();
+    assert.equal(first.state.sent.length, 1, "this session sent it already");
+    stop();
+    const second = pushWorld();
+    const stopSecond = second.push().startPushRegistration();
+    second.w.notifications.state.permission = { ...UNDETERMINED };
+    second.w.notifications.state.requestAnswer = { ...DENIED };
+    await second.push().pushAfterJoin();
+    await second.push().allowGroupNotifications();
+    await second.push().pushAfterJoin();
+    assert.equal(second.store().getState().askNotifications, false, "a no is never asked again");
+    assert.deepEqual(second.state.sent, []);
+    stopSecond();
+    for (const options of [{ platform: "android" }, { platform: "ios", expoGo: true }]) {
+      const other = pushWorld(options);
+      const stopOther = other.push().startPushRegistration();
+      other.w.notifications.state.permission = { ...UNDETERMINED };
+      await other.push().pushAfterJoin();
+      assert.equal(other.store().getState().askNotifications, false, JSON.stringify(options));
+      other.w.notifications.state.permission = { ...GRANTED };
+      await other.push().pushAfterJoin();
+      other.push().pushGroupsRead(1);
+      await W.settle();
+      assert.deepEqual(other.state.sent, [], JSON.stringify(options));
+      assert.equal(other.w.notifications.tokenListeners.size, 0, "no token listener");
+      stopOther();
+    }
+  });
+
+  await test("push sign-out: the token this phone sent goes first and within five seconds whatever happens (an answer that never comes, offline), never a failure; a later session takes back a token an earlier one sent (the flag, never the token, is kept), and nothing is sent when none was", async () => {
+    let world = pushWorld();
+    let p = world.push();
+    let stop = p.startPushRegistration();
+    p.pushGroupsRead(1);
+    await W.settle();
+    await p.removePushTokenAtSignOut();
+    assert.deepEqual(world.state.sent.at(-1), { token: TOKEN_ONE, remove: true });
+    assert.equal(world.store().getState().pushSent, false);
+    stop();
+    world = pushWorld();
+    p = world.push();
+    stop = p.startPushRegistration();
+    p.pushGroupsRead(1);
+    await W.settle();
+    world.state.answers.push(() => new Promise(() => undefined));
+    let done = false;
+    const leaving = p.removePushTokenAtSignOut().then(() => {
+      done = true;
+    });
+    await W.advance(4_999);
+    assert.equal(done, false);
+    await W.advance(1);
+    await leaving;
+    assert.equal(done, true, "sign-out goes on after five seconds");
+    assert.equal(world.store().getState().pushSent, false);
+    stop();
+    world = pushWorld();
+    p = world.push();
+    stop = p.startPushRegistration();
+    p.pushGroupsRead(1);
+    await W.settle();
+    world.state.answers.push({ ok: false, status: 0, code: "NETWORK", body: null });
+    await p.removePushTokenAtSignOut();
+    assert.equal(world.state.sent.length, 2, "offline: tried once, and sign-out goes on");
+    stop();
+    world = pushWorld({ groups: [] });
+    world.store().getState().setPushSent(true);
+    p = world.push();
+    stop = p.startPushRegistration();
+    p.pushGroupsRead(0);
+    await W.settle();
+    assert.deepEqual(world.state.sent, [{ token: TOKEN_ONE, remove: true }], "an earlier session's token is taken back");
+    assert.equal(world.store().getState().pushSent, false);
+    await p.removePushTokenAtSignOut();
+    assert.equal(world.state.sent.length, 1, "nothing is sent when there is nothing to take back");
+    stop();
+  });
+
+  await test("group tap: a reply's notification opens its group's Discussion on the day and encouragement its Today, with pop: true, only for a group of this account's; a tap before the session's lookup waits for it; anything else is not a group tap", async () => {
+    const { w, push } = pushWorld({ groups: [{ id: "g-one" }] });
+    const routing = w.routing();
+    assert.deepEqual(routing.readGroupTap({ kind: "group_reply", groupId: "g-one", day: 3 }), { groupId: "g-one", section: "discussion", day: 3 });
+    assert.deepEqual(routing.readGroupTap({ kind: "group_encouragement", groupId: "g-one" }), { groupId: "g-one", section: "today" });
+    for (const other of [
+      null,
+      "group_reply",
+      {},
+      { kind: "group_reply", groupId: "g-one" },
+      { kind: "group_reply", groupId: "g-one", day: 0 },
+      { kind: "group_reply", groupId: "g-one", day: 2.5 },
+      { kind: "group_reply", groupId: "g-one", day: "3" },
+      { kind: "group_encouragement", groupId: "" },
+      { kind: "group_encouragement" },
+      { kind: "group_post", groupId: "g-one", day: 1 },
+    ]) {
+      assert.equal(routing.readGroupTap(other), null, JSON.stringify(other));
+    }
+    w.notifications.coldTap("push-1", { kind: "group_reply", groupId: "g-one", day: 3 });
+    const stopRouting = routing.startNotificationRouting();
+    w.navigation.signedIn();
+    routing.openPendingTap();
+    await W.settle();
+    assert.deepEqual(w.navigation.navigations, [], "the session's lookup is not set yet");
+    const stop = push().startPushRegistration();
+    await W.settle();
+    assert.deepEqual(w.navigation.navigations, [
+      { name: "ReadingGroup", params: { groupId: "g-one", section: "discussion", day: 3 }, options: { pop: true } },
+    ]);
+    w.notifications.tap("push-2", { data: { kind: "group_encouragement", groupId: "g-one" } });
+    await W.settle();
+    assert.deepEqual(w.navigation.navigations.at(-1), { name: "ReadingGroup", params: { groupId: "g-one", section: "today" }, options: { pop: true } });
+    w.notifications.tap("push-3", { data: { kind: "group_encouragement", groupId: "g-other" } });
+    await W.settle();
+    assert.equal(w.navigation.navigations.length, 2, "a group that is not this account's opens nothing");
+    stop();
+    w.notifications.tap("push-4", { data: { kind: "group_reply", groupId: "g-one", day: 1 } });
+    await W.settle();
+    assert.equal(w.navigation.navigations.length, 2, "after the session ends a tap waits for the next one");
+    assert.deepEqual(w.analyticsCalls, [], "a group tap sends no event");
+    stopRouting();
+  });
+}
+
 // ================================================================== taps
 async function tapChecks() {
   await test("tap: a tap while the app is open opens its reflection on Affirmations, once, even when the last response reports it too", async () => {
@@ -1431,10 +1700,11 @@ async function contractChecks() {
     stop();
   });
 
-  await test("contract: the config plugin is local only, with the white icon and the plum colour", async () => {
+  // Prompt 48: remote notifications are on (the push entitlement), for the reading groups' two notifications.
+  await test("contract: the config plugin turns remote notifications on, with the white icon and the plum colour", async () => {
     const plugins = JSON.parse(read("app.json")).expo.plugins;
     const entry = plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === "expo-notifications");
-    assert.deepEqual(entry[1], { icon: "./assets/images/notification-icon.png", color: "#5B3A5E", enableRemoteNotifications: false });
+    assert.deepEqual(entry[1], { icon: "./assets/images/notification-icon.png", color: "#5B3A5E", enableRemoteNotifications: true });
   });
 
   await test("contract: the notification icon is a 96 by 96 white mark on a transparent square, with no metadata", async () => {
@@ -1463,6 +1733,7 @@ async function contractChecks() {
   await deckChecks();
   await scheduleChecks();
   await tapChecks();
+  await pushChecks();
   await repositoryChecks();
   await contractChecks();
   finished = true;

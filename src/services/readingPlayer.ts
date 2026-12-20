@@ -5,6 +5,7 @@ import { AppState } from "react-native";
 import { readBibleAudio } from "@/api/journalApi";
 import { MIN_READING_PART_BYTES, PLAYER_UPDATE_MS, READING_AUDIO_FOLDER, READING_DOWNLOAD_RETRY_MS } from "@/constants/audio";
 import { copy } from "@/constants/copy";
+import { planById } from "@/constants/readingPlans";
 import { readTicks, setReadingRead } from "@/data/readingRepository";
 import { isPreviewing, stopAmbient, stopPreview, subscribePreview } from "@/services/ambientPlayer";
 import { track } from "@/services/analytics";
@@ -363,7 +364,8 @@ function ticksOfDay(ticks: readonly { day: number; position: number }[], day: nu
 
 // A reading played to its end: ticked on the phone through the repository, as a tap on its tick would be, unless the plan is
 // finished or the phone has it read already (by a tap during the listen, or before). When the phone then holds every reading
-// of the day, the day is complete: one event, with nothing in it.
+// of the day, the day is complete: one event, with nothing in it. When the tick finished the plan (prompt 49), one more after
+// it, with the plan's order and pace alone.
 function tick(current: Session, position: number): void {
   if (current.input.finished || current.read.has(position)) return;
   current.read.add(position);
@@ -374,9 +376,11 @@ async function tickOnPhone(input: DayToPlay, position: number): Promise<void> {
   try {
     const before = ticksOfDay(await readTicks(input.journeyId), input.day);
     if (before.has(position)) return;
-    await setReadingRead(input.journeyId, input.day, position, true);
+    const finishedPlan = await setReadingRead(input.journeyId, input.day, position, true);
     const after = ticksOfDay(await readTicks(input.journeyId), input.day);
     if (input.readings.every((reading) => after.has(reading.position))) track("reading_day_completed", {});
+    const plan = finishedPlan ? planById(input.planId) : null;
+    if (plan !== null) track("reading_plan_finished", { arrangement: plan.arrangement, span: plan.span });
   } catch {
     // The phone could not take the tick: the reading stays as the checklist shows it.
   }

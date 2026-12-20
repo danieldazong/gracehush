@@ -2,7 +2,7 @@ import { AppState } from "react-native";
 
 import { planById } from "@/constants/readingPlans";
 import { getDeviceTimezone } from "@/data/mappers";
-import { readJourney, readTicks, subscribeReading } from "@/data/readingRepository";
+import { readJourney, readJourneys, readTicks, subscribeReading } from "@/data/readingRepository";
 import { userHash } from "@/db/database";
 import { getKeptPlan } from "@/db/readingDb";
 import { setReadingTapLookup } from "@/services/notificationRouting";
@@ -18,14 +18,16 @@ import {
   scheduleAt,
 } from "@/services/notifications";
 import { useReadingStore } from "@/store/readingStore";
+import { runningLead } from "@/utils/planProgress";
 import { isReadingReminderId, planReadingReminders, type ReadingReminderItem } from "@/utils/readingReminder";
 
 // The reading plans' daily reminder on the phone (prompt 45): one local notification a day at the person's time, about the
-// plan opened last, planned a week ahead (utils/readingReminder.ts) and planned again whenever something it depends on changes:
-// the app starts or comes to the front, the lead plan, the time or the switch changes, or a reading is ticked (today's reminder
-// goes once today's readings are all read). Local only, with no server: it names a place in the Bible and nothing about the
-// person. Nothing here throws, and the development log says a step that failed and nothing else: never an identifier, a date
-// or the text. It talks to the notifications through services/notifications.ts alone.
+// plan opened last while it runs (since prompt 49, the newest running plan once that one is finished or gone), planned a week
+// ahead (utils/readingReminder.ts) and planned again whenever something it depends on changes: the app starts or comes to the
+// front, the lead plan, the time or the switch changes, or a reading is ticked (today's reminder goes once today's readings
+// are all read). Local only, with no server: it names a place in the Bible and nothing about the person. Nothing here throws,
+// and the development log says a step that failed and nothing else: never an identifier, a date or the text. It talks to the
+// notifications through services/notifications.ts alone.
 
 function warn(step: string): void {
   if (__DEV__) console.warn(`[reading reminder] ${step}_failed`);
@@ -89,8 +91,8 @@ let replanning: Promise<void> | null = null;
 let replanAgain = false;
 
 // Plans the week again from what the phone holds now: the lead plan, its kept file, its ticks, the time and the switch. One at a
-// time; a call while one runs makes it go round again. With the switch off, no lead plan, or a plan whose file is not kept yet,
-// every reminder of ours goes.
+// time; a call while one runs makes it go round again. With the switch off, no plan running, or a plan whose file is not kept
+// yet, every reminder of ours goes.
 export function replanReadingReminder(): Promise<void> {
   if (replanning !== null) {
     replanAgain = true;
@@ -109,8 +111,10 @@ export function replanReadingReminder(): Promise<void> {
 
 async function wanted(): Promise<ReadingReminderItem[]> {
   const { reminderOn, leadJourneyId, reminderTime } = useReadingStore.getState();
-  if (!reminderOn || leadJourneyId === null || account === null) return [];
-  const journey = await readJourney(leadJourneyId);
+  if (!reminderOn || account === null) return [];
+  // The lead while it runs; when it is finished or gone, the newest running plan; with none running, no reminder (prompt 49,
+  // Decision 7). It never names a finished plan.
+  const journey = runningLead(await readJourneys(), leadJourneyId);
   const plan = journey === null ? null : planById(journey.planId);
   if (journey === null || plan === null) return [];
   let kept = null;

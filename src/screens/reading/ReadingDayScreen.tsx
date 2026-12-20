@@ -17,6 +17,7 @@ import { useVerseSheet } from "@/hooks/useVerseSheet";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayLong } from "@/utils/format";
+import { planReadLine } from "@/utils/planName";
 
 const words = copy.reading;
 const icons = {
@@ -30,9 +31,9 @@ const BOTTOM_AIR = 36;
 // One day of a reading plan (prompt 45): the date, the day's title, and each reading with its tick and its passage from the
 // Berean Standard Bible as the server read it (the chapter, or the verses of a range with "Read the whole chapter" under it). A
 // verse opens "Ask Scholar about this", as in the Bible. "Mark as complete" ticks every reading; a finished plan's days are read
-// only. Opening a day makes its plan the plan opened last. Nothing here is sent anywhere but the ticks, which say a day and a
-// position, never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard
-// to its end is ticked as a tap would tick it.
+// only. Opening a day of a running plan makes it the plan opened last (a finished plan's never does, prompt 49). Nothing here
+// is sent anywhere but the ticks, which say a day and a position, never a word. The player card (prompt 46) reads the day
+// aloud from the first reading not yet read; a reading heard to its end is ticked as a tap would tick it.
 export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"ReadingDay">) {
   const { journeyId, day } = route.params;
   const state = useReadingDay(journeyId, day);
@@ -42,17 +43,20 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   // The finger is on the player's scrubber: the list holds still until it lifts.
   const [touching, setTouching] = useState(false);
 
-  useEffect(() => {
-    setLead(journeyId);
-  }, [journeyId, setLead]);
-
   // The plan is gone from this phone, or the day is not one of its: back.
   useEffect(() => {
     if (state.status === "missing") navigation.goBack();
   }, [state.status, navigation]);
 
   const view = state.status === "ready" ? state.view : null;
+  // A running plan's day opened makes the plan the lead; a finished plan's never does (prompt 49, Decision 5).
+  const running = view !== null && !view.finished;
+  useEffect(() => {
+    if (running) setLead(journeyId);
+  }, [running, journeyId, setLead]);
   const total = view?.plan.totalDays ?? null;
+  // The days read of those that have come round (2026-12-18), shown with the bar once a day is read.
+  const readLine = view === null ? null : planReadLine(view);
 
   let body;
   if (state.status === "offline" || state.status === "unavailable") {
@@ -177,7 +181,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               </Text>
             </View>
           </View>
-          {view !== null ? <ProgressBar percent={view.percent} /> : null}
+          {view !== null && readLine !== null ? <ProgressBar percent={view.percent} label={readLine} /> : null}
         </View>
       </View>
       {body}

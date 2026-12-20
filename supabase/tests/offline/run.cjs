@@ -62,15 +62,15 @@ const count = async (db, table = "outbox") => (await db.getFirstAsync(`SELECT CO
 
 // ================================================================== database
 async function databaseChecks() {
-  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 8, with a key in the keychain", async (w) => {
+  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 9, with a key in the keychain", async (w) => {
     const { db } = await openAs(w, "user_secret_id");
     const hash = sha16("user_secret_id");
     assert.deepEqual(w.sqlite.stats.opens, [`gracehush-${hash}.db`]);
     assert.ok(!w.sqlite.files().join(" ").includes("secret"));
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 8);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 9);
     assert.equal((await db.getFirstAsync("PRAGMA journal_mode")).journal_mode, "wal");
     const tables = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map((r) => r.name);
-    for (const name of ["outbox", "entries_cache", "affirmations_cache", "mutations", "word_calendar", "bible_chapters", "reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) assert.ok(tables.includes(name), name);
+    for (const name of ["outbox", "entries_cache", "affirmations_cache", "mutations", "word_calendar", "bible_chapters", "reading_plans", "reading_journeys", "reading_progress", "reading_changes", "reading_groups"]) assert.ok(tables.includes(name), name);
     assert.ok(w.secure.items.has(`gracehush.dbkey.${hash}`));
     assert.equal(w.secure.options.get(`gracehush.dbkey.${hash}`).keychainAccessible, "when-unlocked-this-device-only");
     assert.ok(!w.logs.some((line) => line.includes("secret")));
@@ -162,12 +162,48 @@ async function databaseChecks() {
       "kept",
     );
     await database.migrate(db);
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 8);
-    assert.equal(MIGRATIONS.length, 8);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 9);
+    assert.equal(MIGRATIONS.length, 9);
     const kept = await db.getFirstAsync("SELECT client_entry_id, text, kind, name, origin FROM outbox");
     assert.deepEqual({ ...kept }, { client_entry_id: "kept", text: "v1.sealed", kind: "prayer", name: "v1.name", origin: null });
     await db.runAsync("UPDATE outbox SET origin = 'today' WHERE client_entry_id = 'kept'");
     assert.equal((await db.getFirstAsync("SELECT origin FROM outbox")).origin, "today");
+    await db.closeAsync();
+  });
+
+  // Prompt 47: a journey can read with a group, a waiting change can wait behind another journey's finish, and the person's own
+  // groups are kept, their names sealed. What was there reads alone and waits behind nothing.
+  await test("version 9 (prompt 47): a database of version 8 keeps its journeys and waiting changes, each read alone and waiting behind nothing, and gains the kept groups", async (w) => {
+    const database = w.use("@/db/database");
+    const { MIGRATIONS } = w.use("@/db/schema");
+    const db = await w.sqlite.module.openDatabaseAsync("version8.db");
+    await database.migrate(db, MIGRATIONS.slice(0, 8));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 8);
+    await db.runAsync(
+      "INSERT INTO reading_journeys (id, plan_id, starts_on, created_at, finished_at) VALUES ('j1', 'traditional-order-1-year', '2026-01-01', '2026-01-01T09:00:00.000Z', NULL)",
+    );
+    await db.runAsync(
+      "INSERT INTO reading_changes (key, journey_id, kind, value_json, next_attempt_at, updated_at) VALUES ('start:j1', 'j1', 'start', '{}', 1000, 1000)",
+    );
+    await database.migrate(db);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 9);
+    assert.equal(MIGRATIONS.length, 9);
+    const journey = await db.getFirstAsync("SELECT id, plan_id, group_id, year_one FROM reading_journeys");
+    assert.deepEqual({ ...journey }, { id: "j1", plan_id: "traditional-order-1-year", group_id: null, year_one: null });
+    const change = await db.getFirstAsync("SELECT key, kind, after_journey_id FROM reading_changes");
+    assert.deepEqual({ ...change }, { key: "start:j1", kind: "start", after_journey_id: null });
+    await db.runAsync(
+      "INSERT INTO reading_groups (id, name, plan_id, starts_on, is_leader) VALUES ('g1', 'v1.sealed', 'traditional-order-1-year', '2026-01-01', 1)",
+    );
+    await assert.rejects(
+      () => db.runAsync("INSERT INTO reading_groups (id, name, plan_id, starts_on, is_leader) VALUES ('g2', 'v1.sealed', 'x', '2026-01-01', 2)"),
+      /CHECK/,
+    );
+    await assert.rejects(() => db.runAsync("INSERT INTO reading_groups (id, plan_id, starts_on, is_leader) VALUES ('g3', 'x', '2026-01-01', 0)"), /NOT NULL/);
+    await assert.rejects(
+      () => db.runAsync("INSERT INTO reading_groups (id, name, plan_id, starts_on, is_leader) VALUES ('g1', 'v1.sealed', 'x', '2026-01-01', 0)"),
+      /UNIQUE|PRIMARY/,
+    );
     await db.closeAsync();
   });
 
@@ -922,6 +958,10 @@ async function accountChecks() {
       "@/services/revenuecat": { __esModule: true, endRevenueCatSession: async () => void order.push("revenuecat") },
       // Step 33: Realtime stops first, before the database and the token go (the service needs react-native and a socket).
       "@/services/realtime": { __esModule: true, stopRealtime: async () => void order.push("realtime stopped") },
+      // Prompt 48: the phone's push token goes next, while the session still works (expo-notifications cannot load here).
+      "@/services/pushRegistration": { __esModule: true, removePushTokenAtSignOut: async () => void order.push("push token removed") },
+      // Prompt 48: the groups' facts follow the reading plans' screens, which plain Node cannot load (react-navigation).
+      "@/services/groupFacts": { __esModule: true, shareGroupFacts: async () => undefined, forgetSentFacts: () => undefined },
       // Step 34: analytics resets last, with nothing queued for the account that left (PostHog cannot load in plain Node).
       "@/services/analytics": { __esModule: true, resetAnalytics: async () => void order.push("analytics reset"), track: () => undefined },
       // Step 38: Scholar's voice stops and its parts go, and the session's turns are forgotten (expo-audio cannot load here).
@@ -958,6 +998,8 @@ async function accountChecks() {
     assert.ok(order.indexOf("engine stopped") < order.indexOf("database deleted"), order.join(" > "));
     assert.equal(order[0], "talk ended", `a live talk ends before anything else: ${order.join(" > ")}`);
     assert.equal(order[1], "realtime stopped", `Realtime stops next: ${order.join(" > ")}`);
+    assert.equal(order[2], "push token removed", `the push token goes first after them, while the session works: ${order.join(" > ")}`);
+    assert.equal(order.filter((step) => step === "push token removed").length, 1, "the push token is removed once");
     assert.equal(engine.isSyncEngineStarted(), false);
     assert.equal(database.isDatabaseOpen(), false);
     assert.equal(w.sqlite.exists(`gracehush-${sha16("user_a")}.db`), false);

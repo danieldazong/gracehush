@@ -17,8 +17,9 @@ export type PrayerMenuAction =
 // Whose menu it is: Prayers' two tabs, or Today's entry card (prompt 44).
 export type PrayerMenuTab = "active" | "answered" | "today";
 
-export type PrayerMenuItem = {
-  action: PrayerMenuAction;
+// Generic in its action since prompt 47: a group's post, member and group menus use the same sheet.
+export type PrayerMenuItem<A extends string = PrayerMenuAction> = {
+  action: A;
   label: string;
   icon: SymbolViewProps["name"];
   // The one item that deletes for good: the iPhone sheet draws it red and the Android sheet gives it the crisis colour

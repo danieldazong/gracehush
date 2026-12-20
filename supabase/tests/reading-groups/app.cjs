@@ -1,0 +1,1381 @@
+// The prompt 47 checks on the phone's side: reading groups. They run the app's real TypeScript in Node, as the reading-plans
+// suites do: the invitation code and link, the store that keeps the server's switch and holds a waiting code, the link service,
+// and the group repository against the journal-data world (the real database, repositories and engine against the fake
+// Supabase, whose group tables keep the migration's column grants and row level security). The server decides what the two
+// functions answer (the screening first, the links rule, the day's limit, the kindness check), and the functions' Deno tests and
+// the PGlite self-tests prove that; here each answer is one a check queued, and a call nobody queued fails the check. Every
+// check on the world ends by asserting that nothing refused was sent and that the development log holds no account, id, group,
+// name, code, post or help line.
+//
+//   node --no-warnings supabase/tests/reading-groups/app.cjs          (from the repo root; needs Node 22.5 or newer for node:sqlite)
+//   GRACEHUSH_REPO=<a copy of the repo> node --no-warnings supabase/tests/reading-groups/app.cjs
+//   ONLY=<text> runs the checks whose name holds that text (ONLY="a|b" runs those holding either); FAILFAST=1 stops at the first
+//   failure; TIMINGS=1 prints how long each check took.
+//
+// What it cannot show is the phone: the screens, the sheets, a link tapped in Messages. Those are the walk-through's.
+process.env.TZ = "UTC";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+// The journal-data world first: it hands zustand its small React when zustand first loads.
+const W = require("../journal-data/world.cjs");
+const { makeEnv } = require("../profile-sync/loader.cjs");
+
+const REPO = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
+let passed = 0;
+const failures = [];
+// What the app wrote to the console outside a journal-data world (which keeps a log of its own).
+const output = [];
+for (const level of ["log", "info", "warn", "error"]) {
+  console[level] = (...args) => void output.push(args.map(String).join(" "));
+}
+let running = null;
+let finished = false;
+let stopped = false;
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
+const CHECK_LIMIT_MS = 30_000;
+process.on("exit", () => {
+  if (finished) return;
+  fs.writeSync(1, `${passed} passed, stopped while running: ${running}\n`);
+  process.exitCode = 1;
+});
+
+// ------------------------------------------------------------------ test data
+// Two groups on the six-month plan, the person (user_a) and two other members.
+const GROUP = "a1b2c3d4-0000-4000-8000-000000000047";
+const OTHER_GROUP = "b2c3d4e5-0000-4000-8000-000000000047";
+const JOURNEY = "f0e1d2c3-0000-4000-8000-000000000047";
+const SECOND_JOURNEY = "f1e2d3c4-0000-4000-8000-000000000047";
+const POST_ID = "d4e5f6a7-0000-4000-8000-000000000047";
+const REPLY_ID = "e5f6a7b8-0000-4000-8000-000000000047";
+const SIX = "traditional-order-6-month";
+const OTHER_PLAN = "chronological-6-month";
+const CODE = "K7M2P9QX";
+const SECOND_CODE = "ABCD2345";
+const GROUP_NAME = "Morning Readers";
+const OTHER_NAME = "Evening Readers";
+const NAMES = { user_a: "Ada L.", user_b: "Ben K.", user_c: "Cal M." };
+const WORDS = {
+  mine: "Thank you all for reading with me",
+  theirs: "This reading stayed with me all day",
+  hidden: "A post the moderators hid",
+  blocked: "A post from someone blocked",
+  heavy: "Words the screening holds back",
+};
+const HOUR = 3_600_000;
+
+// What must never reach the development log: an account, a token, a group, a name, a code, a link, a post, the help line's
+// kind, a plan or a date.
+const FORBIDDEN_IN_LOGS = [
+  "user_a",
+  "user_b",
+  "user_c",
+  "tokA",
+  "tokB",
+  GROUP_NAME,
+  OTHER_NAME,
+  ...Object.values(NAMES),
+  CODE,
+  SECOND_CODE,
+  "gracehush.com/join",
+  ...Object.values(WORDS),
+  "crisis",
+  "abuse",
+  "harm_others",
+  "emergency",
+  "traditional-order",
+  "chronological-",
+  "2026-",
+];
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+function assertQuiet(lines) {
+  for (const line of lines) {
+    for (const word of FORBIDDEN_IN_LOGS) {
+      assert.ok(!line.includes(word), `the development log holds "${word}": ${line.slice(0, 120)}`);
+    }
+    assert.ok(!UUID.test(line), `the development log holds an id: ${line.slice(0, 120)}`);
+  }
+}
+
+const wanted = (name) =>
+  process.env.ONLY === undefined || process.env.ONLY.split("|").some((part) => name.includes(part));
+let pendingLimit;
+const limitAfter = () =>
+  new Promise((_, reject) => {
+    pendingLimit = realSetTimeout(
+      () => reject(new Error("the check never finished: a promise was never settled")),
+      CHECK_LIMIT_MS,
+    );
+  });
+function record(name, error) {
+  failures.push(`${name}\n    ${String(error && error.stack ? error.stack : error).split("\n").slice(0, 7).join("\n    ")}`);
+  if (process.env.FAILFAST) stopped = true;
+}
+function timing(name, startedAt) {
+  if (process.env.TIMINGS) {
+    process.stderr.write(`${Number((process.hrtime.bigint() - startedAt) / 1000000n)} ms  ${name.slice(0, 90)}\n`);
+  }
+}
+
+const GROUP_FUNCTIONS = ["reading-group", "group-post", "register-push"];
+
+// A check on the journal-data world: the real database, repositories and engine against the fake server, on the fake's clock
+// (Sunday 25 October 2026 12:00 UTC), signed in as user_a. Every call to the group functions (and, since prompt 48, to
+// register-push) must be one the check queued. `options` go to the world (prompt 48: groupFacts: "real").
+async function test(name, run, options = {}) {
+  if (!wanted(name) || stopped) return;
+  const startedAt = process.hrtime.bigint();
+  running = name;
+  W.installClock();
+  W.installVirtualDate();
+  W.clock.now = W.BASE;
+  const w = W.makeLiveWorld(options);
+  w.queued = { "reading-group": 0, "group-post": 0, "register-push": 0 };
+  try {
+    await w.signIn();
+    await Promise.race([run(w), limitAfter()]);
+    await W.settle(20);
+    for (const fn of GROUP_FUNCTIONS) {
+      assert.equal(calls(w, fn).length, w.queued[fn], `every ${fn} call was one the check queued`);
+    }
+    assert.deepEqual(w.server.state.violations, [], "the app sent something the database or AGENTS.md refuses");
+    assertQuiet(w.logs);
+    assertQuiet(output);
+    passed += 1;
+  } catch (error) {
+    record(name, error);
+  } finally {
+    realClearTimeout(pendingLimit);
+    w.close();
+    W.uninstallVirtualDate();
+    W.uninstallClock();
+    output.length = 0;
+    timing(name, startedAt);
+  }
+}
+
+// A check on the loader alone, or on the shipped files.
+async function ntest(name, run) {
+  if (!wanted(name) || stopped) return;
+  const startedAt = process.hrtime.bigint();
+  running = name;
+  output.length = 0;
+  try {
+    await Promise.race([run(), limitAfter()]);
+    assertQuiet(output);
+    passed += 1;
+  } catch (error) {
+    record(name, error);
+  } finally {
+    realClearTimeout(pendingLimit);
+    output.length = 0;
+    timing(name, startedAt);
+  }
+}
+
+// ------------------------------------------------------------------ helpers
+const read = (relative) => fs.readFileSync(path.join(REPO, relative), "utf8").replace(/\r\n/g, "\n");
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const DAY = (year, month, day) => ({ year, month, day });
+const groupsOf = (w) => w.use("@/data/groupRepository");
+const readingOf = (w) => w.use("@/data/readingRepository");
+const storeOf = (w) => w.use("@/store/groupStore").useGroupStore;
+const copyOf = (w) => w.use("@/constants/copy").copy;
+const calls = (w, name) => w.server.state.functionCalls.filter((call) => call.name === name);
+const lastBody = (w, name) => calls(w, name).at(-1)?.body;
+
+// The phone's connection and the fake's together.
+function setOnline(w, online) {
+  w.use("@/store/offlineStore").useOfflineStore.getState().setNet(online, online);
+  w.server.state.offline = !online;
+}
+
+// The statuses the functions give each code (supabase/functions/_shared/errors.ts).
+const STATUS = {
+  GROUPS_OFF: 503,
+  BARRED: 403,
+  LINK: 422,
+  INVITE_INVALID: 404,
+  GROUP_FULL: 409,
+  JOURNEY_OTHER_YEAR: 409,
+  JOURNEY_IN_GROUP: 409,
+  PLAN_LIMIT: 409,
+  NOT_MEMBER: 403,
+  NOT_FOUND: 404,
+  RATE_LIMITED: 429,
+  // Prompt 48.
+  ENCOURAGED_RECENTLY: 409,
+  NOT_WELCOME: 409,
+};
+// One answer of a group function, queued for the next call; `onCall` does to the fake's tables what the real function does.
+function answer(w, name, body, onCall) {
+  w.queued[name] += 1;
+  w.server.state.functions[name].push((call) => {
+    onCall?.(call);
+    return W.json(200, body);
+  });
+}
+function refuse(w, name, code) {
+  w.queued[name] += 1;
+  w.server.state.functions[name].push(() => W.fnError(STATUS[code], code));
+}
+
+// A member's row in database shape; the first to join first. Prompt 48: a new member welcomes encouragement and shares no fact
+// yet (the migration's defaults).
+const memberRow = (groupId, userId, index, leftAt = null) => ({
+  group_id: groupId,
+  user_id: userId,
+  display_name: NAMES[userId],
+  picture_url: null,
+  joined_at: `2026-01-0${index + 1}T09:00:00.000Z`,
+  left_at: leftAt,
+  welcome_encouragement: true,
+  finished_on: null,
+  days_read: null,
+});
+// A group on the fake server in database shape, with its members' rows; the first member leads.
+function seedGroup(w, { id = GROUP, name = GROUP_NAME, members = ["user_a", "user_b"], startsOn = "2026-01-01", planId = SIX } = {}) {
+  w.server.state.readingGroups.push({
+    id,
+    name,
+    plan_id: planId,
+    starts_on: startsOn,
+    leader_id: members[0],
+    invite_code: id === GROUP ? CODE : SECOND_CODE,
+    created_at: `${startsOn}T09:00:00.000Z`,
+    members: [...members],
+  });
+  members.forEach((userId, index) => w.server.state.groupMembers.push(memberRow(id, userId, index)));
+}
+// The person leaves a group on the fake server: their member row says when, and they are no longer among its members.
+function serverLeaves(w, groupId, userId = "user_a") {
+  const group = w.server.state.readingGroups.find((row) => row.id === groupId);
+  group.members = group.members.filter((member) => member !== userId);
+  w.server.state.groupMembers.find((row) => row.group_id === groupId && row.user_id === userId).left_at = "2026-10-25T11:00:00.000Z";
+}
+// A journey read with a group, as reading-group answers it.
+const groupJourney = ({ id = JOURNEY, groupId = GROUP, planId = SIX, startsOn = "2026-10-25", yearOne = 2026 } = {}) => ({
+  id,
+  planId,
+  startsOn,
+  createdAt: "2026-10-25T12:00:00.000Z",
+  finishedAt: null,
+  groupId,
+  yearOne,
+});
+// What the server keeps of it.
+function serverJourney(w, journey) {
+  w.server.state.readingJourneys.push(serverRowOf(journey));
+}
+const serverRowOf = (journey) => ({
+  id: journey.id,
+  user_id: "user_a",
+  plan_id: journey.planId,
+  starts_on: journey.startsOn,
+  created_at: journey.createdAt,
+  finished_at: journey.finishedAt,
+  group_id: journey.groupId,
+  year_one: journey.yearOne,
+});
+// The same journey already on the phone and on the server (a group the person was in before the check began).
+async function keptJourney(w, journey = groupJourney()) {
+  serverJourney(w, journey);
+  await readingOf(w).keepServerJourney(journey);
+  return journey;
+}
+// A post in database shape, each a minute after the one before.
+let postNumber = 0;
+function seedPost(w, { userId = "user_b", day = 1, body = WORDS.theirs, groupId = GROUP, parentId = null, hiddenAt = null } = {}) {
+  postNumber += 1;
+  const id = `c3d4e5f6-0000-4000-8000-${String(postNumber).padStart(12, "0")}`;
+  w.server.state.groupPosts.push({
+    id,
+    group_id: groupId,
+    user_id: userId,
+    day,
+    parent_id: parentId,
+    body,
+    created_at: new Date(Date.UTC(2026, 9, 25, 8, postNumber)).toISOString(),
+    hidden_at: hiddenAt,
+  });
+  return id;
+}
+// A plain read of the phone's database file: what someone with the phone's files would see.
+function rawRows(w, sql) {
+  const file = w.sqlite.files().find((name) => name.endsWith(".db"));
+  const raw = w.sqlite.raw(file);
+  try {
+    return raw.prepare(sql).all();
+  } finally {
+    // Closed whatever happens: an open raw connection makes the world's cleanup fail on Windows (EPERM).
+    raw.close();
+  }
+}
+
+// ================================================================== the code, the store and the link (the loader alone)
+async function loaderChecks() {
+  await ntest("codes: a typed code is read in capitals without its spaces and dashes, and never with a look-alike, another character or the wrong length; an invitation link gives its code and any other address none; the link is made from the code", async () => {
+    const { readInviteCode, inviteCodeFromUrl, inviteLink, GROUP_CODE_ALPHABET } = makeEnv().use("@/utils/groupCode");
+    assert.equal(GROUP_CODE_ALPHABET.length, 31);
+    for (const lookAlike of ["0", "O", "1", "I", "L"]) assert.ok(!GROUP_CODE_ALPHABET.includes(lookAlike), `no ${lookAlike}`);
+    assert.equal(readInviteCode("k7m2-p9qx"), CODE);
+    assert.equal(readInviteCode(" K7M2 P9QX "), CODE);
+    for (const wrong of ["K7M2P9Q", "K7M2P9QXA", "K7M2P9Q0", "K7M2P9QO", "K7M2P9Q1", "K7M2P9QI", "K7M2P9QL", "K7M2P9Q!", ""]) {
+      assert.equal(readInviteCode(wrong), null, wrong);
+    }
+    assert.equal(inviteCodeFromUrl(`https://gracehush.com/join/${CODE}`), CODE);
+    assert.equal(inviteCodeFromUrl(`https://gracehush.com/join/${CODE}/`), CODE);
+    assert.equal(inviteCodeFromUrl("https://gracehush.com/join/k7m2p9qx?from=message"), CODE);
+    assert.equal(inviteCodeFromUrl(`https://gracehush.com/join/${CODE}#top`), CODE);
+    for (const other of [
+      "https://gracehush.com/join/",
+      `https://gracehush.com/join/${CODE}/more`,
+      "https://gracehush.com/privacy",
+      `http://gracehush.com/join/${CODE}`,
+      `https://gracehush.com.example.org/join/${CODE}`,
+      `gracehush://join/${CODE}`,
+      "https://gracehush.com/join/NOTACODE0",
+    ]) {
+      assert.equal(inviteCodeFromUrl(other), null, other);
+    }
+    assert.equal(inviteLink(CODE), `https://gracehush.com/join/${CODE}`);
+  });
+
+  await ntest("store: the switch's answer and its time are kept on the phone and a waiting invitation code never is; a code stored there is not read back, nor a switch that is not a yes or a no; forget clears all three; groups show only after the server said yes", async () => {
+    const env = makeEnv();
+    const { useGroupStore, selectGroupsOpen } = env.use("@/store/groupStore");
+    assert.equal(selectGroupsOpen(useGroupStore.getState()), false, "nothing before the first answer");
+    useGroupStore.getState().setStatus(true, 1000);
+    useGroupStore.getState().setPendingCode(CODE);
+    await tick();
+    const saved = env.storage.get("gracehush.groups");
+    assert.deepEqual(JSON.parse(saved), { state: { enabled: true, checkedAt: 1000, pushSent: false }, version: 1 });
+    assert.ok(!saved.includes(CODE), "the waiting code never reaches the phone's storage");
+    // Prompt 48: whether this phone sent a push token is kept (so a later session can remove it), never the token itself; the
+    // notification question waits in memory only.
+    useGroupStore.getState().setPushSent(true);
+    useGroupStore.getState().setAskNotifications(true);
+    await tick();
+    const marked = env.storage.get("gracehush.groups");
+    assert.deepEqual(JSON.parse(marked), { state: { enabled: true, checkedAt: 1000, pushSent: true }, version: 1 });
+    assert.ok(!marked.includes("ExponentPushToken") && !marked.includes("askNotifications"), "no token and no question are kept");
+    assert.equal(selectGroupsOpen(useGroupStore.getState()), true);
+    useGroupStore.getState().setStatus(false, 2000);
+    assert.equal(selectGroupsOpen(useGroupStore.getState()), false);
+    useGroupStore.getState().forget();
+    const { enabled, checkedAt, pendingCode, pushSent, askNotifications } = useGroupStore.getState();
+    assert.deepEqual([enabled, checkedAt, pendingCode, pushSent, askNotifications], [null, null, null, false, false]);
+    const stored = (state) => makeEnv({ stored: { "gracehush.groups": JSON.stringify({ state, version: 1 }) } });
+    const kept = stored({ enabled: true, checkedAt: 5, pendingCode: CODE }).use("@/store/groupStore").useGroupStore;
+    await kept.persist.rehydrate();
+    assert.deepEqual([kept.getState().enabled, kept.getState().checkedAt, kept.getState().pendingCode], [true, 5, null]);
+    const odd = stored({ enabled: "yes", checkedAt: "soon", pushSent: "yes", askNotifications: true }).use("@/store/groupStore").useGroupStore;
+    await odd.persist.rehydrate();
+    assert.deepEqual([odd.getState().enabled, odd.getState().checkedAt], [null, null], "nothing shows");
+    assert.deepEqual([odd.getState().pushSent, odd.getState().askNotifications], [false, false], "only a true flag is read back");
+    const sent = stored({ enabled: true, checkedAt: 5, pushSent: true }).use("@/store/groupStore").useGroupStore;
+    await sent.persist.rehydrate();
+    assert.equal(sent.getState().pushSent, true, "a later session knows this phone sent a token");
+  });
+
+  await ntest("links: the link that opened GraceHush and a later one wait as a code until the signed-in screens are up, then open the join screen once with it; any other link is left alone; the code is never written to the phone", async () => {
+    const linking = {
+      handlers: [],
+      initial: null,
+      removed: 0,
+      addEventListener(type, handler) {
+        assert.equal(type, "url");
+        linking.handlers.push(handler);
+        return { remove: () => void (linking.removed += 1) };
+      },
+      getInitialURL: async () => linking.initial,
+    };
+    const nav = {
+      ready: false,
+      routeNames: ["Onboarding", "SignIn"],
+      navigations: [],
+      isReady: () => nav.ready,
+      getRootState: () => ({ routeNames: nav.routeNames }),
+      navigate: (name, params) => void nav.navigations.push([name, params]),
+    };
+    const env = makeEnv({ fakes: { "react-native": { Linking: linking }, "@/navigation/navigationRef": { navigationRef: nav } } });
+    const links = env.use("@/services/groupLinks");
+    const store = env.use("@/store/groupStore").useGroupStore;
+    linking.initial = "https://gracehush.com/join/k7m2p9qx";
+    const stop = links.startGroupLinks();
+    await tick();
+    await tick();
+    assert.equal(store.getState().pendingCode, CODE, "the link that opened the app waits as its code");
+    assert.deepEqual(nav.navigations, [], "nothing opens before the navigation is ready");
+    nav.ready = true;
+    links.openPendingInvite();
+    assert.deepEqual(nav.navigations, [], "nor before the signed-in screens are up");
+    assert.equal(store.getState().pendingCode, CODE);
+    nav.routeNames = ["Tabs", "ReadingGroupJoin", "ReadingGroup"];
+    links.openPendingInvite();
+    assert.deepEqual(nav.navigations, [["ReadingGroupJoin", { code: CODE }]], "then the join screen opens with it");
+    assert.equal(store.getState().pendingCode, null);
+    links.openPendingInvite();
+    assert.equal(nav.navigations.length, 1, "once");
+    linking.handlers[0]({ url: `https://gracehush.com/join/${SECOND_CODE}/` });
+    assert.deepEqual(nav.navigations[1], ["ReadingGroupJoin", { code: SECOND_CODE }], "a later link opens at once");
+    for (const url of ["https://gracehush.com/privacy", "gracehush://reflection/1", "https://gracehush.com/join/NOTACODE0"]) {
+      linking.handlers[0]({ url });
+    }
+    assert.equal(nav.navigations.length, 2, "any other link is left alone");
+    assert.equal(store.getState().pendingCode, null);
+    await tick();
+    assert.ok(![...env.storage.values()].some((value) => value.includes(CODE) || value.includes(SECOND_CODE)), "nothing on disk");
+    stop();
+    assert.equal(linking.removed, 1);
+  });
+}
+
+// ================================================================== the switch, creating and joining
+async function joinChecks() {
+  await test("switch: nothing of groups shows before the server's first answer; it is asked at most once a day, again when an invitation forces it, one question at a time and never offline; GROUPS_OFF from any action closes groups, an answer past the switch opens them, and a leave, which the server lets through while they are closed, opens nothing", async (w) => {
+    const g = groupsOf(w);
+    const store = storeOf(w);
+    const c = copyOf(w);
+    assert.equal(store.getState().enabled, null);
+    answer(w, "reading-group", { enabled: true });
+    await g.refreshGroupStatus();
+    assert.equal(store.getState().enabled, true);
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "status" });
+    W.clock.now += 23 * HOUR;
+    await g.refreshGroupStatus();
+    assert.equal(calls(w, "reading-group").length, 1, "not again within a day");
+    W.clock.now += 2 * HOUR;
+    answer(w, "reading-group", { enabled: false });
+    await g.refreshGroupStatus();
+    assert.equal(store.getState().enabled, false, "asked again after a day");
+    answer(w, "reading-group", { enabled: true });
+    await Promise.all([g.refreshGroupStatus(true), g.refreshGroupStatus(true)]);
+    assert.equal(store.getState().enabled, true, "an invitation asks at once");
+    assert.equal(calls(w, "reading-group").length, 3, "two questions at once are one");
+    setOnline(w, false);
+    await g.refreshGroupStatus(true);
+    assert.equal(calls(w, "reading-group").length, 3, "nothing is asked offline");
+    setOnline(w, true);
+    refuse(w, "group-post", "GROUPS_OFF");
+    assert.deepEqual(await g.sendPost(GROUP, 1, WORDS.mine, null), { kind: "error", code: "GROUPS_OFF", message: c.groups.join.closed });
+    assert.equal(store.getState().enabled, false, "GROUPS_OFF closes groups at once");
+    answer(w, "reading-group", { ok: true });
+    assert.deepEqual(await g.leaveGroup(GROUP, false), { kind: "ok", data: true });
+    assert.equal(store.getState().enabled, false, "a leave while groups are closed opens nothing");
+    answer(w, "reading-group", { name: GROUP_NAME, planId: SIX, members: 2, groupId: null });
+    assert.equal((await g.previewGroup(CODE)).kind, "ok");
+    assert.equal(store.getState().enabled, true, "an answer past the switch opens groups");
+  });
+
+  await test("create: offline nothing is sent; a heavy name answers only the help line's kind, keeps nothing, sends no event and writes no log line; a refused name, the day's limit and three plans have their lines; created from the wizard, the journey is kept with its group and year one, the group with its name sealed, and one event goes with no properties", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    const c = copyOf(w);
+    const input = { name: GROUP_NAME, displayName: NAMES.user_a, planId: SIX, startsOn: DAY(2026, 10, 25) };
+    setOnline(w, false);
+    assert.deepEqual(await g.createGroup(input), { kind: "error", code: "NETWORK", message: c.groups.create.offline });
+    setOnline(w, true);
+    const logsBefore = w.logs.length;
+    answer(w, "reading-group", { heavy: true, helpKind: "abuse" });
+    assert.deepEqual(await g.createGroup({ ...input, name: WORDS.heavy }), { kind: "heavy", helpKind: "abuse" });
+    assert.deepEqual(await r.readJourneys(), [], "no journey");
+    assert.deepEqual(await g.readMyGroups(), [], "no group");
+    assert.deepEqual(w.analyticsCalls, [], "no event");
+    assert.deepEqual(w.logs.slice(logsBefore), [], "no log line");
+    assert.deepEqual(output, [], "nothing on the console either");
+    answer(w, "reading-group", { refused: true });
+    assert.deepEqual(await g.createGroup(input), { kind: "refused" });
+    refuse(w, "reading-group", "RATE_LIMITED");
+    assert.deepEqual(await g.createGroup(input), { kind: "error", code: "RATE_LIMITED", message: c.groups.join.limit });
+    refuse(w, "reading-group", "PLAN_LIMIT");
+    assert.deepEqual(await g.createGroup(input), { kind: "error", code: "PLAN_LIMIT", message: c.groups.join.planLimit });
+    assert.deepEqual(w.analyticsCalls, [], "no event for anything not made");
+    const journey = groupJourney();
+    answer(w, "reading-group", { groupId: GROUP, journey }, () => {
+      seedGroup(w, { members: ["user_a"], startsOn: "2026-10-25" });
+      serverJourney(w, journey);
+    });
+    assert.deepEqual(await g.createGroup(input), { kind: "ok", data: { groupId: GROUP, journey } });
+    assert.deepEqual(lastBody(w, "reading-group"), {
+      action: "create",
+      name: GROUP_NAME,
+      displayName: NAMES.user_a,
+      planId: SIX,
+      startsOn: "2026-10-25",
+    });
+    const kept = await r.readJourney(JOURNEY);
+    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [GROUP, 2026, "2026-10-25"], "the journey with its group and year one");
+    assert.deepEqual(await g.readMyGroups(), [{ id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-10-25", isLeader: true }]);
+    const rows = rawRows(w, "SELECT id, name FROM reading_groups");
+    assert.equal(rows.length, 1);
+    assert.ok(!String(rows[0].name).includes("Readers"), "the group's name is sealed on the phone");
+    assert.deepEqual(w.analyticsCalls, [["reading_group_created", {}]], "one event, no properties");
+  });
+
+  await test("create: from a plan already followed, the journey's id is sent and the same journey comes back read with the group, its year one its start's year", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    const alone = await keptJourney(w, groupJourney({ id: SECOND_JOURNEY, planId: OTHER_PLAN, startsOn: "2026-03-01", groupId: null, yearOne: null }));
+    const linked = { ...alone, groupId: OTHER_GROUP, yearOne: 2026 };
+    answer(w, "reading-group", { groupId: OTHER_GROUP, journey: linked }, () => {
+      seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_a"], startsOn: "2026-03-01", planId: OTHER_PLAN });
+      Object.assign(w.server.state.readingJourneys.find((row) => row.id === SECOND_JOURNEY), { group_id: OTHER_GROUP, year_one: 2026 });
+    });
+    const made = await g.createGroup({ name: OTHER_NAME, displayName: NAMES.user_a, journeyId: SECOND_JOURNEY });
+    assert.deepEqual(made, { kind: "ok", data: { groupId: OTHER_GROUP, journey: linked } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "create", name: OTHER_NAME, displayName: NAMES.user_a, journeyId: SECOND_JOURNEY });
+    const kept = await r.readJourney(SECOND_JOURNEY);
+    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [OTHER_GROUP, 2026, "2026-03-01"]);
+    assert.equal((await r.readJourneys()).length, 1, "the same journey, not a second one");
+    assert.deepEqual(w.analyticsCalls, [["reading_group_created", {}]]);
+  });
+
+  await test("join: a code's preview gives the group's name, plan and member count, and its id when the person is already in it; each refusal has its line (an invitation no longer valid, a full group, a plan from another year or with another group, three plans, a barred person with the support address, the day's limit) and sends no event; joined, the journey is kept with its group and year one, the group is kept and one event goes", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    const c = copyOf(w);
+    const { SUPPORT_EMAIL } = w.use("@/constants/app");
+    seedGroup(w, { members: ["user_b"] });
+    answer(w, "reading-group", { name: GROUP_NAME, planId: SIX, members: 1, groupId: null });
+    assert.deepEqual(await g.previewGroup(CODE), { kind: "ok", data: { name: GROUP_NAME, planId: SIX, members: 1, groupId: null } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "preview", code: CODE });
+    const refusals = [
+      ["INVITE_INVALID", c.groups.join.invalid],
+      ["GROUP_FULL", c.groups.join.full],
+      ["JOURNEY_OTHER_YEAR", c.groups.join.otherYear],
+      ["JOURNEY_IN_GROUP", c.groups.join.otherGroup],
+      ["PLAN_LIMIT", c.groups.join.planLimit],
+      ["BARRED", c.groups.join.barred(SUPPORT_EMAIL)],
+      ["RATE_LIMITED", c.groups.join.limit],
+    ];
+    for (const [code, line] of refusals) {
+      refuse(w, "reading-group", code);
+      assert.deepEqual(await g.joinGroup(CODE, NAMES.user_a, DAY(2026, 10, 25)), { kind: "error", code, message: line }, code);
+    }
+    assert.ok(c.groups.join.barred(SUPPORT_EMAIL).includes(SUPPORT_EMAIL), "a barred person is told where to write");
+    assert.deepEqual(await r.readJourneys(), []);
+    assert.deepEqual(w.analyticsCalls, []);
+    const journey = groupJourney();
+    answer(w, "reading-group", { groupId: GROUP, journey }, () => {
+      w.server.state.readingGroups.find((row) => row.id === GROUP).members.push("user_a");
+      w.server.state.groupMembers.push(memberRow(GROUP, "user_a", 1));
+      serverJourney(w, journey);
+    });
+    assert.deepEqual(await g.joinGroup(CODE, NAMES.user_a, DAY(2026, 10, 25)), { kind: "ok", data: { groupId: GROUP, journey } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "join", code: CODE, displayName: NAMES.user_a, today: "2026-10-25" });
+    const kept = await r.readJourney(JOURNEY);
+    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [GROUP, 2026, "2026-10-25"]);
+    assert.deepEqual(await g.readMyGroups(), [{ id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", isLeader: false }]);
+    assert.deepEqual(w.analyticsCalls, [["reading_group_joined", {}]], "one event, no properties");
+    answer(w, "reading-group", { name: GROUP_NAME, planId: SIX, members: 2, groupId: GROUP });
+    assert.deepEqual(await g.previewGroup(CODE), { kind: "ok", data: { name: GROUP_NAME, planId: SIX, members: 2, groupId: GROUP } }, "a member's preview names the group");
+  });
+}
+
+// ================================================================== leaving, an open group and the leader's changes
+async function groupChecks() {
+  await test("leave: offline nothing is sent and nothing changes; Stop this plan leaves the group and takes the group's journey, its ticks and its waiting changes off the phone; leaving alone keeps the plan, read alone with its year one; a stop that finds the person already out of the group (removed, or the group deleted) is a leave, and stops the plan as a plan read alone is stopped", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    const c = copyOf(w);
+    const changes = w.use("@/db/readingChanges");
+    seedGroup(w, { members: ["user_a", "user_b"] });
+    seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_b", "user_a"], startsOn: "2025-06-01", planId: OTHER_PLAN });
+    await keptJourney(w);
+    await keptJourney(w, groupJourney({ id: SECOND_JOURNEY, groupId: OTHER_GROUP, planId: OTHER_PLAN, startsOn: "2026-02-01", yearOne: 2025 }));
+    await g.refreshMyGroups(true);
+    assert.equal((await g.readMyGroups()).length, 2);
+    assert.equal(await r.setReadingRead(JOURNEY, 1, 0, true), false);
+    assert.equal((await changes.listReadingChanges()).filter((change) => change.journeyId === JOURNEY).length, 1, "a tick waits");
+    setOnline(w, false);
+    assert.deepEqual(await g.leaveGroup(GROUP, true), { kind: "error", code: "NETWORK", message: c.reading.plan.stopOffline });
+    assert.deepEqual(await g.leaveGroup(GROUP, false), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    assert.equal((await r.readJourney(JOURNEY)).groupId, GROUP, "nothing changed offline");
+    setOnline(w, true);
+    answer(w, "reading-group", { ok: true }, () => {
+      serverLeaves(w, GROUP);
+      w.server.state.readingJourneys = w.server.state.readingJourneys.filter((row) => row.id !== JOURNEY);
+    });
+    assert.deepEqual(await g.leaveGroup(GROUP, true), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "leave", groupId: GROUP, stop: true });
+    assert.equal(await r.readJourney(JOURNEY), null, "the group's journey left the phone");
+    assert.deepEqual(await r.readTicks(JOURNEY), [], "with its ticks");
+    assert.deepEqual((await changes.listReadingChanges()).filter((change) => change.journeyId === JOURNEY), [], "and its waiting changes");
+    assert.deepEqual((await g.readMyGroups()).map((group) => group.id), [OTHER_GROUP], "the group is no longer kept");
+    answer(w, "reading-group", { ok: true }, () => {
+      serverLeaves(w, OTHER_GROUP);
+      Object.assign(w.server.state.readingJourneys.find((row) => row.id === SECOND_JOURNEY), { group_id: null });
+    });
+    assert.deepEqual(await g.leaveGroup(OTHER_GROUP, false), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "leave", groupId: OTHER_GROUP });
+    const alone = await r.readJourney(SECOND_JOURNEY);
+    assert.deepEqual([alone.groupId, alone.yearOne, alone.startsOn], [null, 2025, "2026-02-01"], "read alone, its day unchanged");
+    assert.deepEqual(await g.readMyGroups(), []);
+    await W.settle(20);
+    assert.ok(await r.readJourney(SECOND_JOURNEY), "and the next refresh keeps it");
+    // Removed meanwhile: the server kept the plan, read alone; the stop goes as a plan read alone's does.
+    seedGroup(w, { id: GROUP, members: ["user_b"] });
+    w.server.state.groupMembers.push(memberRow(GROUP, "user_a", 2, "2026-10-25T11:30:00.000Z"));
+    const third = await keptJourney(w, groupJourney({ id: JOURNEY }));
+    w.server.state.readingJourneys.find((row) => row.id === third.id).group_id = null;
+    refuse(w, "reading-group", "NOT_MEMBER");
+    assert.deepEqual(await g.leaveGroup(GROUP, true), { kind: "ok", data: true }, "removed meanwhile: left");
+    assert.equal(await r.readJourney(JOURNEY), null, "the plan left the phone");
+    const stops = (await changes.listReadingChanges()).filter((change) => change.journeyId === JOURNEY && change.kind === "stop");
+    assert.equal(stops.length, 1, "and its stop waits for the server, which still has it");
+    await W.settle(20);
+    assert.equal(await r.readJourney(JOURNEY), null, "the refresh does not bring it back");
+    // The group deleted meanwhile: the same.
+    seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_a"], planId: OTHER_PLAN });
+    const fourth = await keptJourney(w, groupJourney({ id: SECOND_JOURNEY, groupId: OTHER_GROUP, planId: OTHER_PLAN }));
+    w.server.state.readingJourneys = w.server.state.readingJourneys.filter((row) => row.id !== fourth.id);
+    w.server.state.readingJourneys.push({ ...serverRowOf(fourth), group_id: null });
+    refuse(w, "reading-group", "NOT_FOUND");
+    assert.deepEqual(await g.leaveGroup(OTHER_GROUP, true), { kind: "ok", data: true }, "deleted meanwhile: left");
+    assert.equal(await r.readJourney(SECOND_JOURNEY), null);
+    assert.equal(
+      (await changes.listReadingChanges()).filter((change) => change.journeyId === SECOND_JOURNEY && change.kind === "stop").length,
+      1,
+    );
+    // Any other refusal changes nothing.
+    seedGroup(w, { id: GROUP, members: ["user_a"] });
+    const fifth = await keptJourney(w, groupJourney({ id: POST_ID }));
+    refuse(w, "reading-group", "RATE_LIMITED");
+    assert.equal((await g.leaveGroup(GROUP, true)).kind, "error");
+    assert.equal((await r.readJourney(fifth.id)).groupId, GROUP, "a refused leave changes nothing");
+  });
+
+  await test("open: a group opens with its members, the first to join first and former members too; offline it shows this session's copy, and nothing before it was opened; a group the person is no longer in says so, one that was deleted says that, and either way its journey reads on alone and its kept name goes", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    const c = copyOf(w);
+    seedGroup(w, { members: ["user_a", "user_b"] });
+    w.server.state.groupMembers.push(memberRow(GROUP, "user_c", 2, "2026-03-01T09:00:00.000Z"));
+    await keptJourney(w);
+    await g.refreshMyGroups(true);
+    setOnline(w, false);
+    assert.deepEqual(await g.openGroup(GROUP), { kind: "offline" }, "never opened in this session");
+    setOnline(w, true);
+    const opened = await g.openGroup(GROUP);
+    assert.equal(opened.kind, "ready");
+    assert.deepEqual(opened.group, { id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", leaderId: "user_a", inviteCode: CODE });
+    assert.deepEqual(
+      opened.members.map((member) => [member.userId, member.displayName, member.leftAt]),
+      [
+        ["user_a", NAMES.user_a, null],
+        ["user_b", NAMES.user_b, null],
+        ["user_c", NAMES.user_c, "2026-03-01T09:00:00.000Z"],
+      ],
+    );
+    setOnline(w, false);
+    assert.deepEqual(await g.openGroup(GROUP), opened, "offline: this session's copy");
+    setOnline(w, true);
+    serverLeaves(w, GROUP);
+    assert.deepEqual(await g.openGroup(GROUP), { kind: "gone", message: c.groups.post.notMember });
+    const journey = await r.readJourney(JOURNEY);
+    assert.deepEqual([journey.groupId, journey.yearOne], [null, 2026], "its journey reads on alone, its day unchanged");
+    assert.deepEqual(await g.readMyGroups(), [], "its kept name goes");
+    setOnline(w, false);
+    assert.deepEqual(await g.openGroup(GROUP), { kind: "offline" }, "and this session's copy with it");
+    setOnline(w, true);
+    seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_a"], planId: OTHER_PLAN });
+    await keptJourney(w, groupJourney({ id: SECOND_JOURNEY, groupId: OTHER_GROUP, planId: OTHER_PLAN }));
+    await g.refreshMyGroups(true);
+    w.server.state.readingGroups = w.server.state.readingGroups.filter((row) => row.id !== OTHER_GROUP);
+    w.server.state.groupMembers = w.server.state.groupMembers.filter((row) => row.group_id !== OTHER_GROUP);
+    assert.deepEqual(await g.openGroup(OTHER_GROUP), { kind: "gone", message: c.groups.post.deleted });
+    assert.equal((await r.readJourney(SECOND_JOURNEY)).groupId, null);
+    assert.deepEqual(await g.readMyGroups(), []);
+  });
+
+  await test("leader: a new name for the group or the person's name in groups is screened, and a heavy one answers only the help line's kind with no event and no log line; a rename and a handover reach the kept group; a new invitation code takes the old one's place in the open group; a deleted group goes from the phone and its journey reads on alone", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    seedGroup(w, { members: ["user_a", "user_b"] });
+    await keptJourney(w);
+    await g.refreshMyGroups(true);
+    await g.openGroup(GROUP);
+    const logsBefore = w.logs.length;
+    answer(w, "reading-group", { heavy: true, helpKind: "harm_others" });
+    assert.deepEqual(await g.changeGroup({ action: "rename", groupId: GROUP, name: WORDS.heavy }), { kind: "heavy", helpKind: "harm_others" });
+    answer(w, "reading-group", { heavy: true, helpKind: "emergency" });
+    assert.deepEqual(await g.changeGroup({ action: "set-name", displayName: WORDS.heavy }), { kind: "heavy", helpKind: "emergency" });
+    answer(w, "reading-group", { refused: true });
+    assert.deepEqual(await g.changeGroup({ action: "set-name", displayName: "Someone" }), { kind: "refused" });
+    assert.deepEqual(w.logs.slice(logsBefore), [], "no log line");
+    assert.deepEqual(output, []);
+    assert.deepEqual((await g.readMyGroups()).map((group) => group.name), [GROUP_NAME], "nothing changed");
+    answer(w, "reading-group", { ok: true }, () => {
+      w.server.state.readingGroups.find((row) => row.id === GROUP).name = "Dawn Readers";
+    });
+    assert.deepEqual(await g.changeGroup({ action: "rename", groupId: GROUP, name: "Dawn Readers" }), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "rename", groupId: GROUP, name: "Dawn Readers" });
+    assert.deepEqual((await g.readMyGroups()).map((group) => group.name), ["Dawn Readers"]);
+    answer(w, "reading-group", { ok: true }, () => {
+      w.server.state.readingGroups.find((row) => row.id === GROUP).leader_id = "user_b";
+    });
+    assert.deepEqual(await g.changeGroup({ action: "hand-over", groupId: GROUP, userId: "user_b" }), { kind: "ok", data: true });
+    assert.equal((await g.readMyGroups())[0].isLeader, false, "no longer the leader");
+    answer(w, "reading-group", { inviteCode: SECOND_CODE });
+    assert.deepEqual(await g.newInviteCode(GROUP), { kind: "ok", data: SECOND_CODE });
+    setOnline(w, false);
+    assert.equal((await g.openGroup(GROUP)).group.inviteCode, SECOND_CODE, "the open group shows the new code");
+    setOnline(w, true);
+    answer(w, "reading-group", { ok: true }, () => {
+      w.server.state.readingGroups = [];
+      w.server.state.groupMembers = [];
+      w.server.state.readingJourneys.find((row) => row.id === JOURNEY).group_id = null;
+    });
+    assert.deepEqual(await g.deleteGroup(GROUP), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "delete", groupId: GROUP });
+    assert.deepEqual(await g.readMyGroups(), []);
+    const journey = await r.readJourney(JOURNEY);
+    assert.deepEqual([journey.groupId, journey.yearOne], [null, 2026], "its journey reads on alone");
+    assert.deepEqual(w.analyticsCalls, []);
+  });
+}
+
+// ================================================================== posts, hearts, reports and blocks
+async function postChecks() {
+  await test("thread: a day's posts and replies come oldest first with their hearts (how many, and whether one is the person's), read under the grants; a hidden post, a blocked person's posts (either way round), another day's and another group's never show; offline the session's copy, and nothing once the memory is forgotten", async (w) => {
+    const g = groupsOf(w);
+    seedGroup(w, { members: ["user_a", "user_b", "user_c"] });
+    seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_b"] });
+    const first = seedPost(w, { userId: "user_b", body: WORDS.theirs });
+    const reply = seedPost(w, { userId: "user_a", body: WORDS.mine, parentId: first });
+    seedPost(w, { userId: "user_b", body: WORDS.hidden, hiddenAt: "2026-10-25T10:00:00.000Z" });
+    seedPost(w, { userId: "user_c", body: WORDS.blocked });
+    seedPost(w, { userId: "user_b", day: 2 });
+    seedPost(w, { userId: "user_b", groupId: OTHER_GROUP });
+    // user_c blocked the person: neither sees the other's posts.
+    w.server.state.userBlocks.push({ blocker_id: "user_c", blocked_id: "user_a", blocked_name: NAMES.user_a, created_at: "2026-10-20T09:00:00.000Z" });
+    w.server.state.groupHearts.push(
+      { post_id: first, user_id: "user_a", created_at: "2026-10-25T09:00:00.000Z" },
+      { post_id: first, user_id: "user_b", created_at: "2026-10-25T09:01:00.000Z" },
+    );
+    setOnline(w, false);
+    assert.equal(await g.loadThread(GROUP, 1), null, "offline and never read: nothing");
+    setOnline(w, true);
+    const posts = await g.loadThread(GROUP, 1);
+    assert.notEqual(posts, null, "the thread was read under the grants");
+    assert.deepEqual(
+      posts.map((post) => [post.id, post.userId, post.parentId, post.body, post.hearts, post.hearted]),
+      [
+        [first, "user_b", null, WORDS.theirs, 2, true],
+        [reply, "user_a", first, WORDS.mine, 0, false],
+      ],
+    );
+    const asked = w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_group_posts");
+    assert.ok(asked.length > 0 && asked.every((request) => /group_id=eq\./.test(request.search) && /day=eq\.1/.test(request.search)), "by the group and the day");
+    setOnline(w, false);
+    assert.deepEqual(await g.loadThread(GROUP, 1), posts, "offline: the session's copy");
+    assert.equal(await g.loadThread(GROUP, 2), null, "another day was never read");
+    g.forgetGroupMemory();
+    assert.equal(await g.loadThread(GROUP, 1), null, "forgotten at sign-out");
+    setOnline(w, true);
+  });
+
+  await test("posts: offline nothing is sent; a heavy post answers only the help line's kind, is kept nowhere, sends no event and writes no log line; a refused post, a link, the day's limit and a person no longer in the group each have their line and send no event; a published post and a reply join the day's thread at once and each sends one event with no properties", async (w) => {
+    const g = groupsOf(w);
+    const c = copyOf(w);
+    seedGroup(w);
+    setOnline(w, false);
+    assert.deepEqual(await g.sendPost(GROUP, 3, WORDS.mine, null), { kind: "error", code: "NETWORK", message: c.groups.post.offline });
+    setOnline(w, true);
+    const logsBefore = w.logs.length;
+    answer(w, "group-post", { heavy: true, helpKind: "crisis" });
+    assert.deepEqual(await g.sendPost(GROUP, 3, WORDS.heavy, null), { kind: "heavy", helpKind: "crisis" });
+    assert.deepEqual(lastBody(w, "group-post"), { action: "post", groupId: GROUP, day: 3, body: WORDS.heavy });
+    assert.deepEqual(w.analyticsCalls, [], "no event");
+    assert.deepEqual(w.logs.slice(logsBefore), [], "no log line");
+    assert.deepEqual(output, []);
+    setOnline(w, false);
+    assert.equal(await g.loadThread(GROUP, 3), null, "kept nowhere, not even in memory");
+    setOnline(w, true);
+    answer(w, "group-post", { refused: true });
+    assert.deepEqual(await g.sendPost(GROUP, 3, WORDS.mine, null), { kind: "refused" });
+    refuse(w, "group-post", "LINK");
+    assert.deepEqual(await g.sendPost(GROUP, 3, WORDS.mine, null), { kind: "error", code: "LINK", message: c.groups.post.link });
+    refuse(w, "group-post", "RATE_LIMITED");
+    assert.deepEqual(await g.sendPost(GROUP, 3, WORDS.mine, null), { kind: "error", code: "RATE_LIMITED", message: c.groups.post.limit });
+    refuse(w, "group-post", "NOT_MEMBER");
+    assert.deepEqual(await g.sendPost(GROUP, 3, WORDS.mine, null), { kind: "error", code: "NOT_MEMBER", message: c.groups.post.notMember });
+    assert.deepEqual(w.analyticsCalls, [], "nothing published, no event");
+    const post = { id: POST_ID, groupId: GROUP, userId: "user_a", day: 3, parentId: null, body: WORDS.mine, createdAt: "2026-10-25T12:00:00.000Z" };
+    answer(w, "group-post", { post });
+    assert.deepEqual(await g.sendPost(GROUP, 3, WORDS.mine, null), {
+      kind: "ok",
+      data: { id: POST_ID, userId: "user_a", day: 3, parentId: null, body: WORDS.mine, createdAt: post.createdAt, hearts: 0, hearted: false },
+    });
+    answer(w, "group-post", { post: { ...post, id: REPLY_ID, parentId: POST_ID } });
+    assert.equal((await g.sendPost(GROUP, 3, WORDS.mine, POST_ID)).kind, "ok");
+    assert.deepEqual(lastBody(w, "group-post"), { action: "post", groupId: GROUP, day: 3, body: WORDS.mine, parentId: POST_ID });
+    setOnline(w, false);
+    assert.deepEqual((await g.loadThread(GROUP, 3)).map((item) => item.id), [POST_ID, REPLY_ID], "the day's thread has them at once");
+    setOnline(w, true);
+    assert.deepEqual(w.analyticsCalls, [["group_post_sent", {}], ["group_post_sent", {}]]);
+  });
+
+  await test("hearts: a heart sends only the post's id, and a second whose answer was lost is the same heart; taking it back deletes the person's own heart and no one else's; offline nothing is sent", async (w) => {
+    const g = groupsOf(w);
+    seedGroup(w);
+    const post = seedPost(w, { userId: "user_b" });
+    w.server.state.groupHearts.push({ post_id: post, user_id: "user_b", created_at: "2026-10-25T09:00:00.000Z" });
+    assert.equal(await g.setHeart(post, true), true);
+    assert.equal(await g.setHeart(post, true), true, "the same heart");
+    assert.deepEqual(w.server.state.groupHearts.map((heart) => heart.user_id).sort(), ["user_a", "user_b"]);
+    const inserts = w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_group_hearts" && request.method === "POST");
+    assert.equal(inserts.length, 2);
+    assert.ok(inserts.every((request) => JSON.stringify(Object.keys(request.body)) === JSON.stringify(["post_id"])), "only the post's id");
+    assert.equal(await g.setHeart(post, false), true);
+    assert.deepEqual(w.server.state.groupHearts.map((heart) => heart.user_id), ["user_b"], "only the person's own heart went");
+    setOnline(w, false);
+    const before = w.server.state.requests.length;
+    assert.equal(await g.setHeart(post, true), false);
+    assert.equal(w.server.state.requests.length, before, "nothing sent offline");
+    setOnline(w, true);
+  });
+
+  await test("report and block: a report names the post or the member, the group and one reason, and answers the same whatever happened; a block names the group and the member, and the open group reads again; Blocked people lists the person's own blocks, newest first, never someone else's, and Unblock deletes only their own; offline nothing is sent", async (w) => {
+    const g = groupsOf(w);
+    seedGroup(w, { members: ["user_a", "user_b", "user_c"] });
+    const post = seedPost(w, { userId: "user_b" });
+    answer(w, "group-post", { ok: true });
+    assert.deepEqual(await g.report({ groupId: GROUP, postId: post }, "unkind"), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "group-post"), { action: "report", groupId: GROUP, postId: post, reason: "unkind" });
+    answer(w, "group-post", { ok: true });
+    assert.deepEqual(await g.report({ groupId: GROUP, userId: "user_c" }, "worried"), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "group-post"), { action: "report", groupId: GROUP, userId: "user_c", reason: "worried" });
+    let emitted = 0;
+    const unsubscribe = g.subscribeGroups(() => void (emitted += 1));
+    answer(w, "group-post", { ok: true }, () => {
+      w.server.state.userBlocks.push({ blocker_id: "user_a", blocked_id: "user_b", blocked_name: NAMES.user_b, created_at: "2026-10-25T12:00:00.000Z" });
+    });
+    assert.deepEqual(await g.blockMember(GROUP, "user_b"), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "group-post"), { action: "block", groupId: GROUP, userId: "user_b" });
+    assert.equal(emitted, 1, "the open group reads again");
+    unsubscribe();
+    w.server.state.userBlocks.push(
+      { blocker_id: "user_a", blocked_id: "user_c", blocked_name: NAMES.user_c, created_at: "2026-10-24T12:00:00.000Z" },
+      { blocker_id: "user_c", blocked_id: "user_a", blocked_name: NAMES.user_a, created_at: "2026-10-25T13:00:00.000Z" },
+    );
+    assert.deepEqual(await g.readBlocks(), [
+      { blockedId: "user_b", name: NAMES.user_b, createdAt: "2026-10-25T12:00:00.000Z" },
+      { blockedId: "user_c", name: NAMES.user_c, createdAt: "2026-10-24T12:00:00.000Z" },
+    ]);
+    assert.equal(await g.unblock("user_b"), true);
+    assert.deepEqual(
+      w.server.state.userBlocks.map((row) => [row.blocker_id, row.blocked_id]),
+      [
+        ["user_a", "user_c"],
+        ["user_c", "user_a"],
+      ],
+      "only the person's own block went",
+    );
+    setOnline(w, false);
+    assert.equal(await g.readBlocks(), null);
+    assert.equal(await g.unblock("user_c"), false);
+    assert.equal((await g.report({ groupId: GROUP, postId: post }, "spam")).code, "NETWORK");
+    assert.equal((await g.blockMember(GROUP, "user_c")).code, "NETWORK");
+    setOnline(w, true);
+  });
+
+  await test("count: Thoughts shared counts the person's own posts and replies that still show in the group, not another member's, another group's or a hidden one; offline it is not known", async (w) => {
+    const g = groupsOf(w);
+    seedGroup(w, { members: ["user_a", "user_b"] });
+    seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_a"] });
+    const first = seedPost(w, { userId: "user_a", body: WORDS.mine });
+    seedPost(w, { userId: "user_a", body: WORDS.mine, parentId: first });
+    seedPost(w, { userId: "user_a", day: 9, body: WORDS.mine });
+    seedPost(w, { userId: "user_a", body: WORDS.hidden, hiddenAt: "2026-10-25T10:00:00.000Z" });
+    seedPost(w, { userId: "user_b" });
+    seedPost(w, { userId: "user_a", groupId: OTHER_GROUP });
+    assert.equal(await g.countMyGroupPosts(GROUP), 3);
+    setOnline(w, false);
+    assert.equal(await g.countMyGroupPosts(GROUP), null);
+    setOnline(w, true);
+  });
+
+  await test("refresh: a server answer read before a journey was written from a function's answer (a group created, joined or left) never undoes that write: the journey stays, its group stays as the answer said, and the server is read once more", async (w) => {
+    const r = readingOf(w);
+    const journey = groupJourney();
+    serverJourney(w, journey);
+    let older = true;
+    w.server.state.forceResponse = ({ method, path }) => {
+      if (!older || method !== "GET" || path !== "/rest/v1/reading_journeys") return undefined;
+      older = false;
+      // The plans were read just before the group was made; the phone keeps the function's answer meanwhile.
+      void r.keepServerJourney(journey);
+      return W.json(200, []);
+    };
+    await r.refreshReading(true);
+    const kept = await r.readJourney(JOURNEY);
+    assert.ok(kept !== null, "the older answer did not take the journey away");
+    assert.equal(kept.groupId, GROUP);
+    const reads = () => w.server.state.requests.filter((request) => request.method === "GET" && request.path === "/rest/v1/reading_journeys").length;
+    assert.equal(reads(), 2, "the server was read once more");
+    // Left meanwhile: an answer that still names the group does not put it back.
+    older = true;
+    w.server.state.forceResponse = ({ method, path }) => {
+      if (!older || method !== "GET" || path !== "/rest/v1/reading_journeys") return undefined;
+      older = false;
+      const answer = W.json(200, [serverRowOf(journey)]);
+      w.server.state.readingJourneys.find((row) => row.id === JOURNEY).group_id = null;
+      void r.detachGroupJourneys(GROUP, false);
+      return answer;
+    };
+    await r.refreshReading(true);
+    assert.equal((await r.readJourney(JOURNEY)).groupId, null, "the older answer did not put the group back");
+    assert.equal(reads(), 4);
+    w.server.state.forceResponse = undefined;
+  });
+
+  await test("sign-out: forgetting the group memory drops the open groups and threads held for the session, the switch's answer and a waiting code, and the next look at the person's groups asks the server at once", async (w) => {
+    const g = groupsOf(w);
+    const store = storeOf(w);
+    seedGroup(w);
+    seedPost(w);
+    const memberships = () =>
+      w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_group_members" && /user_id=eq\./.test(request.search)).length;
+    await g.refreshMyGroups();
+    assert.equal(memberships(), 1);
+    await g.refreshMyGroups();
+    assert.equal(memberships(), 1, "at most once a minute");
+    await g.openGroup(GROUP);
+    await g.loadThread(GROUP, 1);
+    store.getState().setStatus(true, Date.now());
+    store.getState().setPendingCode(CODE);
+    g.forgetGroupMemory();
+    assert.deepEqual([store.getState().enabled, store.getState().checkedAt, store.getState().pendingCode], [null, null, null]);
+    setOnline(w, false);
+    assert.deepEqual(await g.openGroup(GROUP), { kind: "offline" });
+    assert.equal(await g.loadThread(GROUP, 1), null);
+    setOnline(w, true);
+    await g.refreshMyGroups();
+    assert.equal(memberships(), 2, "asked again at once");
+  });
+}
+
+// ================================================================== prompt 48: sharing, encouragement, the facts and the push token
+async function sharingChecks() {
+  const FOUR = { shareFinishedDays: true, shareProgress: true, welcomeEncouragement: true, notificationsOn: true };
+
+  await test("sharing: the four switches are read and changed online only; a change sends only that switch and the answer is all four; a sharing switch turned on sends the facts again, forgotten first, and turning one off or changing the other two sends none; a refusal has its line, an answer of another shape is not trusted, and no switch sends an event", async (w) => {
+    const g = groupsOf(w);
+    const c = copyOf(w);
+    setOnline(w, false);
+    assert.deepEqual(await g.readSharing(GROUP), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    assert.deepEqual(await g.setSharing(GROUP, { shareProgress: false }), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    setOnline(w, true);
+    answer(w, "reading-group", FOUR);
+    assert.deepEqual(await g.readSharing(GROUP), { kind: "ok", data: FOUR });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "sharing", groupId: GROUP });
+    answer(w, "reading-group", { ...FOUR, shareProgress: false });
+    assert.deepEqual(await g.setSharing(GROUP, { shareProgress: false }), { kind: "ok", data: { ...FOUR, shareProgress: false } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "set-sharing", groupId: GROUP, shareProgress: false });
+    assert.deepEqual(w.factsCalls, [], "a switch turned off sends no facts");
+    answer(w, "reading-group", FOUR);
+    await g.setSharing(GROUP, { shareProgress: true });
+    assert.deepEqual(w.factsCalls, [`forget ${GROUP}`, "share"], "turned on: forgotten, then sent again");
+    answer(w, "reading-group", { ...FOUR, shareFinishedDays: false });
+    await g.setSharing(GROUP, { shareFinishedDays: false });
+    answer(w, "reading-group", FOUR);
+    await g.setSharing(GROUP, { shareFinishedDays: true });
+    assert.deepEqual(w.factsCalls.slice(2), [`forget ${GROUP}`, "share"], "the other sharing switch too");
+    answer(w, "reading-group", { ...FOUR, notificationsOn: false });
+    await g.setSharing(GROUP, { notificationsOn: false });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "set-sharing", groupId: GROUP, notificationsOn: false });
+    answer(w, "reading-group", { ...FOUR, notificationsOn: false, welcomeEncouragement: false });
+    await g.setSharing(GROUP, { welcomeEncouragement: false });
+    assert.equal(w.factsCalls.length, 4, "notifications and encouragement send no facts");
+    refuse(w, "reading-group", "NOT_MEMBER");
+    assert.deepEqual(await g.setSharing(GROUP, { shareProgress: false }), { kind: "error", code: "NOT_MEMBER", message: c.groups.post.notMember });
+    answer(w, "reading-group", { ...FOUR, shareProgress: "yes" });
+    assert.deepEqual(await g.readSharing(GROUP), { kind: "error", code: "UNKNOWN", message: c.groups.post.actionFailed }, "another shape");
+    assert.deepEqual(w.analyticsCalls, [], "no event for a switch");
+  });
+
+  await test("encourage: offline nothing is sent; the member and the line's key are sent, never words; sent, the open group shows it at once (offline too) and one event goes with no properties; a second within a day and a member who turned it off have their lines, NOT_FOUND (a block either way, which is never told) the plain failure, and none sends an event", async (w) => {
+    const g = groupsOf(w);
+    const c = copyOf(w);
+    seedGroup(w, { members: ["user_a", "user_b", "user_c"] });
+    await keptJourney(w);
+    await g.refreshMyGroups(true);
+    const opened = await g.openGroup(GROUP);
+    assert.deepEqual([opened.sent, opened.received], [[], []]);
+    setOnline(w, false);
+    assert.deepEqual(await g.encourage(GROUP, "user_b", "praying"), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    setOnline(w, true);
+    answer(w, "reading-group", { ok: true }, () =>
+      w.server.state.groupEncouragements.push({
+        id: "e0000000-0000-4000-8000-000000000048",
+        group_id: GROUP,
+        sender_id: "user_a",
+        recipient_id: "user_b",
+        line: "praying",
+        sent_at: new Date(W.clock.now).toISOString(),
+      })
+    );
+    assert.deepEqual(await g.encourage(GROUP, "user_b", "praying"), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "encourage", groupId: GROUP, recipientId: "user_b", line: "praying" });
+    assert.deepEqual(w.analyticsCalls, [["encouragement_sent", {}]], "one event, no properties");
+    setOnline(w, false);
+    const kept = await g.openGroup(GROUP);
+    assert.deepEqual(kept.sent.map((item) => [item.userId, item.line]), [["user_b", "praying"]], "shown at once, offline too");
+    setOnline(w, true);
+    const again = await g.openGroup(GROUP);
+    assert.deepEqual(again.sent.map((item) => [item.userId, item.line]), [["user_b", "praying"]], "and read back from the server");
+    refuse(w, "reading-group", "ENCOURAGED_RECENTLY");
+    assert.deepEqual(await g.encourage(GROUP, "user_b", "together"), { kind: "error", code: "ENCOURAGED_RECENTLY", message: c.groups.encourage.already });
+    refuse(w, "reading-group", "NOT_WELCOME");
+    assert.deepEqual(await g.encourage(GROUP, "user_c", "keep_going"), { kind: "error", code: "NOT_WELCOME", message: c.groups.encourage.notWelcome });
+    refuse(w, "reading-group", "NOT_FOUND");
+    assert.deepEqual(await g.encourage(GROUP, "user_c", "keep_going"), { kind: "error", code: "NOT_FOUND", message: c.groups.post.actionFailed });
+    assert.equal(w.analyticsCalls.length, 1, "no event for a refusal");
+    assert.equal(c.groups.encourage.already, "You’ve already encouraged them today.");
+    assert.equal(c.groups.encourage.notWelcome, "They aren’t receiving encouragement right now.");
+  });
+
+  await test("members: each member's welcome and two facts are read with their name under the grants, never the switches; the person's encouragement of the last 24 hours is read by their own id, sent and received, and an older one, another person's, another group's and an unknown line are dropped; a block either way hides both directions", async (w) => {
+    const g = groupsOf(w);
+    seedGroup(w, { members: ["user_a", "user_b", "user_c"] });
+    const row = (userId) => w.server.state.groupMembers.find((item) => item.group_id === GROUP && item.user_id === userId);
+    Object.assign(row("user_b"), { welcome_encouragement: true, finished_on: "2026-10-25", days_read: 12 });
+    Object.assign(row("user_c"), { welcome_encouragement: false, finished_on: null, days_read: 3 });
+    const at = (ms) => new Date(W.clock.now - ms).toISOString();
+    const cheer = (id, groupId, senderId, recipientId, line, sentAt) => ({
+      id: `e000000${id}-0000-4000-8000-000000000048`,
+      group_id: groupId,
+      sender_id: senderId,
+      recipient_id: recipientId,
+      line,
+      sent_at: sentAt,
+    });
+    w.server.state.groupEncouragements.push(
+      cheer(1, GROUP, "user_b", "user_a", "praying", at(HOUR)),
+      cheer(2, GROUP, "user_a", "user_b", "keep_going", at(2 * HOUR)),
+      cheer(3, GROUP, "user_c", "user_a", "together", at(25 * HOUR)),
+      cheer(4, GROUP, "user_c", "user_a", "shouting", at(HOUR)),
+      cheer(5, GROUP, "user_b", "user_c", "praying", at(HOUR)),
+      cheer(6, OTHER_GROUP, "user_b", "user_a", "praying", at(HOUR)),
+    );
+    await keptJourney(w);
+    await g.refreshMyGroups(true);
+    const opened = await g.openGroup(GROUP);
+    assert.deepEqual(
+      opened.members.map((member) => [member.userId, member.welcomesEncouragement, member.finishedOn, member.daysRead]),
+      [
+        ["user_a", true, null, null],
+        ["user_b", true, "2026-10-25", 12],
+        ["user_c", false, null, 3],
+      ],
+    );
+    assert.deepEqual(opened.received, [{ userId: "user_b", line: "praying", sentAt: at(HOUR) }]);
+    assert.deepEqual(opened.sent, [{ userId: "user_b", line: "keep_going", sentAt: at(2 * HOUR) }]);
+    const reads = w.server.state.requests.filter((request) => request.path === "/rest/v1/group_encouragements");
+    assert.equal(reads.length, 2, "one read for each direction");
+    for (const request of reads) assert.match(request.search, /(sender_id|recipient_id)=eq\.user_a/, "by the person's own id");
+    w.server.state.userBlocks.push({ blocker_id: "user_b", blocked_id: "user_a", blocked_name: NAMES.user_a, created_at: at(0) });
+    const blocked = await g.openGroup(GROUP);
+    assert.deepEqual([blocked.sent, blocked.received], [[], []], "a block hides both directions");
+    assert.deepEqual(blocked.members.map((member) => member.userId), ["user_a", "user_c"]);
+  });
+
+  await test("facts: today's completion goes as the phone's own date and the days read as the plan's page counts them (a day ticked ahead is not one), and only when they changed; forgotten, the same go again; offline nothing goes; a reading change the server confirmed sends them two seconds after the last one", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    const facts = w.use("@/services/groupFacts");
+    const stop = facts.startGroupFacts();
+    try {
+      // A calendar plan's day is the date's: 25 October is day 117 of the six-month plan (the app's own calendar says so).
+      const { dayOn, parseIsoDate } = w.use("@/utils/planCalendar");
+      const plan = w.use("@/constants/readingPlans").planById(SIX);
+      const state = dayOn(plan, parseIsoDate("2026-10-25"), w.use("@/hooks/useReadingPlans").todayCalendar(), 2026);
+      assert.deepEqual(state, { kind: "day", day: 117 });
+      const TODAY = state.day;
+      seedGroup(w, { members: ["user_a", "user_b"] });
+      await keptJourney(w);
+      await g.refreshMyGroups(true);
+      answer(w, "reading-group", { ok: true });
+      await facts.shareGroupFacts();
+      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: null, daysRead: 0 });
+      await facts.shareGroupFacts();
+      assert.equal(calls(w, "reading-group").length, 1, "unchanged: nothing goes");
+      await r.setReadingRead(JOURNEY, TODAY, 0, true);
+      answer(w, "reading-group", { ok: true });
+      await facts.shareGroupFacts();
+      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: "2026-10-25", daysRead: 1 });
+      await r.setReadingRead(JOURNEY, TODAY + 2, 0, true);
+      await facts.shareGroupFacts();
+      assert.equal(calls(w, "reading-group").length, 2, "a day ticked ahead of its date is not counted");
+      facts.forgetSentFacts(GROUP);
+      answer(w, "reading-group", { ok: true });
+      await facts.shareGroupFacts();
+      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: "2026-10-25", daysRead: 1 }, "again");
+      refuse(w, "reading-group", "RATE_LIMITED");
+      facts.forgetSentFacts(GROUP);
+      await facts.shareGroupFacts();
+      answer(w, "reading-group", { ok: true });
+      await facts.shareGroupFacts();
+      assert.equal(calls(w, "reading-group").length, 5, "a failure is not remembered: the next moment sends them");
+      await r.setReadingRead(JOURNEY, TODAY, 0, false);
+      setOnline(w, false);
+      await facts.shareGroupFacts();
+      assert.equal(calls(w, "reading-group").length, 5, "nothing offline");
+      setOnline(w, true);
+      answer(w, "reading-group", { ok: true });
+      await w.startEngine();
+      for (let i = 0; i < 400 && (await r.countPendingReadingChanges()) > 0; i += 1) await W.settle(2);
+      assert.equal(await r.countPendingReadingChanges(), 0, "the changes reached the server");
+      await W.settle(10);
+      assert.equal(calls(w, "reading-group").length, 5, "not before two seconds");
+      await W.advance(2_000);
+      await W.settle(20);
+      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: null, daysRead: 0 }, "two seconds after");
+    } finally {
+      stop();
+    }
+  }, { groupFacts: "real" });
+
+  await test("push: a create or a join keeps the groups first, then asks the push service (the question or the token is the service's); each read of the groups from the server reports their count, and leaving, a deleted group and a group the person is no longer in report the count left; a create or a join that did not happen asks nothing", async (w) => {
+    const g = groupsOf(w);
+    const c = copyOf(w);
+    const input = { name: GROUP_NAME, displayName: NAMES.user_a, planId: SIX, startsOn: DAY(2026, 10, 25) };
+    setOnline(w, false);
+    await g.createGroup(input);
+    setOnline(w, true);
+    answer(w, "reading-group", { refused: true });
+    await g.createGroup(input);
+    refuse(w, "reading-group", "INVITE_INVALID");
+    await g.joinGroup(CODE, NAMES.user_a, DAY(2026, 10, 25));
+    assert.deepEqual(w.pushCalls, [], "nothing for what did not happen");
+    const journey = groupJourney();
+    answer(w, "reading-group", { groupId: GROUP, journey }, () => {
+      seedGroup(w, { members: ["user_a"], startsOn: "2026-10-25" });
+      serverJourney(w, journey);
+    });
+    await g.createGroup(input);
+    await W.settle(10);
+    assert.deepEqual(w.pushCalls, ["groups read 1", "after join"], "the group kept first, then the token or the question");
+    seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_b"], startsOn: "2026-10-25", planId: OTHER_PLAN });
+    const second = groupJourney({ id: SECOND_JOURNEY, groupId: OTHER_GROUP, planId: OTHER_PLAN });
+    answer(w, "reading-group", { groupId: OTHER_GROUP, journey: second }, () => {
+      w.server.state.readingGroups.find((row) => row.id === OTHER_GROUP).members.push("user_a");
+      w.server.state.groupMembers.push(memberRow(OTHER_GROUP, "user_a", 1));
+      serverJourney(w, second);
+    });
+    await g.joinGroup(SECOND_CODE, NAMES.user_a, DAY(2026, 10, 25));
+    await W.settle(10);
+    assert.deepEqual(w.pushCalls.slice(2), ["groups read 2", "after join"]);
+    answer(w, "reading-group", { ok: true }, () => serverLeaves(w, GROUP));
+    await g.leaveGroup(GROUP, false);
+    await W.settle(10);
+    assert.equal(w.pushCalls.at(-1), "groups read 1", "one group left");
+    serverLeaves(w, OTHER_GROUP);
+    assert.deepEqual(await g.openGroup(OTHER_GROUP), { kind: "gone", message: c.groups.post.notMember });
+    await W.settle(10);
+    assert.equal(w.pushCalls.at(-1), "groups read 0", "removed from the last group: the token goes");
+    w.server.state.readingGroups = w.server.state.readingGroups.filter((row) => row.id !== GROUP);
+    w.server.state.groupMembers = w.server.state.groupMembers.filter((row) => row.group_id !== GROUP);
+    seedGroup(w, { members: ["user_a"], startsOn: "2026-10-25" });
+    await g.refreshMyGroups(true);
+    assert.equal(w.pushCalls.at(-1), "groups read 1");
+    answer(w, "reading-group", { ok: true }, () => {
+      w.server.state.readingGroups = w.server.state.readingGroups.filter((row) => row.id !== GROUP);
+      w.server.state.groupMembers = w.server.state.groupMembers.filter((row) => row.group_id !== GROUP);
+    });
+    assert.deepEqual(await g.deleteGroup(GROUP), { kind: "ok", data: true });
+    await W.settle(10);
+    assert.equal(w.pushCalls.at(-1), "groups read 0", "the last group deleted: the token goes");
+    assert.ok(!w.pushCalls.includes("sign out") && !w.pushCalls.includes("allow"));
+  });
+
+  await test("push: once a session, as soon as the account's database is open, the switch is read and then, while groups are open, the person's groups, so the token follows them from the session's start whatever screen is in front; nothing before the database is open, nothing more in the session, nothing once it ended; with groups closed or offline no groups are read", async (w) => {
+    const g = groupsOf(w);
+    const store = storeOf(w);
+    const offline = w.use("@/store/offlineStore").useOfflineStore;
+    seedGroup(w);
+    const memberships = () =>
+      w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_group_members" && /user_id=eq\./.test(request.search)).length;
+    const counts = () => [calls(w, "reading-group").length, memberships(), w.pushCalls.length];
+    // A sign-in: the session starts while the account's database is still opening.
+    offline.getState().setDatabase("closed");
+    let stop = g.readGroupsAtSessionStart();
+    await W.settle(10);
+    assert.deepEqual(counts(), [0, 0, 0], "nothing before the database is open");
+    answer(w, "reading-group", { enabled: true });
+    offline.getState().setDatabase("ready");
+    await W.settle(10);
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "status" });
+    assert.equal(memberships(), 1);
+    assert.deepEqual(w.pushCalls, ["groups read 1"], "the token follows the groups at once");
+    offline.getState().setDatabase("closed");
+    offline.getState().setDatabase("ready");
+    await W.settle(10);
+    assert.deepEqual(counts(), [1, 1, 1], "once a session");
+    stop();
+    // An app start: the database is open already and the switch's answer is less than a day old, so only the groups are read.
+    stop = g.readGroupsAtSessionStart();
+    await W.settle(10);
+    assert.deepEqual(counts(), [1, 2, 2]);
+    assert.equal(w.pushCalls.at(-1), "groups read 1");
+    stop();
+    // A session that ended before its database opened reads nothing.
+    offline.getState().setDatabase("closed");
+    stop = g.readGroupsAtSessionStart();
+    stop();
+    offline.getState().setDatabase("ready");
+    await W.settle(10);
+    assert.deepEqual(counts(), [1, 2, 2], "nothing once the session ended");
+    // Groups closed (a sign-out forgot the answer, and the server says no): the switch alone.
+    g.forgetGroupMemory();
+    answer(w, "reading-group", { enabled: false });
+    stop = g.readGroupsAtSessionStart();
+    await W.settle(10);
+    assert.equal(store.getState().enabled, false);
+    assert.deepEqual(counts(), [2, 2, 2], "no groups read while groups are closed");
+    stop();
+    // Offline: nothing is asked; a screen's focus reads them later.
+    g.forgetGroupMemory();
+    setOnline(w, false);
+    stop = g.readGroupsAtSessionStart();
+    await W.settle(10);
+    assert.deepEqual(counts(), [2, 2, 2], "nothing offline");
+    stop();
+    setOnline(w, true);
+    // The auth bridge starts it with the session, right after the push registration, and stops it when the session ends.
+    const bridge = read("src/components/SupabaseAuthBridge.tsx");
+    const registered = bridge.indexOf("const stopPushRegistration = startPushRegistration();");
+    const started = bridge.indexOf("const stopGroupsRead = readGroupsAtSessionStart();");
+    assert.ok(registered >= 0 && started > registered, "started after the registration");
+    assert.equal(bridge.split("stopGroupsRead();").length - 1, 1, "stopped once, at the session's end");
+  });
+
+  await ntest("words: the three lines of encouragement are the server's, key by key and word by word (supabase/functions/_shared/push/words.ts), and the notification's two sentences are the decided ones", async () => {
+    const { copy } = makeEnv().use("@/constants/copy");
+    const server = read("supabase/functions/_shared/push/words.ts");
+    const lines = Object.fromEntries([...server.matchAll(/^\s+(keep_going|praying|together): "([^"]+)",$/gm)].map((match) => [match[1], match[2]]));
+    assert.deepEqual(lines, copy.groups.encourage.lines, "the server's three lines are the app's");
+    assert.deepEqual(Object.keys(lines), ["keep_going", "praying", "together"]);
+    assert.ok(server.includes("return `${name} replied to your post in ${group}.`;"), "a reply's words");
+    assert.ok(server.includes("return `${name} sent you encouragement: ${ENCOURAGEMENT_LINES[line]}`;"), "encouragement's words");
+    assert.equal(copy.groups.encourage.from("Ruth", copy.groups.encourage.lines.praying), "Encouragement from Ruth: Praying for you today.");
+    assert.deepEqual([copy.groups.facts.daysRead(1), copy.groups.facts.daysRead(12)], ["1 day read", "12 days read"]);
+    assert.equal(copy.groups.facts.both(copy.groups.facts.readToday, copy.groups.facts.daysRead(12)), "Read today · 12 days read");
+    assert.equal(copy.groups.sharing.never, "Your journal, prayers and reflections are never shared.");
+  });
+
+  await ntest("router: one group is one screen (RootNavigator's getId): a group notification's navigate with pop goes back to its open group with the tap's section, even from its sharing screen, and another group's opens over it (the real stack router)", async () => {
+    const navigator = read("src/navigation/RootNavigator.tsx");
+    assert.ok(
+      navigator.includes('<Stack.Screen name="ReadingGroup" component={ReadingGroupScreen} getId={({ params }) => params.groupId} />'),
+      "the group's screen is identified by its group",
+    );
+    assert.ok(navigator.includes('<Stack.Screen name="GroupSharing" component={GroupSharingScreen} />'));
+    const { createRequire } = require("node:module");
+    const { pathToFileURL } = require("node:url");
+    const entry = createRequire(path.join(REPO, "package.json")).resolve("@react-navigation/routers");
+    const { StackRouter, CommonActions } = await import(pathToFileURL(entry).href);
+    const router = StackRouter({});
+    const options = {
+      routeNames: ["MainTabs", "ReadingGroup", "GroupSharing"],
+      routeParamList: {},
+      routeGetIdList: { ReadingGroup: ({ params }) => params.groupId },
+    };
+    let state = router.getInitialState(options);
+    const go = (name, params, pop) => {
+      state = router.getStateForAction(state, CommonActions.navigate(name, params, pop ? { pop: true } : undefined), options);
+      return state.routes.map((route) => [route.name, route.params ?? null]);
+    };
+    go("ReadingGroup", { groupId: "g1" });
+    const opened = state.routes[1].key;
+    go("GroupSharing", { groupId: "g1" });
+    assert.deepEqual(go("ReadingGroup", { groupId: "g1", section: "discussion", day: 3 }, true), [
+      ["MainTabs", null],
+      ["ReadingGroup", { groupId: "g1", section: "discussion", day: 3 }],
+    ]);
+    assert.equal(state.routes[1].key, opened, "the same screen, with the tap's section");
+    assert.deepEqual(go("ReadingGroup", { groupId: "g2", section: "today" }, true).map(([name, params]) => [name, params?.groupId]), [
+      ["MainTabs", undefined],
+      ["ReadingGroup", "g1"],
+      ["ReadingGroup", "g2"],
+    ]);
+  });
+
+  await ntest("files: register-push is one of the app's functions; encouragement's event is sent once, by the repository; the sharing screen and the two new sheets send no event and log nothing, and the notification question sheet makes no haptic; the push and facts services log nothing; Today's line, the facts and Encourage live on the group's screen", async () => {
+    const api = read("src/api/journalApi.ts");
+    assert.ok(api.includes('| "register-push"'), "register-push in FunctionName");
+    assert.ok(api.includes('callFunction("register-push", request, REGISTER_PUSH_TIMEOUT_MS, isOk)'));
+    const repository = read("src/data/groupRepository.ts");
+    assert.equal(repository.split('track("encouragement_sent", {})').length - 1, 1, "encouragement_sent once in the repository");
+    for (const file of ["src/screens/reading/GroupSharingScreen.tsx", "src/components/groups/EncourageSheet.tsx", "src/components/groups/GroupNotifySheet.tsx", "src/screens/reading/ReadingGroupScreen.tsx"]) {
+      const text = read(file);
+      assert.ok(!text.includes('"encouragement_sent"'), `${file} sends the event itself`);
+      assert.ok(!/console\.\w+\(/.test(text), `${file} logs`);
+    }
+    const question = read("src/components/groups/GroupNotifySheet.tsx");
+    for (const banned of ["@/services/haptics", "expo-haptics", "expo-notifications"]) assert.ok(!question.includes(banned), banned);
+    for (const file of ["src/services/pushRegistration.ts", "src/services/groupFacts.ts"]) {
+      const text = read(file);
+      assert.ok(!/console\.\w+\(/.test(text), `${file} logs`);
+      assert.ok(!text.includes("expo-notifications"), `${file} imports expo-notifications`);
+    }
+    const screen = read("src/screens/reading/ReadingGroupScreen.tsx");
+    // The screen reads its words as \`words\` (copy.groups).
+    assert.ok(screen.includes("const words = copy.groups;"));
+    for (const needle of ["words.encourage.from(", "words.facts.both(", "words.encourage.encourage", "GROUP_ENCOURAGEMENT_SHOWN_MS", '"GroupSharing"']) {
+      assert.ok(screen.includes(needle), needle);
+    }
+  });
+}
+
+// ================================================================== the shipped files
+async function fileChecks() {
+  await ntest("files: the screens and sheets of groups send no group event and log nothing (the repository sends each event once the server has done the thing); the heavy sheet makes no haptic; nothing else of groups logs but the remote's table and code; the plan page stops a plan read with a group through leave, with the journey's own group whatever the switch", async () => {
+    const events = ["reading_group_created", "reading_group_joined", "group_post_sent"];
+    const repository = read("src/data/groupRepository.ts");
+    for (const event of events) assert.equal(repository.split(`track("${event}", {})`).length - 1, 1, `${event} once in the repository`);
+    const screens = [
+      "src/screens/reading/ReadingGroupScreen.tsx",
+      "src/screens/reading/ReadingGroupCreateScreen.tsx",
+      "src/screens/reading/ReadingGroupJoinScreen.tsx",
+      ...fs.readdirSync(path.join(REPO, "src/components/groups")).map((file) => `src/components/groups/${file}`),
+    ];
+    for (const file of screens) {
+      const text = read(file);
+      for (const event of events) assert.ok(!text.includes(`"${event}"`), `${file} sends ${event} itself`);
+      assert.ok(!/console\.\w+\(/.test(text), `${file} logs`);
+    }
+    const heavySheet = read("src/components/groups/GroupHeavySheet.tsx");
+    for (const banned of ["@/services/haptics", "expo-haptics", "@/constants/sounds", "expo-audio", "@/services/analytics"]) {
+      assert.ok(!heavySheet.includes(banned), `the heavy sheet makes no haptic, sound or event: ${banned}`);
+    }
+    for (const file of ["src/data/groupRepository.ts", "src/services/groupLinks.ts", "src/store/groupStore.ts", "src/db/groupDb.ts", "src/utils/groupCode.ts", "src/hooks/useReadingGroups.ts"]) {
+      assert.ok(!/console\.\w+\(/.test(read(file)), `${file} logs`);
+    }
+    assert.deepEqual(read("src/data/groupRemote.ts").match(/console\.\w+\(.*\)/g), ["console.warn(`[supabase] ${describeFailure(table, status, error)}`)"]);
+    const plan = read("src/screens/reading/ReadingPlanScreen.tsx");
+    assert.ok(plan.includes("const readWith = view?.journey.groupId ?? null;"), "the journey's own group, whatever the switch");
+    assert.ok(plan.includes("await leaveGroup(readWith, true)"), "the stop leaves the group");
+  });
+}
+
+(async () => {
+  await loaderChecks();
+  await joinChecks();
+  await groupChecks();
+  await postChecks();
+  await sharingChecks();
+  await fileChecks();
+  const total = passed + failures.length;
+  finished = true;
+  if (failures.length === 0) {
+    fs.writeSync(1, `reading groups app: ${passed} of ${total} checks passed\n`);
+  } else {
+    fs.writeSync(1, `reading groups app: ${passed} of ${total} checks passed, ${failures.length} FAILED:\n\n - ${failures.join("\n - ")}\n`);
+    process.exitCode = 1;
+  }
+})();

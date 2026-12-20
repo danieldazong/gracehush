@@ -185,6 +185,8 @@ const serverJourney = (id, planId, { startsOn = "2026-01-01", user = "user_a", f
   starts_on: startsOn,
   created_at: W.stamp(W.clock.now - 60_000),
   finished_at: finished,
+  group_id: null,
+  year_one: null,
 });
 const OTHER_PHONE = "11111111-1111-4111-8111-111111111111";
 const FOUR_YEARS = "22222222-2222-4222-8222-222222222222";
@@ -629,6 +631,7 @@ async function hookChecks() {
     assert.deepEqual(s.lead.today, { kind: "day", day: 298 }, "25 October is day 298");
     assert.deepEqual(hooks.heroStateOf(s.lead), { kind: "reading", day: 298, title: "Genesis 48" });
     assert.deepEqual([s.lead.daysComplete, s.lead.percent, s.lead.todayComplete, s.lead.finished], [0, 0, false, false]);
+    assert.deepEqual([s.lead.daysRead, s.lead.daysDue], [0, 298], "nothing read of the 298 days that have come round since 1 January, today included");
     assert.equal(s.canStart, true);
     assert.deepEqual(s.today, DAY(2026, 10, 25));
     assert.equal(planCalls(w).length, 1, "the file once");
@@ -639,7 +642,7 @@ async function hookChecks() {
     await until(() => h.result.current.lead?.todayComplete === true, "the tick reaches the hook");
     s = h.result.current;
     assert.deepEqual(hooks.heroStateOf(s.lead), { kind: "done", day: 298 });
-    assert.deepEqual([s.lead.daysComplete, s.lead.percent], [1, 0], "one day of 365 is 0 percent, rounded down");
+    assert.deepEqual([s.lead.daysComplete, s.lead.daysRead, s.lead.daysDue, s.lead.percent], [1, 1, 298, 0], "1 of the 298 days that came round: the share rounds down");
     // A second plan: the one the store names stays the lead until the person opens the new one.
     later();
     const { data: k } = await r.startReadingJourney("balanced-6-month", DAY(2026, 7, 1));
@@ -829,6 +832,38 @@ async function hookChecks() {
     h2.unmount();
   });
 
+  await test("hooks: a plan started today counts only the days that have come round since its start (1 of 1, a full bar), a day ticked ahead counts for nothing, and listening from a card starts the day's readings with their ticks; a day the plan does not have starts nothing", async (w) => {
+    const r = repo(w);
+    const hooks = hooksOf(w);
+    await hydrated(w);
+    const { data: j } = await r.startReadingJourney("traditional-order", DAY(2026, 10, 25));
+    const h = w.renderHook(() => hooks.useReadingPlans());
+    await until(() => h.result.current.lead?.fileStatus === "ready", "the plan and its file");
+    let lead = h.result.current.lead;
+    assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [0, 1, 0], "only today has come round");
+    await r.setReadingRead(j.id, 298, 0, true);
+    await until(() => h.result.current.lead?.todayComplete === true, "today read");
+    lead = h.result.current.lead;
+    assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [1, 1, 100], "1 of 1 day read: a full bar");
+    await r.setReadingRead(j.id, 299, 0, true);
+    await until(() => h.result.current.lead?.daysComplete === 2, "tomorrow ticked ahead");
+    lead = h.result.current.lead;
+    assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [1, 1, 100], "a day that has not come round is not counted");
+    hooks.listenToDay(lead, 298);
+    assert.equal(w.readingAudio.starts.length, 1);
+    assert.deepEqual(w.readingAudio.starts[0], {
+      journeyId: j.id,
+      planId: "traditional-order",
+      planName: "Traditional order · 1 year",
+      day: 298,
+      finished: false,
+      readings: [{ position: 0, label: "Genesis 48", read: true }],
+    });
+    hooks.listenToDay(lead, 366);
+    assert.equal(w.readingAudio.starts.length, 1, "a day the plan does not have starts nothing");
+    h.unmount();
+  });
+
   await test("hooks: a finished plan takes no tick and no completion", async (w) => {
     const r = repo(w);
     const hooks = hooksOf(w);
@@ -838,6 +873,7 @@ async function hookChecks() {
     const h = w.renderHook(() => hooks.useReadingDay(j.id, 298));
     await until(() => h.result.current.status === "ready", "the day");
     assert.equal(h.result.current.view.finished, true);
+    assert.deepEqual([h.result.current.view.percent, h.result.current.view.daysRead], [100, 0], "a finished plan's bar is full");
     h.result.current.setRead(0, true);
     h.result.current.completeDay();
     await W.settle(2);
@@ -850,6 +886,20 @@ async function hookChecks() {
 
 // ================================================================== the pure pieces
 async function pureChecks() {
+  await test("progress: the days read are the complete days among those that have come round, over those days, as a share rounded down and full only when every one is read; in words, nothing until a day is read, then the days read, then Complete", async (w) => {
+    const progress = w.use("@/utils/planProgress");
+    assert.deepEqual(progress.daysRead(new Set([1, 2, 3]), new Set([1, 3, 9])), { read: 2, due: 3, percent: 66 });
+    assert.deepEqual(progress.daysRead(new Set([5]), new Set([5])), { read: 1, due: 1, percent: 100 });
+    assert.deepEqual(progress.daysRead(new Set([1, 2, 3]), new Set()), { read: 0, due: 3, percent: 0 });
+    assert.deepEqual(progress.daysRead(new Set(), new Set([1])), { read: 0, due: 0, percent: 0 }, "nothing has come round before the start");
+    assert.equal(progress.percentRead, undefined, "the share of the whole plan is gone (Decision 7's bar, revised 2026-12-18)");
+    const names = w.use("@/utils/planName");
+    assert.equal(names.planReadLine({ finished: false, daysRead: 0, daysDue: 3 }), null, "nothing read: no count of what is not");
+    assert.equal(names.planReadLine({ finished: false, daysRead: 2, daysDue: 3 }), "2 of 3 days read");
+    assert.equal(names.planReadLine({ finished: false, daysRead: 1, daysDue: 1 }), "1 of 1 day read");
+    assert.equal(names.planReadLine({ finished: true, daysRead: 0, daysDue: 0 }), "Complete");
+  });
+
   await test("passage: a verse range shows exactly its verses, a heading before its first verse, a break only between two of its verses; a whole chapter is the chapter", async (w) => {
     const { passageBlocks } = w.use("@/utils/planPassage");
     const verse = (number, poetic = false) => ({ type: "verse", number, text: `words ${number}`, poetic });
@@ -1048,7 +1098,7 @@ async function serviceChecks() {
     stop();
   });
 
-  await ntest("service: a finished plan, a plan whose file is not kept and no lead plan have no reminder; clearReadingReminder removes ours alone, waiting or shown; after the session ends nothing listens", async () => {
+  await ntest("service: a finished plan and a plan whose file is not kept have no reminder; with no plan named, the newest running plan has it (prompt 49); clearReadingReminder removes ours alone, waiting or shown; after the session ends nothing listens", async () => {
     const w = await reminderWorld();
     const affirmation = w.affirmation();
     const stop = w.start();
@@ -1069,7 +1119,7 @@ async function serviceChecks() {
     assert.equal(w.readIds().length, 7);
     w.store.getState().setLead(null);
     await N.advance(1000);
-    assert.deepEqual(w.readIds(), []);
+    assert.equal(w.readIds().length, 7, "none named: the newest running plan's (prompt 49)");
     w.store.getState().setLead("j1");
     await N.advance(1000);
     assert.equal(w.readIds().length, 7);
@@ -1089,7 +1139,9 @@ async function serviceChecks() {
     w.appState.emit("active");
     await N.advance(1000);
     assert.equal(w.notifications.calls.cancel.length, cancels, "nothing listens after the session ends");
-    assert.equal(w.notifications.calls.schedule.length, 21, "and nothing is planned");
+    // The week was planned twice: at the start and once the file was kept again. Since prompt 49 naming no plan keeps the same
+    // running plan's week, so it is not planned again.
+    assert.equal(w.notifications.calls.schedule.length, 14, "and nothing is planned");
   });
 
   await ntest("service: 'Remind me each day' asks the permission once, in context: granted turns the switch on and plans the week; denied leaves it off; Expo Go on Android has no notifications; Android plans on the affirmation channel, created first", async () => {
@@ -1201,7 +1253,7 @@ async function sourceChecks() {
     const types = read("src/navigation/types.ts");
     has(types, "  Bible: undefined;", "the tab");
     has(types, "  BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;", "the chapter screen");
-    has(types, "  ReadingPlanStart: undefined;", "the wizard");
+    has(types, "  ReadingPlanStart: { planId?: string } | undefined;", "the wizard (a plan's id since prompt 49)");
     has(types, "  ReadingPlan: { journeyId: string };", "the plan screen");
     has(types, "  ReadingDay: { journeyId: string; day: number };", "the day screen");
     const root = read("src/navigation/RootNavigator.tsx");
@@ -1259,13 +1311,13 @@ async function sourceChecks() {
     for (const table of ["reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) has(sql, `CREATE TABLE ${table} (`, "the phone's table");
   });
 
-  await ntest("files: the reading plans' nine pictures and the lock screen's square are in the app: each imported and set under its key in a whole map, a progressive JPEG with no metadata at its size (the hero a banner, the three orders and five paces small squares, the hero's square for the lock screen)", async () => {
+  await ntest("files: the reading plans' twelve pictures (and the finish's key, prompt 49) and the lock screen's square are in the app: each imported and set under its key in a whole map, a progressive JPEG with no metadata at its size (the hero the whole painting, a banner for each order, the three orders and five paces small squares, the hero's square for the lock screen)", async () => {
     const images = read("src/constants/images.ts");
     const map = images.match(/export const readingPictures: Record<ReadingPictureKey, number> = \{\n([\s\S]*?)\n\};/);
     assert.ok(map, "a whole Record: every key has its picture, and no gradient stands in");
-    const keys = ["hero", "order-traditional", "order-chronological", "order-balanced", "pace-6-months", "pace-1-year", "pace-2-years", "pace-3-years", "pace-4-years"];
-    assert.equal(map[1].split("\n").filter((line) => line.trim() !== "").length, keys.length, "nine entries");
-    const pictures = keys.map((key) => [key, `reading-${key}.jpg`, key === "hero" ? [1290, 493] : [384, 384]]);
+    const keys = ["hero", "order-traditional", "order-chronological", "order-balanced", "pace-6-months", "pace-1-year", "pace-2-years", "pace-3-years", "pace-4-years", "banner-traditional", "banner-chronological", "banner-balanced"];
+    assert.equal(map[1].split("\n").filter((line) => line.trim() !== "").length, keys.length + 1, "thirteen entries: the finish's too");
+    const pictures = keys.map((key) => [key, `reading-${key}.jpg`, key === "hero" ? [1290, 726] : key.startsWith("banner-") ? [1290, 561] : [384, 384]]);
     pictures.push(["the lock screen", "reading-hero-square.jpg", [1024, 1024]]);
     for (const [key, file, size] of pictures) {
       const name = file
@@ -1282,6 +1334,63 @@ async function sourceChecks() {
     }
     has(images, "export const readingLockScreenPicture = readingHeroSquare;", "the lock screen's picture");
     assert.ok(!read("src/components/reading/ReadingPicture.tsx").includes("LinearGradient"), "no gradient left in the pictures' place");
+  });
+
+  await ntest("source: the Bible tab's redesign (2026-12-18): no second title on the home, the hero a plum-deep card with the painting melting into it, the read pill and the listen disc; Today's card and the plan's today card listen too; a plan's screen opens on its order's banner and lists its readings; the rows say the days read; the books can be searched on the phone and continue at the open chapter", async () => {
+    const home = read("src/screens/bible/BibleScreen.tsx");
+    assert.ok(!home.includes("words.home.title") && !home.includes("words.home.subtitle"), "no second title under the header");
+    has(home, "<ReadingHeroFrame>", "the invitation is the same plum-deep card");
+    has(home, "<ReadingHeroLoading />", "and so is its loading state");
+    has(home, "listenToDay(lead, day);", "the disc starts the day aloud");
+    const frame = read("src/components/reading/ReadingHeroFrame.tsx");
+    has(frame, "rounded-hero bg-plum-deep", "Scholar's hero card");
+    has(frame, '<ReadingPicture picture={picture} height={180} shape="top" />', "the painting 180 high");
+    has(frame, 'picture = "hero"', "the hero's by default (the finish card draws its own, prompt 49)");
+    has(frame, "gradients.readingHeroFade", "melting into the plum");
+    const hero = read("src/components/reading/ReadingHeroCard.tsx");
+    has(hero, "accessibilityLabel={words.listen.title}", "the disc says what it does");
+    has(hero, "size-12 items-center justify-center rounded-full bg-rose", "a 48 rose disc on the hero and Today's card");
+    has(hero, "size-11 items-center justify-center rounded-full bg-plum", "a 44 plum disc on the plan's today card");
+    has(hero, "rounded-card bg-blush", "the plan's today card");
+    has(hero, "words.plan.today", "its eyebrow");
+    assert.ok(!hero.includes("headphones") && !hero.includes("listen.instead"), "no Listen instead button");
+    has(read("src/components/today/ReadingCard.tsx"), "listenToDay(lead, day);", "Today's card listens too");
+    const row = read("src/components/reading/JourneyRow.tsx");
+    has(row, 'height={64} shape="square"', "the picture grows to 64");
+    has(row, "planReadLine(view)", "the days read");
+    assert.ok(!row.includes("numbers.percent"), "no percent");
+    const plan = read("src/screens/reading/ReadingPlanScreen.tsx");
+    has(plan, '<ReadingPicture picture={orderBanner(view.plan.arrangement)} height={160} shape="banner" />', "the order's banner");
+    has(plan, "{words.plan.readings}", "one list of readings");
+    has(plan, 'variant="plan"', "today first");
+    has(plan, "listenToDay(view, day);", "listening from the plan's today card");
+    has(plan, "words.numbers.partRead(", "a partly read day says how much");
+    has(plan, "thin />", "with a thin bar");
+    assert.ok(!plan.includes("incomplete_circle") && !plan.includes("partRead: {"), "no half-moon icon");
+    assert.equal(plan.split("<ReadingHeroCard").length - 1, 1, "the hero card once, not twice");
+    const bar = read("src/components/reading/ProgressBar.tsx");
+    has(bar, "accessibilityLabel={label}", "the bar says the days read");
+    has(bar, "thin: { height: 4 }", "the rows' thin bar");
+    const picker = read("src/screens/bible/BiblePicker.tsx");
+    has(picker, "<TextInput", "a search field");
+    has(picker, "findBooks(query)", "filtered on the phone");
+    has(picker, 'keyboardShouldPersistTaps="handled"', "a book is chosen with one tap while the keyboard is up");
+    has(picker, "copy.reading.home.continueAt(", "the continue row");
+    assert.ok(!picker.includes("track(") && !picker.includes("analytics"), "no event about a search");
+    has(read("src/screens/reading/ReadingDayScreen.tsx"), "planReadLine(view)", "the day's bar says the days read");
+    has(read("src/constants/theme.ts"), "readingHeroFade: {", "the hero's fade");
+    has(read("src/hooks/useReadingPlans.ts"), "readingsWithTicks(planDay.readings, view.ticks, day)", "listening starts from the first reading not read");
+    const copy = N.world().use("@/constants/copy").copy;
+    assert.equal(copy.reading.numbers.daysRead(2, 3), "2 of 3 days read");
+    assert.equal(copy.reading.numbers.daysRead(1, 1), "1 of 1 day read");
+    assert.equal(copy.reading.numbers.partRead(1, 2), "1 of 2 read");
+    assert.equal(copy.reading.plan.readings, "Readings");
+    assert.equal(copy.reading.plan.today, "Today");
+    assert.equal(copy.bible.findBook, "Find a book");
+    assert.equal(copy.bible.noBooks("xyz"), "No book matches “xyz”.");
+    assert.equal(copy.bible.a11y.findBook, "Find a book by its name");
+    const gone = [copy.reading.numbers.percent, copy.reading.home.subtitle, copy.reading.listen.instead, copy.reading.a11y.progress, copy.reading.a11y.partRead, copy.reading.plan.earlier];
+    assert.deepEqual(gone, [undefined, undefined, undefined, undefined, undefined, undefined], "the copy of what was removed is gone");
   });
 
   await ntest("source: the copy says only what the app does, in a caring voice: the notices, the reminder's title, the honest pace lines, and never a word of pressure", async () => {

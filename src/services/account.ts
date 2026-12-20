@@ -1,5 +1,6 @@
 import { deleteAccount as deleteAccountOnServer, exportData } from "@/api/journalApi";
 import { copy } from "@/constants/copy";
+import { forgetGroupMemory } from "@/data/groupRepository";
 import { simulateWrite } from "@/data/journalRepository";
 import { getDataSource, takeMockPrayerMutationFailure } from "@/data/mock/scenario";
 import { forgetScholarSession } from "@/data/scholarRepository";
@@ -9,6 +10,7 @@ import { resetAnalytics } from "@/services/analytics";
 import { deleteAllDevotionalAudio } from "@/services/devotionalAudio";
 import { endOfflineSession } from "@/services/offlineSession";
 import { cancelProfileSync, pauseProfileSync, resumeProfileSync } from "@/services/profileSync";
+import { removePushTokenAtSignOut } from "@/services/pushRegistration";
 import { startRealtime, stopRealtime } from "@/services/realtime";
 import { deleteAllRecordings } from "@/services/recordingFiles";
 import { endRevenueCatSession } from "@/services/revenuecat";
@@ -106,7 +108,7 @@ async function deleteMockAccount(): Promise<RepoResult<null>> {
 // Everything that belongs to the signed-in user and must not outlive the session. It runs before Clerk's
 // signOut() for both sign out and account deletion, and never touches the onboarding store: that one is
 // device-level (AGENTS.md, Authentication Rules). Steps 17, 24, 26, 28, 30, 33 and 34 each add their line (step 27's is
-// inside the player store's stop()).
+// inside the player store's stop()), and prompt 48 the push token's.
 export async function signOutCleanup(): Promise<void> {
   // A live talk with Scholar ends first (step 39): its microphone closes and the server is told while the session still works.
   // Nothing of a talk is kept on the phone.
@@ -114,6 +116,9 @@ export async function signOutCleanup(): Promise<void> {
   // Realtime stops next (step 33), before the database and the token go: a message on its way, or a read it started, then
   // writes nothing.
   await stopRealtime();
+  // The phone's push token goes next (prompt 48), while the session still works, so the account's group notifications stop
+  // reaching this phone: within five seconds, and never a failure (offline it moves at the next registration on this phone).
+  await removePushTokenAtSignOut();
   // A reminder edit that has not reached the server belongs to the account that made it: it must never be sent to
   // the next account that signs in on this phone. (The reminder times are device-wide. An unsent setting is kept
   // per user in the prefs store and is sent when that account signs in again.)
@@ -150,6 +155,9 @@ export async function signOutCleanup(): Promise<void> {
   // The reading plans (prompt 45): which plan led and the reminder's switch and time are this account's; the plans, the ticks and
   // the plan files went with the database above.
   useReadingStore.getState().forget();
+  // Reading groups (prompt 47): what other members wrote (held in memory only), the server switch's answer and an invitation
+  // code waiting for sign-in. The person's kept groups went with the database above.
+  forgetGroupMemory();
   // The affirmation notifications this account scheduled, and the ones still in the notification center (step 28): an
   // affirmation must not reach the phone, or open, after its account has gone.
   await clearAffirmations();

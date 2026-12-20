@@ -13,6 +13,21 @@ export function bibleBook(bookId: string): BibleBookInfo | null {
   return BY_ID.get(bookId)?.book ?? null;
 }
 
+// The books whose name starts with what was typed, or has a word that does (2026-12-18, the books' search): case, spaces and
+// dots aside, so "john" finds John and 1 to 3 John, and "1jo" finds 1 John. In the Bible's order; every book for an empty
+// search. On the phone alone: nothing typed here is sent anywhere.
+export function findBooks(query: string): readonly BibleBookInfo[] {
+  const wanted = query.trim().toLowerCase();
+  if (wanted === "") return BIBLE_BOOKS;
+  const squashed = squash(wanted);
+  return BIBLE_BOOKS.filter((book) => {
+    const name = book.name.toLowerCase();
+    return squash(name).startsWith(squashed) || name.split(" ").some((word) => word.startsWith(wanted));
+  });
+}
+
+const squash = (text: string): string => text.split(" ").join("").split(".").join("");
+
 // A place the Bible has: a known book and a whole chapter within its count.
 export function isChapterPlace(bookId: unknown, chapter: unknown): bookId is string {
   if (typeof bookId !== "string" || typeof chapter !== "number" || !Number.isInteger(chapter)) return false;

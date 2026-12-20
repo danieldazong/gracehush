@@ -3,18 +3,21 @@ import { StyleSheet, View } from "react-native";
 
 import { readingPictures, type ReadingPictureKey } from "@/constants/images";
 import type { PlanArrangement, PlanSpan } from "@/constants/readingPlans";
+import { radii } from "@/constants/theme";
 
 type ReadingPictureProps = {
   picture: ReadingPictureKey;
   height: number;
-  // Rounded on every corner (a row's small square) or only above (a card's top).
-  shape: "square" | "top";
+  // Rounded on every corner (a row's small square, a plan's banner) or not at all (a card's top, which the card rounds).
+  shape: "square" | "top" | "banner";
 };
 
-const RADIUS = { square: 12, top: 0 } as const;
+const RADIUS = { square: 12, top: 0, banner: radii.hero } as const;
 
 // The picture an order or a pace is known by.
 export const orderPicture = (arrangement: PlanArrangement): ReadingPictureKey => `order-${arrangement}`;
+// The order's banner, at the top of a plan's screen (2026-12-18).
+export const orderBanner = (arrangement: PlanArrangement): ReadingPictureKey => `banner-${arrangement}`;
 export const pacePicture = (span: PlanSpan): ReadingPictureKey =>
   ({
     "6_months": "pace-6-months",

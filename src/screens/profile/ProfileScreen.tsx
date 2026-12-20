@@ -25,6 +25,7 @@ import { AmbientPanel } from "@/components/profile/AmbientPanel";
 import { VoiceRows } from "@/components/scholar/VoiceRows";
 import { PlanCard } from "@/components/profile/PlanCard";
 import { RemindersPanel } from "@/components/profile/RemindersPanel";
+import { BlockedPeopleSheet } from "@/components/groups/BlockedPeopleSheet";
 import { SettingsGroup } from "@/components/profile/SettingsGroup";
 import { SettingsRow } from "@/components/profile/SettingsRow";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
@@ -39,6 +40,7 @@ import { useAnnounce } from "@/hooks/useAnnounce";
 import { useEntitlement } from "@/hooks/useEntitlement";
 import { useProfileSettings } from "@/hooks/useProfileSettings";
 import { usePulse } from "@/hooks/usePulse";
+import { useGroupsOpen } from "@/hooks/useReadingGroups";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { countPendingPrayerChanges, countUnsentItems } from "@/data/journalRepository";
 import { deleteAccount, requestDataExport, signOutCleanup } from "@/services/account";
@@ -93,6 +95,7 @@ const icons = {
   chevronDown: { android: "keyboard_arrow_down", ios: "chevron.down" },
   blessing: { android: "volunteer_activism", ios: "hands.sparkles" },
   arrow: { android: "arrow_forward", ios: "arrow.right" },
+  blocked: { android: "block", ios: "nosign" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 
 // The trailing pictures of the rows: a chevron for a row that opens something, and the external-link mark for a
@@ -368,6 +371,9 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
   // Screen state, reset when the screen unmounts. Both accordion rows start closed.
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [ambientOpen, setAmbientOpen] = useState(false);
+  // Reading groups (prompt 47): the section shows while groups are open, and "Blocked people" opens its sheet.
+  const groupsOpen = useGroupsOpen();
+  const [blockedOpen, setBlockedOpen] = useState(false);
   // iOS only: the slot shown in the time sheet. Android uses its native dialog.
   const [editingSlot, setEditingSlot] = useState<TimeSlot | null>(null);
   // True while a finger is on the volume track: the page does not scroll then.
@@ -969,6 +975,23 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
             </>
           ) : null}
 
+          {groupsOpen ? (
+            <View className="gap-2">
+              <SettingsGroup title={copy.groups.profile.group}>
+                <SettingsRow
+                  icon={icons.blocked}
+                  title={copy.groups.block.blockedPeople}
+                  trailing={chevron}
+                  onPress={() => setBlockedOpen(true)}
+                  accessibilityLabel={copy.groups.block.blockedPeople}
+                />
+              </SettingsGroup>
+              <Text selectable className="px-4 text-body-sm text-mauve">
+                {copy.groups.profile.support(SUPPORT_EMAIL)}
+              </Text>
+            </View>
+          ) : null}
+
           <View className="gap-2">
             <SettingsGroup title={text.groups.about}>
               <SettingsRow
@@ -1016,6 +1039,7 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
         </View>
       </ScrollView>
 
+      <BlockedPeopleSheet visible={blockedOpen} onClose={() => setBlockedOpen(false)} />
       <ReminderTimePicker
         visible={editingSlot !== null}
         value={reminders[editingSlot ?? "morning"]}

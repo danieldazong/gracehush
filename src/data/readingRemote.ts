@@ -8,7 +8,8 @@ import { normalizeTimestamp } from "@/utils/timestamp";
 
 // The only code that sends a request about reading_journeys and reading_progress (prompt 45), as entriesRemote.ts is for the
 // journal. It reads with the explicit column lists of data/columns.ts and writes only what the migration grants the app: a
-// journey's id, plan and start, its finished_at, a tick's journey, day, position and time, and a delete of either. Every query
+// journey's id, plan and start (and its group and year one, prompt 47), its finished_at, a tick's journey, day, position and
+// time, and a delete of either. Every query
 // filters by the user's id as well as relying on row level security (an insert's user_id is the token's, by the column's
 // default). Nothing here logs more than a table and an error code; the failure's message is kept for the engine alone, which
 // reads a constraint's name in it and never shows or logs it.
@@ -35,6 +36,8 @@ const toJourney = (row: JourneyRow): ReadingJourney => ({
   startsOn: row.starts_on,
   createdAt: normalizeTimestamp(row.created_at),
   finishedAt: row.finished_at === null ? null : normalizeTimestamp(row.finished_at),
+  groupId: row.group_id,
+  yearOne: row.year_one,
 });
 
 const toTick = (row: TickRow): ReadingTick => ({

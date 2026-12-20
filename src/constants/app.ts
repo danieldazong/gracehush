@@ -237,3 +237,36 @@ export const READING_REMINDER_DAYS = 7;
 export const READING_PASSAGES_AT_ONCE = 2;
 // How many ticks one page of the server's answer holds when the person's plans are read (PostgREST answers at most 1,000 rows).
 export const READING_TICKS_PAGE_SIZE = 1000;
+// The finish cards closed on Today that the phone remembers (prompt 49): the latest 50 journeys, far more than anyone finishes.
+export const READING_CLOSED_FINISHES_KEPT = 50;
+
+// Reading groups (prompt 47). The server keeps the limits (groups created and joined a day, posts a day, 50 members) and answers
+// when one is reached: none is written here. A screened write (a post, a name) waits for the screening (up to 60 seconds) and
+// the kindness check, so its call waits longer than the server. The Discussion reads again every GROUP_REFRESH_MS while it is in
+// front, and the server’s switch is asked again once GROUPS_STATUS_MAX_AGE_MS has passed. The lengths are the database’s
+// checks, for the text boxes.
+export const READING_GROUP_TIMEOUT_MS = 90_000;
+export const GROUP_POST_TIMEOUT_MS = 90_000;
+export const GROUP_REFRESH_MS = 30_000;
+export const GROUPS_STATUS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const GROUP_POSTS_PAGE_SIZE = 200;
+export const GROUP_POST_MAX_LENGTH = 1_000;
+export const GROUP_NAME_MAX_LENGTH = 60;
+export const GROUP_DISPLAY_NAME_MAX_LENGTH = 40;
+// Group notifications and sharing (prompt 48). register-push answers at once. The phone's push token (Apple's, then Expo's) is
+// given up on after PUSH_TOKEN_TIMEOUT_MS (Apple may never answer offline), and sign-out waits at most PUSH_SIGN_OUT_LIMIT_MS for
+// the token's removal. The phone's two facts go GROUP_FACTS_DELAY_MS after the last confirmed tick. Encouragement shows for
+// GROUP_ENCOURAGEMENT_SHOWN_MS: "Encouraged" on a member the person encouraged, and the line on the group's Today. The server
+// keeps the limit of one a day: none is written here.
+export const REGISTER_PUSH_TIMEOUT_MS = 15_000;
+export const PUSH_TOKEN_TIMEOUT_MS = 15_000;
+export const PUSH_SIGN_OUT_LIMIT_MS = 5_000;
+export const GROUP_FACTS_DELAY_MS = 2_000;
+export const GROUP_ENCOURAGEMENT_SHOWN_MS = 24 * 60 * 60 * 1000;
+// The invitation link (a universal link: apple-app-site-association on gracehush.com) and the group rules (the Terms of Use’s
+// "7. Reading groups"; the id is the one docs/site/build.cjs makes from the heading).
+export const GROUP_INVITE_URL = "https://gracehush.com/join/";
+export const GROUP_RULES_URL = "https://gracehush.com/terms/#7-reading-groups";
+// The App Store page, for the website’s join page (docs/site/build.cjs reads it): the App Store number the owner gave on
+// 2026-12-19 (prompt 47, A2).
+export const APP_STORE_URL = "https://apps.apple.com/app/id6831751449";

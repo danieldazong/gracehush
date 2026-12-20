@@ -3,7 +3,8 @@
 // entry at the end of the list. Each entry is a list of fixed statements, so no value is ever put into SQL text.
 //
 // What is encrypted is the words. The columns outbox.text, outbox.name (version 5), entries_cache.row_json,
-// affirmations_cache.row_json and mutations.patch_json hold a token made by fieldCrypto.ts, never plain text. Everything else is bookkeeping: ids, statuses,
+// affirmations_cache.row_json, mutations.patch_json and reading_groups.name (version 9) hold a token made by fieldCrypto.ts,
+// never plain text. Everything else is bookkeeping: ids, statuses,
 // counts, flags and times (word_calendar holds ids, a slot and times, and no words). bible_chapters (version 6) holds the
 // Berean Standard Bible as the server read it: public text, so it is not sealed; nor are the reading plans' tables (version 8),
 // which hold plan ids, days, positions and dates.
@@ -147,5 +148,22 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       updated_at INTEGER NOT NULL
     )`,
     "CREATE INDEX reading_changes_journey ON reading_changes (journey_id, kind)",
+  ],
+  // Version 9 (prompt 47, reading groups). A journey keeps the group it reads with and its year one (the calendar year of the
+  // group's start). A change can wait for another journey's finish: the next journey of a group journey's finish starts behind it
+  // (after_journey_id, db/readingChanges.ts). reading_groups keeps the person's own groups, so "With {group name}" shows offline:
+  // the id, the name sealed like an entry's words, the plan, the start and whether they lead it. Nothing another member wrote is
+  // kept on the phone.
+  [
+    "ALTER TABLE reading_journeys ADD COLUMN group_id TEXT",
+    "ALTER TABLE reading_journeys ADD COLUMN year_one INTEGER",
+    "ALTER TABLE reading_changes ADD COLUMN after_journey_id TEXT",
+    `CREATE TABLE reading_groups (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      plan_id TEXT NOT NULL,
+      starts_on TEXT NOT NULL,
+      is_leader INTEGER NOT NULL CHECK (is_leader IN (0, 1))
+    )`,
   ],
 ];

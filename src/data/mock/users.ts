@@ -15,6 +15,8 @@ export function buildProfile(now: Date): UserProfileRow {
     subscription_expires_at: null,
     subscription_synced_at: null,
     scholar_closed_at: null,
+    group_name: null,
+    groups_barred_at: null,
     reminder_morning: "08:00:00",
     reminder_afternoon: "13:00:00",
     reminder_evening: "20:00:00",

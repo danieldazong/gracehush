@@ -892,6 +892,33 @@ async function playerChecks() {
     assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]]);
   });
 
+  await test("the finish (prompt 49): the reading heard to its end that completes the plan's last day sends reading_day_completed, then reading_plan_finished with the plan's order and pace, once, and the plan is finished on the phone", async (w) => {
+    await repo(w).loadPlanFile(PLAN);
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    // Every other day of the year read, laid down in the phone's database: nothing queued, no event.
+    const readingDb = w.use("@/db/readingDb");
+    for (let day = 1; day <= 365; day += 1) {
+      if (day === DAY_N) continue;
+      for (const position of [0, 1]) await readingDb.putTick({ journeyId: journey.id, day, position, readAt: "2026-10-24T12:00:00.000Z" });
+    }
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    await W.advance(60_000);
+    await until(() => state(w).position === 1, "the second reading");
+    assert.equal(w.analyticsCalls.length, 1, "nothing until the day is complete");
+    await W.advance(60_000);
+    await until(() => state(w).status === "done", "done");
+    await until(() => w.analyticsCalls.length === 3, "the day, then the plan");
+    assert.deepEqual(w.analyticsCalls, [
+      ["reading_listen_started", { voice: "google" }],
+      ["reading_day_completed", {}],
+      ["reading_plan_finished", { arrangement: "balanced", span: "1_year" }],
+    ]);
+    assert.notEqual((await repo(w).readJourney(journey.id)).finishedAt, null);
+    await W.settle(10);
+    assert.equal(w.analyticsCalls.length, 3, "once");
+  });
+
   await test("a narrator's recording: one part whose length the player measures, kept as an mp3, with the event saying recorded", async (w) => {
     const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
     w.server.state.functions["read-bible-audio"].push(() =>
@@ -920,13 +947,16 @@ async function playerChecks() {
 
 // ================================================================== the shipped files
 async function sourceChecks() {
-  await ftest("source: the hero offers Listen instead on the Bible tab alone, the day's screen draws the player card and the ticks line, the recorder, the talk and sign-out quiet or clear the readings, the player logs nothing, the function is in config.toml, the bucket's migration and its self-test check exist, and the event is in the policy", async () => {
+  await ftest("source: the hero, Today's card and the plan's today card offer the listen disc while today has a reading left, the day's screen draws the player card and the ticks line, the recorder, the talk and sign-out quiet or clear the readings, the player logs nothing, the function is in config.toml, the bucket's migration and its self-test check exist, and the event is in the policy", async () => {
     const hero = read("src/components/reading/ReadingHeroCard.tsx");
     assert.ok(hero.includes("onListen?: (day: number) => void"));
-    assert.ok(hero.includes('variant === "home" && state.kind === "reading"'));
-    assert.ok(hero.includes("words.listen.instead") && hero.includes("words.a11y.listenHint"));
-    const bible = read("src/screens/bible/BibleScreen.tsx");
-    assert.ok(bible.includes("onListen={(day) =>") && bible.includes("startReadings({") && bible.includes("readingsWithTicks(planDay.readings, lead.ticks, day)"));
+    assert.ok(hero.includes('onListen !== undefined && state.kind === "reading"'), "the disc only while today has a reading left");
+    assert.ok(hero.includes("words.listen.title") && hero.includes("words.a11y.listenHint"));
+    const plansHook = read("src/hooks/useReadingPlans.ts");
+    assert.ok(plansHook.includes("void startReadings({") && plansHook.includes("readingsWithTicks(planDay.readings, view.ticks, day)"));
+    for (const file of ["src/screens/bible/BibleScreen.tsx", "src/components/today/ReadingCard.tsx", "src/screens/reading/ReadingPlanScreen.tsx"]) {
+      assert.ok(read(file).includes("onListen={(day) =>"), file + ": the card's disc listens");
+    }
     const dayScreen = read("src/screens/reading/ReadingDayScreen.tsx");
     assert.ok(dayScreen.includes("<ReadingPlayerCard day={dayToPlay} onTouchingChange={setTouching} />"));
     assert.ok(dayScreen.includes("scrollEnabled={!touching}") && dayScreen.includes("{words.listen.ticks}"));
@@ -957,7 +987,6 @@ async function sourceChecks() {
   await ftest("source: the copy says what the player does, in a caring voice, with the product's name as a person reads it", async () => {
     const copySource = read("src/constants/copy.ts");
     for (const line of [
-      'instead: "Listen instead"',
       'title: "Listen to the day’s readings"',
       'preparing: "Preparing the audio…"',
       'offline: "Connect to the internet to listen."',

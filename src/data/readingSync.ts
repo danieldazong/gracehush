@@ -29,7 +29,13 @@ function request(change: readingChanges.PendingReadingChange): Promise<ReadingWr
   switch (change.kind) {
     case "start":
       if (value.planId === undefined || value.startsOn === undefined) return Promise.resolve(unreadable);
-      return insertJourney({ id: journeyId, plan_id: value.planId, starts_on: value.startsOn });
+      // A journey read alone sends its three columns; the next journey of a group journey's finish (prompt 47) adds its group and
+      // year one, which the server accepts only for a group the person is in.
+      return insertJourney(
+        value.groupId === undefined || value.yearOne === undefined
+          ? { id: journeyId, plan_id: value.planId, starts_on: value.startsOn }
+          : { id: journeyId, plan_id: value.planId, starts_on: value.startsOn, group_id: value.groupId, year_one: value.yearOne },
+      );
     case "finish":
       return updateJourneyFinished(journeyId, value.finishedAt ?? new Date().toISOString());
     case "stop":

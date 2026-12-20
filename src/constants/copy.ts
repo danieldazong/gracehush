@@ -1198,6 +1198,9 @@ export const copy = {
     oldTestament: "Old Testament",
     newTestament: "New Testament",
     pickerTitle: "Choose a book",
+    // The books' search (2026-12-18): the 66 names filtered on the phone as the person types; nothing is sent.
+    findBook: "Find a book",
+    noBooks: (query: string) => `No book matches “${query}”.`,
     chapterLabel: (n: number) => `Chapter ${n}`,
     // The header's button and the reader's title: "John 3".
     place: (book: string, chapter: number) => `${book} ${chapter}`,
@@ -1213,6 +1216,8 @@ export const copy = {
     pro: "Pro",
     a11y: {
       pickerHint: "Opens the books and chapters",
+      findBook: "Find a book by its name",
+      clearSearch: "Clear search",
       book: (name: string, chapters: number) => `${name}, ${chapters} ${chapters === 1 ? "chapter" : "chapters"}`,
       chapter: (n: number) => `Chapter ${n}`,
       verse: (n: number, text: string) => `Verse ${n}. ${text}`,
@@ -1227,12 +1232,10 @@ export const copy = {
   },
   // Reading plans (prompt 45, release 1.3): the Bible tab's home, the wizard, a plan, a day's readings, Today's card and the
   // reminder. Every passage's words come from the server; these are the screens' own. A plan's name is built from its
-  // arrangement and its span ("Traditional order · 1 year", utils/planName.ts). An unfinished day waits under "Earlier
-  // readings": never "missed", "behind" or "catch up" (Decision 3), never a count, nothing red.
+  // arrangement and its span ("Traditional order · 1 year", utils/planName.ts). An unfinished day waits in its plan's
+  // readings: never "missed", "behind" or "catch up" (Decision 3), never a count of what is left, nothing red.
   reading: {
     home: {
-      title: "Bible",
-      subtitle: "A little time with God every day.",
       todaysReading: "Today’s reading",
       readToday: "Read today’s Scripture",
       yourPlans: "Your reading plans",
@@ -1242,6 +1245,8 @@ export const copy = {
       continueAt: (chapter: string) => `Continue at ${chapter}`,
       inviteTitle: "Read the whole Bible, a little each day",
       inviteBody: "Choose a pace and an order. GraceHush brings you each day’s passages.",
+      // Prompt 47: under "Start a reading plan", while reading groups are open.
+      joinGroup: "Join a group",
     },
     // The hero's and a day's states.
     state: {
@@ -1249,8 +1254,6 @@ export const copy = {
       notYet: (date: string, title: string) => `Your plan begins on ${date} with ${title}.`,
       done: "You’ve read today’s passages.",
       openPlan: "Open your plan",
-      finished: "You’ve read the whole plan.",
-      startAnother: "Start another plan",
       offlinePlan: "Connect to the internet to load this plan.",
       // Beyond the prompt's list: the server answered, and not with the plan (its file is missing or did not pass its checks).
       unavailablePlan: "We couldn’t load this plan. Try again.",
@@ -1260,7 +1263,9 @@ export const copy = {
     },
     numbers: {
       dayOf: (day: number, total: number) => `Day ${day} of ${total}`,
-      percent: (percent: number) => `${percent}% read`,
+      // What a plan has read (2026-12-18): the days read of those that have come round since its start, and a day's readings.
+      daysRead: (read: number, due: number) => `${read} of ${due} ${due === 1 ? "day" : "days"} read`,
+      partRead: (read: number, total: number) => `${read} of ${total} read`,
       complete: "Complete",
     },
     names: {
@@ -1272,10 +1277,11 @@ export const copy = {
       span: { "6_months": "6 months", "1_year": "1 year", "2_years": "2 years", "3_years": "3 years", "4_years": "4 years" },
       plan: (arrangement: string, span: string) => `${arrangement} · ${span}`,
     },
-    // The wizard: one header, three steps, one Continue. The pace lines are the honest ones (Decision 12).
+    // The wizard: one header, three steps (four while reading groups are open, prompt 47), one Continue. The pace lines are the
+    // honest ones (Decision 12).
     wizard: {
       title: "Start a reading plan",
-      step: (n: number) => `Step ${n} of 3`,
+      step: (n: number, total: number) => `Step ${n} of ${total}`,
       continue: "Continue",
       paceTitle: "Choose your reading pace",
       paceBody: "Pick a pace that feels right for your life.",
@@ -1300,9 +1306,17 @@ export const copy = {
       startAtBeginningBody: (date: string, title: string) => `Begin on ${date} with ${title}.`,
       remind: "Remind me each day",
       startPlan: "Start my plan",
+      // Prompt 47 (draft 05), after the order while reading groups are open.
+      howTitle: "How would you like to read?",
+      alone: "Read on my own",
+      aloneBody: "Follow a personal journey with your own private progress.",
+      together: "Read together",
+      togetherBody: "Read the Bible with your spouse, family, friends or church.",
     },
     plan: {
-      earlier: "Earlier readings",
+      readings: "Readings",
+      // The first of the readings: today's card, under this eyebrow.
+      today: "Today",
       showAll: "Show all earlier readings",
       about: "About this plan",
       stop: "Stop this plan",
@@ -1310,6 +1324,14 @@ export const copy = {
       stopBody: "Your ticks for this plan will be removed. You can start it again at any time.",
       stopConfirm: "Stop plan",
       keepReading: "Keep reading",
+      // Prompt 47: a plan read with a group, and one read alone that could be.
+      withGroup: (name: string) => `With ${name}`,
+      openGroup: "Open the group",
+      withOthers: "Read this plan with others",
+      stopGroupBody: (group: string) => `You’ll leave ${group} too. Your posts stay in the group.`,
+      // Beyond the prompt's list: the same, while the group's name is not on this phone yet.
+      stopGroupBodyUnnamed: "You’ll leave your group too. Your posts stay in the group.",
+      stopOffline: "Connect to the internet to stop a plan you read with a group.",
     },
     day: {
       markComplete: "Mark as complete",
@@ -1323,6 +1345,38 @@ export const copy = {
       title: "Continue your Bible reading",
       open: "Open today’s reading",
     },
+    // A journey completed (prompt 49): the finish card on the Bible home, Today and the plan's screen, Earlier journeys and
+    // removing a finished journey. Every number is the data's, said with its label ("181 days read").
+    finish: {
+      title: "What a beautiful journey.",
+      body: "You’ve read the whole Bible.",
+      dates: (start: string, finish: string) => `From ${start} to ${finish}.`,
+      again: "Begin the next journey",
+      againHint: "Opens the start of a new journey on this plan",
+      another: "Choose another plan",
+      anotherHint: "Opens the reading plans",
+      glance: "Your journey at a glance",
+      labels: { days: "days read", books: "books", chapters: "chapters" },
+      tile: (number: string, label: string) => `${number} ${label}`,
+      viewEarlier: "View earlier journeys",
+      earlierHint: "Opens the plans you have finished",
+      earlier: "Earlier journeys",
+      daysRead: (days: string) => `${days} days read`,
+      earlierEmpty: "Your finished journeys will show here.",
+      close: "Close",
+      closeHint: "Takes this card off Today",
+      remove: "Remove this journey",
+      removeTitle: (name: string) => `Remove ${name}?`,
+      removeBody: "It leaves your earlier journeys, with the readings you marked. You can read the plan again at any time.",
+      removeConfirm: "Remove",
+      keep: "Keep it",
+      // Prompt 47, Decision 21: a journey read with a group. The member stays in the group, and the next journey has begun.
+      groupLine: "The reading cycle is complete, but your group reads on.",
+      partOf: "You’re already part of it.",
+      openGroup: "Open the group",
+      openGroupHint: "Opens the group",
+      thoughts: "thoughts shared",
+    },
     notice: {
       duplicate: "You’re already following this plan.",
       limit: "You can follow up to three plans at a time.",
@@ -1331,9 +1385,9 @@ export const copy = {
       // The reminder's switch when notifications are off for GraceHush: the whole line opens the phone's Settings.
       allowNotifications: "Allow notifications for GraceHush in Settings.",
     },
-    // Listening to the day's readings (prompt 46): the hero's second button, the player on a day's screen and its states.
+    // Listening to the day's readings (prompt 46): the cards' round play button (it says the title), the player on a day's
+    // screen and its states.
     listen: {
-      instead: "Listen instead",
       title: "Listen to the day’s readings",
       preparing: "Preparing the audio…",
       offline: "Connect to the internet to listen.",
@@ -1347,7 +1401,6 @@ export const copy = {
     a11y: {
       // The tick beside a reading, a checkbox: "Genesis 24, read".
       tick: (label: string, read: boolean) => `${label}, ${read ? "read" : "not read"}`,
-      progress: (percent: number) => `${percent} percent of the plan read`,
       back: "Back",
       close: "Close",
       heroHint: "Opens today’s reading",
@@ -1358,7 +1411,6 @@ export const copy = {
       reminder: (on: boolean) => `Remind me each day, ${on ? "on" : "off"}`,
       reminderTime: (time: string) => `Reminder time, ${time}`,
       settingsHint: "Opens the phone’s Settings",
-      partRead: "Partly read",
       // The player (prompt 46).
       listenHint: "Opens today’s readings and reads them aloud.",
       play: "Play the day’s readings",
@@ -1368,6 +1420,223 @@ export const copy = {
       speed: (rate: number) => `Speed, ${rate}×`,
       scrubber: "Listening position",
       heard: (elapsed: string, total: string) => `${elapsed} of ${total}`,
+    },
+  },
+  // Reading groups (prompt 47): creating, joining, the group's space, its menus and sheets. For the owner's approval; the heavy
+  // sheet's two lines also for the readers. Lines beyond the prompt's list are marked.
+  groups: {
+    create: {
+      title: "Create a reading group",
+      nameLabel: "Group name",
+      appearAs: "You’ll appear as",
+      privacy: "Private: only people with your invitation can join.",
+      create: "Create group",
+      offline: "Connect to the internet to create a group.",
+    },
+    rules: {
+      line: "By taking part you agree to the group rules: kind words, and no harassment, hate, sexual content, threats, spam or anyone’s private details. GraceHush removes anyone who breaks them.",
+      read: "Read the rules",
+      readHint: "Opens the group rules in your browser",
+    },
+    join: {
+      title: "Join a group",
+      enterTitle: "Enter your invitation code",
+      codeLabel: "Invitation code",
+      // Beyond the prompt's list: the button under the code field.
+      find: "Find the group",
+      joinGroup: "Join the group",
+      // Prompt 48, Decision 5: the three sharing switches start on.
+      sharing:
+        "Members will see your name in groups, your profile picture, what you post and, unless you turn it off, when you finish a day’s reading and how many days you’ve read. Your journal, prayers and reflections are never shared.",
+      invalid: "This invitation isn’t valid anymore.",
+      full: "This group is full.",
+      otherYear: "You’re following this plan on your own from another year. To join, stop it first.",
+      otherGroup: "You’re reading this plan with another group. To join, leave that group first.",
+      planLimit: "You can follow up to three plans at a time. To join, stop one first.",
+      closed: "Reading groups aren’t open yet.",
+      barred: (email: string) => `You can’t take part in reading groups. If you think this is a mistake, write to ${email}.`,
+      // Beyond the prompt's list.
+      offline: "Connect to the internet to join a group.",
+      limit: "You’ve made or joined several groups today. Try again tomorrow.",
+      failed: "We couldn’t do this just now. Try again.",
+    },
+    group: {
+      today: "Today",
+      discussion: "Discussion",
+      members: "Members",
+      memberCount: (n: number) => (n === 1 ? "1 member" : `${n} members`),
+      // "3 members · Traditional order · 1 year", in white on the painting.
+      heading: (members: string, plan: string) => `${members} · ${plan}`,
+      todaysReading: (title: string) => `Today’s reading: ${title}`,
+      // Beyond the prompt's list: an earlier day's thread, opened with the chevrons.
+      dayReading: (day: number, title: string) => `Day ${day}: ${title}`,
+      begins: (date: string) => `The group begins on ${date}.`,
+      empty: "No one has shared yet. What stood out to you?",
+      composer: "Share what stood out to you today…",
+      // Beyond the prompt's list: the composer while a reply is written, with the way back to a post.
+      replyComposer: (name: string) => `Reply to ${name}…`,
+      cancelReply: "Cancel reply",
+      send: "Send",
+      reply: "Reply",
+      report: "Report",
+      block: "Block",
+      delete: "Delete",
+      remove: "Remove",
+      leader: "Leader",
+      former: "Former member",
+      invite: "Invite",
+      inviteMessage: (link: string, code: string) => `Read the Bible with me on GraceHush: ${link} Invitation code: ${code}`,
+      changeName: "Change my name in groups",
+      leave: "Leave the group",
+      rename: "Rename",
+      newCode: "New invitation code",
+      handOver: "Hand over",
+      deleteGroup: "Delete the group",
+      // Beyond the prompt's list: the Save of the rename and name sheets, and a group that cannot be opened offline.
+      save: "Save",
+      cancel: "Cancel",
+      offline: "Connect to the internet to open this group.",
+      failed: "We couldn’t open this group. Try again.",
+      // Beyond the prompt's list: a day's posts that cannot be had (offline, or the server did not answer).
+      threadOffline: "Connect to the internet to see this day’s posts.",
+      threadFailed: "We couldn’t load this day’s posts. Pull down to try again.",
+    },
+    confirm: {
+      leaveTitle: (group: string) => `Leave ${group}?`,
+      leaveBody: "Your posts stay in the group under your name, marked Former member. You’ll keep reading the plan on your own.",
+      leaveLeaderBody: "The member who joined first after you will lead the group.",
+      leave: "Leave",
+      deleteTitle: (group: string) => `Delete ${group}?`,
+      deleteBody: "Its posts go, for everyone. Every member keeps reading the plan on their own.",
+      delete: "Delete",
+      newCodeTitle: "Make a new invitation code? The old link will stop working.",
+      newCode: "Make a new code",
+      handTitle: (group: string, name: string) => `Hand ${group} to ${name}?`,
+      hand: "Hand over",
+      removeTitle: (name: string) => `Remove ${name}?`,
+      removeBody: "They won’t be able to join this group again.",
+      remove: "Remove",
+      deletePostTitle: "Delete this post?",
+      deletePost: "Delete",
+      removePostTitle: "Remove this post?",
+      keep: "Keep it",
+    },
+    post: {
+      refused: "This can’t be posted in the group.",
+      failed: "We couldn’t post this just now. Try again.",
+      link: "Links can’t be shared in a group yet.",
+      offline: "Connect to the internet to post.",
+      notMember: "You’re no longer in this group.",
+      deleted: "This group was deleted.",
+      // Beyond the prompt's list: an action of the menus or a sheet that did not go through, and the ones that need the internet.
+      actionFailed: "That didn’t go through. Try again.",
+      actionOffline: "Connect to the internet to do this.",
+      limit: "You’ve shared a lot today. Try again tomorrow.",
+    },
+    // A heavy post or name: the sheet for its writer alone. The readers may change these words; the sheet shows nothing else but
+    // the help line.
+    heavy: {
+      line: "What you wrote is safe here. It hasn’t been shared with the group.",
+      second: "You don’t have to carry this alone.",
+      keep: "Keep it in my journal",
+      close: "Close",
+      keepHint: "Opens a private entry with your words",
+    },
+    report: {
+      title: "Report",
+      reasons: {
+        unkind: "Unkind or hurtful",
+        inappropriate: "Inappropriate",
+        spam: "Spam",
+        worried: "I’m worried about this person",
+      },
+      thanks: (email: string) => `Thank you. GraceHush will look at this within a day. You can also write to ${email}.`,
+      done: "Done",
+    },
+    block: {
+      title: (name: string) => `Block ${name}?`,
+      body: "You won’t see each other’s posts in any group. They won’t be told.",
+      confirm: "Block",
+      blockedPeople: "Blocked people",
+      unblock: "Unblock",
+      none: "You haven’t blocked anyone.",
+    },
+    profile: {
+      group: "Reading groups",
+      support: (email: string) => `Questions about a group? Write to ${email}.`,
+    },
+    // Prompt 48: a member's Sharing and notifications (draft 9 without its Save button), opened from the group's menu. The
+    // notifications' own words are made on the server (supabase/functions/_shared/push/words.ts).
+    sharing: {
+      title: "Sharing and notifications",
+      line: "Choose what you’d like to share with this group.",
+      finished: "Share when I finish a day’s reading",
+      finishedLine: "Let the group see when you finish each day’s reading.",
+      progress: "Share how many days I’ve read",
+      progressLine: "Let the group see how many days of the plan you’ve read.",
+      encouragement: "Let members encourage me",
+      encouragementLine: "Receive a short word of encouragement from your group.",
+      notifications: "Notifications",
+      notificationsLine: "Replies to your posts and encouragement from this group.",
+      never: "Your journal, prayers and reflections are never shared.",
+      // Reused: notifications off for GraceHush (Profile's words), the way to Settings, a switch that did not change, and the
+      // screen offline.
+      denied: "Notifications are off for GraceHush.",
+      openSettings: "Open Settings",
+      failed: "That didn’t go through. Try again.",
+      offline: "Connect to the internet to do this.",
+    },
+    // The question after a group is created or joined, on a phone that never answered it (Decision 9).
+    ask: {
+      line: "Get a note when someone in your group replies to you or encourages you.",
+      allow: "Allow notifications",
+      notNow: "Not now",
+    },
+    // What a member shares, under their name in Members: "Read today · 12 days read".
+    facts: {
+      readToday: "Read today",
+      daysRead: (n: number) => (n === 1 ? "1 day read" : `${n} days read`),
+      both: (readToday: string, daysRead: string) => `${readToday} · ${daysRead}`,
+    },
+    // Encouragement (Decision 8): three fixed lines, never free text. The server keeps the same three by key, and a test keeps
+    // them equal (supabase/tests/reading-groups/app.cjs).
+    encourage: {
+      encourage: "Encourage",
+      encouraged: "Encouraged",
+      title: (name: string) => `Encourage ${name}`,
+      lines: {
+        keep_going: "Keep going. You’re doing well.",
+        praying: "Praying for you today.",
+        together: "So glad we’re reading together.",
+      },
+      from: (name: string, line: string) => `Encouragement from ${name}: ${line}`,
+      already: "You’ve already encouraged them today.",
+      notWelcome: "They aren’t receiving encouragement right now.",
+    },
+    a11y: {
+      heart: (count: number, mine: boolean) =>
+        `Heart, ${count} ${count === 1 ? "heart" : "hearts"}${mine ? ", including yours" : ""}`,
+      heartHint: (mine: boolean) => (mine ? "Takes your heart back" : "Gives this post a heart"),
+      postMenu: (name: string) => `Options for the post by ${name}`,
+      memberMenu: (name: string) => `Options for ${name}`,
+      groupMenu: "Group options",
+      earlierDay: "Earlier day",
+      laterDay: "Later day",
+      segment: (label: string, chosen: boolean) => `${label}${chosen ? ", chosen" : ""}`,
+      reason: (label: string) => label,
+      member: (name: string, leader: boolean) => `${name}${leader ? ", leader" : ""}`,
+      unblock: (name: string) => `Unblock ${name}`,
+      openGroupRow: (name: string) => `Open the group, ${name}`,
+      // Beyond the prompt's list: a post's Reply button, and the control over the group's three parts.
+      reply: (name: string) => `Reply to ${name}`,
+      sections: "Group sections",
+      // Prompt 48: a sharing switch with its state, Encourage with the member's name (and the line already sent), a line to
+      // send, and the way to Settings.
+      sharingSwitch: (label: string, on: boolean) => `${label}, ${on ? "on" : "off"}`,
+      encourage: (name: string) => `Encourage ${name}`,
+      encouraged: (name: string) => `Encouraged ${name} today`,
+      encourageLine: (line: string) => `Send: ${line}`,
+      settingsHint: "Opens the phone’s Settings",
     },
   },
   // Profile & Settings (step 15). Row titles are Title Case as in the design, subtitles and dialog buttons are

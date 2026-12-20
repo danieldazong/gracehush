@@ -1,5 +1,6 @@
+import { useFocusEffect } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -15,6 +16,7 @@ import { copy } from "@/constants/copy";
 import { PLAN_ARRANGEMENTS, PLAN_SPANS, planFor, type PlanArrangement, type PlanSpan } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { startReadingJourney } from "@/data/readingRepository";
+import { useGroupsOpen } from "@/hooks/useReadingGroups";
 import { usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
@@ -23,26 +25,43 @@ import { enableReadingReminder } from "@/services/readingReminder";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDate } from "@/utils/format";
 import { dayTitle, firstReadingDayFrom, isoDate, isStartDate, nextStartDate, sameDay } from "@/utils/planCalendar";
+import { startablePlan } from "@/utils/planProgress";
 import type { CalendarDay } from "@/utils/zonedTime";
 
 const words = copy.reading.wizard;
 const icons = {
   back: { android: "chevron_left", ios: "chevron.left" },
   check: { android: "check", ios: "checkmark" },
+  alone: { android: "menu_book", ios: "book" },
+  together: { android: "group", ios: "person.2" },
 } satisfies Record<string, SymbolViewProps["name"]>;
-const STEPS = 3;
 // The air under the Continue button.
 const BOTTOM_AIR = 16;
 
 type Start = "today" | "beginning";
+type How = "alone" | "together";
+type StepKind = "pace" | "order" | "how" | "start";
+
+// The wizard's steps: the pace, the order, how to read (only while reading groups are open, prompt 47), and when to begin.
+function stepsOf(withGroups: boolean): readonly StepKind[] {
+  return withGroups ? ["pace", "order", "how", "start"] : ["pace", "order", "start"];
+}
 
 // Starts a reading plan (prompt 45): the pace, the order, and when to begin, with the daily reminder. One header, one Continue
 // at the bottom that becomes "Start my plan"; the chevron goes a step back and closes the screen on the first step. A plan the
 // person already follows cannot be chosen again, and the plan starts offline too: it is saved on the phone and sent later. When
-// it is saved, the person lands on the plan's screen, which becomes the plan opened last.
-export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"ReadingPlanStart">) {
-  const { journeys, today, setLead } = useReadingPlans();
+// it is saved, the person lands on the plan's screen, which becomes the plan opened last. "Begin the next journey" (prompt 49)
+// opens it on its last step with the finished plan chosen. While reading groups are open (prompt 47), a step after the order
+// asks how to read: on one's own, or together, where the last step's Continue opens "Create a reading group" with the plan and
+// its start (four steps either way). The steps are fixed when the wizard opens, so a switch's answer arriving meanwhile never
+// moves a step under the person.
+export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenProps<"ReadingPlanStart">) {
+  const { loading, journeys, today, setLead } = useReadingPlans();
+  const groupsOpen = useGroupsOpen();
+  const [steps] = useState(() => stepsOf(groupsOpen));
+  const stepCount = steps.length;
   const [step, setStep] = useState(0);
+  const [how, setHow] = useState<How | null>(null);
   const [span, setSpan] = useState<PlanSpan | null>(null);
   const [arrangement, setArrangement] = useState<PlanArrangement | null>(null);
   const [start, setStart] = useState<Start>("today");
@@ -58,14 +77,35 @@ export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"Rea
   const stepRef = useRef(step);
   const leaving = useRef(false);
 
+  // A plan named by "Begin the next journey": once the plans are read, a plan none of whose journeys runs opens the last step
+  // with its pace and order chosen, reading alone; a running or unknown one opens the first step, as with none. Back still goes a
+  // step back.
+  const [presetting, setPresetting] = useState(route.params?.planId !== undefined);
+  if (presetting && !loading) {
+    setPresetting(false);
+    const preset = startablePlan(route.params?.planId, journeys.map((view) => view.journey));
+    if (preset !== null) {
+      setSpan(preset.span);
+      setArrangement(preset.arrangement);
+      setHow("alone");
+      setStep(stepCount - 1);
+    }
+  }
+
   const plan = span !== null && arrangement !== null ? planFor(arrangement, span) : null;
   const { state: file } = usePlanFile(plan?.id ?? null);
   const running = new Set(journeys.filter((view) => !view.finished).map((view) => view.plan.id));
 
-  // The phone's back gesture or key goes a step back too, until the first step.
+  // The phone's back gesture or key goes a step back too, until the first step. "Create a reading group", pushed over the last
+  // step, lets the wizard go when it lands in the group; coming back to the wizard makes the back gesture a step back again.
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
+  useFocusEffect(
+    useCallback(() => {
+      leaving.current = false;
+    }, []),
+  );
   useEffect(
     () =>
       navigation.addListener("beforeRemove", (event) => {
@@ -118,8 +158,14 @@ export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"Rea
 
   async function startPlan() {
     if (plan === null || beginning === null || starting) return;
-    setStarting(true);
     const startsOn = start === "today" || todayIsStart ? today : beginning;
+    // Together: the group is made with the plan, on Create (which starts the plan and sends reading_plan_started).
+    if (how === "together") {
+      leaving.current = true;
+      navigation.navigate("ReadingGroupCreate", { planId: plan.id, startsOn: isoDate(startsOn) });
+      return;
+    }
+    setStarting(true);
     const result = await startReadingJourney(plan.id, startsOn);
     if (!result.ok) {
       setStarting(false);
@@ -132,10 +178,19 @@ export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"Rea
     navigation.replace("ReadingPlan", { journeyId: result.data.id });
   }
 
-  const canContinue = step === 0 ? span !== null : step === 1 ? arrangement !== null : plan !== null;
+  const kind = steps[step] ?? "start";
+  const canContinue =
+    kind === "pace" ? span !== null : kind === "order" ? arrangement !== null : kind === "how" ? how !== null : plan !== null;
 
   let body;
-  if (step === 0) {
+  if (presetting) {
+    body = (
+      <View className="gap-4" accessible accessibilityLabel={copy.bible.a11y.loading}>
+        <Skeleton height={28} width="70%" radius={8} />
+        <Skeleton height={88} radius={16} />
+      </View>
+    );
+  } else if (kind === "pace") {
     body = (
       <View className="gap-4">
         <View className="gap-1">
@@ -157,7 +212,7 @@ export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"Rea
         ))}
       </View>
     );
-  } else if (step === 1) {
+  } else if (kind === "order") {
     body = (
       <View className="gap-4">
         <Text accessibilityRole="header" className="text-headline text-plum-deep">
@@ -177,6 +232,31 @@ export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"Rea
             />
           );
         })}
+      </View>
+    );
+  } else if (kind === "how") {
+    // Draft 05: the book and the people symbols in blush circles in place of paintings.
+    body = (
+      <View className="gap-4">
+        <Text accessibilityRole="header" className="text-headline text-plum-deep">
+          {words.howTitle}
+        </Text>
+        <ChoiceCard
+          picture={<SymbolCircle icon={icons.alone} />}
+          title={words.alone}
+          body={words.aloneBody}
+          chosen={how === "alone"}
+          disabledLine={null}
+          onPress={() => setHow("alone")}
+        />
+        <ChoiceCard
+          picture={<SymbolCircle icon={icons.together} />}
+          title={words.together}
+          body={words.togetherBody}
+          chosen={how === "together"}
+          disabledLine={null}
+          onPress={() => setHow("together")}
+        />
       </View>
     );
   } else {
@@ -245,9 +325,9 @@ export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"Rea
           </View>
           <StepProgress
             step={step}
-            total={STEPS}
-            label={words.step(step + 1)}
-            accessibilityLabel={copy.reading.a11y.stepDots(step + 1, STEPS)}
+            total={stepCount}
+            label={words.step(step + 1, stepCount)}
+            accessibilityLabel={copy.reading.a11y.stepDots(step + 1, stepCount)}
           />
         </View>
       </View>
@@ -259,14 +339,23 @@ export function ReadingPlanStartScreen({ navigation }: RootStackScreenProps<"Rea
       </ScrollView>
       <View className="screen__content border-t border-petal bg-linen pt-3" style={{ paddingBottom: insets.bottom + BOTTOM_AIR }}>
         <PrimaryButton
-          label={step === STEPS - 1 ? words.startPlan : words.continue}
+          label={step === stepCount - 1 && how !== "together" ? words.startPlan : words.continue}
           disabled={!canContinue}
           loading={starting}
-          onPress={() => (step === STEPS - 1 ? void startPlan() : setStep(step + 1))}
+          onPress={() => (step === stepCount - 1 ? void startPlan() : setStep(step + 1))}
         />
       </View>
       <ReminderTimePicker visible={timeOpen} value={reminderTime} onChange={setReminderTime} onClose={() => setTimeOpen(false)} />
     </SafeAreaView>
+  );
+}
+
+// A choice's symbol in a blush circle, in place of a painting (the "how" step).
+function SymbolCircle({ icon }: { icon: SymbolViewProps["name"] }) {
+  return (
+    <View className="size-16 items-center justify-center rounded-full bg-blush">
+      <Icon name={icon} size={28} color={colors.plum} />
+    </View>
   );
 }
 

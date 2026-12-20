@@ -55,7 +55,19 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
   for (const other of expoGoOthers) scheduled.set(other, { content: { title: "x", body: "y", data: {} }, trigger: {}, at: Infinity });
   const presented = []; // { request: { identifier, content }, date }
   const listeners = new Set();
-  const calls = { schedule: [], cancel: [], dismiss: [], handler: [], channels: [], requests: [], list: 0, presentedList: 0 };
+  // Prompt 48: who listens for a new device token, and each ask for the Expo push token (its project id).
+  const tokenListeners = new Set();
+  const calls = {
+    schedule: [],
+    cancel: [],
+    dismiss: [],
+    handler: [],
+    channels: [],
+    requests: [],
+    list: 0,
+    presentedList: 0,
+    pushTokens: [],
+  };
   const state = {
     permission: { granted: true, status: "granted", canAskAgain: true, ios: { status: 2 } },
     // What a permission request answers (2026-11-18, the trial reminder asks in context): null leaves the permission as it is.
@@ -67,6 +79,13 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
     // Native calls that take time, to test what happens meanwhile: scheduling, and listing or cancelling.
     scheduleLagMs: 0,
     otherLagMs: 0,
+    // Prompt 48: the phone's device token (Apple's) and the Expo push token made from it; an ask for the Expo token first asks
+    // Apple, which reports the device token to every token listener (expo-notifications 58). pushError fails the ask with that
+    // code; pushNever leaves it unanswered (Apple offline).
+    deviceToken: "device-token-1",
+    pushToken: "ExponentPushToken[phone-one]",
+    pushError: null,
+    pushNever: false,
   };
   const lag = async (ms) => {
     if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
@@ -135,7 +154,25 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
     clearLastNotificationResponse: () => {
       state.lastResponse = null;
     },
+    getExpoPushTokenAsync: async (options) => {
+      calls.pushTokens.push(options?.projectId);
+      if (state.pushNever) return new Promise(() => undefined);
+      await Promise.resolve();
+      if (state.pushError !== null) throw Object.assign(new Error("the push token failed: a private detail"), { code: state.pushError });
+      for (const listener of [...tokenListeners]) listener({ type: "ios", data: state.deviceToken });
+      return { type: "expo", data: state.pushToken };
+    },
+    addPushTokenListener: (listener) => {
+      tokenListeners.add(listener);
+      return { remove: () => tokenListeners.delete(listener) };
+    },
   };
+  // Apple gives the phone a new device token, as iOS may at any time (the listeners hear it; the next ask gets a new Expo token).
+  function newDeviceToken(deviceToken, pushToken) {
+    state.deviceToken = deviceToken;
+    state.pushToken = pushToken;
+    for (const listener of [...tokenListeners]) listener({ type: "ios", data: deviceToken });
+  }
   // The phone delivers every notification that is due: it leaves the scheduled list and enters the notification center.
   function deliverDue() {
     for (const [identifier, request] of [...scheduled.entries()]) {
@@ -164,7 +201,7 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
   const ours = () => [...scheduled.keys()].filter((identifier) => identifier.startsWith("aff-"));
   // The trial reminder's own (2026-11-18): "trial-ending", and the developer button's "trial-test-{ms}".
   const trialIds = () => [...scheduled.keys()].filter((identifier) => identifier.startsWith("trial-"));
-  return { module, scheduled, presented, listeners, calls, state, deliverDue, tap, coldTap, ours, trialIds };
+  return { module, scheduled, presented, listeners, tokenListeners, calls, state, deliverDue, tap, coldTap, ours, trialIds, newDeviceToken };
 }
 
 // ------------------------------------------------------------------ the navigation container's ref
@@ -185,8 +222,22 @@ function makeNavigation() {
     },
     signedIn() {
       state.ready = true;
-      // Prompt 45 added the chapter screen and the reading plans’ three screens to the root stack.
-      state.routeNames = ["MainTabs", "NewEntry", "Reflection", "NowPlaying", "Paywall", "Profile", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay"];
+      // Prompt 45 added the chapter screen and the reading plans’ three screens to the root stack, and prompts 47 and 48 a
+      // group's screen and its sharing screen.
+      state.routeNames = [
+        "MainTabs",
+        "NewEntry",
+        "Reflection",
+        "NowPlaying",
+        "Paywall",
+        "Profile",
+        "BibleChapter",
+        "ReadingPlanStart",
+        "ReadingPlan",
+        "ReadingDay",
+        "ReadingGroup",
+        "GroupSharing",
+      ];
     },
     signedOut() {
       state.ready = true;
@@ -297,7 +348,9 @@ function world({ platform = "ios", expoGo = false, zone = "America/New_York", ex
     (affirmations) => env.use("@/utils/wordDeck").deckWordsOf(affirmations),
   );
   const appState = makeAppState();
-  const device = { zone };
+  // Prompt 48: the build's EAS project id (app.json's extra.eas.projectId), which the push token is asked with; null is a build
+  // without one.
+  const device = { zone, projectId: "eas-project-test" };
   // The analytics service imports PostHog, which plain Node cannot load: a stand-in records what the app would send.
   const analyticsCalls = [];
   const analytics = {
@@ -316,6 +369,15 @@ function world({ platform = "ios", expoGo = false, zone = "America/New_York", ex
         PermissionStatus: { GRANTED: "granted", UNDETERMINED: "undetermined", DENIED: "denied" },
       },
       "react-native": reactNative,
+      // Prompt 48: expo-constants needs expo-modules-core, which plain Node cannot load; the app reads only the project id.
+      "expo-constants": {
+        __esModule: true,
+        default: {
+          get expoConfig() {
+            return { extra: device.projectId === null ? {} : { eas: { projectId: device.projectId } } };
+          },
+        },
+      },
       "@/navigation/navigationRef": navigation.module,
       "@/services/syncEngine": sync.module,
       "@/data/journalRepository": repository.module,

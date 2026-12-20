@@ -90,7 +90,18 @@ export type AnalyticsEvent =
   | { name: "reading_day_completed"; props: Record<string, never> }
   // Prompt 46: a day's readings read aloud, once when the voice first starts (not on a resume), with the kind of voice alone:
   // never the plan, the day or the reading.
-  | { name: "reading_listen_started"; props: { voice: "google" | "recorded" } };
+  | { name: "reading_listen_started"; props: { voice: "google" | "recorded" } }
+  // Prompt 49: a plan finished, sent once by the phone where its last day became complete (a tick, "Mark as complete" or a
+  // reading heard to its end), never by a refresh or another phone of the account. Its order and pace alone.
+  | { name: "reading_plan_finished"; props: { arrangement: PlanArrangement; span: PlanSpan } }
+  // Prompt 47, Decision 19: a reading group created, a group joined, and a post published, with nothing of their own: never a
+  // group's name or id, a post's words, a day or a plan. Never an event for a heavy post, a refused post, a report or a block.
+  | { name: "reading_group_created"; props: Record<string, never> }
+  | { name: "reading_group_joined"; props: Record<string, never> }
+  | { name: "group_post_sent"; props: Record<string, never> }
+  // Prompt 48, Decision 12: an encouragement sent, once the server took it, with nothing of its own: never the line, the group or
+  // the member. Nothing about notifications, tokens or what anyone shares.
+  | { name: "encouragement_sent"; props: Record<string, never> };
 
 export type AnalyticsEventName = AnalyticsEvent["name"];
 export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEvent, { name: N }>["props"];
@@ -100,6 +111,8 @@ export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEven
 // Scholar conversation (step 38: it can be a heavy one); the Scholar tab is. The Bible tab (prompt 43) is named and nothing more:
 // no event says which book, chapter or verse anyone reads. Profile keeps its name as a screen on the root stack.
 // The reading plans (prompt 45) add the chapter screen, the wizard, a plan and a day: names alone, never which plan or day.
+// Earlier journeys (prompt 49) is not one, like Your Entries. Reading groups (prompt 47) add a group, Create and Join, and
+// prompt 48 a group's Sharing and notifications: names alone, never which group.
 export const TRACKED_SCREENS = [
   "Journal",
   "Scholar",
@@ -113,6 +126,10 @@ export const TRACKED_SCREENS = [
   "ReadingPlanStart",
   "ReadingPlan",
   "ReadingDay",
+  "ReadingGroup",
+  "ReadingGroupCreate",
+  "ReadingGroupJoin",
+  "GroupSharing",
 ] as const satisfies readonly (keyof RootStackParamList | keyof MainTabParamList)[];
 export type TrackedScreen = (typeof TRACKED_SCREENS)[number];
 
@@ -204,6 +221,11 @@ const EVENT_PROPS: {
   },
   reading_day_completed: {},
   reading_listen_started: { voice: oneOf(["google", "recorded"]) },
+  reading_plan_finished: { arrangement: oneOf(PLAN_ARRANGEMENTS), span: oneOf(PLAN_SPANS) },
+  reading_group_created: {},
+  reading_group_joined: {},
+  group_post_sent: {},
+  encouragement_sent: {},
 };
 
 const SYSTEM_PROPS: Record<(typeof SYSTEM_EVENTS)[number], Record<string, Check>> = {

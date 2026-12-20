@@ -1,8 +1,9 @@
 import { isRunningInExpoGo } from "expo";
+import Constants from "expo-constants";
 import type { NotificationPermissionsStatus, NotificationResponse } from "expo-notifications";
 import { Platform } from "react-native";
 
-import { AFFIRMATION_CHANNEL_ID } from "@/constants/app";
+import { AFFIRMATION_CHANNEL_ID, PUSH_TOKEN_TIMEOUT_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import type { PermissionResult } from "@/types";
 
@@ -171,4 +172,61 @@ export function takeLastTap(): NotificationTap | null {
     warn("could not read the last notification tap", error);
     return null;
   }
+}
+
+// ---- push (prompt 48) ----------------------------------------------------------------------------------------------------
+// The two group notifications (a reply to your post, encouragement) come from the server through Expo's push service, to the
+// phone's Expo push token. iOS only: Android waits for the App Store. Expo Go is left out (its token would be Expo Go's own).
+
+// The error's code alone: an error's message can carry the server's answer, and a token is never logged.
+function codeOf(error: unknown): string {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" ? code : "unknown";
+}
+
+// Whether this phone can have group notifications at all: an iPhone build (not Expo Go, whose token would be Expo Go's own).
+export function canUsePush(): boolean {
+  return Notifications !== null && Platform.OS === "ios" && !isRunningInExpoGo();
+}
+
+// The phone's Expo push token, or null. Asking for it asks Apple for the device's token and then Expo's server for the Expo
+// token, so it needs a build with the push entitlement and the internet; anything else answers null, and so does an answer that
+// takes longer than PUSH_TOKEN_TIMEOUT_MS (Apple may never answer offline). Each ask is also reported to the token listener
+// below, as a token seen.
+export async function getPushToken(): Promise<string | null> {
+  if (!Notifications || !canUsePush()) return null;
+  const projectId: unknown = Constants.expoConfig?.extra?.eas?.projectId;
+  if (typeof projectId !== "string" || projectId === "") return null;
+  const asking = Notifications.getExpoPushTokenAsync({ projectId }).then(
+    (answer) => answer.data,
+    (error: unknown) => {
+      warn("could not get the push token", codeOf(error));
+      return null;
+    },
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), PUSH_TOKEN_TIMEOUT_MS);
+  });
+  const token = await Promise.race([asking, late]);
+  clearTimeout(timer);
+  return typeof token === "string" && token !== "" ? token : null;
+}
+
+// The device token last seen, in memory only: never logged, never written.
+let lastDeviceToken: string | null = null;
+
+// Apple gave the phone a new token: the push registration sends the Expo token again. Every ask for the token (getPushToken,
+// and expo-notifications' own check at each start) reports a token here too, so only a token that differs from the one seen
+// before counts as new: the first one seen is the one just asked for, or one the next registration sends anyway. Without that,
+// each registration would report a token and start the next one.
+export function addPushTokenChangeListener(listener: () => void): () => void {
+  if (!Notifications || !canUsePush()) return () => undefined;
+  const subscription = Notifications.addPushTokenListener((token) => {
+    if (typeof token.data !== "string" || token.data === "") return;
+    const changed = lastDeviceToken !== null && lastDeviceToken !== token.data;
+    lastDeviceToken = token.data;
+    if (changed) listener();
+  });
+  return () => subscription.remove();
 }

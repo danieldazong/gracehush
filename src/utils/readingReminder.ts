@@ -61,7 +61,7 @@ export async function planReadingReminders(input: ReadingReminderInput): Promise
   const items: ReadingReminderItem[] = [];
   for (let ahead = 0; ahead < READING_REMINDER_DAYS; ahead += 1) {
     const date = addDays(today, ahead);
-    const state = dayOn(plan, startsOn, date);
+    const state = dayOn(plan, startsOn, date, journey.yearOne);
     if (state.kind !== "day" || complete.has(state.day)) continue;
     const planDay = file.days[state.day - 1];
     if (planDay === undefined) continue;

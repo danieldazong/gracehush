@@ -7,21 +7,20 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
+import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
 import { JourneyRow } from "@/components/reading/JourneyRow";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
-import { ReadingPicture } from "@/components/reading/ReadingPicture";
+import { HeroPill, ReadingHeroFrame, ReadingHeroLoading } from "@/components/reading/ReadingHeroFrame";
 import { ScreenHeader } from "@/components/ScreenHeader";
-import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
-import { useReadingPlans } from "@/hooks/useReadingPlans";
-import { startReadings } from "@/services/readingPlayer";
+import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
+import { listenToDay, nextJourneys, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { useBibleStore } from "@/store/bibleStore";
 import { useNoticeStore } from "@/store/noticeStore";
 import { bibleBook } from "@/utils/bible";
-import { readingsWithTicks } from "@/utils/readingAudio";
 
 const words = copy.reading;
 const icons = {
@@ -31,13 +30,24 @@ const icons = {
 // The air under the last control, as on Today: the Bible has no dock, so its content clears the tab bar alone.
 const BOTTOM_AIR = 36;
 
-// The Bible tab's home (prompt 45; prompt 43's chapter reader moved to BibleChapter, a screen pushed over the tabs). The plan
-// opened last as a hero, every plan the person follows, the way to start one (up to three at a time), and the Bible itself,
-// which continues at the last chapter read. Without a plan the hero gives way to an invitation; a start the server refused for
-// good is said here (the notice store) until it is dismissed. No floating pen or mic here, and no event says what anyone reads.
-// "Listen instead" (prompt 46) starts the day's readings aloud from the first not yet read and opens the day, where the player is.
+// The Bible tab's home (prompt 45; prompt 43's chapter reader moved to BibleChapter, a screen pushed over the tabs; redrawn
+// 2026-12-18, art first). The plan opened last as the hero, every plan the person follows, the way to start one (up to three at
+// a time), and the Bible itself, which continues at the last chapter read. The header names the tab, so the hero comes first,
+// with no second title. Without a plan the hero gives way to an invitation in the same card; a start the server refused for good
+// is said here (the notice store) until it is dismissed. No floating pen or mic here, and no event says what anyone reads. The
+// hero's play button (prompt 46) starts the day's readings aloud from the first not yet read and opens the day, where the
+// player is. A finished plan that leads is celebrated in the hero's place (prompt 49) until another plan leads; "Your reading
+// plans" lists the running plans, and the finished ones are a row away, on Earlier journeys. While reading groups are open
+// (prompt 47), "Join a group" sits under "Start a reading plan" in both places, even when three plans run, and a plan read with
+// a group says "With {group name}".
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
-  const { loading, journeys, lead, canStart, retryFile } = useReadingPlans();
+  const plans = useReadingPlans();
+  const { loading, journeys, lead, canStart, retryFile } = plans;
+  const groupsOpen = useGroupsOpen();
+  const myGroups = useMyGroups();
+  const joinGroup = () => navigation.navigate("ReadingGroupJoin");
+  const groupNameOf = (groupId: string | null) =>
+    groupsOpen && groupId !== null ? (myGroups.get(groupId)?.name ?? null) : null;
   const last = useBibleStore((state) => state.last);
   // A start the server refused for good (the sync engine dropped the plan from the phone): said here until it is dismissed.
   const refused = useNoticeStore((state) => state.readingRefused);
@@ -51,18 +61,24 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
     ? copy.bible.pickerTitle
     : words.home.continueAt(copy.bible.place(lastName, last.chapter));
   const startPlan = () => navigation.navigate("ReadingPlanStart");
+  const openEarlier = () => navigation.navigate("ReadingHistory");
+  const running = journeys.filter((view) => !view.finished);
+  const anyFinished = running.length < journeys.length;
 
   let hero;
   if (loading) {
+    hero = <ReadingHeroLoading />;
+  } else if (lead !== null && lead.finished) {
     hero = (
-      <View className="card card--hero p-0" accessible accessibilityLabel={copy.bible.a11y.loading}>
-        <ReadingPicture picture="hero" height={132} shape="top" />
-        <View className="gap-3 p-4">
-          <Skeleton height={12} width="35%" radius={6} />
-          <Skeleton height={24} width="70%" radius={8} />
-          <Skeleton height={6} radius={3} />
-        </View>
-      </View>
+      <FinishCard
+        view={lead}
+        variant="home"
+        {...nextJourneys(lead, plans)}
+        onAgain={() => navigation.navigate("ReadingPlanStart", { planId: lead.plan.id })}
+        onAnother={startPlan}
+        onEarlier={openEarlier}
+        onOpenGroup={(groupId) => navigation.navigate("ReadingGroup", { groupId })}
+      />
     );
   } else if (lead !== null) {
     hero = (
@@ -71,38 +87,29 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         variant="home"
         onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId: lead.journey.id, day })}
         onOpenPlan={() => navigation.navigate("ReadingPlan", { journeyId: lead.journey.id })}
-        onStartAnother={startPlan}
         onRetry={() => retryFile(lead.plan.id)}
         onListen={(day) => {
-          const planDay = lead.file?.days[day - 1];
-          if (planDay !== undefined) {
-            void startReadings({
-              journeyId: lead.journey.id,
-              planId: lead.plan.id,
-              planName: lead.name,
-              day,
-              finished: lead.finished,
-              readings: readingsWithTicks(planDay.readings, lead.ticks, day),
-            });
-          }
+          listenToDay(lead, day);
           navigation.navigate("ReadingDay", { journeyId: lead.journey.id, day });
         }}
       />
     );
   } else {
     hero = (
-      <View className="card card--hero p-0">
-        <ReadingPicture picture="hero" height={132} shape="top" />
-        <View className="gap-3 p-4">
-          <Text accessibilityRole="header" className="text-headline text-plum-deep">
-            {words.home.inviteTitle}
-          </Text>
-          <Text className="text-body text-mauve">{words.home.inviteBody}</Text>
-          <View className="mt-1 self-start">
-            <PrimaryButton label={words.home.startPlan} onPress={startPlan} />
-          </View>
+      <ReadingHeroFrame>
+        <Text accessibilityRole="header" className="text-headline text-white">
+          {words.home.inviteTitle}
+        </Text>
+        <Text className="mt-1.5 text-body text-white/80">{words.home.inviteBody}</Text>
+        <View className="mt-4 self-start">
+          <HeroPill label={words.home.startPlan} tone="dark" onPress={startPlan} />
         </View>
-      </View>
+        {groupsOpen ? (
+          <View className="mt-1 self-start">
+            <JoinGroupLink tone="white" onPress={joinGroup} />
+          </View>
+        ) : null}
+      </ReadingHeroFrame>
     );
   }
 
@@ -115,12 +122,6 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         contentContainerStyle={{ paddingBottom }}
       >
         <View className="screen__content gap-6 pt-5">
-          <View className="gap-1">
-            <Text accessibilityRole="header" className="text-title text-plum-deep">
-              {words.home.title}
-            </Text>
-            <Text className="text-body-muted">{words.home.subtitle}</Text>
-          </View>
           {refused !== null ? (
             <NoticeBanner
               message={words.notice[refused]}
@@ -133,18 +134,25 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
               <Text accessibilityRole="header" className="text-section text-plum-deep">
                 {words.home.yourPlans}
               </Text>
-              {journeys.map((view) => (
+              {running.map((view) => (
                 <JourneyRow
                   key={view.journey.id}
                   view={view}
+                  groupName={groupNameOf(view.journey.groupId)}
                   onOpen={() => navigation.navigate("ReadingPlan", { journeyId: view.journey.id })}
                 />
               ))}
+              {anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}
               {canStart ? (
                 <PrimaryButton label={words.home.startPlan} tone="ghost" onPress={startPlan} />
               ) : (
                 <Text className="text-center text-body-sm text-mauve">{words.home.threePlans}</Text>
               )}
+              {groupsOpen ? (
+                <View className="items-center">
+                  <JoinGroupLink tone="plum" onPress={joinGroup} />
+                </View>
+              ) : null}
             </View>
           ) : null}
           <View className="gap-3">
@@ -170,6 +178,22 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         </View>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+// "Join a group" (prompt 47): a text button, white under the invitation's pill on the plum hero, plum under the ghost button.
+function JoinGroupLink({ tone, onPress }: { tone: "white" | "plum"; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={words.home.joinGroup}
+      onPress={onPress}
+      style={({ pressed }) => pressed && styles.pressed}
+    >
+      <View className="min-h-11 justify-center px-2">
+        <Text className={tone === "white" ? "text-label-lg text-white" : "text-label-lg text-plum"}>{words.home.joinGroup}</Text>
+      </View>
+    </Pressable>
   );
 }
 

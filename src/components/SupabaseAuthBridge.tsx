@@ -2,7 +2,10 @@ import { useAuth } from "@clerk/expo";
 import { useEffect, useLayoutEffect } from "react";
 import { AppState } from "react-native";
 
+import { readGroupsAtSessionStart } from "@/data/groupRepository";
 import { startAffirmationSchedule, stopAffirmationSchedule } from "@/services/affirmationScheduler";
+import { startGroupFacts } from "@/services/groupFacts";
+import { startPushRegistration } from "@/services/pushRegistration";
 import { startReadingReminder } from "@/services/readingReminder";
 import { startConnectivity, stopConnectivity } from "@/services/connectivity";
 import { startNewReflectionAmbient, stopNewReflectionAmbient } from "@/services/newReflectionAmbient";
@@ -60,6 +63,11 @@ export function SupabaseAuthBridge() {
     // The reading plans' daily reminder (prompt 45): planned a week ahead from the plan opened last, and planned again as things
     // change, until the session ends.
     const stopReadingReminder = startReadingReminder(signedInUserId);
+    // Prompt 48: the group notifications' token and taps, and the phone's facts in its reading groups. The account's groups are
+    // read once the database is open, so the token follows them from the session's start, whatever screen is in front.
+    const stopPushRegistration = startPushRegistration();
+    const stopGroupsRead = readGroupsAtSessionStart();
+    const stopGroupFacts = startGroupFacts();
     // Each reflection made on this phone starts with Gentle Piano at 100% under its devotional (2026-11-20).
     startNewReflectionAmbient();
     // Realtime follows this account's entries while the app is in front (step 33): it waits for its own conditions.
@@ -74,6 +82,9 @@ export function SupabaseAuthBridge() {
       stopPlanWatch();
       stopAffirmationSchedule();
       stopReadingReminder();
+      stopPushRegistration();
+      stopGroupsRead();
+      stopGroupFacts();
       stopNewReflectionAmbient();
       void stopRealtime();
     };

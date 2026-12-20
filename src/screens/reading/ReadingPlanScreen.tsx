@@ -6,42 +6,64 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
+import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
+import { orderBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { ReminderRow } from "@/components/reading/ReminderRow";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import { leaveGroup } from "@/data/groupRepository";
 import { stopReadingJourney } from "@/data/readingRepository";
-import { useReadingPlans } from "@/hooks/useReadingPlans";
+import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
+import { listenToDay, nextJourneys, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { haptics } from "@/services/haptics";
 import { enableReadingReminder } from "@/services/readingReminder";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayShort } from "@/utils/format";
 import { cameRound, dayTitle, parseIsoDate } from "@/utils/planCalendar";
-import { planAbout } from "@/utils/planName";
+import { planAbout, planReadLine } from "@/utils/planName";
 import { ticksByDay } from "@/utils/planProgress";
 
 const words = copy.reading;
 const icons = {
   back: { android: "chevron_left", ios: "chevron.left" },
   chevron: { android: "chevron_right", ios: "chevron.right" },
-  partRead: { android: "incomplete_circle", ios: "circle.lefthalf.filled" },
+  people: { android: "group", ios: "person.2" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 const EARLIER_SHOWN = 7;
 const BOTTOM_AIR = 36;
 
-// One plan the person follows (prompt 45): where it stands, today's card, the earlier readings that are not fully read (the
-// newest first, seven at a time), the daily reminder, what the plan is, and the way to stop it. Opening it makes it the plan
-// opened last. A plan stopped here leaves the phone at once and the server when the stop is sent.
+// One plan the person follows (prompt 45; a show page since 2026-12-18): the order's painting as a banner, where the plan
+// stands ("Day 352 of 365 · 2 of 3 days read" and the bar, once a day is read), then one list, "Readings": today first, as a
+// blush card with its play button, then the earlier readings that are not fully read (the newest first, seven at a time, a
+// partly read day saying how much), the daily reminder, what the plan is, and the way to stop it. Opening a running plan makes
+// it the plan opened last. A plan stopped here leaves the phone at once and the server when the stop is sent. A finished plan
+// (prompt 49) shows the finish card in place of its readings, has no reminder, and is removed, not stopped, the same way.
+// While reading groups are open (prompt 47), a plan read with a group says "With {group name}" and has "Open the group"; a
+// running plan read alone has "Read this plan with others". Stopping a plan read with a group leaves the group too, so it needs
+// the internet and says so.
 export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"ReadingPlan">) {
   const { journeyId } = route.params;
-  const { loading, journeys, today, setLead, retryFile } = useReadingPlans();
+  const plans = useReadingPlans();
+  const { loading, journeys, today, setLead, retryFile } = plans;
   const view = journeys.find((item) => item.journey.id === journeyId) ?? null;
+  const groupsOpen = useGroupsOpen();
+  const myGroups = useMyGroups();
+  // The group this journey is read with, while groups are open (Decision 16: nothing of groups shows otherwise).
+  const groupId = groupsOpen ? (view?.journey.groupId ?? null) : null;
+  // Stopping a plan read with a group always leaves the group, even while groups are closed (the server lets `leave` through),
+  // so the person is never left a member with no plan; only the words follow the switch.
+  const readWith = view?.journey.groupId ?? null;
+  const groupName = groupId === null ? null : (myGroups.get(groupId)?.name ?? null);
+  const [stopNotice, setStopNotice] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const [stopOpen, setStopOpen] = useState(false);
+  // The sheet that asks before the journey leaves: "Stop" for a running plan, "Remove" for a finished one, kept as it opened.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetKind, setSheetKind] = useState<"stop" | "remove">("stop");
   const [stopping, setStopping] = useState(false);
   const [reminderDenied, setReminderDenied] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
@@ -51,9 +73,11 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
   const setReminderTime = useReadingStore((state) => state.setReminderTime);
   const insets = useSafeAreaInsets();
 
+  // A running plan opened becomes the lead; a finished one never does (prompt 49, Decision 5).
+  const running = view !== null && !view.finished;
   useEffect(() => {
-    setLead(journeyId);
-  }, [journeyId, setLead]);
+    if (running) setLead(journeyId);
+  }, [running, journeyId, setLead]);
 
   // The plan is gone from this phone (stopped, or the server no longer has it): back to where the person came from.
   useEffect(() => {
@@ -82,20 +106,60 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
     setTimeOpen(true);
   }
 
+  function openSheet(kind: "stop" | "remove") {
+    setSheetKind(kind);
+    setStopNotice(null);
+    setSheetOpen(true);
+  }
+
+  // Stop this plan, or Remove this journey: the journey and its ticks leave the phone now and the server when it is sent. A
+  // running plan read with a group leaves the group on the server first, which stops the journey there too (online only).
   async function stop() {
     if (view === null) return;
+    if (readWith !== null && sheetKind === "stop") {
+      setStopping(true);
+      const outcome = await leaveGroup(readWith, true);
+      if (outcome.kind !== "ok") {
+        setStopping(false);
+        setStopNotice(outcome.kind === "error" ? outcome.message : copy.groups.post.actionFailed);
+        return;
+      }
+      setSheetOpen(false);
+      navigation.goBack();
+      return;
+    }
     setStopping(true);
-    setStopOpen(false);
+    setSheetOpen(false);
     await stopReadingJourney(view.journey.id);
     navigation.goBack();
   }
+
+  const name = view?.name ?? "";
+  const sheetWords = sheetKind === "remove"
+    ? {
+        title: words.finish.removeTitle(name),
+        body: words.finish.removeBody,
+        confirm: words.finish.removeConfirm,
+        keep: words.finish.keep,
+      }
+    : {
+        title: words.plan.stopTitle(name),
+        body:
+          groupId === null
+            ? words.plan.stopBody
+            : groupName === null
+              ? words.plan.stopGroupBodyUnnamed
+              : words.plan.stopGroupBody(groupName),
+        confirm: words.plan.stopConfirm,
+        keep: words.plan.keepReading,
+      };
 
   let body;
   if (view === null) {
     body = (
       <View className="gap-3" accessible accessibilityLabel={copy.bible.a11y.loading}>
+        <Skeleton height={160} radius={24} />
         <Skeleton height={16} width="40%" radius={6} />
-        <Skeleton height={120} />
       </View>
     );
   } else {
@@ -104,46 +168,65 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
     // Earlier readings: the days that came round and are not fully read, the newest first.
     const earlier = view.file === null
       ? []
-      : cameRound(view.plan, startsOn, today).filter((item) => {
+      : cameRound(view.plan, startsOn, today, view.journey.yearOne).filter((item) => {
           const planDay = view.file?.days[item.day - 1];
           return planDay !== undefined && (byDay.get(item.day)?.size ?? 0) < planDay.readings.length;
         });
     const shown = showAll ? earlier : earlier.slice(0, EARLIER_SHOWN);
-    const standing = view.finished
-      ? words.numbers.complete
-      : view.today.kind === "day"
-        ? `${words.numbers.dayOf(view.today.day, view.plan.totalDays)} · ${words.numbers.percent(view.percent)}`
-        : words.numbers.percent(view.percent);
+    const dayLine = !view.finished && view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
+    const read = planReadLine(view);
+    const standing = [dayLine, read].filter((part): part is string => part !== null);
     body = (
       <>
-        <View className="gap-2">
-          <Text className="text-body-sm text-mauve">{standing}</Text>
-          <ProgressBar percent={view.percent} />
+        <View className="gap-4">
+          <ReadingPicture picture={orderBanner(view.plan.arrangement)} height={160} shape="banner" />
+          {groupName !== null ? <Text className="text-label-lg text-plum">{words.plan.withGroup(groupName)}</Text> : null}
+          {standing.length > 0 ? (
+            <View className="gap-2">
+              <Text className="text-body-sm text-mauve">{standing.join(" · ")}</Text>
+              {read !== null ? <ProgressBar percent={view.percent} label={read} /> : null}
+            </View>
+          ) : null}
         </View>
-        <ReadingHeroCard
-          view={view}
-          variant="plan"
-          onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId, day })}
-          onOpenPlan={() => undefined}
-          onStartAnother={() => navigation.navigate("ReadingPlanStart")}
-          onRetry={() => retryFile(view.plan.id)}
-        />
-        {shown.length > 0 ? (
+        {view.finished ? (
+          <FinishCard
+            view={view}
+            variant="plan"
+            {...nextJourneys(view, plans)}
+            onAgain={() => navigation.navigate("ReadingPlanStart", { planId: view.plan.id })}
+            onAnother={() => navigation.navigate("ReadingPlanStart")}
+            onOpenGroup={(id) => navigation.navigate("ReadingGroup", { groupId: id })}
+          />
+        ) : (
           <View className="gap-3">
             <Text accessibilityRole="header" className="text-section text-plum-deep">
-              {words.plan.earlier}
+              {words.plan.readings}
             </Text>
+            <ReadingHeroCard
+              view={view}
+              variant="plan"
+              onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId, day })}
+              onOpenPlan={() => undefined}
+              onRetry={() => retryFile(view.plan.id)}
+              onListen={(day) => {
+                listenToDay(view, day);
+                navigation.navigate("ReadingDay", { journeyId, day });
+              }}
+            />
             {shown.map((item) => {
               const planDay = view.file?.days[item.day - 1];
               if (planDay === undefined) return null;
-              const partRead = (byDay.get(item.day)?.size ?? 0) > 0;
+              const ticked = byDay.get(item.day)?.size ?? 0;
+              const total = planDay.readings.length;
+              // A partly read day says how much, with a thin bar; a day not started says nothing more.
+              const part = ticked > 0 ? words.numbers.partRead(ticked, total) : null;
               const title = dayTitle(planDay);
               const date = formatCalendarDayShort(item.date);
               return (
                 <Pressable
                   key={item.day}
                   accessibilityRole="button"
-                  accessibilityLabel={[date, title, partRead ? words.a11y.partRead : null].filter(Boolean).join(", ")}
+                  accessibilityLabel={[date, title, part].filter(Boolean).join(", ")}
                   accessibilityHint={words.a11y.dayHint}
                   onPress={() => navigation.navigate("ReadingDay", { journeyId, day: item.day })}
                   style={({ pressed }) => pressed && styles.pressed}
@@ -152,8 +235,15 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
                     <View className="flex-1 gap-0.5">
                       <Text className="text-label-md text-mauve">{date}</Text>
                       <Text className="text-label-lg text-ink">{title}</Text>
+                      {part !== null ? (
+                        <View className="mt-1 flex-row items-center gap-2">
+                          <View className="w-16">
+                            <ProgressBar percent={Math.floor((ticked / total) * 100)} label={part} thin />
+                          </View>
+                          <Text className="text-label-md text-mauve">{part}</Text>
+                        </View>
+                      ) : null}
                     </View>
-                    {partRead ? <Icon name={icons.partRead} size={18} color={colors.plum} /> : null}
                     <Icon name={icons.chevron} size={18} color={colors.mauve} />
                   </View>
                 </Pressable>
@@ -163,6 +253,21 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
               <PrimaryButton label={words.plan.showAll} tone="ghost" onPress={() => setShowAll(true)} />
             ) : null}
           </View>
+        )}
+        {groupId !== null ? (
+          <EarlierJourneysRow
+            label={words.plan.openGroup}
+            icon={icons.people}
+            hint={copy.reading.finish.openGroupHint}
+            onPress={() => navigation.navigate("ReadingGroup", { groupId })}
+          />
+        ) : groupsOpen && !view.finished ? (
+          <EarlierJourneysRow
+            label={words.plan.withOthers}
+            icon={icons.people}
+            hint={copy.groups.create.title}
+            onPress={() => navigation.navigate("ReadingGroupCreate", { journeyId })}
+          />
         ) : null}
         {!view.finished ? (
           <ReminderRow
@@ -181,12 +286,12 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={words.plan.stop}
-          onPress={() => setStopOpen(true)}
+          accessibilityLabel={view.finished ? words.finish.remove : words.plan.stop}
+          onPress={() => openSheet(view.finished ? "remove" : "stop")}
           style={({ pressed }) => pressed && styles.pressed}
         >
           <View className="min-h-11 items-center justify-center">
-            <Text className="text-label-lg text-crisis">{words.plan.stop}</Text>
+            <Text className="text-label-lg text-crisis">{view.finished ? words.finish.remove : words.plan.stop}</Text>
           </View>
         </Pressable>
       </>
@@ -218,14 +323,19 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
       >
         <View className="screen__content gap-6 pt-5">{body}</View>
       </ScrollView>
-      <BottomSheet visible={stopOpen} onClose={() => setStopOpen(false)}>
+      <BottomSheet visible={sheetOpen} onClose={() => setSheetOpen(false)}>
         <View className="gap-4">
           <Text accessibilityRole="header" className="text-headline text-plum-deep">
-            {words.plan.stopTitle(view?.name ?? "")}
+            {sheetWords.title}
           </Text>
-          <Text className="text-body text-ink">{words.plan.stopBody}</Text>
-          <PrimaryButton label={words.plan.stopConfirm} tone="critical" onPress={() => void stop()} />
-          <PrimaryButton label={words.plan.keepReading} tone="ghost" onPress={() => setStopOpen(false)} />
+          <Text className="text-body text-ink">{sheetWords.body}</Text>
+          {stopNotice !== null ? (
+            <Text accessibilityLiveRegion="polite" className="text-body-sm text-ink">
+              {stopNotice}
+            </Text>
+          ) : null}
+          <PrimaryButton label={sheetWords.confirm} tone="critical" loading={stopping} onPress={() => void stop()} />
+          <PrimaryButton label={sheetWords.keep} tone="ghost" onPress={() => setSheetOpen(false)} />
         </View>
       </BottomSheet>
       <ReminderTimePicker visible={timeOpen} value={reminderTime} onChange={setReminderTime} onClose={() => setTimeOpen(false)} />

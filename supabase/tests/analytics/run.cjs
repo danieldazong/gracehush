@@ -424,12 +424,39 @@ async function policyChecks() {
       ["reading_day_completed", {}],
       ["reading_listen_started", { voice: "google" }],
       ["reading_listen_started", { voice: "recorded" }],
+      ["reading_group_created", {}],
+      ["reading_group_joined", {}],
+      ["group_post_sent", {}],
+      ["encouragement_sent", {}],
     ];
     for (const [name, props] of kept) assert.notEqual(sanitizeEvent(message(name, props)), null, `${name} ${JSON.stringify(props)}`);
     // Prompt 46: a property the catalog does not name is stripped, as on every event: the plan a person listens to never goes.
     const listen = sanitizeEvent(message("reading_listen_started", { voice: "google", plan: "traditional-order" }));
     assert.equal(listen.properties.voice, "google");
     assert.equal("plan" in listen.properties, false, "the plan is stripped from reading_listen_started");
+    // Prompt 47: the group events keep nothing of their own: never a group, a name, a post's words or a day.
+    for (const name of ["reading_group_created", "reading_group_joined", "group_post_sent"]) {
+      const out = sanitizeEvent(message(name, { groupId: "g", name: "Grace Group", body: "words", day: 3, planId: "p" }));
+      assert.notEqual(out, null, name);
+      for (const key of ["groupId", "name", "body", "day", "planId"]) assert.equal(key in out.properties, false, `${name} ${key}`);
+    }
+    // Prompt 48: encouragement keeps nothing of its own either: never the line, the group, who sent it or who received it.
+    const cheer = sanitizeEvent(message("encouragement_sent", { line: "praying", groupId: "g", recipientId: "u", name: "Ruth" }));
+    assert.notEqual(cheer, null);
+    for (const key of ["line", "groupId", "recipientId", "name"]) assert.equal(key in cheer.properties, false, `encouragement_sent ${key}`);
+    // Never an event for a heavy post, a refused post, a report or a block; nor for a push, a sharing switch or a notification
+    // question (prompt 48).
+    for (const name of [
+      "group_post_heavy",
+      "group_post_refused",
+      "group_post_reported",
+      "group_member_blocked",
+      "push_registered",
+      "group_sharing_changed",
+      "group_notifications_allowed",
+    ]) {
+      assert.equal(sanitizeEvent(message(name, {})), null, name);
+    }
   });
 
   await test("policy: data_export_requested keeps no property of its own, and an extra one is dropped", async () => {
@@ -446,11 +473,17 @@ async function policyChecks() {
 
   await test("policy: $screen keeps only a tracked name, and is dropped for Reflection, a Scholar conversation, Support Resources, Onboarding, Sign In, the tabs and no name", async () => {
     const { sanitizeEvent, TRACKED_SCREENS } = world().policy();
-    // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day.
+    // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day. Prompt 47: a
+    // reading group, Create and Join, never which group; prompt 48 a group's Sharing and notifications (16 in all).
     assert.deepEqual(
       [...TRACKED_SCREENS],
-      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay"],
+      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing"],
     );
+    for (const screen of ["ReadingGroup", "GroupSharing"]) {
+      const group = sanitizeEvent(message("$screen", { $screen_name: screen, groupId: "g", name: "Grace Group", section: "today" }));
+      assert.equal(group.properties.$screen_name, screen);
+      for (const key of ["groupId", "name", "section"]) assert.equal(key in group.properties, false, `${screen} ${key}`);
+    }
     const day = sanitizeEvent(message("$screen", { $screen_name: "ReadingDay", journeyId: "j", day: 73, planId: "traditional-order" }));
     assert.equal(day.properties.$screen_name, "ReadingDay");
     for (const key of ["journeyId", "day", "planId"]) assert.equal(key in day.properties, false, key);
@@ -1239,8 +1272,10 @@ async function contractChecks() {
     const policy = read("src/services/analyticsPolicy.ts");
     const names = [...policy.matchAll(/name: "([a-z_]+)"/g)].map((match) => match[1]);
     // Step 39 added scholar_talk_started and scholar_talk_ended, 2026-11-20 acquisition_source_answered, prompt 42 prayer_saved
-    // (entry_saved since prompt 44) and prompt 45 reading_plan_started and reading_day_completed (26 in all).
-    assert.equal(names.length, 27, names.join(","));
+    // (entry_saved since prompt 44), prompt 45 reading_plan_started and reading_day_completed, prompt 46 reading_listen_started
+    // and prompt 49 reading_plan_finished; prompt 47 reading_group_created, reading_group_joined and group_post_sent; prompt 48
+    // encouragement_sent (32 in all).
+    assert.equal(names.length, 32, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

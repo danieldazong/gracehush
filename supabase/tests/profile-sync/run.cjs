@@ -569,6 +569,8 @@ const row = ({
       affirmationsCleared: 0,
       trialRemindersCleared: 0,
       readingRemindersCleared: 0,
+      pushTokensRemoved: 0,
+      groupsForgotten: 0,
       planWatchStopped: 0,
       revenueCatEnded: 0,
       analyticsReset: 0,
@@ -622,6 +624,8 @@ const row = ({
     fakes["@/services/trialReminder"] = { clearTrialReminder: async () => void calls.trialRemindersCleared++ };
     // Prompt 45: the same for the reading plans daily reminder.
     fakes["@/services/readingReminder"] = { clearReadingReminder: async () => void calls.readingRemindersCleared++ };
+    // Prompt 48: the same for the phone's push token (expo-notifications cannot load in Node).
+    fakes["@/services/pushRegistration"] = { removePushTokenAtSignOut: async () => void calls.pushTokensRemoved++ };
     // Step 30: the plan watch stops and RevenueCat logs out (react-native-purchases and expo cannot load in Node).
     fakes["@/services/subscriptionSync"] = { stopPlanWatch: () => void calls.planWatchStopped++ };
     fakes["@/services/revenuecat"] = { endRevenueCatSession: async () => void calls.revenueCatEnded++ };
@@ -652,6 +656,9 @@ const row = ({
     fakes["@/services/scholarTalk"] = { endLiveTalk: async () => void calls.talksEnded++ };
     // Prompt 46: signOutCleanup stops the day's readings and deletes their parts (expo-audio's playlist cannot load in Node).
     fakes["@/services/readingPlayer"] = { stopReadings: () => undefined, clearReadingAudio: async () => undefined };
+    // Prompt 47: signOutCleanup forgets the reading groups held in memory and a waiting invitation (the repository loads the
+    // functions and the reading plans' data, which these checks are not about).
+    fakes["@/data/groupRepository"] = { forgetGroupMemory: () => void calls.groupsForgotten++ };
     const env = makeEnv({ stored, fakes });
     // the real scenario + devStore decide the source
     env.use("@/store/devStore").useDevStore.getState().setDataSource(source);
@@ -1123,6 +1130,8 @@ const row = ({
     assert.equal(ctx.calls.affirmationsCleared, 1, "and clears the affirmation notifications");
     assert.equal(ctx.calls.trialRemindersCleared, 1, "and the trial-end reminder");
     assert.equal(ctx.calls.readingRemindersCleared, 1, "and the reading plans reminder (prompt 45)");
+    assert.equal(ctx.calls.pushTokensRemoved, 1, "and asks the server to remove the phone's push token (prompt 48)");
+    assert.equal(ctx.calls.groupsForgotten, 1, "and forgets the reading groups held in memory and a waiting invitation (prompt 47)");
     assert.equal(ctx.calls.planWatchStopped, 1, "and stops the plan watch");
     assert.equal(ctx.calls.revenueCatEnded, 1, "and logs out of RevenueCat");
     assert.equal(ctx.calls.analyticsReset, 1, "and resets analytics");
@@ -1140,6 +1149,7 @@ const row = ({
     assert.equal(ctx.calls.devotionalsDeleted, 2, "and the downloaded devotionals");
     assert.equal(ctx.calls.affirmationsCleared, 2, "and the affirmation notifications");
     assert.equal(ctx.calls.trialRemindersCleared, 2, "and the trial-end reminder");
+    assert.equal(ctx.calls.groupsForgotten, 2, "and the reading groups held in memory");
     assert.equal(ctx.calls.revenueCatEnded, 2, "and logs out of RevenueCat");
     assert.equal(ctx.calls.analyticsReset, 2, "and resets analytics");
     assert.equal(ctx.calls.wordPicturesDeleted, 2, "and the picture of the word card");
@@ -1258,6 +1268,7 @@ const row = ({
         "@/services/affirmationScheduler": { clearAffirmations: async () => undefined },
         "@/services/trialReminder": { clearTrialReminder: async () => undefined },
         "@/services/readingReminder": { clearReadingReminder: async () => undefined },
+        "@/services/pushRegistration": { removePushTokenAtSignOut: async () => undefined },
         "@/services/subscriptionSync": { stopPlanWatch: () => undefined },
         "@/services/revenuecat": { endRevenueCatSession: async () => undefined },
         "@/db/database": { isDatabaseOpen: () => false, deleteUserDatabase: async () => undefined },
@@ -1273,6 +1284,7 @@ const row = ({
         "@/services/scholarTalk": { endLiveTalk: async () => undefined },
         "@/services/wordCardShare": { deleteWordPictures: () => undefined },
         "@/services/readingPlayer": { stopReadings: () => undefined, clearReadingAudio: async () => undefined },
+        "@/data/groupRepository": { forgetGroupMemory: () => undefined },
       },
     });
     await env.use("@/store/onboardingStore").useOnboardingStore.persist.rehydrate();

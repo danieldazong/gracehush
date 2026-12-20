@@ -11,6 +11,10 @@ import { colors } from "@/constants/theme";
 import { SignInScreen } from "@/screens/auth/SignInScreen";
 import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
 import { ReadingDayScreen } from "@/screens/reading/ReadingDayScreen";
+import { ReadingGroupCreateScreen } from "@/screens/reading/ReadingGroupCreateScreen";
+import { ReadingGroupJoinScreen } from "@/screens/reading/ReadingGroupJoinScreen";
+import { ReadingGroupScreen } from "@/screens/reading/ReadingGroupScreen";
+import { ReadingHistoryScreen } from "@/screens/reading/ReadingHistoryScreen";
 import { ReadingPlanScreen } from "@/screens/reading/ReadingPlanScreen";
 import { ReadingPlanStartScreen } from "@/screens/reading/ReadingPlanStartScreen";
 import { ConversationScreen } from "@/screens/scholar/ConversationScreen";
@@ -20,6 +24,7 @@ import { NewEntryScreen } from "@/screens/journal/NewEntryScreen";
 import { NowPlayingScreen } from "@/screens/journal/NowPlayingScreen";
 import { ReflectionScreen } from "@/screens/journal/ReflectionScreen";
 import { OnboardingScreen } from "@/screens/onboarding/OnboardingScreen";
+import { GroupSharingScreen } from "@/screens/reading/GroupSharingScreen";
 import { PaywallScreen } from "@/screens/paywall/PaywallScreen";
 import { ProfileScreen } from "@/screens/profile/ProfileScreen";
 import { useOnboardingStore } from "@/store/onboardingStore";
@@ -104,12 +109,24 @@ export function RootNavigator() {
           <Stack.Screen name="Conversation" component={ConversationScreen} />
           <Stack.Screen name="ScholarHistory" component={ScholarHistoryScreen} />
           <Stack.Screen name="Entries" component={EntriesScreen} />
+          <Stack.Screen name="ReadingHistory" component={ReadingHistoryScreen} />
           <Stack.Screen name="Profile" component={ProfileScreen} />
           {/* The Bible's chapter reader and the reading plans (prompt 45): pushed over the tabs, each with a back chevron. */}
           <Stack.Screen name="BibleChapter" component={BibleChapterScreen} />
           <Stack.Screen name="ReadingPlanStart" component={ReadingPlanStartScreen} />
           <Stack.Screen name="ReadingPlan" component={ReadingPlanScreen} />
           <Stack.Screen name="ReadingDay" component={ReadingDayScreen} />
+          {/* Reading groups (prompt 47): Create and Join, and a group's own space, pushed over the tabs. Join also opens from an
+              invitation link, once the signed-in screens are up (services/groupLinks.ts). Prompt 48: one group is one screen
+              (getId), so a tapped notification reaches a group already open; its Sharing and notifications is pushed over it. */}
+          <Stack.Screen name="ReadingGroupCreate" component={ReadingGroupCreateScreen} />
+          <Stack.Screen
+            name="ReadingGroupJoin"
+            component={ReadingGroupJoinScreen}
+            getId={({ params }) => params?.code}
+          />
+          <Stack.Screen name="ReadingGroup" component={ReadingGroupScreen} getId={({ params }) => params.groupId} />
+          <Stack.Screen name="GroupSharing" component={GroupSharingScreen} />
           <Stack.Screen name="ScholarTalk" getComponent={loadTalkScreen} options={talkOptions} layout={modalLayout} />
           <Stack.Screen
             name="NowPlaying"

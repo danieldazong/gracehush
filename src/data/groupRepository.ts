@@ -1,0 +1,648 @@
+import { groupPost, readingGroup, type FunctionResult } from "@/api/journalApi";
+import {
+  GROUP_ENCOURAGEMENT_SHOWN_MS,
+  GROUPS_STATUS_MAX_AGE_MS,
+  READING_PLAN_REFRESH_MS,
+  SUPPORT_EMAIL,
+} from "@/constants/app";
+import { copy } from "@/constants/copy";
+import {
+  countMyPosts,
+  deleteBlock,
+  deleteHeart,
+  insertHeart,
+  myUserId,
+  selectBlocks,
+  selectEncouragements,
+  selectGroups,
+  selectMembers,
+  selectMyMemberships,
+  selectThread,
+} from "@/data/groupRemote";
+import { getDataSource } from "@/data/mock/scenario";
+import {
+  detachGroupJourneys,
+  journeyStartWaits,
+  keepServerJourney,
+  readJourneys,
+  refreshReading,
+  stopReadingJourney,
+} from "@/data/readingRepository";
+import * as groupDb from "@/db/groupDb";
+import { isDatabaseOpen } from "@/db/database";
+import { track } from "@/services/analytics";
+import { forgetSentFacts, shareGroupFacts } from "@/services/groupFacts";
+import { pushAfterJoin, pushGroupsRead } from "@/services/pushRegistration";
+import { syncNow } from "@/services/syncEngine";
+import { selectGroupsOpen, useGroupStore } from "@/store/groupStore";
+import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
+import type {
+  GroupEncouragement,
+  GroupEncouragementLine,
+  GroupJourney,
+  GroupMember,
+  GroupReportReason,
+  GroupThreadPost,
+  HelpKind,
+  ReadingGroupInfo,
+  ReadingGroupPreviewResponse,
+  ReadingGroupSharingResponse,
+  ReadingJourney,
+  UserBlock,
+} from "@/types";
+import { isoDate } from "@/utils/planCalendar";
+import type { CalendarDay } from "@/utils/zonedTime";
+
+// Reading groups on the phone (prompt 47). Three kinds of data, kept three ways:
+// - the person's own groups (id, name, plan, start, whether they lead), read from the server and kept in the database with the
+//   name sealed (db/groupDb.ts), so "With {group name}" shows offline;
+// - an open group's members and threads (what other members wrote), read on demand and held in memory for this session only,
+//   never written to the phone's disk; a group already opened in this session shows offline from that memory;
+// - every write goes through reading-group or group-post (screened there), except a heart (the person's own row under row level
+//   security) and an unblock (the person's own block row).
+// A write answers a small outcome: done, a heavy moment (the screening's help line, for the private sheet: nothing else is
+// done with it here, no haptic, sound, event or log), a refusal, or the line of copy to show. Everything needs the internet. On
+// the mock data source nothing is asked and groups stay closed. The three group events (a group created, a group joined, a post
+// published) are sent here, once the server has done the thing, and never for anything else. Prompt 48: an open group also holds
+// the person's encouragement of the last 24 hours (sent and received), the person's switches are read and written here, an
+// encouragement is sent here (its event once the server took it), and the push registration and the phone's facts are told of
+// the moments they follow (services/pushRegistration.ts, services/groupFacts.ts).
+
+export type GroupOutcome<T> =
+  | { kind: "ok"; data: T }
+  | { kind: "heavy"; helpKind: HelpKind }
+  | { kind: "refused" }
+  | { kind: "error"; code: string; message: string };
+
+// `sent`: the person's encouragement of the last 24 hours in the group, with whom it went to; `received`: what they received,
+// with whom it came from (prompt 48).
+type GroupSpace = {
+  group: ReadingGroupInfo;
+  members: GroupMember[];
+  sent: GroupEncouragement[];
+  received: GroupEncouragement[];
+};
+
+export type GroupOpenState =
+  | ({ kind: "ready" } & GroupSpace)
+  | { kind: "gone"; message: string }
+  | { kind: "offline" }
+  | { kind: "failed" };
+
+const groupListeners = new Set<() => void>();
+
+function emitGroups(): void {
+  for (const listener of [...groupListeners]) {
+    try {
+      listener();
+    } catch {
+      // A listener's failure must not stop the others.
+    }
+  }
+}
+
+// Listens for a change to the person's groups on this phone, or to an open group held in memory.
+export function subscribeGroups(listener: () => void): () => void {
+  groupListeners.add(listener);
+  return () => {
+    groupListeners.delete(listener);
+  };
+}
+
+const canAsk = (): boolean => getDataSource() !== "mock" && selectCanSend(useOfflineStore.getState());
+
+// ---------------------------------------------------------------------------------------------------------------- the switch
+
+let statusAsk: Promise<void> | null = null;
+
+// The server's switch, asked at most once a day (or when forced: an invitation link arrived). Until the first answer the store
+// holds null, and nothing of groups shows. Offline or on the mock, nothing is asked.
+export function refreshGroupStatus(force = false): Promise<void> {
+  if (statusAsk !== null) return statusAsk;
+  const { checkedAt } = useGroupStore.getState();
+  if (!force && checkedAt !== null && Date.now() - checkedAt < GROUPS_STATUS_MAX_AGE_MS) return Promise.resolve();
+  if (!canAsk()) return Promise.resolve();
+  statusAsk = readingGroup({ action: "status" })
+    .then((result) => {
+      if (result.ok) useGroupStore.getState().setStatus(result.data.enabled, Date.now());
+    })
+    .finally(() => {
+      statusAsk = null;
+    });
+  return statusAsk;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- my groups
+
+export type MyGroup = groupDb.KeptGroup;
+
+// The person's groups kept on this phone. A closed database is no group.
+export async function readMyGroups(): Promise<MyGroup[]> {
+  try {
+    return await groupDb.listGroups();
+  } catch {
+    return [];
+  }
+}
+
+let groupsAsk: Promise<void> | null = null;
+let groupsAskedAt = 0;
+
+// The server's list of the person's groups (the ones they are in) takes the place of the kept one: on a screen's focus at most
+// once a minute, as the plans are, and at once after a change (`force`). Nothing offline.
+export function refreshMyGroups(force = false): Promise<void> {
+  if (groupsAsk !== null) return groupsAsk;
+  if (!force && Date.now() - groupsAskedAt < READING_PLAN_REFRESH_MS) return Promise.resolve();
+  if (!canAsk() || !isDatabaseOpen()) return Promise.resolve();
+  groupsAskedAt = Date.now();
+  groupsAsk = (async () => {
+    const memberships = await selectMyMemberships();
+    if (!memberships.ok) return;
+    const current = memberships.data.filter((row) => row.leftAt === null).map((row) => row.groupId);
+    const groups = await selectGroups(current);
+    if (!groups.ok) return;
+    const me = myUserId();
+    try {
+      await groupDb.keepGroups(
+        groups.data.map((group) => ({
+          id: group.id,
+          name: group.name,
+          planId: group.planId,
+          startsOn: group.startsOn,
+          isLeader: group.leaderId === me,
+        })),
+      );
+    } catch {
+      return;
+    }
+    // The push token follows the account's groups (prompt 48, Decision 10).
+    pushGroupsRead(groups.data.length);
+    emitGroups();
+  })().finally(() => {
+    groupsAsk = null;
+  });
+  return groupsAsk;
+}
+
+// Once a session (a sign-in or an app start: components/SupabaseAuthBridge), as soon as the account's database is open: the
+// switch, then, while groups are open, the account's groups, so the push token follows them from the start (prompt 48, Decision
+// 10) and not only once a screen that shows groups takes focus. Offline, on the mock or while groups are closed nothing more is
+// read: a screen's focus reads them later. The answer stops the wait when the session ends.
+export function readGroupsAtSessionStart(): () => void {
+  let started = false;
+  const read = (): void => {
+    if (started || !useOfflineStore.getState().dbReady) return;
+    started = true;
+    void refreshGroupStatus().then(() => (selectGroupsOpen(useGroupStore.getState()) ? refreshMyGroups(true) : undefined));
+  };
+  const stopWaiting = useOfflineStore.subscribe((state, previous) => {
+    if (state.dbReady && !previous.dbReady) read();
+  });
+  read();
+  return () => {
+    started = true;
+    stopWaiting();
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- an open group
+
+// What other members wrote, for this session only. Gone at sign-out (forgetGroupMemory).
+const spaces = new Map<string, GroupSpace>();
+const threads = new Map<string, GroupThreadPost[]>();
+const threadKey = (groupId: string, day: number): string => `${groupId}:${day}`;
+
+// Opens a group: the group and its members from the server, or from this session's memory when offline. A group the person can
+// no longer see is gone: "You're no longer in this group." when their own member row says they left or were removed, "This
+// group was deleted." when there is no row at all. Prompt 48: with the person's encouragement of the last 24 hours (this
+// session's copy, or none, when it cannot be read), and the phone's facts go when they changed.
+export async function openGroup(groupId: string): Promise<GroupOpenState> {
+  const kept = spaces.get(groupId);
+  if (!canAsk()) return kept === undefined ? { kind: "offline" } : { kind: "ready", ...kept };
+  const groups = await selectGroups([groupId]);
+  if (!groups.ok) return kept === undefined ? { kind: "failed" } : { kind: "ready", ...kept };
+  const group = groups.data[0];
+  if (group === undefined) {
+    const memberships = await selectMyMemberships();
+    const mine = memberships.ok ? memberships.data.find((row) => row.groupId === groupId) : undefined;
+    spaces.delete(groupId);
+    await forgetGroupHere(groupId);
+    return { kind: "gone", message: mine === undefined ? copy.groups.post.deleted : copy.groups.post.notMember };
+  }
+  const members = await selectMembers(groupId);
+  if (!members.ok) return kept === undefined ? { kind: "failed" } : { kind: "ready", ...kept };
+  const cheer = await selectEncouragements(groupId, new Date(Date.now() - GROUP_ENCOURAGEMENT_SHOWN_MS).toISOString());
+  const space: GroupSpace = {
+    group,
+    members: members.data,
+    sent: cheer.ok ? cheer.data.sent : (kept?.sent ?? []),
+    received: cheer.ok ? cheer.data.received : (kept?.received ?? []),
+  };
+  spaces.set(groupId, space);
+  void shareGroupFacts();
+  return { kind: "ready", ...space };
+}
+
+// The push token goes when the person is in no group any more (left, removed, or the group deleted).
+function recheckPush(): void {
+  void readMyGroups().then((groups) => pushGroupsRead(groups.length));
+}
+
+// The group's journey and kept name go from the phone once the person is no longer in it.
+async function forgetGroupHere(groupId: string): Promise<void> {
+  try {
+    await groupDb.forgetGroup(groupId);
+  } catch {
+    // The database closed (sign-out).
+  }
+  await detachGroupJourneys(groupId, false);
+  emitGroups();
+  recheckPush();
+}
+
+// One day's thread: the server's when online (kept in memory), this session's copy when offline. Null when it cannot be had.
+export async function loadThread(groupId: string, day: number): Promise<GroupThreadPost[] | null> {
+  const key = threadKey(groupId, day);
+  if (!canAsk()) return threads.get(key) ?? null;
+  const result = await selectThread(groupId, day);
+  if (!result.ok) return threads.get(key) ?? null;
+  threads.set(key, result.data);
+  return result.data;
+}
+
+// "Thoughts shared" on a group journey's finish: the person's own posts in the group, or null offline (the card shows the
+// chapters then).
+export async function countMyGroupPosts(groupId: string): Promise<number | null> {
+  if (!canAsk()) return null;
+  const result = await countMyPosts(groupId);
+  return result.ok ? result.data : null;
+}
+
+// Sign-out (signOutCleanup): what other members wrote, the switch's answer and a waiting invitation go. The kept groups went
+// with the database.
+export function forgetGroupMemory(): void {
+  spaces.clear();
+  threads.clear();
+  groupsAskedAt = 0;
+  useGroupStore.getState().forget();
+}
+
+// ---------------------------------------------------------------------------------------------------------------- outcomes
+
+function messageFor(code: string, offline: string, failed: string): string {
+  switch (code) {
+    case "NETWORK":
+      return offline;
+    case "GROUPS_OFF":
+      return copy.groups.join.closed;
+    case "BARRED":
+      return copy.groups.join.barred(SUPPORT_EMAIL);
+    case "INVITE_INVALID":
+      return copy.groups.join.invalid;
+    case "GROUP_FULL":
+      return copy.groups.join.full;
+    case "JOURNEY_OTHER_YEAR":
+      return copy.groups.join.otherYear;
+    case "JOURNEY_IN_GROUP":
+      return copy.groups.join.otherGroup;
+    case "PLAN_LIMIT":
+      return copy.groups.join.planLimit;
+    case "NOT_MEMBER":
+      return copy.groups.post.notMember;
+    case "LINK":
+      return copy.groups.post.link;
+    case "ENCOURAGED_RECENTLY":
+      return copy.groups.encourage.already;
+    case "NOT_WELCOME":
+      return copy.groups.encourage.notWelcome;
+    default:
+      return failed;
+  }
+}
+
+function outcomeOf<T, R>(
+  result: FunctionResult<T>,
+  read: (data: T) => R | null,
+  lines: { offline: string; failed: string; limit?: string },
+  // Whether the server's switch stands before the action: every one but `leave`, which the server lets through while groups
+  // are closed, so a plan read with a group can always be stopped.
+  behindSwitch = true,
+): GroupOutcome<R> {
+  if (!result.ok) {
+    if (result.code === "RATE_LIMITED" && lines.limit !== undefined) {
+      return { kind: "error", code: result.code, message: lines.limit };
+    }
+    if (result.code === "GROUPS_OFF") useGroupStore.getState().setStatus(false, Date.now());
+    return { kind: "error", code: result.code, message: messageFor(result.code, lines.offline, lines.failed) };
+  }
+  // Any answer past the switch says groups are open (an invitation's preview, say, after a day the store still says closed).
+  if (behindSwitch && useGroupStore.getState().enabled !== true) useGroupStore.getState().setStatus(true, Date.now());
+  const data = result.data as unknown;
+  if (typeof data === "object" && data !== null && "heavy" in data && "helpKind" in data) {
+    return { kind: "heavy", helpKind: (data as { helpKind: HelpKind }).helpKind };
+  }
+  if (typeof data === "object" && data !== null && "refused" in data) return { kind: "refused" };
+  const value = read(result.data);
+  return value === null ? { kind: "error", code: "UNKNOWN", message: lines.failed } : { kind: "ok", data: value };
+}
+
+const offlineOutcome = <T>(message: string): GroupOutcome<T> => ({ kind: "error", code: "NETWORK", message });
+
+const toJourney = (journey: GroupJourney): ReadingJourney => ({ ...journey });
+
+// ---------------------------------------------------------------------------------------------------------------- creating and joining
+
+const CREATE_LINES = { offline: copy.groups.create.offline, failed: copy.groups.join.failed, limit: copy.groups.join.limit };
+const JOIN_LINES = { offline: copy.groups.join.offline, failed: copy.groups.join.failed, limit: copy.groups.join.limit };
+
+// Creates a group on a plan the person is starting (`planId` and `startsOn`) or already follows (`journeyId`): the server makes
+// the group, the leader's membership and the journey together, and the journey it answers takes the phone's copy's place.
+export async function createGroup(
+  input: { name: string; displayName: string } & ({ planId: string; startsOn: CalendarDay } | { journeyId: string }),
+): Promise<GroupOutcome<{ groupId: string; journey: ReadingJourney }>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.create.offline);
+  if ("journeyId" in input && (await journeyStartWaits(input.journeyId))) await syncNow("mutation");
+  const request =
+    "journeyId" in input
+      ? { action: "create" as const, name: input.name, displayName: input.displayName, journeyId: input.journeyId }
+      : {
+          action: "create" as const,
+          name: input.name,
+          displayName: input.displayName,
+          planId: input.planId,
+          startsOn: isoDate(input.startsOn),
+        };
+  const outcome = outcomeOf(
+    await readingGroup(request),
+    (data) => ("groupId" in data ? { groupId: data.groupId, journey: toJourney(data.journey) } : null),
+    CREATE_LINES,
+  );
+  if (outcome.kind === "ok") {
+    await settleJoined(outcome.data.journey);
+    track("reading_group_created", {});
+  }
+  return outcome;
+}
+
+// The name, plan and member count of the group a code invites to, and the group's id when the person is already in it.
+export async function previewGroup(code: string): Promise<GroupOutcome<ReadingGroupPreviewResponse>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.join.offline);
+  return outcomeOf(await readingGroup({ action: "preview", code }), (data) => data, JOIN_LINES);
+}
+
+// Joins the group a code invites to (Decision 4): the server links the person's journey on the group's plan, or starts one.
+export async function joinGroup(
+  code: string,
+  displayName: string,
+  today: CalendarDay,
+): Promise<GroupOutcome<{ groupId: string; journey: ReadingJourney }>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.join.offline);
+  // A plan started on this phone and not sent yet goes first, so the server links it instead of starting a second one.
+  await syncNow("mutation");
+  const outcome = outcomeOf(
+    await readingGroup({ action: "join", code, displayName, today: isoDate(today) }),
+    (data) => ("groupId" in data ? { groupId: data.groupId, journey: toJourney(data.journey) } : null),
+    JOIN_LINES,
+  );
+  if (outcome.kind === "ok") {
+    await settleJoined(outcome.data.journey);
+    track("reading_group_joined", {});
+  }
+  return outcome;
+}
+
+// A group created or joined: the journey and the groups on the phone, then the push token (or, on a phone that never answered,
+// the notification question on the group's screen).
+async function settleJoined(journey: ReadingJourney): Promise<void> {
+  await keepServerJourney(journey);
+  await refreshMyGroups(true);
+  void refreshReading(true);
+  void pushAfterJoin();
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the group's menu
+
+const CHANGE_LINES = { offline: copy.groups.post.actionOffline, failed: copy.groups.post.actionFailed };
+
+const done = (data: { ok: true } | object): true | null => ("ok" in data ? true : null);
+
+// Leaves a group; with `stop` ("Stop this plan") the person's unfinished journey on its plan goes too. Their posts stay. It
+// works while groups are closed too (a plan read with a group stopped then), and says nothing about the switch. A person already
+// out of the group (removed, or the group deleted: NOT_MEMBER, NOT_FOUND) has left it, and the answer is the same; a plan to stop
+// then stops as a plan read alone does, since the server kept it, read alone.
+export async function leaveGroup(groupId: string, stop: boolean): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(stop ? copy.reading.plan.stopOffline : copy.groups.post.actionOffline);
+  const outcome = outcomeOf(
+    await readingGroup(stop ? { action: "leave", groupId, stop: true } : { action: "leave", groupId }),
+    done,
+    CHANGE_LINES,
+    false,
+  );
+  const alreadyOut = outcome.kind === "error" && (outcome.code === "NOT_MEMBER" || outcome.code === "NOT_FOUND");
+  if (outcome.kind !== "ok" && !alreadyOut) return outcome;
+  spaces.delete(groupId);
+  try {
+    await groupDb.forgetGroup(groupId);
+  } catch {
+    // The database closed (sign-out).
+  }
+  if (alreadyOut && stop) {
+    for (const journey of await readJourneys()) {
+      if (journey.groupId === groupId && journey.finishedAt === null) await stopReadingJourney(journey.id);
+    }
+  }
+  await detachGroupJourneys(groupId, stop);
+  emitGroups();
+  void refreshReading(true);
+  recheckPush();
+  return { kind: "ok", data: true };
+}
+
+// The leader deletes the group: everyone's posts go, and every member reads on alone.
+export async function deleteGroup(groupId: string): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const outcome = outcomeOf(await readingGroup({ action: "delete", groupId }), done, CHANGE_LINES);
+  if (outcome.kind === "ok") {
+    spaces.delete(groupId);
+    await forgetGroupHere(groupId);
+  }
+  return outcome;
+}
+
+// The leader's other changes, and the person's name in every group. A screened name can answer heavy or refused.
+export async function changeGroup(
+  request:
+    | { action: "remove"; groupId: string; userId: string }
+    | { action: "hand-over"; groupId: string; userId: string }
+    | { action: "rename"; groupId: string; name: string }
+    | { action: "set-name"; displayName: string },
+): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const outcome = outcomeOf(await readingGroup(request), done, CHANGE_LINES);
+  if (outcome.kind === "ok") {
+    await refreshMyGroups(true);
+    emitGroups();
+  }
+  return outcome;
+}
+
+// The leader makes a new invitation code; the old link stops working.
+export async function newInviteCode(groupId: string): Promise<GroupOutcome<string>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const outcome = outcomeOf(
+    await readingGroup({ action: "new-code", groupId }),
+    (data) => data.inviteCode,
+    CHANGE_LINES,
+  );
+  if (outcome.kind === "ok") {
+    const space = spaces.get(groupId);
+    if (space !== undefined) spaces.set(groupId, { ...space, group: { ...space.group, inviteCode: outcome.data } });
+    emitGroups();
+  }
+  return outcome;
+}
+
+// The person's picture in their groups, read again from their account by the server (when the one shown is not their current
+// one). Quietly nothing when it cannot be had.
+export async function refreshMyPicture(): Promise<void> {
+  if (!canAsk()) return;
+  const result = await readingGroup({ action: "refresh-picture" });
+  if (result.ok) emitGroups();
+}
+
+// ---------------------------------------------------------------------------------------------------------------- posts
+
+const POST_LINES = { offline: copy.groups.post.offline, failed: copy.groups.post.failed, limit: copy.groups.post.limit };
+
+// A post, or a reply to a post of the same day. Heavy: the private sheet, nothing published or kept. Refused: the words stay.
+export async function sendPost(
+  groupId: string,
+  day: number,
+  body: string,
+  parentId: string | null,
+): Promise<GroupOutcome<GroupThreadPost>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.offline);
+  const request =
+    parentId === null
+      ? { action: "post" as const, groupId, day, body }
+      : { action: "post" as const, groupId, day, body, parentId };
+  const outcome = outcomeOf(
+    await groupPost(request),
+    (data) =>
+      "post" in data
+        ? {
+            id: data.post.id,
+            userId: data.post.userId,
+            day: data.post.day,
+            parentId: data.post.parentId,
+            body: data.post.body,
+            createdAt: data.post.createdAt,
+            hearts: 0,
+            hearted: false,
+          }
+        : null,
+    POST_LINES,
+  );
+  if (outcome.kind === "ok") {
+    const key = threadKey(groupId, day);
+    threads.set(key, [...(threads.get(key) ?? []), outcome.data]);
+    track("group_post_sent", {});
+  }
+  return outcome;
+}
+
+// The person's own post, or (for the leader) any post of the group. Its replies go with it.
+export async function deletePost(postId: string): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  return outcomeOf(await groupPost({ action: "delete", postId }), done, CHANGE_LINES);
+}
+
+// A heart given or taken back: the person's own row.
+export async function setHeart(postId: string, on: boolean): Promise<boolean> {
+  if (!canAsk()) return false;
+  const result = on ? await insertHeart(postId) : await deleteHeart(postId);
+  return result.ok;
+}
+
+// A report of a post or a member. The answer is the same whatever happened; the post leaves the reporter's thread at once.
+export async function report(
+  target: { groupId: string; postId: string } | { groupId: string; userId: string },
+  reason: GroupReportReason,
+): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const request =
+    "postId" in target
+      ? { action: "report" as const, groupId: target.groupId, postId: target.postId, reason }
+      : { action: "report" as const, groupId: target.groupId, userId: target.userId, reason };
+  return outcomeOf(await groupPost(request), done, CHANGE_LINES);
+}
+
+// A block: each one's posts leave the other's groups. Never told to the blocked person.
+export async function blockMember(groupId: string, userId: string): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const outcome = outcomeOf(await groupPost({ action: "block", groupId, userId }), done, CHANGE_LINES);
+  if (outcome.kind === "ok") emitGroups();
+  return outcome;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- sharing (prompt 48)
+
+// The person's four switches in a group (Decision 4), read when Sharing and notifications opens: online only.
+export async function readSharing(groupId: string): Promise<GroupOutcome<ReadingGroupSharingResponse>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  return outcomeOf(await readingGroup({ action: "sharing", groupId }), (data) => data, CHANGE_LINES);
+}
+
+// A switch changed at once; the server answers all four. A sharing switch turned on sends the phone's facts again (turning one
+// off cleared its fact on the server).
+export async function setSharing(
+  groupId: string,
+  change: Partial<ReadingGroupSharingResponse>,
+): Promise<GroupOutcome<ReadingGroupSharingResponse>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const outcome = outcomeOf(
+    await readingGroup({ action: "set-sharing", groupId, ...change }),
+    (data) => data,
+    CHANGE_LINES,
+  );
+  if (outcome.kind === "ok" && (change.shareFinishedDays === true || change.shareProgress === true)) {
+    forgetSentFacts(groupId);
+    void shareGroupFacts();
+  }
+  return outcome;
+}
+
+// An encouragement to a member (Decision 8): one of three fixed lines, never free text. The server keeps the limits: one in 24
+// hours to the same member (ENCOURAGED_RECENTLY), only to a member who welcomes it (NOT_WELCOME), and never to yourself, a
+// non-member or someone either of you blocked (NOT_FOUND, so a block is never told).
+export async function encourage(
+  groupId: string,
+  recipientId: string,
+  line: GroupEncouragementLine,
+): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const outcome = outcomeOf(await readingGroup({ action: "encourage", groupId, recipientId, line }), done, CHANGE_LINES);
+  if (outcome.kind === "ok") {
+    const space = spaces.get(groupId);
+    if (space !== undefined) {
+      const sentNow: GroupEncouragement = { userId: recipientId, line, sentAt: new Date().toISOString() };
+      spaces.set(groupId, { ...space, sent: [sentNow, ...space.sent] });
+    }
+    track("encouragement_sent", {});
+  }
+  return outcome;
+}
+
+// Profile's "Blocked people": null when it cannot be read (offline).
+export async function readBlocks(): Promise<UserBlock[] | null> {
+  if (!canAsk()) return null;
+  const result = await selectBlocks();
+  return result.ok ? result.data : null;
+}
+
+export async function unblock(blockedId: string): Promise<boolean> {
+  if (!canAsk()) return false;
+  const result = await deleteBlock(blockedId);
+  if (result.ok) emitGroups();
+  return result.ok;
+}

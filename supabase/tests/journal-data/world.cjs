@@ -406,6 +406,11 @@ function makeServer() {
       "read-bible": [],
       "read-plan": [],
       "read-bible-audio": [],
+      // Prompt 47: reading groups' two functions answer only what a check queues.
+      "reading-group": [],
+      "group-post": [],
+      // Prompt 48: the push token's function answers only what a check queues (the services/pushRegistration stand-in calls none).
+      "register-push": [],
       "delete-entry": [],
       "sync-subscription": [],
       "export-data": [],
@@ -430,7 +435,21 @@ function makeServer() {
     // journey's user_id is the token's (the column's default): the app never sends it. The fake keeps the table's rules: one
     // unfinished journey per plan (the partial unique index), at most three unfinished (the trigger's 23514), a tick only on the
     // caller's own journey (the foreign key), and the app's grants (insert id, plan_id and starts_on; update finished_at alone).
+    // Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): a journey also has group_id and year_one, which the app
+    // may insert only together, for a group the caller is a current member of, on the journey's plan, with year_one the year of
+    // the group's start (the insert policy); readingGroups holds the groups this check reads ({ id, plan_id, starts_on,
+    // members: [user ids] }).
     readingJourneys: [],
+    readingGroups: [],
+    // Prompt 47: what the group tables hold, in database shape, for the app's reads under row level security (groupRest).
+    // readingGroups' rows may also carry name, leader_id, invite_code and created_at; members is who is in the group now.
+    groupMembers: [],
+    groupPosts: [],
+    groupHearts: [],
+    userBlocks: [],
+    // Prompt 48 (supabase/migrations/20261219120000_group_sharing.sql): who encouraged whom, in database shape; a member row may
+    // also carry welcome_encouragement, finished_on and days_read (the three columns the app may read).
+    groupEncouragements: [],
     readingProgress: [],
     readingOpenLimit: 3,
     // 2026-11-18: Scholar is for Pro alone. The free plan and a free trial are refused by their plan, a trial with the day its
@@ -588,7 +607,10 @@ function makeServer() {
       return pgError(400, "PGRST102", "one row expected");
     }
     const row = rows[0];
-    const granted = table === "reading_journeys" ? ["id", "plan_id", "starts_on"] : ["journey_id", "day", "position", "read_at"];
+    const granted =
+      table === "reading_journeys"
+        ? ["id", "plan_id", "starts_on", "group_id", "year_one"]
+        : ["journey_id", "day", "position", "read_at"];
     const extra = Object.keys(row).filter((key) => !granted.includes(key));
     if (extra.length > 0) {
       state.violations.push(`grant: ${extra.join(", ")}`);
@@ -608,6 +630,18 @@ function makeServer() {
       if (open.some((kept) => kept.plan_id === row.plan_id)) {
         return pgError(409, "23505", 'duplicate key value violates unique constraint "reading_journeys_one_open_per_plan"');
       }
+      const groupId = row.group_id ?? null;
+      const yearOne = row.year_one ?? null;
+      const group = state.readingGroups.find((kept) => kept.id === groupId);
+      const allowed =
+        (groupId === null && yearOne === null) ||
+        (group !== undefined &&
+          group.plan_id === row.plan_id &&
+          Number(group.starts_on.slice(0, 4)) === yearOne &&
+          group.members.includes(sub));
+      if (!allowed) {
+        return pgError(403, "42501", 'new row violates row-level security policy for table "reading_journeys"');
+      }
       if (open.length >= state.readingOpenLimit) return pgError(400, "23514", "reading_journeys_open_limit");
       state.readingJourneys.push({
         id: row.id,
@@ -616,6 +650,8 @@ function makeServer() {
         starts_on: row.starts_on,
         created_at: stamp(clock.now),
         finished_at: null,
+        group_id: groupId,
+        year_one: yearOne,
       });
     } else {
       const day = row.day;
@@ -639,6 +675,123 @@ function makeServer() {
     }
     if ((headers.prefer ?? "").includes("return=representation")) state.violations.push(`insert ${table} asked for the row back`);
     return new Response(null, { status: 201 });
+  }
+
+  // Prompt 47: the group tables as supabase/migrations/20261218120000_reading_groups.sql grants and guards them. The app reads a
+  // group's content by the group, not by its own id, so these have no user filter rule; row level security decides instead:
+  // a group and its members for its current members (blocked people's rows hidden both ways), a post for its group's members
+  // unless hidden or blocked, a heart beside a post one can see, and one's own blocks. Columns outside the grants are refused.
+  const GROUP_GRANTS = {
+    reading_groups: ["id", "name", "plan_id", "starts_on", "leader_id", "invite_code", "created_at"],
+    reading_group_members: [
+      "group_id",
+      "user_id",
+      "display_name",
+      "picture_url",
+      "joined_at",
+      "left_at",
+      // Prompt 48: the welcome and the two facts are read as the name is; the three sharing switches are never granted.
+      "welcome_encouragement",
+      "finished_on",
+      "days_read",
+    ],
+    reading_group_posts: ["id", "group_id", "user_id", "day", "parent_id", "body", "created_at"],
+    reading_group_hearts: ["post_id", "user_id", "created_at"],
+    user_blocks: ["blocker_id", "blocked_id", "blocked_name", "created_at"],
+    group_encouragements: ["id", "group_id", "sender_id", "recipient_id", "line", "sent_at"],
+  };
+  const GROUP_TABLES = Object.keys(GROUP_GRANTS);
+  function groupRest(table, method, url, headers, body, sub) {
+    const params = [...url.searchParams.entries()];
+    const inGroup = (groupId) => state.readingGroups.some((group) => group.id === groupId && group.members.includes(sub));
+    const blocked = (other) =>
+      state.userBlocks.some(
+        (row) => (row.blocker_id === sub && row.blocked_id === other) || (row.blocker_id === other && row.blocked_id === sub),
+      );
+    const seenPost = (post) => post.hidden_at == null && inGroup(post.group_id) && !blocked(post.user_id);
+    const visible = {
+      reading_groups: () => state.readingGroups.filter((group) => inGroup(group.id)),
+      reading_group_members: () =>
+        state.groupMembers.filter((row) => row.user_id === sub || (inGroup(row.group_id) && !blocked(row.user_id))),
+      reading_group_posts: () => state.groupPosts.filter(seenPost),
+      reading_group_hearts: () =>
+        state.groupHearts.filter((heart) => state.groupPosts.some((post) => post.id === heart.post_id && seenPost(post))),
+      user_blocks: () => state.userBlocks.filter((row) => row.blocker_id === sub),
+      // Prompt 48: an encouragement one sent or received, in a group one is in now, unless the other person is blocked either way.
+      group_encouragements: () =>
+        state.groupEncouragements.filter(
+          (row) =>
+            inGroup(row.group_id) &&
+            ((row.sender_id === sub && !blocked(row.recipient_id)) || (row.recipient_id === sub && !blocked(row.sender_id))),
+        ),
+    }[table]();
+    if (method === "POST") {
+      if (table !== "reading_group_hearts") {
+        state.violations.push(`insert ${table}`);
+        return pgError(403, "42501", `permission denied for table ${table}`);
+      }
+      const extra = Object.keys(body ?? {}).filter((key) => key !== "post_id");
+      if (extra.length > 0) {
+        state.violations.push(`grant: ${extra.join(", ")}`);
+        return pgError(403, "42501", "permission denied for table reading_group_hearts");
+      }
+      const post = state.groupPosts.find((row) => row.id === body.post_id);
+      if (post === undefined || !seenPost(post)) {
+        return pgError(403, "42501", 'new row violates row-level security policy for table "reading_group_hearts"');
+      }
+      if (state.groupHearts.some((row) => row.post_id === body.post_id && row.user_id === sub)) {
+        return pgError(409, "23505", 'duplicate key value violates unique constraint "reading_group_hearts_pkey"');
+      }
+      state.groupHearts.push({ post_id: body.post_id, user_id: sub, created_at: stamp(clock.now) });
+      return new Response(null, { status: 201 });
+    }
+    const matched = applyFilters(visible, params);
+    if (method === "DELETE") {
+      if (table === "reading_group_hearts") {
+        state.groupHearts = state.groupHearts.filter((row) => !(matched.includes(row) && row.user_id === sub));
+      } else if (table === "user_blocks") {
+        state.userBlocks = state.userBlocks.filter((row) => !(matched.includes(row) && row.blocker_id === sub));
+      } else {
+        state.violations.push(`delete ${table}`);
+        return pgError(403, "42501", `permission denied for table ${table}`);
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (method !== "GET" && method !== "HEAD") {
+      state.violations.push(`${method} ${table}`);
+      return pgError(403, "42501", `permission denied for table ${table}`);
+    }
+    const columns = (url.searchParams.get("select") ?? "").split(",").map((column) => column.trim());
+    const filtered = params.filter(([key]) => !["select", "order", "limit", "offset"].includes(key)).map(([key]) => key);
+    const refused = [...columns, ...filtered].filter((column) => column === "*" || !GROUP_GRANTS[table].includes(column));
+    if (refused.length > 0) {
+      state.violations.push(`${table}: not granted ${refused.join(", ")}`);
+      return pgError(403, "42501", `permission denied for table ${table}`);
+    }
+    const rows = [...matched];
+    const order = url.searchParams.get("order");
+    if (order !== null) {
+      const keys = order.split(",").map((part) => {
+        const [column, direction = "asc"] = part.split(".");
+        return { column, sign: direction === "desc" ? -1 : 1 };
+      });
+      rows.sort((a, b) => {
+        for (const { column, sign } of keys) {
+          if (a[column] < b[column]) return -sign;
+          if (a[column] > b[column]) return sign;
+        }
+        return 0;
+      });
+    }
+    const total = rows.length;
+    const limit = url.searchParams.get("limit");
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const page = limit === null ? rows.slice(offset) : rows.slice(offset, offset + Number(limit));
+    const range = total === 0 ? "*/0" : `0-${page.length - 1}/${total}`;
+    const counted = (headers.prefer ?? "").includes("count=exact");
+    if (method === "HEAD") return new Response(null, { status: 200, headers: counted ? { "content-range": range } : {} });
+    const result = page.map((row) => Object.fromEntries(columns.map((column) => [column, row[column] ?? null])));
+    return json(200, result, counted ? { "content-range": range } : {});
   }
 
   async function rest(table, method, url, headers, body, sub) {
@@ -1165,6 +1318,10 @@ function makeServer() {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : null;
     state.requests.push({ method, path: url.pathname, search: url.search, headers, body });
     if (state.offline) throw new TypeError("Network request failed");
+    // A check's own answer for one request (prompt 47: a finish that fails once, to show the next group journey's start waits
+    // behind it). It answers a Response, or nothing to let the request through.
+    const forced = state.forceResponse?.({ method, path: url.pathname, search: url.search, body });
+    if (forced) return forced;
     if (headers.apikey !== PUBLISHABLE_KEY) state.violations.push("the publishable key was not sent as apikey");
     const bearer = (headers.authorization ?? "").replace(/^Bearer /, "");
     if (bearer === PUBLISHABLE_KEY) state.violations.push("the publishable key was sent as the bearer token");
@@ -1288,6 +1445,9 @@ function makeServer() {
       "reading_journeys",
       "reading_progress",
     ];
+    for (const table of GROUP_TABLES) {
+      if (url.pathname === `/rest/v1/${table}`) return groupRest(table, method, url, headers, body, sub);
+    }
     for (const table of tables) {
       if (url.pathname === `/rest/v1/${table}`) {
         const scripted = state.rest[table].shift();
@@ -1345,6 +1505,8 @@ function makeLiveWorld({
   aiPermission = "fake",
   scholarPlayer = "fake",
   readingPlayer = "fake",
+  pushRegistration = "fake",
+  groupFacts = "fake",
 } = {}) {
   const sqlite = offline.makeSqlite();
   const secure = offline.makeSecureStore();
@@ -1444,13 +1606,14 @@ function makeLiveWorld({
     };
   }
   // Prompt 46: the day's readings' player needs expo-audio's playlist and expo-file-system, which plain Node cannot load. A
-  // stand-in counts what recorder.ts, talkAudio.ts and account.ts ask of it (supabase/tests/reading-plans/listen.cjs runs the
+  // stand-in counts what recorder.ts, talkAudio.ts and account.ts ask of it, and keeps each day a card asks it to start
+  // (useReadingPlans' listenToDay; supabase/tests/reading-plans/listen.cjs runs the
   // real player with readingPlayer: "real" and fakes of its own).
-  const readingAudio = { pauses: 0, stops: 0, clears: 0 };
+  const readingAudio = { pauses: 0, stops: 0, clears: 0, starts: [] };
   if (readingPlayer === "fake") {
     fakes["@/services/readingPlayer"] = {
       __esModule: true,
-      startReadings: async () => undefined,
+      startReadings: async (input) => void readingAudio.starts.push(input),
       pauseReadings: () => void (readingAudio.pauses += 1),
       stopReadings: () => void (readingAudio.stops += 1),
       clearReadingAudio: async () => void (readingAudio.clears += 1),
@@ -1509,6 +1672,38 @@ function makeLiveWorld({
     clearReadingReminder: async () => void (readingReminderCalls.cleared += 1),
     startReadingReminder: () => () => undefined,
   };
+  // Prompt 48: the push token needs expo-notifications and expo-constants behind services/notifications.ts, which plain Node
+  // cannot load (supabase/tests/notifications checks the real service with pushRegistration: "real"). A stand-in records what
+  // the groups, sign-out and the session ask of it, in order.
+  const pushCalls = [];
+  if (pushRegistration === "fake") {
+    fakes["@/services/pushRegistration"] = {
+      __esModule: true,
+      startPushRegistration: () => {
+        pushCalls.push("start");
+        return () => void pushCalls.push("stop");
+      },
+      pushAfterJoin: async () => void pushCalls.push("after join"),
+      allowGroupNotifications: async () => void pushCalls.push("allow"),
+      pushGroupsRead: (count) => void pushCalls.push(`groups read ${count}`),
+      removePushTokenAtSignOut: async () => void pushCalls.push("sign out"),
+    };
+  }
+  // Prompt 48: a member's two facts are worked out from the reading plans and sent by services/groupFacts. A stand-in records
+  // when they are asked to go and which group's are forgotten (supabase/tests/reading-groups checks the real service with
+  // groupFacts: "real").
+  const factsCalls = [];
+  if (groupFacts === "fake") {
+    fakes["@/services/groupFacts"] = {
+      __esModule: true,
+      shareGroupFacts: async () => void factsCalls.push("share"),
+      forgetSentFacts: (groupId) => void factsCalls.push(`forget ${groupId}`),
+      startGroupFacts: () => {
+        factsCalls.push("start");
+        return () => void factsCalls.push("stop");
+      },
+    };
+  }
   // 2026-11-20: the picture of the Today tab's word card needs expo-file-system and react-native, which plain Node cannot load
   // (supabase/tests/share-card checks the real service). Sign-out only deletes the pictures, so a stand-in counts that, and no
   // picture can be made here, as in Expo Go.
@@ -1554,6 +1749,8 @@ function makeLiveWorld({
     talkAudio,
     trialReminderCalls,
     readingReminderCalls,
+    pushCalls,
+    factsCalls,
     wordPictures,
     affirmationRequests: () => affirmationRequests,
     calendarChanged: () => [...calendarListeners].forEach((listener) => listener()),

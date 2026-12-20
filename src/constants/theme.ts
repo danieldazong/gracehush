@@ -138,6 +138,13 @@ export const gradients = {
     colors: [`${colors.plumDeep}00`, `${colors.plumDeep}00`, `${colors.plumDeep}B8`, `${colors.plumDeep}EB`, `${colors.plumDeep}F5`],
     locations: [0, 0.26, 0.4, 0.54, 1],
   },
+  // The Bible tab's hero (2026-12-18): the reading plans' painting shows clear in its top 40% and melts into the card's plum-deep
+  // (85% at 69% of the height, solid at the foot, so the picture runs into the card with no edge). Measured on the shipped picture
+  // at 288, 343 and 408 wide: the eyebrow (70% white) at 5.2:1 or better on the brightest pixel under it, the title at 10.2:1.
+  readingHeroFade: {
+    colors: [`${colors.plumDeep}00`, `${colors.plumDeep}00`, `${colors.plumDeep}D9`, colors.plumDeep],
+    locations: [0, 0.4, 0.69, 1],
+  },
   // The plan tag on the profile picture (2026-11-19, PlanTag): a body lit from above (plum to plum-deep for Pro and a trial,
   // blush to petal for Free) and a white shine over its top 60%, which with the rim and the drop shadow make the pill read as a
   // raised, glossy chip.

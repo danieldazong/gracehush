@@ -11,6 +11,7 @@
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.gracehush.app",
       "usesAppleSignIn": true,
+      "associatedDomains": ["applinks:gracehush.com"],
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "UIStatusBarStyle": "UIStatusBarStyleLightContent",
@@ -64,7 +65,7 @@
         {
           "icon": "./assets/images/notification-icon.png",
           "color": "#5B3A5E",
-          "enableRemoteNotifications": false
+          "enableRemoteNotifications": true
         }
       ],
       "@livekit/react-native-expo-plugin",

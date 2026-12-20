@@ -6,10 +6,13 @@ import {
   DELETE_ACCOUNT_TIMEOUT_MS,
   DELETE_ENTRY_TIMEOUT_MS,
   EXPORT_DATA_TIMEOUT_MS,
+  GROUP_POST_TIMEOUT_MS,
   PROCESS_ENTRY_TIMEOUT_MS,
   READ_BIBLE_TIMEOUT_MS,
   READ_BIBLE_AUDIO_TIMEOUT_MS,
   READ_PLAN_TIMEOUT_MS,
+  READING_GROUP_TIMEOUT_MS,
+  REGISTER_PUSH_TIMEOUT_MS,
   SCHOLAR_SPEAK_TIMEOUT_MS,
   SCHOLAR_SPOKEN_TURN_TIMEOUT_MS,
   SCHOLAR_TURN_TIMEOUT_MS,
@@ -30,6 +33,10 @@ import type {
   DeleteEntryResponse,
   Devotional,
   ExportDataResponse,
+  GroupJourney,
+  GroupPostDoneResponse,
+  GroupPostRequest,
+  GroupPostResponse,
   JournalEntry,
   Prayer,
   ProcessEntryRequest,
@@ -38,6 +45,15 @@ import type {
   ReadBibleAudioResponse,
   ReadBibleRequest,
   ReadBibleResponse,
+  ReadingGroupCodeResponse,
+  ReadingGroupDoneResponse,
+  ReadingGroupJoinedResponse,
+  ReadingGroupPictureResponse,
+  ReadingGroupPreviewResponse,
+  ReadingGroupOkResponse,
+  ReadingGroupRequest,
+  ReadingGroupSharingResponse,
+  ReadingGroupStatusResponse,
   ReadPlanRequest,
   ReadPlanResponse,
   ScholarBlock,
@@ -53,19 +69,23 @@ import type {
   ScholarVoiceLimits,
   ScholarVoiceStartRequest,
   ScholarVoiceStartResponse,
+  RegisterPushRequest,
+  RegisterPushResponse,
   Scripture,
   SyncSubscriptionResponse,
 } from "@/types";
 import { affirmationPosition } from "@/utils/affirmationOrder";
 import { readAffirmationVerse } from "@/utils/affirmationVerse";
 import { readBlocks } from "@/utils/bible";
+import { readInviteCode } from "@/utils/groupCode";
 import { readPlanResponse } from "@/utils/planFile";
 import { NO_SESSION_ERROR_NAME } from "@/utils/supabaseErrors";
 
 // The only code that calls the Edge Functions (step 25, delete-entry since step 29b, sync-subscription since step 30, export-data
 // and delete-account since step 31, add-affirmation since 2026-11-09, Scholar's scholar-turn and scholar-speak since step 38,
 // the live talk's scholar-voice-start and scholar-voice-end since step 39, the Bible tab's read-bible since prompt 43, the
-// reading plans' read-plan since prompt 45 and the readings' read-bible-audio since prompt 46).
+// reading plans' read-plan since prompt 45, the readings' read-bible-audio since prompt 46, the reading groups'
+// reading-group and group-post since prompt 47, and the push token's register-push since prompt 48).
 // supabase-js sends the Clerk session token as the bearer token by itself (the accessToken option of
 // src/services/supabaseClient.ts), so nothing here builds an Authorization
 // header or asks Clerk for a token. Every call answers with data or with a failure that carries the HTTP status and a
@@ -89,7 +109,10 @@ export type FunctionName =
   | "scholar-voice-end"
   | "read-bible"
   | "read-plan"
-  | "read-bible-audio";
+  | "read-bible-audio"
+  | "reading-group"
+  | "group-post"
+  | "register-push";
 
 export type FunctionResult<T> =
   | { ok: true; data: T }
@@ -429,6 +452,9 @@ async function callFunction<T>(
     | ScholarVoiceEndRequest
     | ReadBibleRequest
     | ReadPlanRequest
+    | ReadingGroupRequest
+    | GroupPostRequest
+    | RegisterPushRequest
     | Record<string, never>,
   timeout: number,
   isValid: (value: unknown) => value is T,
@@ -514,6 +540,149 @@ function isReadBibleAudioResponse(value: unknown): value is ReadBibleAudioRespon
 // downloads at once (services/readingPlayer.ts). The reading is named by its place in the plan, never by a range.
 export function readBibleAudio(request: ReadBibleAudioRequest): Promise<FunctionResult<ReadBibleAudioResponse>> {
   return callFunction("read-bible-audio", request, READ_BIBLE_AUDIO_TIMEOUT_MS, isReadBibleAudioResponse);
+}
+
+// ---- reading groups (prompt 47) ------------------------------------------------------------------------------------------
+
+
+// A screened write's two private answers: a heavy moment (with the help line the screening chose) or a refusal.
+function isScreenedRefusal(value: Record<string, unknown>): boolean {
+  if (value.heavy === true) return typeof value.helpKind === "string" && HELP_KINDS.includes(value.helpKind);
+  return value.refused === true;
+}
+
+function isGroupJourney(value: unknown): value is GroupJourney {
+  if (!isRecord(value)) return false;
+  const { id, planId, startsOn, createdAt, finishedAt, groupId, yearOne } = value;
+  return (
+    isString(id) &&
+    isString(planId) &&
+    isString(startsOn) &&
+    isString(createdAt) &&
+    isNullableString(finishedAt) &&
+    isNullableString(groupId) &&
+    (yearOne === null || (typeof yearOne === "number" && Number.isInteger(yearOne)))
+  );
+}
+
+const isGroupStatus = (value: unknown): value is ReadingGroupStatusResponse =>
+  isRecord(value) && typeof value.enabled === "boolean";
+
+const isGroupJoined = (value: unknown): value is ReadingGroupJoinedResponse =>
+  isRecord(value) && (isScreenedRefusal(value) || (isString(value.groupId) && isGroupJourney(value.journey)));
+
+const isGroupPreview = (value: unknown): value is ReadingGroupPreviewResponse =>
+  isRecord(value) &&
+  isString(value.name) &&
+  isString(value.planId) &&
+  typeof value.members === "number" &&
+  Number.isInteger(value.members) &&
+  value.members >= 0 &&
+  isNullableString(value.groupId);
+
+const isGroupCode = (value: unknown): value is ReadingGroupCodeResponse =>
+  isRecord(value) && isString(value.inviteCode) && readInviteCode(value.inviteCode) === value.inviteCode;
+
+const isGroupPicture = (value: unknown): value is ReadingGroupPictureResponse =>
+  isRecord(value) &&
+  (value.pictureUrl === null || (isString(value.pictureUrl) && value.pictureUrl.startsWith("https://")));
+
+const isGroupDone = (value: unknown): value is ReadingGroupDoneResponse =>
+  isRecord(value) && (value.ok === true || isScreenedRefusal(value));
+
+function isGroupPost(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { id, groupId, userId, day, parentId, body, createdAt } = value;
+  return (
+    isString(id) &&
+    isString(groupId) &&
+    isString(userId) &&
+    typeof day === "number" &&
+    Number.isInteger(day) &&
+    isNullableString(parentId) &&
+    isString(body) &&
+    isString(createdAt)
+  );
+}
+
+const isPostSent = (value: unknown): value is GroupPostResponse =>
+  isRecord(value) && (isScreenedRefusal(value) || isGroupPost(value.post));
+
+const isPostDone = (value: unknown): value is GroupPostDoneResponse => isRecord(value) && value.ok === true;
+
+// Prompt 48: a member's four switches in a group (sharing, set-sharing), and the plain { ok: true } of progress, encourage and
+// register-push.
+const isGroupSharing = (value: unknown): value is ReadingGroupSharingResponse =>
+  isRecord(value) &&
+  typeof value.shareFinishedDays === "boolean" &&
+  typeof value.shareProgress === "boolean" &&
+  typeof value.welcomeEncouragement === "boolean" &&
+  typeof value.notificationsOn === "boolean";
+
+const isOk = (value: unknown): value is { ok: true } => isRecord(value) && value.ok === true;
+
+type GroupChange = Extract<ReadingGroupRequest, { action: "leave" | "remove" | "hand-over" | "rename" | "delete" | "set-name" }>;
+
+// reading-group (prompt 47): the switch's answer, creating and joining (a journey, or a heavy or refused name), a preview by code,
+// a new code, the picture read again, and the changes that answer `{ ok: true }` (or, for a name, heavy or refused). Prompt 48:
+// a member's switches read and written, the phone's two facts and an encouragement.
+export function readingGroup(request: { action: "status" }): Promise<FunctionResult<ReadingGroupStatusResponse>>;
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "create" | "join" }>,
+): Promise<FunctionResult<ReadingGroupJoinedResponse>>;
+export function readingGroup(request: { action: "preview"; code: string }): Promise<FunctionResult<ReadingGroupPreviewResponse>>;
+export function readingGroup(request: { action: "new-code"; groupId: string }): Promise<FunctionResult<ReadingGroupCodeResponse>>;
+export function readingGroup(request: { action: "refresh-picture" }): Promise<FunctionResult<ReadingGroupPictureResponse>>;
+export function readingGroup(request: GroupChange): Promise<FunctionResult<ReadingGroupDoneResponse>>;
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "sharing" | "set-sharing" }>,
+): Promise<FunctionResult<ReadingGroupSharingResponse>>;
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "progress" | "encourage" }>,
+): Promise<FunctionResult<ReadingGroupOkResponse>>;
+export function readingGroup(request: ReadingGroupRequest): Promise<FunctionResult<unknown>> {
+  const isValid = (value: unknown): value is unknown => {
+    switch (request.action) {
+      case "status":
+        return isGroupStatus(value);
+      case "create":
+      case "join":
+        return isGroupJoined(value);
+      case "preview":
+        return isGroupPreview(value);
+      case "new-code":
+        return isGroupCode(value);
+      case "refresh-picture":
+        return isGroupPicture(value);
+      case "sharing":
+      case "set-sharing":
+        return isGroupSharing(value);
+      case "progress":
+      case "encourage":
+        return isOk(value);
+      default:
+        return isGroupDone(value);
+    }
+  };
+  return callFunction("reading-group", request, READING_GROUP_TIMEOUT_MS, isValid);
+}
+
+// group-post (prompt 47): a post or a reply (saved, or heavy or refused), and a delete, a report or a block.
+export function groupPost(
+  request: Extract<GroupPostRequest, { action: "post" }>,
+): Promise<FunctionResult<GroupPostResponse>>;
+export function groupPost(
+  request: Extract<GroupPostRequest, { action: "delete" | "report" | "block" }>,
+): Promise<FunctionResult<GroupPostDoneResponse>>;
+export function groupPost(request: GroupPostRequest): Promise<FunctionResult<unknown>> {
+  const isValid = (value: unknown): value is unknown => (request.action === "post" ? isPostSent(value) : isPostDone(value));
+  return callFunction("group-post", request, GROUP_POST_TIMEOUT_MS, isValid);
+}
+
+// register-push (prompt 48): the phone's push token saved for the account (kept only while it is in a reading group) or removed.
+// The token is never logged: the dev panel sees the name, the status and the code (getLastFunctionCall).
+export function registerPush(request: RegisterPushRequest): Promise<FunctionResult<RegisterPushResponse>> {
+  return callFunction("register-push", request, REGISTER_PUSH_TIMEOUT_MS, isOk);
 }
 
 // confirm-scripture (step 20): the passage of one reflection, read again from the Bible.
