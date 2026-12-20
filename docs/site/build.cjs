@@ -2,21 +2,42 @@
 //
 //   node docs/site/build.cjs ["November 4, 2026"]      (the optional argument is the effective date, today's date if left out)
 //
-// - Sources: docs/privacy-policy.md, docs/terms-of-use.md and docs/site/{home,support,delete-account,scholar-safety,not-found}.md.
+// - Sources: docs/privacy-policy.md, docs/terms-of-use.md and docs/site/{home,support,delete-account,scholar-safety,not-found}.md, and the
+//   reading groups' join page, whose few lines are JOIN_PAGE below.
 // - {{COMPANY_NAME}} and {{COMPANY_ADDRESS}} come from docs/site/facts.json, which is git-ignored: the company's details are on the published
 //   pages and stay out of the public repository, and out of the site/ folder too, so uploading site/ publishes nothing but the pages.
-//   {{SUPPORT_EMAIL}} comes from src/constants/app.ts, so the app and the pages never disagree. {{SITE}}, {{DATE}} and {{YEAR}} are set here.
-// - Output: site/index.html, site/{privacy,terms,support,delete-account,scholar-safety}/index.html, site/404.html and site/logo-mark.png. Every page is plain HTML with
-//   its style inline: no script, no cookie, no analytics and no request to another site. Upload the site/ folder to any static host.
+//   {{SUPPORT_EMAIL}} and {{APP_STORE_URL}} come from src/constants/app.ts, so the app and the pages never disagree; the build stops while
+//   APP_STORE_URL is null (it waits for the App Store number, prompt 47). {{SITE}}, {{DATE}} and {{YEAR}} are set here.
+// - The Apple Team ID (appleTeamId in facts.json) goes only into the two association files below. The build stops when it is missing or is
+//   not 10 capital letters and digits, and when git finds it in any file git tracks or would track (it names the files, never the ID).
+// - Output: site/index.html, site/{privacy,terms,support,delete-account,scholar-safety,join}/index.html, site/404.html and site/logo-mark.png.
+//   Every page is plain HTML with its style inline: no script (the build stops if a page has one), no cookie, no analytics and no request to
+//   another site. For the reading groups' invitation links (prompt 47), which open GraceHush on an iPhone that has it (a universal link):
+//   site/_redirects (every /join/{code} shows the join page, and Apple's address of the association file serves its second copy),
+//   site/.well-known/apple-app-site-association and the same JSON as site/apple-app-site-association.json (in case an upload leaves out the
+//   dot folder), naming the app (the Team ID and app.json's bundle id) and the paths it opens (/join/*), and site/_headers (both copies served
+//   as application/json). Upload the site/ folder to Cloudflare Pages, which reads _redirects and _headers.
 // - It writes nothing while a {{token}}, a TODO or an example.com address is left in a page.
 //
-// docs/site/facts.json: { "companyName": "...", "companyAddress": "..." }
+// docs/site/facts.json: { "companyName": "...", "companyAddress": "...", "appleTeamId": "..." }
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const OUT = path.join(ROOT, "site");
 const SITE = "https://gracehush.com";
+
+// Where a reading group's invitation link (https://gracehush.com/join/{code}) lands when GraceHush is not on the phone. No page
+// has a script, so this one cannot read the code from its address: the invitation message carries the code.
+const JOIN_PAGE = `# You’re invited to read the Bible together
+
+Someone invited you to a private reading group on GraceHush.
+
+**[Get GraceHush on the App Store]({{APP_STORE_URL}})**
+
+Once GraceHush is on your iPhone, tap your invitation link again, or open GraceHush, tap Join a group on the Bible tab and enter the invitation code from your message.
+`;
 
 const PAGES = [
   { src: "docs/site/home.md", out: "index.html", title: "GraceHush", description: "A private audio prayer journal: speak or write what you are carrying and get a Bible passage, a short spoken devotional and three gentle affirmations.", home: true },
@@ -25,6 +46,7 @@ const PAGES = [
   { src: "docs/site/support.md", out: "support/index.html", title: "Support", description: "Help with GraceHush: deleting your account, exporting your journal, subscriptions and more." },
   { src: "docs/site/delete-account.md", out: "delete-account/index.html", title: "Delete your account", description: "How to delete your GraceHush account, in the app or by email." },
   { src: "docs/site/scholar-safety.md", out: "scholar-safety/index.html", title: "Scholar and hard moments", description: "What Scholar, GraceHush’s AI Bible companion, does when a message shows you may be in danger, and what it does not do." },
+  { source: JOIN_PAGE, name: "JOIN_PAGE (docs/site/build.cjs)", out: "join/index.html", title: "Join a reading group", description: "You’re invited to a private Bible reading group on GraceHush.", hidden: true },
   { src: "docs/site/not-found.md", out: "404.html", title: "Page not found", description: "This page does not exist.", hidden: true },
 ];
 
@@ -36,16 +58,33 @@ function fail(message) {
 // The company's details.
 const factsPath = path.join(__dirname, "facts.json");
 if (!fs.existsSync(factsPath)) {
-  fail(`${path.relative(ROOT, factsPath)} is missing. Create it with {"companyName": "...", "companyAddress": "..."} (the file is git-ignored).`);
+  fail(`${path.relative(ROOT, factsPath)} is missing. Create it with {"companyName": "...", "companyAddress": "...", "appleTeamId": "..."} (the file is git-ignored).`);
 }
 const facts = JSON.parse(fs.readFileSync(factsPath, "utf8"));
-for (const key of ["companyName", "companyAddress"]) {
+for (const key of ["companyName", "companyAddress", "appleTeamId"]) {
   if (typeof facts[key] !== "string" || facts[key].trim() === "") fail(`${key} is missing from docs/site/facts.json`);
 }
+// Never printed: a message names the key, not the value.
+const teamId = facts.appleTeamId.trim();
+if (!/^[A-Z0-9]{10}$/.test(teamId)) fail("appleTeamId in docs/site/facts.json is not a 10-character Apple Team ID (capital letters and digits)");
 
 const appSource = fs.readFileSync(path.join(ROOT, "src/constants/app.ts"), "utf8");
 const email = /export const SUPPORT_EMAIL = "([^"]+)"/.exec(appSource)?.[1];
 if (!email) fail("SUPPORT_EMAIL was not found in src/constants/app.ts");
+const appStore = /export const APP_STORE_URL\b\s*(?::[^=]*)?=\s*(null|"([^"]*)")\s*;/.exec(appSource);
+if (!appStore) fail("APP_STORE_URL was not found in src/constants/app.ts");
+if (appStore[1] === "null") fail("APP_STORE_URL in src/constants/app.ts is still null: the join page links to the App Store page (prompt 47, A2)");
+const appStoreUrl = appStore[2];
+if (!/^https:\/\/apps\.apple\.com\/[^\s"<>()]+$/.test(appStoreUrl)) fail("APP_STORE_URL in src/constants/app.ts is not an https://apps.apple.com/ address");
+
+const bundleId = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8").replace(/^\uFEFF/, ""))?.expo?.ios?.bundleIdentifier;
+if (typeof bundleId !== "string" || !/^[A-Za-z0-9.-]+$/.test(bundleId)) fail("expo.ios.bundleIdentifier was not found in app.json");
+
+// The Team ID lives in facts.json and site/ alone, both git-ignored. It must never reach the public repository: the build stops when git
+// finds it in a file it tracks, or in an untracked file it does not ignore (one that could be committed next).
+const leak = spawnSync("git", ["grep", "-l", "-F", "--untracked", "-e", teamId, "--", "."], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+if (leak.status === 0) fail(`the Apple Team ID from facts.json is in a file git tracks or would track. Take it out of: ${leak.stdout.trim().split("\n").join(", ")}`);
+if (leak.status !== 1) fail("git could not look for the Apple Team ID in the repository (run the build inside the repository, with git installed)");
 
 const date = process.argv[2] ?? new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
 const year = /\d{4}/.exec(date)?.[0] ?? String(new Date().getFullYear());
@@ -53,6 +92,7 @@ const tokens = {
   COMPANY_NAME: facts.companyName.trim(),
   COMPANY_ADDRESS: facts.companyAddress.trim(),
   SUPPORT_EMAIL: email,
+  APP_STORE_URL: appStoreUrl,
   SITE,
   DATE: date,
   YEAR: year,
@@ -183,14 +223,33 @@ ${body}
 
 // Everything is checked before anything is written.
 const built = PAGES.map((entry) => {
-  const source = fs.readFileSync(path.join(ROOT, entry.src), "utf8");
-  return { entry, html: page(entry, markdown(fill(source, entry.src))) };
+  const source = entry.src ? fs.readFileSync(path.join(ROOT, entry.src), "utf8") : entry.source;
+  return { entry, html: page(entry, markdown(fill(source, entry.src ?? entry.name))) };
 });
+for (const { entry, html } of built) {
+  if (/<script/i.test(html)) fail(`${entry.out}: a page has a script, and no page may have one`);
+}
+
+// The invitation links (prompt 47). Apple reads the association file at /.well-known/apple-app-site-association (its own copy, from its
+// CDN), and GraceHush opens every https://gracehush.com/join/... link on an iPhone that has it; any other browser gets the join page.
+// The join rule serves /join/ in place: Pages sends /join/index.html on to /join/, so a rule aimed at it answered 404 (2026-12-19).
+const association = JSON.stringify({ applinks: { details: [{ appIDs: [`${teamId}.${bundleId}`], components: [{ "/": "/join/*" }] }] } });
+const files = [
+  ["_redirects", "/join/* /join/ 200\n/.well-known/apple-app-site-association /apple-app-site-association.json 200\n"],
+  ["_headers", "/.well-known/apple-app-site-association\n  Content-Type: application/json\n/apple-app-site-association.json\n  Content-Type: application/json\n"],
+  [".well-known/apple-app-site-association", association],
+  ["apple-app-site-association.json", association],
+];
 
 for (const { entry, html } of built) {
   const file = path.join(OUT, entry.out);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, html);
 }
+for (const [name, text] of files) {
+  const file = path.join(OUT, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
 fs.copyFileSync(path.join(ROOT, "assets/images/logo-mark.png"), path.join(OUT, "logo-mark.png"));
-console.log(`built ${built.length} pages into site/ (effective date: ${date})`);
+console.log(`built ${built.length} pages and the invitation links' ${files.length} files into site/ (effective date: ${date})`);
