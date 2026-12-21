@@ -33,6 +33,8 @@ import type {
   DeleteEntryResponse,
   Devotional,
   ExportDataResponse,
+  FoundGroup,
+  GroupJoinRequest,
   GroupJourney,
   GroupPostDoneResponse,
   GroupPostRequest,
@@ -45,13 +47,17 @@ import type {
   ReadBibleAudioResponse,
   ReadBibleRequest,
   ReadBibleResponse,
+  ReadingGroupAnswerResponse,
+  ReadingGroupAskResponse,
   ReadingGroupCodeResponse,
   ReadingGroupDoneResponse,
+  ReadingGroupFindResponse,
   ReadingGroupJoinedResponse,
   ReadingGroupPictureResponse,
   ReadingGroupPreviewResponse,
   ReadingGroupOkResponse,
   ReadingGroupRequest,
+  ReadingGroupRequestsResponse,
   ReadingGroupSharingResponse,
   ReadingGroupStatusResponse,
   ReadPlanRequest,
@@ -565,20 +571,84 @@ function isGroupJourney(value: unknown): value is GroupJourney {
   );
 }
 
+// Prompt 50 added `discoverable` to the status and four fields to a preview. A server from before it answers without them, so
+// each may be missing: the status then reads the second switch as off, and a preview as an invitation-only group with no
+// leader's name, no description and no request (normalized in readingGroup). A field that is there must have its shape.
 const isGroupStatus = (value: unknown): value is ReadingGroupStatusResponse =>
-  isRecord(value) && typeof value.enabled === "boolean";
+  isRecord(value) &&
+  typeof value.enabled === "boolean" &&
+  (value.discoverable === undefined || typeof value.discoverable === "boolean");
 
 const isGroupJoined = (value: unknown): value is ReadingGroupJoinedResponse =>
   isRecord(value) && (isScreenedRefusal(value) || (isString(value.groupId) && isGroupJourney(value.journey)));
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const GROUP_JOIN_RULES: readonly unknown[] = ["invite", "request", "anyone"];
 
 const isGroupPreview = (value: unknown): value is ReadingGroupPreviewResponse =>
   isRecord(value) &&
   isString(value.name) &&
   isString(value.planId) &&
-  typeof value.members === "number" &&
-  Number.isInteger(value.members) &&
-  value.members >= 0 &&
-  isNullableString(value.groupId);
+  isCount(value.members) &&
+  isNullableString(value.groupId) &&
+  (value.leaderName === undefined || isNullableString(value.leaderName)) &&
+  (value.description === undefined || isNullableString(value.description)) &&
+  (value.joinRule === undefined || GROUP_JOIN_RULES.includes(value.joinRule)) &&
+  (value.request === undefined || value.request === null || value.request === "waiting" || value.request === "declined");
+
+function normalizeGroupStatus(value: ReadingGroupStatusResponse): ReadingGroupStatusResponse {
+  return { enabled: value.enabled, discoverable: value.discoverable === true };
+}
+
+function normalizeGroupPreview(value: ReadingGroupPreviewResponse): ReadingGroupPreviewResponse {
+  return {
+    name: value.name,
+    planId: value.planId,
+    members: value.members,
+    groupId: value.groupId,
+    leaderName: value.leaderName ?? null,
+    description: value.description ?? null,
+    joinRule: value.joinRule ?? "invite",
+    request: value.request ?? null,
+  };
+}
+
+// find (prompt 50): what a stranger may see of each group, and nothing else is read from the answer.
+function isFoundGroup(value: unknown): value is FoundGroup {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.groupId) &&
+    isString(value.name) &&
+    isString(value.planId) &&
+    isCount(value.members) &&
+    isString(value.leaderName) &&
+    isNullableString(value.description) &&
+    (value.joinRule === "request" || value.joinRule === "anyone") &&
+    typeof value.member === "boolean"
+  );
+}
+
+const isGroupsFound = (value: unknown): value is ReadingGroupFindResponse =>
+  isRecord(value) && Array.isArray(value.groups) && value.groups.every(isFoundGroup) && typeof value.more === "boolean";
+
+const isAskAnswer = (value: unknown): value is ReadingGroupAskResponse =>
+  isRecord(value) && (value.ok === true || isString(value.groupId) || isScreenedRefusal(value));
+
+function isJoinRequest(value: unknown): value is GroupJoinRequest {
+  if (!isRecord(value)) return false;
+  return (
+    isString(value.requestId) &&
+    isString(value.displayName) &&
+    (value.pictureUrl === null || (isString(value.pictureUrl) && value.pictureUrl.startsWith("https://"))) &&
+    isString(value.createdAt)
+  );
+}
+
+const isJoinRequests = (value: unknown): value is ReadingGroupRequestsResponse =>
+  isRecord(value) && Array.isArray(value.requests) && value.requests.every(isJoinRequest);
+
+const isRequestAnswered = (value: unknown): value is ReadingGroupAnswerResponse =>
+  isRecord(value) && (value.ok === true || value.lapsed === true);
 
 const isGroupCode = (value: unknown): value is ReadingGroupCodeResponse =>
   isRecord(value) && isString(value.inviteCode) && readInviteCode(value.inviteCode) === value.inviteCode;
@@ -621,16 +691,22 @@ const isGroupSharing = (value: unknown): value is ReadingGroupSharingResponse =>
 
 const isOk = (value: unknown): value is { ok: true } => isRecord(value) && value.ok === true;
 
-type GroupChange = Extract<ReadingGroupRequest, { action: "leave" | "remove" | "hand-over" | "rename" | "delete" | "set-name" }>;
+type GroupChange = Extract<
+  ReadingGroupRequest,
+  { action: "leave" | "remove" | "hand-over" | "rename" | "delete" | "set-name" | "set-listing" }
+>;
 
 // reading-group (prompt 47): the switch's answer, creating and joining (a journey, or a heavy or refused name), a preview by code,
 // a new code, the picture read again, and the changes that answer `{ ok: true }` (or, for a name, heavy or refused). Prompt 48:
-// a member's switches read and written, the phone's two facts and an encouragement.
+// a member's switches read and written, the phone's two facts and an encouragement. Prompt 50: a preview and a join by a group's
+// id, a group's listing (screened like a name), Find, a request to join, and the leader's requests and answers.
 export function readingGroup(request: { action: "status" }): Promise<FunctionResult<ReadingGroupStatusResponse>>;
 export function readingGroup(
   request: Extract<ReadingGroupRequest, { action: "create" | "join" }>,
 ): Promise<FunctionResult<ReadingGroupJoinedResponse>>;
-export function readingGroup(request: { action: "preview"; code: string }): Promise<FunctionResult<ReadingGroupPreviewResponse>>;
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "preview" }>,
+): Promise<FunctionResult<ReadingGroupPreviewResponse>>;
 export function readingGroup(request: { action: "new-code"; groupId: string }): Promise<FunctionResult<ReadingGroupCodeResponse>>;
 export function readingGroup(request: { action: "refresh-picture" }): Promise<FunctionResult<ReadingGroupPictureResponse>>;
 export function readingGroup(request: GroupChange): Promise<FunctionResult<ReadingGroupDoneResponse>>;
@@ -640,7 +716,19 @@ export function readingGroup(
 export function readingGroup(
   request: Extract<ReadingGroupRequest, { action: "progress" | "encourage" }>,
 ): Promise<FunctionResult<ReadingGroupOkResponse>>;
-export function readingGroup(request: ReadingGroupRequest): Promise<FunctionResult<unknown>> {
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "find" }>,
+): Promise<FunctionResult<ReadingGroupFindResponse>>;
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "ask" }>,
+): Promise<FunctionResult<ReadingGroupAskResponse>>;
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "requests" }>,
+): Promise<FunctionResult<ReadingGroupRequestsResponse>>;
+export function readingGroup(
+  request: Extract<ReadingGroupRequest, { action: "answer" }>,
+): Promise<FunctionResult<ReadingGroupAnswerResponse>>;
+export async function readingGroup(request: ReadingGroupRequest): Promise<FunctionResult<unknown>> {
   const isValid = (value: unknown): value is unknown => {
     switch (request.action) {
       case "status":
@@ -660,11 +748,23 @@ export function readingGroup(request: ReadingGroupRequest): Promise<FunctionResu
       case "progress":
       case "encourage":
         return isOk(value);
+      case "find":
+        return isGroupsFound(value);
+      case "ask":
+        return isAskAnswer(value);
+      case "requests":
+        return isJoinRequests(value);
+      case "answer":
+        return isRequestAnswered(value);
       default:
         return isGroupDone(value);
     }
   };
-  return callFunction("reading-group", request, READING_GROUP_TIMEOUT_MS, isValid);
+  const result = await callFunction("reading-group", request, READING_GROUP_TIMEOUT_MS, isValid);
+  if (!result.ok) return result;
+  if (request.action === "status") return { ok: true, data: normalizeGroupStatus(result.data as ReadingGroupStatusResponse) };
+  if (request.action === "preview") return { ok: true, data: normalizeGroupPreview(result.data as ReadingGroupPreviewResponse) };
+  return result;
 }
 
 // group-post (prompt 47): a post or a reply (saved, or heavy or refused), and a delete, a report or a block.

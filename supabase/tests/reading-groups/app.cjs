@@ -63,7 +63,13 @@ const WORDS = {
   hidden: "A post the moderators hid",
   blocked: "A post from someone blocked",
   heavy: "Words the screening holds back",
+  // Prompt 50: a discoverable group's description, and a search.
+  description: "We read slowly and share one thing each day",
+  search: "Evening",
 };
+// Prompt 50: two people asking to join.
+const REQUEST_ID = "a7b8c9d0-0000-4000-8000-000000000050";
+const SECOND_REQUEST_ID = "b8c9d0e1-0000-4000-8000-000000000050";
 const HOUR = 3_600_000;
 
 // What must never reach the development log: an account, a token, a group, a name, a code, a link, a post, the help line's
@@ -208,6 +214,10 @@ const STATUS = {
   // Prompt 48.
   ENCOURAGED_RECENTLY: 409,
   NOT_WELCOME: 409,
+  // Prompt 50.
+  NOT_TAKING_MEMBERS: 409,
+  ACCOUNT_TOO_NEW: 403,
+  LISTING_REFUSED: 403,
 };
 // One answer of a group function, queued for the next call; `onCall` does to the fake's tables what the real function does.
 function answer(w, name, body, onCall) {
@@ -351,7 +361,8 @@ async function loaderChecks() {
     useGroupStore.getState().setPendingCode(CODE);
     await tick();
     const saved = env.storage.get("gracehush.groups");
-    assert.deepEqual(JSON.parse(saved), { state: { enabled: true, checkedAt: 1000, pushSent: false }, version: 1 });
+    // Prompt 50: the second switch is kept beside the first, not known until a status answer says it.
+    assert.deepEqual(JSON.parse(saved), { state: { enabled: true, discoverable: null, checkedAt: 1000, pushSent: false }, version: 1 });
     assert.ok(!saved.includes(CODE), "the waiting code never reaches the phone's storage");
     // Prompt 48: whether this phone sent a push token is kept (so a later session can remove it), never the token itself; the
     // notification question waits in memory only.
@@ -359,14 +370,14 @@ async function loaderChecks() {
     useGroupStore.getState().setAskNotifications(true);
     await tick();
     const marked = env.storage.get("gracehush.groups");
-    assert.deepEqual(JSON.parse(marked), { state: { enabled: true, checkedAt: 1000, pushSent: true }, version: 1 });
+    assert.deepEqual(JSON.parse(marked), { state: { enabled: true, discoverable: null, checkedAt: 1000, pushSent: true }, version: 1 });
     assert.ok(!marked.includes("ExponentPushToken") && !marked.includes("askNotifications"), "no token and no question are kept");
     assert.equal(selectGroupsOpen(useGroupStore.getState()), true);
     useGroupStore.getState().setStatus(false, 2000);
     assert.equal(selectGroupsOpen(useGroupStore.getState()), false);
     useGroupStore.getState().forget();
-    const { enabled, checkedAt, pendingCode, pushSent, askNotifications } = useGroupStore.getState();
-    assert.deepEqual([enabled, checkedAt, pendingCode, pushSent, askNotifications], [null, null, null, false, false]);
+    const { enabled, discoverable, checkedAt, pendingCode, pushSent, askNotifications } = useGroupStore.getState();
+    assert.deepEqual([enabled, discoverable, checkedAt, pendingCode, pushSent, askNotifications], [null, null, null, null, false, false]);
     const stored = (state) => makeEnv({ stored: { "gracehush.groups": JSON.stringify({ state, version: 1 }) } });
     const kept = stored({ enabled: true, checkedAt: 5, pendingCode: CODE }).use("@/store/groupStore").useGroupStore;
     await kept.persist.rehydrate();
@@ -378,6 +389,47 @@ async function loaderChecks() {
     const sent = stored({ enabled: true, checkedAt: 5, pushSent: true }).use("@/store/groupStore").useGroupStore;
     await sent.persist.rehydrate();
     assert.equal(sent.getState().pushSent, true, "a later session knows this phone sent a token");
+  });
+
+  await ntest("store (prompt 50): the second switch is kept with the first and cleared with it; the status answer sets both, an answer to one of prompt 47's actions that closes groups closes it too and one that opens them leaves it, this step's GROUPS_OFF closes only it and an answer past it opens both; a copy kept before prompt 50, or an odd value, reads back as not known; finding shows only while both are on", async () => {
+    const env = makeEnv();
+    const { useGroupStore, selectGroupsOpen, selectDiscoverableOpen } = env.use("@/store/groupStore");
+    const state = () => useGroupStore.getState();
+    assert.equal(state().discoverable, null, "not known before the first answer");
+    assert.equal(selectDiscoverableOpen(state()), false);
+    state().setStatus(true, 1000, true);
+    assert.deepEqual([state().enabled, state().discoverable, selectDiscoverableOpen(state())], [true, true, true]);
+    await tick();
+    assert.deepEqual(JSON.parse(env.storage.get("gracehush.groups")).state, { enabled: true, discoverable: true, checkedAt: 1000, pushSent: false });
+    state().setStatus(true, 2000);
+    assert.equal(state().discoverable, true, "an answer to one of prompt 47's actions that says open leaves the second switch");
+    state().setStatus(false, 3000);
+    assert.deepEqual([state().enabled, state().discoverable], [false, false], "closed groups close finding with them");
+    state().setStatus(true, 4000, false);
+    assert.deepEqual([selectGroupsOpen(state()), selectDiscoverableOpen(state())], [true, false]);
+    state().setDiscoverable(true);
+    assert.deepEqual([state().enabled, state().discoverable], [true, true], "an answer past both switches opens both");
+    state().setStatus(false, 5000);
+    state().setDiscoverable(true);
+    assert.deepEqual([state().enabled, state().discoverable], [true, true], "even after the first said closed");
+    state().setDiscoverable(false);
+    assert.deepEqual([state().enabled, state().discoverable, selectGroupsOpen(state())], [true, false, true], "this step's GROUPS_OFF closes only the second switch");
+    state().forget();
+    assert.deepEqual([state().enabled, state().discoverable], [null, null], "forget clears both");
+    const stored = (kept) => makeEnv({ stored: { "gracehush.groups": JSON.stringify({ state: kept, version: 1 }) } }).use("@/store/groupStore");
+    const before = stored({ enabled: true, checkedAt: 5, pushSent: false });
+    await before.useGroupStore.persist.rehydrate();
+    assert.deepEqual([before.useGroupStore.getState().enabled, before.useGroupStore.getState().discoverable], [true, null], "a copy kept before prompt 50: not known");
+    assert.equal(before.selectDiscoverableOpen(before.useGroupStore.getState()), false);
+    const odd = stored({ enabled: true, discoverable: "yes", checkedAt: 5 });
+    await odd.useGroupStore.persist.rehydrate();
+    assert.equal(odd.useGroupStore.getState().discoverable, null, "an odd value: not known");
+    const both = stored({ enabled: true, discoverable: true, checkedAt: 5 });
+    await both.useGroupStore.persist.rehydrate();
+    assert.equal(both.selectDiscoverableOpen(both.useGroupStore.getState()), true);
+    const closed = stored({ enabled: false, discoverable: true, checkedAt: 5 });
+    await closed.useGroupStore.persist.rehydrate();
+    assert.equal(closed.selectDiscoverableOpen(closed.useGroupStore.getState()), false, "never while the first switch is off");
   });
 
   await ntest("links: the link that opened GraceHush and a later one wait as a code until the signed-in screens are up, then open the join screen once with it; any other link is left alone; the code is never written to the phone", async () => {
@@ -540,7 +592,9 @@ async function joinChecks() {
     const { SUPPORT_EMAIL } = w.use("@/constants/app");
     seedGroup(w, { members: ["user_b"] });
     answer(w, "reading-group", { name: GROUP_NAME, planId: SIX, members: 1, groupId: null });
-    assert.deepEqual(await g.previewGroup(CODE), { kind: "ok", data: { name: GROUP_NAME, planId: SIX, members: 1, groupId: null } });
+    // Prompt 50: a preview answered without the four new fields (a server from before it) reads as an invitation-only group.
+    const invited = { leaderName: null, description: null, joinRule: "invite", request: null };
+    assert.deepEqual(await g.previewGroup(CODE), { kind: "ok", data: { name: GROUP_NAME, planId: SIX, members: 1, groupId: null, ...invited } });
     assert.deepEqual(lastBody(w, "reading-group"), { action: "preview", code: CODE });
     const refusals = [
       ["INVITE_INVALID", c.groups.join.invalid],
@@ -571,7 +625,7 @@ async function joinChecks() {
     assert.deepEqual(await g.readMyGroups(), [{ id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", isLeader: false }]);
     assert.deepEqual(w.analyticsCalls, [["reading_group_joined", {}]], "one event, no properties");
     answer(w, "reading-group", { name: GROUP_NAME, planId: SIX, members: 2, groupId: GROUP });
-    assert.deepEqual(await g.previewGroup(CODE), { kind: "ok", data: { name: GROUP_NAME, planId: SIX, members: 2, groupId: GROUP } }, "a member's preview names the group");
+    assert.deepEqual(await g.previewGroup(CODE), { kind: "ok", data: { name: GROUP_NAME, planId: SIX, members: 2, groupId: GROUP, ...invited } }, "a member's preview names the group");
   });
 }
 
@@ -1332,22 +1386,284 @@ async function sharingChecks() {
   });
 }
 
+// ================================================================== prompt 50: groups anyone can find
+// What the phone keeps: every table's rows (sealed or not) and its storage, read after the app settles.
+async function keptSnapshot(w) {
+  await W.settle();
+  const tables = rawRows(w, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((row) => row.name);
+  return {
+    rows: Object.fromEntries(tables.map((table) => [table, JSON.stringify(rawRows(w, `SELECT * FROM "${table}"`))])),
+    storage: JSON.stringify([...w.env.storage.entries()]),
+  };
+}
+
+async function discoverableChecks() {
+  await test("switch (prompt 50): the status answer carries the second switch, an older server's reads as off, and while it is not known (a copy kept before prompt 50) the next look asks at once; GROUPS_OFF from any of this step's actions, the group's report included, closes only the second switch with its own line, one from prompt 47's closes both, and an answer past a switch opens what stands behind it", async (w) => {
+    const g = groupsOf(w);
+    const store = storeOf(w);
+    const c = copyOf(w);
+    const { selectDiscoverableOpen } = w.use("@/store/groupStore");
+    answer(w, "reading-group", { enabled: true, discoverable: true });
+    await g.refreshGroupStatus();
+    assert.deepEqual([store.getState().enabled, store.getState().discoverable], [true, true]);
+    assert.equal(selectDiscoverableOpen(store.getState()), true);
+    W.clock.now += 25 * HOUR;
+    answer(w, "reading-group", { enabled: true });
+    await g.refreshGroupStatus();
+    assert.deepEqual([store.getState().enabled, store.getState().discoverable], [true, false], "an older server: the second switch is off");
+    store.setState({ discoverable: null });
+    answer(w, "reading-group", { enabled: true, discoverable: true });
+    await g.refreshGroupStatus();
+    assert.equal(calls(w, "reading-group").length, 3, "asked at once while the second switch is not known");
+    assert.equal(store.getState().discoverable, true);
+    await g.refreshGroupStatus();
+    assert.equal(calls(w, "reading-group").length, 3, "then not again within a day");
+    const today = DAY(2026, 10, 25);
+    const actions = [
+      ["find", () => g.findGroups({ arrangement: null, query: "", offset: 0 })],
+      ["preview by id", () => g.previewGroupById(GROUP)],
+      ["join by id", () => g.joinGroupById(GROUP, NAMES.user_a, today)],
+      ["ask", () => g.askToJoin(GROUP, NAMES.user_a)],
+      ["requests", () => g.readJoinRequests(GROUP)],
+      ["answer", () => g.answerJoinRequest(GROUP, REQUEST_ID, true)],
+      ["set-listing", () => g.setListing(GROUP, { visibility: "private" })],
+      ["create listed", () => g.createGroup({ name: GROUP_NAME, displayName: NAMES.user_a, planId: SIX, startsOn: today, listing: { joinRule: "request", description: "" } })],
+    ];
+    for (const [name, run] of actions) {
+      store.getState().setStatus(true, Date.now(), true);
+      refuse(w, "reading-group", "GROUPS_OFF");
+      assert.deepEqual(await run(), { kind: "error", code: "GROUPS_OFF", message: c.groups.find.closed }, name);
+      assert.deepEqual([store.getState().enabled, store.getState().discoverable], [true, false], `${name}: only the second switch closes`);
+    }
+    store.getState().setStatus(true, Date.now(), true);
+    refuse(w, "group-post", "GROUPS_OFF");
+    assert.deepEqual(await g.report({ groupId: GROUP, about: "group" }, "spam"), { kind: "error", code: "GROUPS_OFF", message: c.groups.find.closed });
+    assert.deepEqual([store.getState().enabled, store.getState().discoverable], [true, false], "the group's report: only the second switch closes");
+    answer(w, "reading-group", { groups: [], more: false });
+    assert.deepEqual(await g.findGroups({ arrangement: null, query: "", offset: 0 }), { kind: "ok", data: { groups: [], more: false } });
+    assert.deepEqual([store.getState().enabled, store.getState().discoverable], [true, true], "an answer past both switches opens both");
+    refuse(w, "group-post", "GROUPS_OFF");
+    assert.equal((await g.sendPost(GROUP, 1, WORDS.mine, null)).message, c.groups.join.closed);
+    assert.deepEqual([store.getState().enabled, store.getState().discoverable], [false, false], "groups closed close finding with them");
+    answer(w, "reading-group", { name: GROUP_NAME, planId: SIX, members: 2, groupId: null });
+    assert.equal((await g.previewGroup(CODE)).kind, "ok");
+    assert.deepEqual([store.getState().enabled, store.getState().discoverable], [true, false], "an answer past the first switch opens groups alone");
+    assert.deepEqual(w.analyticsCalls, [], "no event");
+  });
+
+  await test("find: offline nothing is sent; the search goes trimmed and only from two characters, the arrangement only when one is chosen and the offset only past the first page; an answer of the wrong shape and a barred person have their lines; what Find shows is kept nowhere (the phone's database, its storage, the store) and searching sends no event", async (w) => {
+    const g = groupsOf(w);
+    const c = copyOf(w);
+    const { SUPPORT_EMAIL } = w.use("@/constants/app");
+    storeOf(w).getState().setStatus(true, Date.now(), true);
+    const found = { groupId: OTHER_GROUP, name: OTHER_NAME, planId: OTHER_PLAN, members: 3, leaderName: NAMES.user_b, description: WORDS.description, joinRule: "request", member: false };
+    const all = { arrangement: null, query: "", offset: 0 };
+    const before = await keptSnapshot(w);
+    setOnline(w, false);
+    assert.deepEqual(await g.findGroups(all), { kind: "error", code: "NETWORK", message: c.groups.find.offline });
+    setOnline(w, true);
+    answer(w, "reading-group", { groups: [found], more: true });
+    assert.deepEqual(await g.findGroups({ ...all, query: " E " }), { kind: "ok", data: { groups: [found], more: true } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "find" }, "under two characters: every group");
+    answer(w, "reading-group", { groups: [], more: false });
+    assert.deepEqual(await g.findGroups({ arrangement: "chronological", query: `  ${WORDS.search}  `, offset: 20 }), { kind: "ok", data: { groups: [], more: false } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "find", arrangement: "chronological", query: WORDS.search, offset: 20 });
+    for (const odd of [
+      { groups: [found] },
+      { groups: [{ ...found, member: "no" }], more: false },
+      { groups: [{ ...found, joinRule: "invite" }], more: false },
+      { groups: [{ ...found, leaderName: null }], more: false },
+    ]) {
+      answer(w, "reading-group", odd);
+      assert.deepEqual(await g.findGroups(all), { kind: "error", code: "UNKNOWN", message: c.groups.find.failed });
+    }
+    refuse(w, "reading-group", "BARRED");
+    assert.deepEqual(await g.findGroups(all), { kind: "error", code: "BARRED", message: c.groups.join.barred(SUPPORT_EMAIL) });
+    const after = await keptSnapshot(w);
+    assert.deepEqual(after, before, "nothing of Find is kept");
+    assert.ok(!after.storage.includes(WORDS.search) && !after.storage.includes(OTHER_GROUP), "nor the search or a group found");
+    assert.deepEqual(w.analyticsCalls, [], "searching sends no event");
+  });
+
+  await test("page: a group's page is read by its id with what a stranger may see, its join rule and the person's own request; NOT_TAKING_MEMBERS has its line; Ask to join sends the group and the name: offline nothing is sent, and heavy (with no log line), refused, the day's limit, a group not taking members and three plans send no event; a request taken sends one event with no properties, and someone already in the group gets its id and no event; Join the group joins by the id with every rule of an invitation join", async (w) => {
+    const g = groupsOf(w);
+    const r = readingOf(w);
+    const c = copyOf(w);
+    storeOf(w).getState().setStatus(true, Date.now(), true);
+    seedGroup(w, { members: ["user_b"] });
+    const page = { name: GROUP_NAME, planId: SIX, members: 1, groupId: null, leaderName: NAMES.user_b, description: WORDS.description, joinRule: "request", request: "waiting" };
+    answer(w, "reading-group", page);
+    assert.deepEqual(await g.previewGroupById(GROUP), { kind: "ok", data: page });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "preview", groupId: GROUP });
+    answer(w, "reading-group", { ...page, request: "maybe" });
+    assert.equal((await g.previewGroupById(GROUP)).code, "UNKNOWN", "a request neither waiting nor declined");
+    refuse(w, "reading-group", "NOT_TAKING_MEMBERS");
+    assert.deepEqual(await g.previewGroupById(GROUP), { kind: "error", code: "NOT_TAKING_MEMBERS", message: c.groups.find.notTaking });
+    setOnline(w, false);
+    assert.deepEqual(await g.askToJoin(GROUP, NAMES.user_a), { kind: "error", code: "NETWORK", message: c.groups.join.offline });
+    setOnline(w, true);
+    const logsBefore = w.logs.length;
+    answer(w, "reading-group", { heavy: true, helpKind: "abuse" });
+    assert.deepEqual(await g.askToJoin(GROUP, WORDS.heavy), { kind: "heavy", helpKind: "abuse" });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "ask", groupId: GROUP, displayName: WORDS.heavy });
+    assert.deepEqual(w.logs.slice(logsBefore), [], "a heavy name writes no log line");
+    answer(w, "reading-group", { refused: true });
+    assert.deepEqual(await g.askToJoin(GROUP, NAMES.user_a), { kind: "refused" });
+    const refusals = [
+      ["RATE_LIMITED", c.groups.find.askLimit],
+      ["NOT_TAKING_MEMBERS", c.groups.find.notTaking],
+      ["PLAN_LIMIT", c.groups.join.planLimit],
+    ];
+    for (const [code, line] of refusals) {
+      refuse(w, "reading-group", code);
+      assert.deepEqual(await g.askToJoin(GROUP, NAMES.user_a), { kind: "error", code, message: line }, code);
+    }
+    assert.deepEqual(w.analyticsCalls, [], "nothing taken: no event");
+    answer(w, "reading-group", { ok: true });
+    assert.deepEqual(await g.askToJoin(GROUP, NAMES.user_a), { kind: "ok", data: { sent: true } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "ask", groupId: GROUP, displayName: NAMES.user_a });
+    assert.deepEqual(w.analyticsCalls, [["group_join_requested", {}]], "one event once the server took the request, no properties");
+    answer(w, "reading-group", { groupId: GROUP });
+    assert.deepEqual(await g.askToJoin(GROUP, NAMES.user_a), { kind: "ok", data: { groupId: GROUP } });
+    assert.equal(w.analyticsCalls.length, 1, "already in the group: no event");
+    const today = DAY(2026, 10, 25);
+    refuse(w, "reading-group", "GROUP_FULL");
+    assert.deepEqual(await g.joinGroupById(GROUP, NAMES.user_a, today), { kind: "error", code: "GROUP_FULL", message: c.groups.join.full });
+    refuse(w, "reading-group", "NOT_TAKING_MEMBERS");
+    assert.deepEqual(await g.joinGroupById(GROUP, NAMES.user_a, today), { kind: "error", code: "NOT_TAKING_MEMBERS", message: c.groups.find.notTaking });
+    assert.deepEqual(await r.readJourneys(), []);
+    const journey = groupJourney();
+    answer(w, "reading-group", { groupId: GROUP, journey }, () => {
+      w.server.state.readingGroups.find((row) => row.id === GROUP).members.push("user_a");
+      w.server.state.groupMembers.push(memberRow(GROUP, "user_a", 1));
+      serverJourney(w, journey);
+    });
+    assert.deepEqual(await g.joinGroupById(GROUP, NAMES.user_a, today), { kind: "ok", data: { groupId: GROUP, journey } });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "join", groupId: GROUP, displayName: NAMES.user_a, today: "2026-10-25" });
+    const kept = await r.readJourney(JOURNEY);
+    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [GROUP, 2026, "2026-10-25"]);
+    assert.deepEqual(await g.readMyGroups(), [{ id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", isLeader: false }]);
+    assert.deepEqual(w.analyticsCalls, [["group_join_requested", {}], ["reading_group_joined", {}]], "the join's one event, no properties");
+  });
+
+  await test("requests: the leader's waiting requests are read online only, in the server's order, and a picture that is not https is never trusted; Welcome and Decline send the request and the answer; a request that lapsed says so, a full group and a request already gone have their lines, and nothing sends an event", async (w) => {
+    const g = groupsOf(w);
+    const c = copyOf(w);
+    storeOf(w).getState().setStatus(true, Date.now(), true);
+    const first = { requestId: REQUEST_ID, displayName: NAMES.user_b, pictureUrl: "https://img.example/ben.png", createdAt: "2026-10-24T09:00:00.000Z" };
+    const second = { requestId: SECOND_REQUEST_ID, displayName: NAMES.user_c, pictureUrl: null, createdAt: "2026-10-25T09:00:00.000Z" };
+    setOnline(w, false);
+    assert.deepEqual(await g.readJoinRequests(GROUP), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    assert.deepEqual(await g.answerJoinRequest(GROUP, REQUEST_ID, true), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    setOnline(w, true);
+    answer(w, "reading-group", { requests: [first, second] });
+    assert.deepEqual(await g.readJoinRequests(GROUP), { kind: "ok", data: [first, second] });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "requests", groupId: GROUP });
+    answer(w, "reading-group", { requests: [{ ...first, pictureUrl: "http://img.example/ben.png" }] });
+    assert.equal((await g.readJoinRequests(GROUP)).code, "UNKNOWN", "a picture that is not https");
+    answer(w, "reading-group", { ok: true });
+    assert.deepEqual(await g.answerJoinRequest(GROUP, REQUEST_ID, true), { kind: "ok", data: "done" });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "answer", groupId: GROUP, requestId: REQUEST_ID, welcome: true });
+    answer(w, "reading-group", { ok: true });
+    assert.deepEqual(await g.answerJoinRequest(GROUP, SECOND_REQUEST_ID, false), { kind: "ok", data: "done" });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "answer", groupId: GROUP, requestId: SECOND_REQUEST_ID, welcome: false });
+    answer(w, "reading-group", { lapsed: true });
+    assert.deepEqual(await g.answerJoinRequest(GROUP, REQUEST_ID, true), { kind: "ok", data: "lapsed" });
+    refuse(w, "reading-group", "GROUP_FULL");
+    assert.deepEqual(await g.answerJoinRequest(GROUP, REQUEST_ID, true), { kind: "error", code: "GROUP_FULL", message: c.groups.join.full });
+    refuse(w, "reading-group", "NOT_FOUND");
+    assert.deepEqual(await g.answerJoinRequest(GROUP, REQUEST_ID, false), { kind: "error", code: "NOT_FOUND", message: c.groups.post.actionFailed });
+    assert.deepEqual(w.analyticsCalls, [], "answering requests sends no event");
+  });
+
+  await test("listing: Who can find this group is saved online only: private sends only the visibility, discoverable its join rule and the description trimmed (empty clears it); a heavy description answers only the help line's kind with no log line, and refused, a link, a new account and an upheld report have their lines; only a saved listing reads the open group again; a group created discoverable sends its listing, and the description only when there is one; a report of the group sends the group and its reason, a worried one is refused here and sent nowhere, and none of it sends an event beyond the group's creation", async (w) => {
+    const g = groupsOf(w);
+    const c = copyOf(w);
+    storeOf(w).getState().setStatus(true, Date.now(), true);
+    setOnline(w, false);
+    assert.deepEqual(await g.setListing(GROUP, { visibility: "private" }), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    assert.deepEqual(await g.readListing(GROUP), { kind: "error", code: "NETWORK", message: c.groups.post.actionOffline });
+    setOnline(w, true);
+    let emitted = 0;
+    const unsubscribe = g.subscribeGroups(() => void (emitted += 1));
+    answer(w, "reading-group", { ok: true });
+    assert.deepEqual(await g.setListing(GROUP, { visibility: "private" }), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "set-listing", groupId: GROUP, visibility: "private" });
+    answer(w, "reading-group", { ok: true });
+    await g.setListing(GROUP, { visibility: "discoverable", joinRule: "anyone", description: `  ${WORDS.description}  ` });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "set-listing", groupId: GROUP, visibility: "discoverable", joinRule: "anyone", description: WORDS.description });
+    answer(w, "reading-group", { ok: true });
+    await g.setListing(GROUP, { visibility: "discoverable", joinRule: "request", description: "   " });
+    assert.deepEqual(lastBody(w, "reading-group"), { action: "set-listing", groupId: GROUP, visibility: "discoverable", joinRule: "request", description: "" }, "an empty description clears it");
+    const listed = { visibility: "discoverable", joinRule: "request", description: WORDS.description };
+    const logsBefore = w.logs.length;
+    answer(w, "reading-group", { heavy: true, helpKind: "abuse" });
+    assert.deepEqual(await g.setListing(GROUP, { ...listed, description: WORDS.heavy }), { kind: "heavy", helpKind: "abuse" });
+    assert.deepEqual(w.logs.slice(logsBefore), [], "no log line");
+    answer(w, "reading-group", { refused: true });
+    assert.deepEqual(await g.setListing(GROUP, listed), { kind: "refused" });
+    const refusals = [
+      ["LINK", c.groups.post.link],
+      ["ACCOUNT_TOO_NEW", c.groups.listing.tooNew],
+      ["LISTING_REFUSED", c.groups.listing.refused],
+    ];
+    for (const [code, line] of refusals) {
+      refuse(w, "reading-group", code);
+      assert.deepEqual(await g.setListing(GROUP, listed), { kind: "error", code, message: line }, code);
+    }
+    assert.equal(emitted, 3, "only a saved listing reads the open group again");
+    unsubscribe();
+    const input = { name: GROUP_NAME, displayName: NAMES.user_a, planId: SIX, startsOn: DAY(2026, 10, 25) };
+    const created = { action: "create", name: GROUP_NAME, displayName: NAMES.user_a, planId: SIX, startsOn: "2026-10-25", visibility: "discoverable" };
+    refuse(w, "reading-group", "ACCOUNT_TOO_NEW");
+    assert.deepEqual(await g.createGroup({ ...input, listing: { joinRule: "anyone", description: " " } }), { kind: "error", code: "ACCOUNT_TOO_NEW", message: c.groups.listing.tooNew });
+    assert.deepEqual(lastBody(w, "reading-group"), { ...created, joinRule: "anyone" }, "no description: none is sent");
+    const journey = groupJourney();
+    answer(w, "reading-group", { groupId: GROUP, journey }, () => {
+      seedGroup(w, { members: ["user_a"], startsOn: "2026-10-25" });
+      serverJourney(w, journey);
+    });
+    assert.equal((await g.createGroup({ ...input, listing: { joinRule: "request", description: ` ${WORDS.description} ` } })).kind, "ok");
+    assert.deepEqual(lastBody(w, "reading-group"), { ...created, joinRule: "request", description: WORDS.description });
+    answer(w, "group-post", { ok: true });
+    assert.deepEqual(await g.report({ groupId: GROUP, about: "group" }, "inappropriate"), { kind: "ok", data: true });
+    assert.deepEqual(lastBody(w, "group-post"), { action: "report", groupId: GROUP, reason: "inappropriate" });
+    assert.deepEqual(await g.report({ groupId: GROUP, about: "group" }, "worried"), { kind: "error", code: "INVALID_REQUEST", message: c.groups.post.actionFailed });
+    assert.equal(calls(w, "group-post").length, 1, "a worried report of the group is sent nowhere");
+    setOnline(w, false);
+    assert.equal((await g.report({ groupId: GROUP, about: "group" }, "spam")).code, "NETWORK");
+    setOnline(w, true);
+    assert.deepEqual(w.analyticsCalls, [["reading_group_created", {}]], "a listing and a report send no event");
+  });
+}
+
 // ================================================================== the shipped files
 async function fileChecks() {
   await ntest("files: the screens and sheets of groups send no group event and log nothing (the repository sends each event once the server has done the thing); the heavy sheet makes no haptic; nothing else of groups logs but the remote's table and code; the plan page stops a plan read with a group through leave, with the journey's own group whatever the switch", async () => {
-    const events = ["reading_group_created", "reading_group_joined", "group_post_sent"];
+    // Prompt 50: a join by the group's id is the second place reading_group_joined goes, and group_join_requested goes only
+    // once the server took the request.
+    const events = { reading_group_created: 1, reading_group_joined: 2, group_post_sent: 1, group_join_requested: 1 };
     const repository = read("src/data/groupRepository.ts");
-    for (const event of events) assert.equal(repository.split(`track("${event}", {})`).length - 1, 1, `${event} once in the repository`);
+    for (const [event, times] of Object.entries(events)) {
+      assert.equal(repository.split(`track("${event}", {})`).length - 1, times, `${event} ${times} time(s) in the repository`);
+    }
+    assert.ok(repository.includes('if (outcome.kind === "ok" && "sent" in outcome.data) track("group_join_requested", {});'));
     const screens = [
       "src/screens/reading/ReadingGroupScreen.tsx",
       "src/screens/reading/ReadingGroupCreateScreen.tsx",
       "src/screens/reading/ReadingGroupJoinScreen.tsx",
+      "src/screens/reading/ReadingGroupFindScreen.tsx",
       ...fs.readdirSync(path.join(REPO, "src/components/groups")).map((file) => `src/components/groups/${file}`),
     ];
     for (const file of screens) {
       const text = read(file);
-      for (const event of events) assert.ok(!text.includes(`"${event}"`), `${file} sends ${event} itself`);
+      for (const event of Object.keys(events)) assert.ok(!text.includes(`"${event}"`), `${file} sends ${event} itself`);
       assert.ok(!/console\.\w+\(/.test(text), `${file} logs`);
+    }
+    // Nothing of Find is kept: the screen and its hook reach no database and no storage.
+    for (const file of ["src/screens/reading/ReadingGroupFindScreen.tsx", "src/hooks/useReadingGroups.ts"]) {
+      const text = read(file);
+      for (const banned of ["@/db/", "safeStorage", "async-storage"]) assert.ok(!text.includes(banned), `${file}: ${banned}`);
     }
     const heavySheet = read("src/components/groups/GroupHeavySheet.tsx");
     for (const banned of ["@/services/haptics", "expo-haptics", "@/constants/sounds", "expo-audio", "@/services/analytics"]) {
@@ -1369,6 +1685,7 @@ async function fileChecks() {
   await groupChecks();
   await postChecks();
   await sharingChecks();
+  await discoverableChecks();
   await fileChecks();
   const total = passed + failures.length;
   finished = true;

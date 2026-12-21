@@ -1,12 +1,13 @@
 import { useFocusEffect } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
+import { ChoiceCard, SymbolCircle } from "@/components/reading/ChoiceCard";
 import { ReminderRow } from "@/components/reading/ReminderRow";
 import { orderPicture, pacePicture, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
@@ -31,7 +32,6 @@ import type { CalendarDay } from "@/utils/zonedTime";
 const words = copy.reading.wizard;
 const icons = {
   back: { android: "chevron_left", ios: "chevron.left" },
-  check: { android: "check", ios: "checkmark" },
   alone: { android: "menu_book", ios: "book" },
   together: { android: "group", ios: "person.2" },
 } satisfies Record<string, SymbolViewProps["name"]>;
@@ -350,57 +350,8 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   );
 }
 
-// A choice's symbol in a blush circle, in place of a painting (the "how" step).
-function SymbolCircle({ icon }: { icon: SymbolViewProps["name"] }) {
-  return (
-    <View className="size-16 items-center justify-center rounded-full bg-blush">
-      <Icon name={icon} size={28} color={colors.plum} />
-    </View>
-  );
-}
-
-type ChoiceCardProps = {
-  picture: ReactNode;
-  title: string;
-  body: string | null;
-  chosen: boolean;
-  // A line that says why the card cannot be chosen; the card is then not a choice.
-  disabledLine: string | null;
-  onPress: () => void;
-};
-
-// One choice of a step: a picture where the step has one, a title, a line, and a mark when it is chosen.
-function ChoiceCard({ picture, title, body, chosen, disabledLine, onPress }: ChoiceCardProps) {
-  const disabled = disabledLine !== null;
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{ checked: chosen, disabled }}
-      accessibilityLabel={copy.reading.a11y.pace(title, chosen)}
-      accessibilityHint={disabledLine ?? undefined}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [pressed && styles.pressed, disabled && styles.disabled]}
-    >
-      <View className={`card flex-row items-center gap-3 p-3 ${chosen ? "border-plum" : ""}`}>
-        {picture !== null ? <View style={styles.picture}>{picture}</View> : null}
-        <View className="flex-1 gap-1">
-          <Text className="text-label-lg text-ink">{title}</Text>
-          {body !== null ? <Text className="text-body-sm text-mauve">{body}</Text> : null}
-          {disabledLine !== null ? <Text className="text-body-sm text-rosewood">{disabledLine}</Text> : null}
-        </View>
-        <View className={`size-6 items-center justify-center rounded-full ${chosen ? "bg-plum" : "border border-petal"}`}>
-          {chosen ? <Icon name={icons.check} size={14} color={colors.card} /> : null}
-        </View>
-      </View>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.linen },
   content: { paddingBottom: 24 },
-  picture: { width: 64 },
   pressed: { opacity: 0.7 },
-  disabled: { opacity: 0.6 },
 });

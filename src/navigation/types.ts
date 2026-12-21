@@ -34,9 +34,12 @@ export type RootStackParamList = {
   // "Join a group" on the Bible tab (no code: a field takes it). The group's own space, by its id. Prompt 48: a tapped group
   // notification opens it on a section (a reply's on its day's Discussion, encouragement's on Today), and one group is one screen
   // (getId), so a tap reaches a group already open; its Sharing and notifications is pushed from the group's menu.
+  // Prompt 50 (groups anyone can find): Find a group, pushed from Join's "Find a group", opens a discoverable group's page on
+  // Join by its id (`groupId`); a tapped request to join opens the leader's group on Members.
   ReadingGroupCreate: { planId: string; startsOn: string } | { journeyId: string };
-  ReadingGroupJoin: { code?: string } | undefined;
-  ReadingGroup: { groupId: string; section?: "today" | "discussion"; day?: number };
+  ReadingGroupJoin: { code?: string; groupId?: string } | undefined;
+  ReadingGroupFind: undefined;
+  ReadingGroup: { groupId: string; section?: "today" | "discussion" | "members"; day?: number };
   GroupSharing: { groupId: string };
   // `resend` is the client entry id of a refused written reflection: New Entry opens with its words (Journal's
   // "Edit and resend") and sends them again under the same id. `origin` (prompt 44, in place of prompt 42's `purpose: "prayer"`)

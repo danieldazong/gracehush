@@ -3,9 +3,11 @@ import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
-import { GROUP_REFRESH_MS } from "@/constants/app";
+import { GROUP_FIND_SEARCH_DELAY_MS, GROUP_REFRESH_MS, GROUP_SEARCH_MIN_LENGTH } from "@/constants/app";
+import { copy } from "@/constants/copy";
 import {
   countMyGroupPosts,
+  findGroups,
   loadThread,
   openGroup,
   readMyGroups,
@@ -15,9 +17,9 @@ import {
   type GroupOpenState,
   type MyGroup,
 } from "@/data/groupRepository";
-import { selectGroupsOpen, useGroupStore } from "@/store/groupStore";
+import { selectDiscoverableOpen, selectGroupsOpen, useGroupStore } from "@/store/groupStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { GroupThreadPost } from "@/types";
+import type { FoundGroup, GroupFindArrangement, GroupThreadPost } from "@/types";
 
 // Reading groups' hooks (prompt 47). Whether groups show at all is the server's switch, asked at most once a day; the person's
 // groups come from the phone's database (their names sealed) and are asked of the server on focus, at most once a minute; an
@@ -27,6 +29,19 @@ import type { GroupThreadPost } from "@/types";
 // the switch when it takes focus, and again when the internet comes back; the repository asks at most once a day.
 export function useGroupsOpen(): boolean {
   const open = useGroupStore(selectGroupsOpen);
+  const canSend = useOfflineStore(selectCanSend);
+  useFocusEffect(
+    useCallback(() => {
+      if (canSend) void refreshGroupStatus();
+    }, [canSend]),
+  );
+  return open;
+}
+
+// Whether groups anyone can find show (prompt 50, Decision 1): only once the server has said both switches are on, asked as
+// useGroupsOpen asks. While it is false nothing of finding, asking, listing or a group's requests shows.
+export function useDiscoverableOpen(): boolean {
+  const open = useGroupStore(selectDiscoverableOpen);
   const canSend = useOfflineStore(selectCanSend);
   useFocusEffect(
     useCallback(() => {
@@ -181,4 +196,95 @@ export function useGroupThread(groupId: string, day: number | null, shown: boole
   }, []);
 
   return { posts: thread.posts, loading: thread.loading, refresh, update };
+}
+
+export type FoundGroupsState =
+  | { kind: "loading" }
+  | { kind: "ready"; groups: FoundGroup[]; more: boolean; loadingMore: boolean; moreError: string | null }
+  // Nothing to show: its line, and whether trying again could change it (offline, a failure; not the switch or a bar).
+  | { kind: "error"; message: string; retry: boolean };
+
+// What a search asks: the trimmed words from two characters on; fewer asks for every group.
+const searchOf = (query: string): string => {
+  const words = query.trim();
+  return words.length >= GROUP_SEARCH_MIN_LENGTH ? words : "";
+};
+
+// The answers that trying again will not change: the second switch, a bar.
+const FINAL_CODES = new Set(["GROUPS_OFF", "BARRED"]);
+
+// Find a group (prompt 50, Decision 6): the discoverable groups, 20 at a time ("Show more"), the most recent post first, by order
+// and by part of the name (searched on the server once the typing has paused). Online only: the list lives in this hook's state
+// and is gone with the screen, never written anywhere. An answer for another search or order than the one shown is dropped;
+// asked again when the internet comes back.
+export function useFoundGroups(
+  query: string,
+  arrangement: GroupFindArrangement | null,
+): { state: FoundGroupsState; showMore: () => void; retry: () => void } {
+  const canSend = useOfflineStore(selectCanSend);
+  const [applied, setApplied] = useState(() => searchOf(query));
+  useEffect(() => {
+    const words = searchOf(query);
+    if (words === applied) return undefined;
+    const timer = setTimeout(() => setApplied(words), GROUP_FIND_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [query, applied]);
+
+  // The list shown, by its order and search: a new one starts on the skeleton.
+  const key = `${arrangement ?? "all"}:${applied}`;
+  const [list, setList] = useState<{ key: string; state: FoundGroupsState }>({ key, state: { kind: "loading" } });
+  if (list.key !== key) setList({ key, state: { kind: "loading" } });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    void findGroups({ arrangement, query: applied, offset: 0 }).then((outcome) => {
+      if (!live) return;
+      const state: FoundGroupsState =
+        outcome.kind === "ok"
+          ? { kind: "ready", groups: outcome.data.groups, more: outcome.data.more, loadingMore: false, moreError: null }
+          : outcome.kind === "error"
+            ? { kind: "error", message: outcome.message, retry: outcome.code === "NETWORK" || !FINAL_CODES.has(outcome.code) }
+            : { kind: "error", message: copy.groups.find.failed, retry: true };
+      setList((current) => (current.key === key ? { key, state } : current));
+    });
+    return () => {
+      live = false;
+    };
+  }, [key, arrangement, applied, attempt]);
+
+  const retry = useCallback(() => {
+    setList((current) => ({ key: current.key, state: { kind: "loading" } }));
+    setAttempt((count) => count + 1);
+  }, []);
+
+  // Asked again when the internet comes back, while nothing could be shown.
+  const wasOnline = useRef(canSend);
+  const waiting = list.state.kind === "error" && list.state.retry;
+  useEffect(() => {
+    if (canSend && !wasOnline.current && waiting) retry();
+    wasOnline.current = canSend;
+  }, [canSend, waiting, retry]);
+
+  const showMore = useCallback(() => {
+    const shown = list.state;
+    if (shown.kind !== "ready" || !shown.more || shown.loadingMore) return;
+    const asked = list.key;
+    setList({ key: asked, state: { ...shown, loadingMore: true, moreError: null } });
+    void findGroups({ arrangement, query: applied, offset: shown.groups.length }).then((outcome) => {
+      setList((current) => {
+        if (current.key !== asked || current.state.kind !== "ready") return current;
+        if (outcome.kind !== "ok") {
+          const moreError = outcome.kind === "error" ? outcome.message : copy.groups.find.failed;
+          return { key: asked, state: { ...current.state, loadingMore: false, moreError } };
+        }
+        // A group that moved up meanwhile (a new post) is not shown twice.
+        const known = new Set(current.state.groups.map((group) => group.groupId));
+        const groups = [...current.state.groups, ...outcome.data.groups.filter((group) => !known.has(group.groupId))];
+        return { key: asked, state: { kind: "ready", groups, more: outcome.data.more, loadingMore: false, moreError: null } };
+      });
+    });
+  }, [list, arrangement, applied]);
+
+  return { state: list.state, showMore, retry };
 }

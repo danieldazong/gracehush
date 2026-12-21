@@ -3,8 +3,10 @@ import { getSupabase, getSupabaseUserId } from "@/services/supabaseClient";
 import type {
   GroupEncouragement,
   GroupEncouragementLine,
+  GroupJoinRule,
   GroupMember,
   GroupThreadPost,
+  GroupVisibility,
   ReadingGroupInfo,
   UserBlock,
 } from "@/types";
@@ -92,6 +94,33 @@ export async function selectGroups(ids: readonly string[]): Promise<RemoteResult
     .in("id", [...ids]);
   if (error !== null) return failed("reading_groups", status, error);
   return { ok: true, data: data.map(toGroup) };
+}
+
+// Who can find a group and how it is joined (prompt 50): the leader's listing sheet reads it when it opens, online only, and
+// keeps it nowhere. Members read these columns through the group's whole-table grant; only reading-group writes them.
+export type GroupListing = { visibility: GroupVisibility; joinRule: GroupJoinRule; description: string | null };
+
+const LISTING_COLUMNS = "visibility, join_rule, description" as const;
+
+function toListing(row: { visibility: string; join_rule: string; description: string | null }): GroupListing {
+  const joinRule: GroupJoinRule = row.join_rule === "request" || row.join_rule === "anyone" ? row.join_rule : "invite";
+  if (row.visibility !== "discoverable" || joinRule === "invite") {
+    return { visibility: "private", joinRule: "invite", description: null };
+  }
+  return { visibility: "discoverable", joinRule, description: row.description };
+}
+
+// The listing of one group the person is in; null when row level security shows no such group.
+export async function selectListing(groupId: string): Promise<RemoteResult<GroupListing | null>> {
+  const live = session();
+  if (live === null) return NO_SESSION;
+  const { data, error, status } = await live.supabase
+    .from("reading_groups")
+    .select(LISTING_COLUMNS)
+    .eq("id", groupId)
+    .maybeSingle();
+  if (error !== null) return failed("reading_groups", status, error);
+  return { ok: true, data: data === null ? null : toListing(data) };
 }
 
 // A group's members as the person may see them, the first to join first.

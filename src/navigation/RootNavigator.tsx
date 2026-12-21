@@ -12,6 +12,7 @@ import { SignInScreen } from "@/screens/auth/SignInScreen";
 import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
 import { ReadingDayScreen } from "@/screens/reading/ReadingDayScreen";
 import { ReadingGroupCreateScreen } from "@/screens/reading/ReadingGroupCreateScreen";
+import { ReadingGroupFindScreen } from "@/screens/reading/ReadingGroupFindScreen";
 import { ReadingGroupJoinScreen } from "@/screens/reading/ReadingGroupJoinScreen";
 import { ReadingGroupScreen } from "@/screens/reading/ReadingGroupScreen";
 import { ReadingHistoryScreen } from "@/screens/reading/ReadingHistoryScreen";
@@ -118,13 +119,15 @@ export function RootNavigator() {
           <Stack.Screen name="ReadingDay" component={ReadingDayScreen} />
           {/* Reading groups (prompt 47): Create and Join, and a group's own space, pushed over the tabs. Join also opens from an
               invitation link, once the signed-in screens are up (services/groupLinks.ts). Prompt 48: one group is one screen
-              (getId), so a tapped notification reaches a group already open; its Sharing and notifications is pushed over it. */}
+              (getId), so a tapped notification reaches a group already open; its Sharing and notifications is pushed over it.
+              Prompt 50: Find a group, and a found group's page (Join by its id: one group's page is one screen). */}
           <Stack.Screen name="ReadingGroupCreate" component={ReadingGroupCreateScreen} />
           <Stack.Screen
             name="ReadingGroupJoin"
             component={ReadingGroupJoinScreen}
-            getId={({ params }) => params?.code}
+            getId={({ params }) => params?.code ?? params?.groupId}
           />
+          <Stack.Screen name="ReadingGroupFind" component={ReadingGroupFindScreen} />
           <Stack.Screen name="ReadingGroup" component={ReadingGroupScreen} getId={({ params }) => params.groupId} />
           <Stack.Screen name="GroupSharing" component={GroupSharingScreen} />
           <Stack.Screen name="ScholarTalk" getComponent={loadTalkScreen} options={talkOptions} layout={modalLayout} />

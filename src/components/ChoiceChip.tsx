@@ -14,6 +14,8 @@ type ChoiceChipProps = {
   // The chip takes its row's share of the width and its row's height (the ambient grid, 2026-11-01): the chips of a
   // row are equal, and a label that wraps at large text makes its whole row taller.
   fill?: boolean;
+  // No haptic (prompt 50): Find a group's order filters, which are not among the haptic moments (UI Quality Bar).
+  silent?: boolean;
   onPress: () => void;
 };
 
@@ -25,6 +27,7 @@ export function ChoiceChip({
   selected,
   wide = false,
   fill = false,
+  silent = false,
   onPress,
 }: ChoiceChipProps) {
   return (
@@ -35,7 +38,7 @@ export function ChoiceChip({
       hitSlop={CHIP_SLOP}
       onPress={() => {
         if (selected) return;
-        haptics.selection();
+        if (!silent) haptics.selection();
         onPress();
       }}
       style={({ pressed }) => [fill && styles.fill, pressed && styles.pressed]}

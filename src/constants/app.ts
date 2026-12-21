@@ -253,6 +253,13 @@ export const GROUP_POSTS_PAGE_SIZE = 200;
 export const GROUP_POST_MAX_LENGTH = 1_000;
 export const GROUP_NAME_MAX_LENGTH = 60;
 export const GROUP_DISPLAY_NAME_MAX_LENGTH = 40;
+// Groups anyone can find (prompt 50): a group's description (the database's check, for the text box), and Find's search, which
+// the server reads from 2 to 40 characters: a shorter one shows every group, and a search waits GROUP_FIND_SEARCH_DELAY_MS after
+// the last key. The server keeps the rest (20 a page, 200 members, the requests' limits).
+export const GROUP_DESCRIPTION_MAX_LENGTH = 200;
+export const GROUP_SEARCH_MIN_LENGTH = 2;
+export const GROUP_SEARCH_MAX_LENGTH = 40;
+export const GROUP_FIND_SEARCH_DELAY_MS = 400;
 // Group notifications and sharing (prompt 48). register-push answers at once. The phone's push token (Apple's, then Expo's) is
 // given up on after PUSH_TOKEN_TIMEOUT_MS (Apple may never answer offline), and sign-out waits at most PUSH_SIGN_OUT_LIMIT_MS for
 // the token's removal. The phone's two facts go GROUP_FACTS_DELAY_MS after the last confirmed tick. Encouragement shows for

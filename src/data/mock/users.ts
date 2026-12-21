@@ -17,6 +17,8 @@ export function buildProfile(now: Date): UserProfileRow {
     scholar_closed_at: null,
     group_name: null,
     groups_barred_at: null,
+    groups_upheld_at: null,
+    groups_upheld_group: null,
     reminder_morning: "08:00:00",
     reminder_afternoon: "13:00:00",
     reminder_evening: "20:00:00",

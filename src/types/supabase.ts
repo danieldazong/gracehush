@@ -486,10 +486,12 @@ export type Database = {
           created_at: string
           group_id: string
           id: string
+          overturned_at: string | null
           post_id: string | null
           reason: string
           reported_user_id: string | null
           reporter_id: string
+          resolution: string | null
           resolved_at: string | null
         }
         ComputedFields: never
@@ -497,20 +499,24 @@ export type Database = {
           created_at?: string
           group_id: string
           id?: string
+          overturned_at?: string | null
           post_id?: string | null
           reason: string
           reported_user_id?: string | null
           reporter_id: string
+          resolution?: string | null
           resolved_at?: string | null
         }
         Update: {
           created_at?: string
           group_id?: string
           id?: string
+          overturned_at?: string | null
           post_id?: string | null
           reason?: string
           reported_user_id?: string | null
           reporter_id?: string
+          resolution?: string | null
           resolved_at?: string | null
         }
         Relationships: [
@@ -544,34 +550,98 @@ export type Database = {
           },
         ]
       }
-      reading_groups: {
+      reading_group_requests: {
         Row: {
           created_at: string
+          decided_at: string | null
+          decision: string | null
+          display_name: string
+          group_id: string
           id: string
-          invite_code: string
-          leader_id: string
-          name: string
-          plan_id: string
-          starts_on: string
+          picture_url: string | null
+          user_id: string
         }
         ComputedFields: never
         Insert: {
           created_at?: string
+          decided_at?: string | null
+          decision?: string | null
+          display_name: string
+          group_id: string
           id?: string
+          picture_url?: string | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          decided_at?: string | null
+          decision?: string | null
+          display_name?: string
+          group_id?: string
+          id?: string
+          picture_url?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_group_requests_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "reading_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_requests_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reading_groups: {
+        Row: {
+          created_at: string
+          delisted_at: string | null
+          description: string | null
+          id: string
           invite_code: string
+          join_rule: string
+          last_post_at: string | null
           leader_id: string
           name: string
           plan_id: string
           starts_on: string
+          visibility: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          delisted_at?: string | null
+          description?: string | null
+          id?: string
+          invite_code: string
+          join_rule?: string
+          last_post_at?: string | null
+          leader_id: string
+          name: string
+          plan_id: string
+          starts_on: string
+          visibility?: string
         }
         Update: {
           created_at?: string
+          delisted_at?: string | null
+          description?: string | null
           id?: string
           invite_code?: string
+          join_rule?: string
+          last_post_at?: string | null
           leader_id?: string
           name?: string
           plan_id?: string
           starts_on?: string
+          visibility?: string
         }
         Relationships: [
           {
@@ -1047,6 +1117,8 @@ export type Database = {
           created_at: string
           group_name: string | null
           groups_barred_at: string | null
+          groups_upheld_at: string | null
+          groups_upheld_group: string | null
           id: string
           last_active_at: string | null
           reminder_afternoon: string
@@ -1067,6 +1139,8 @@ export type Database = {
           created_at?: string
           group_name?: string | null
           groups_barred_at?: string | null
+          groups_upheld_at?: string | null
+          groups_upheld_group?: string | null
           id: string
           last_active_at?: string | null
           reminder_afternoon?: string
@@ -1086,6 +1160,8 @@ export type Database = {
           created_at?: string
           group_name?: string | null
           groups_barred_at?: string | null
+          groups_upheld_at?: string | null
+          groups_upheld_group?: string | null
           id?: string
           last_active_at?: string | null
           reminder_afternoon?: string
@@ -1105,6 +1181,27 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      answer_reading_group_request: {
+        Args: {
+          p_group: string
+          p_journey: string
+          p_leader: string
+          p_picture_url: string
+          p_request: string
+          p_today: string
+          p_welcome: boolean
+        }
+        Returns: string
+      }
+      ask_reading_group: {
+        Args: {
+          p_display_name: string
+          p_group: string
+          p_picture_url: string
+          p_user: string
+        }
+        Returns: string
+      }
       bar_from_reading_groups: { Args: { p_user: string }; Returns: undefined }
       bump_scholar_safety: {
         Args: { p_counter: string; p_day: string }
@@ -1141,6 +1238,24 @@ export type Database = {
         Args: { p_affirmation: string; p_entry: string; p_slot: string }
         Returns: undefined
       }
+      find_reading_groups: {
+        Args: {
+          p_arrangement: string
+          p_offset: number
+          p_query: string
+          p_user: string
+        }
+        Returns: {
+          description: string
+          group_id: string
+          join_rule: string
+          leader_name: string
+          member: boolean
+          members: number
+          name: string
+          plan_id: string
+        }[]
+      }
       join_reading_group: {
         Args: {
           p_display_name: string
@@ -1161,8 +1276,22 @@ export type Database = {
         }
         Returns: string
       }
+      reading_group_door: {
+        Args: { p_group: string; p_user: string }
+        Returns: string
+      }
       reflection_streak_days: { Args: { tz: string }; Returns: number }
       release_reading_groups: { Args: { p_user: string }; Returns: undefined }
+      report_in_group: {
+        Args: {
+          p_group: string
+          p_post: string
+          p_reason: string
+          p_reported: string
+          p_user: string
+        }
+        Returns: string
+      }
       requesting_user_id: { Args: Record<PropertyKey, never>; Returns: string }
       send_group_encouragement: {
         Args: {
@@ -1170,6 +1299,16 @@ export type Database = {
           p_line: string
           p_recipient: string
           p_sender: string
+        }
+        Returns: string
+      }
+      set_reading_group_listing: {
+        Args: {
+          p_description: string
+          p_group: string
+          p_join_rule: string
+          p_leader: string
+          p_visibility: string
         }
         Returns: string
       }

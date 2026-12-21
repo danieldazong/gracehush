@@ -682,7 +682,8 @@ function makeServer() {
   // a group and its members for its current members (blocked people's rows hidden both ways), a post for its group's members
   // unless hidden or blocked, a heart beside a post one can see, and one's own blocks. Columns outside the grants are refused.
   const GROUP_GRANTS = {
-    reading_groups: ["id", "name", "plan_id", "starts_on", "leader_id", "invite_code", "created_at"],
+    // Prompt 50: the listing's three columns, read by the leader's listing sheet (47's grant covers the whole table).
+    reading_groups: ["id", "name", "plan_id", "starts_on", "leader_id", "invite_code", "created_at", "visibility", "join_rule", "description"],
     reading_group_members: [
       "group_id",
       "user_id",

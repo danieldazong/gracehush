@@ -1,6 +1,7 @@
 import { groupPost, readingGroup, type FunctionResult } from "@/api/journalApi";
 import {
   GROUP_ENCOURAGEMENT_SHOWN_MS,
+  GROUP_SEARCH_MIN_LENGTH,
   GROUPS_STATUS_MAX_AGE_MS,
   READING_PLAN_REFRESH_MS,
   SUPPORT_EMAIL,
@@ -15,9 +16,11 @@ import {
   selectBlocks,
   selectEncouragements,
   selectGroups,
+  selectListing,
   selectMembers,
   selectMyMemberships,
   selectThread,
+  type GroupListing,
 } from "@/data/groupRemote";
 import { getDataSource } from "@/data/mock/scenario";
 import {
@@ -37,13 +40,17 @@ import { syncNow } from "@/services/syncEngine";
 import { selectGroupsOpen, useGroupStore } from "@/store/groupStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type {
+  DiscoverableJoinRule,
   GroupEncouragement,
   GroupEncouragementLine,
+  GroupFindArrangement,
+  GroupJoinRequest,
   GroupJourney,
   GroupMember,
   GroupReportReason,
   GroupThreadPost,
   HelpKind,
+  ReadingGroupFindResponse,
   ReadingGroupInfo,
   ReadingGroupPreviewResponse,
   ReadingGroupSharingResponse,
@@ -66,7 +73,10 @@ import type { CalendarDay } from "@/utils/zonedTime";
 // published) are sent here, once the server has done the thing, and never for anything else. Prompt 48: an open group also holds
 // the person's encouragement of the last 24 hours (sent and received), the person's switches are read and written here, an
 // encouragement is sent here (its event once the server took it), and the push registration and the phone's facts are told of
-// the moments they follow (services/pushRegistration.ts, services/groupFacts.ts).
+// the moments they follow (services/pushRegistration.ts, services/groupFacts.ts). Prompt 50: groups anyone can find, behind the
+// server's second switch. Find's list and a group's page by its id are answered here and kept nowhere (the screens hold them in
+// memory while they are open); a leader's listing is read live when its sheet opens; a request to join and the leader's answers
+// go through reading-group. `group_join_requested` goes once the server took a request.
 
 export type GroupOutcome<T> =
   | { kind: "ok"; data: T }
@@ -116,15 +126,18 @@ const canAsk = (): boolean => getDataSource() !== "mock" && selectCanSend(useOff
 let statusAsk: Promise<void> | null = null;
 
 // The server's switch, asked at most once a day (or when forced: an invitation link arrived). Until the first answer the store
-// holds null, and nothing of groups shows. Offline or on the mock, nothing is asked.
+// holds null, and nothing of groups shows. Offline or on the mock, nothing is asked. Prompt 50: the answer carries the second
+// switch too; while it is not known (a copy kept before prompt 50, or an action's answer that said only the first), the next
+// look asks at once.
 export function refreshGroupStatus(force = false): Promise<void> {
   if (statusAsk !== null) return statusAsk;
-  const { checkedAt } = useGroupStore.getState();
-  if (!force && checkedAt !== null && Date.now() - checkedAt < GROUPS_STATUS_MAX_AGE_MS) return Promise.resolve();
+  const { checkedAt, discoverable } = useGroupStore.getState();
+  const fresh = checkedAt !== null && discoverable !== null && Date.now() - checkedAt < GROUPS_STATUS_MAX_AGE_MS;
+  if (!force && fresh) return Promise.resolve();
   if (!canAsk()) return Promise.resolve();
   statusAsk = readingGroup({ action: "status" })
     .then((result) => {
-      if (result.ok) useGroupStore.getState().setStatus(result.data.enabled, Date.now());
+      if (result.ok) useGroupStore.getState().setStatus(result.data.enabled, Date.now(), result.data.discoverable);
     })
     .finally(() => {
       statusAsk = null;
@@ -203,6 +216,14 @@ export function readGroupsAtSessionStart(): () => void {
     started = true;
     stopWaiting();
   };
+}
+
+// A tapped "You're in {group}." (prompt 50) names a group the phone does not keep yet: the notification routing reads the
+// person's groups, and their plans, again before it looks the group up (components/SupabaseAuthBridge hands it this for the
+// session).
+export async function refreshGroupsForTap(): Promise<void> {
+  await refreshMyGroups(true);
+  void refreshReading(true);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- an open group
@@ -315,28 +336,46 @@ function messageFor(code: string, offline: string, failed: string): string {
       return copy.groups.encourage.already;
     case "NOT_WELCOME":
       return copy.groups.encourage.notWelcome;
+    // Prompt 50.
+    case "NOT_TAKING_MEMBERS":
+      return copy.groups.find.notTaking;
+    case "ACCOUNT_TOO_NEW":
+      return copy.groups.listing.tooNew;
+    case "LISTING_REFUSED":
+      return copy.groups.listing.refused;
     default:
       return failed;
   }
 }
 
+// Which of the server's switches stands before an action: "groups" (READING_GROUPS_ENABLED) for prompt 47's and 48's,
+// "discoverable" (both switches) for prompt 50's, and "none" for `leave`, which the server lets through while groups are
+// closed, so a plan read with a group can always be stopped.
+type Gate = "groups" | "discoverable" | "none";
+
 function outcomeOf<T, R>(
   result: FunctionResult<T>,
   read: (data: T) => R | null,
   lines: { offline: string; failed: string; limit?: string },
-  // Whether the server's switch stands before the action: every one but `leave`, which the server lets through while groups
-  // are closed, so a plan read with a group can always be stopped.
-  behindSwitch = true,
+  gate: Gate = "groups",
 ): GroupOutcome<R> {
+  const store = useGroupStore.getState();
   if (!result.ok) {
     if (result.code === "RATE_LIMITED" && lines.limit !== undefined) {
       return { kind: "error", code: result.code, message: lines.limit };
     }
-    if (result.code === "GROUPS_OFF") useGroupStore.getState().setStatus(false, Date.now());
+    // GROUPS_OFF to one of prompt 50's actions says only that groups anyone can find are closed: the first switch may be on.
+    if (result.code === "GROUPS_OFF" && gate === "discoverable") {
+      store.setDiscoverable(false);
+      return { kind: "error", code: result.code, message: copy.groups.find.closed };
+    }
+    if (result.code === "GROUPS_OFF" && gate === "groups") store.setStatus(false, Date.now());
     return { kind: "error", code: result.code, message: messageFor(result.code, lines.offline, lines.failed) };
   }
-  // Any answer past the switch says groups are open (an invitation's preview, say, after a day the store still says closed).
-  if (behindSwitch && useGroupStore.getState().enabled !== true) useGroupStore.getState().setStatus(true, Date.now());
+  // Any answer past the switch says groups are open (an invitation's preview, say, after a day the store still says closed),
+  // and an answer to one of prompt 50's actions that both switches are.
+  if (gate === "discoverable" && store.discoverable !== true) store.setDiscoverable(true);
+  else if (gate === "groups" && store.enabled !== true) store.setStatus(true, Date.now());
   const data = result.data as unknown;
   if (typeof data === "object" && data !== null && "heavy" in data && "helpKind" in data) {
     return { kind: "heavy", helpKind: (data as { helpKind: HelpKind }).helpKind };
@@ -355,27 +394,51 @@ const toJourney = (journey: GroupJourney): ReadingJourney => ({ ...journey });
 const CREATE_LINES = { offline: copy.groups.create.offline, failed: copy.groups.join.failed, limit: copy.groups.join.limit };
 const JOIN_LINES = { offline: copy.groups.join.offline, failed: copy.groups.join.failed, limit: copy.groups.join.limit };
 
+// A new group's listing (prompt 50, Decisions 2 and 4): discoverable, joined by request or at once, with an optional description.
+// Without one the group is private (invitation only), and nothing of prompt 50 is sent.
+export type CreateListing = { joinRule: DiscoverableJoinRule; description: string };
+
 // Creates a group on a plan the person is starting (`planId` and `startsOn`) or already follows (`journeyId`): the server makes
 // the group, the leader's membership and the journey together, and the journey it answers takes the phone's copy's place.
 export async function createGroup(
-  input: { name: string; displayName: string } & ({ planId: string; startsOn: CalendarDay } | { journeyId: string }),
+  input: { name: string; displayName: string; listing?: CreateListing } & (
+    | { planId: string; startsOn: CalendarDay }
+    | { journeyId: string }
+  ),
 ): Promise<GroupOutcome<{ groupId: string; journey: ReadingJourney }>> {
   if (!canAsk()) return offlineOutcome(copy.groups.create.offline);
   if ("journeyId" in input && (await journeyStartWaits(input.journeyId))) await syncNow("mutation");
+  const description = input.listing?.description.trim() ?? "";
+  const listing =
+    input.listing === undefined
+      ? {}
+      : {
+          visibility: "discoverable" as const,
+          joinRule: input.listing.joinRule,
+          ...(description === "" ? {} : { description }),
+        };
   const request =
     "journeyId" in input
-      ? { action: "create" as const, name: input.name, displayName: input.displayName, journeyId: input.journeyId }
+      ? {
+          action: "create" as const,
+          name: input.name,
+          displayName: input.displayName,
+          journeyId: input.journeyId,
+          ...listing,
+        }
       : {
           action: "create" as const,
           name: input.name,
           displayName: input.displayName,
           planId: input.planId,
           startsOn: isoDate(input.startsOn),
+          ...listing,
         };
   const outcome = outcomeOf(
     await readingGroup(request),
     (data) => ("groupId" in data ? { groupId: data.groupId, journey: toJourney(data.journey) } : null),
     CREATE_LINES,
+    input.listing === undefined ? "groups" : "discoverable",
   );
   if (outcome.kind === "ok") {
     await settleJoined(outcome.data.journey);
@@ -411,6 +474,137 @@ export async function joinGroup(
   return outcome;
 }
 
+// ---------------------------------------------------------------------------------------------------------------- groups anyone can find (prompt 50)
+
+const FIND_LINES = { offline: copy.groups.find.offline, failed: copy.groups.find.failed };
+const ASK_LINES = { offline: copy.groups.join.offline, failed: copy.groups.join.failed, limit: copy.groups.find.askLimit };
+
+export type FindFilter = { arrangement: GroupFindArrangement | null; query: string; offset: number };
+
+// Find (Decision 6): 20 discoverable groups at a time, the most recent post first, with what a stranger may see. Online only;
+// nothing is kept, and the search's words go to the server alone (never a log, never a model). A search under two characters
+// asks for every group.
+export async function findGroups(filter: FindFilter): Promise<GroupOutcome<ReadingGroupFindResponse>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.find.offline);
+  const query = filter.query.trim();
+  const request = {
+    action: "find" as const,
+    ...(filter.arrangement === null ? {} : { arrangement: filter.arrangement }),
+    ...(query.length >= GROUP_SEARCH_MIN_LENGTH ? { query } : {}),
+    ...(filter.offset > 0 ? { offset: filter.offset } : {}),
+  };
+  return outcomeOf(await readingGroup(request), (data) => data, FIND_LINES, "discoverable");
+}
+
+// A discoverable group's page, by its id (Decisions 3 and 7): its name, plan, members, leader's name in groups, description,
+// how it is joined and the person's own request; its id only to a member. NOT_TAKING_MEMBERS when it is not open to them.
+export async function previewGroupById(groupId: string): Promise<GroupOutcome<ReadingGroupPreviewResponse>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.join.offline);
+  return outcomeOf(await readingGroup({ action: "preview", groupId }), (data) => data, JOIN_LINES, "discoverable");
+}
+
+// "Join the group" on an "Anyone can join" group's page (Decision 9): 47's join by the group's id, with every rule of an
+// invitation join.
+export async function joinGroupById(
+  groupId: string,
+  displayName: string,
+  today: CalendarDay,
+): Promise<GroupOutcome<{ groupId: string; journey: ReadingJourney }>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.join.offline);
+  await syncNow("mutation");
+  const outcome = outcomeOf(
+    await readingGroup({ action: "join", groupId, displayName, today: isoDate(today) }),
+    (data) => ("groupId" in data ? { groupId: data.groupId, journey: toJourney(data.journey) } : null),
+    JOIN_LINES,
+    "discoverable",
+  );
+  if (outcome.kind === "ok") {
+    await settleJoined(outcome.data.journey);
+    track("reading_group_joined", {});
+  }
+  return outcome;
+}
+
+// "Ask to join" (Decision 7): the name is screened, and the server checks what a join checks. `sent`: the request waits (sent
+// now, or before); `groupId`: the person is in the group already. The event goes once the server took the request.
+export async function askToJoin(
+  groupId: string,
+  displayName: string,
+): Promise<GroupOutcome<{ sent: true } | { groupId: string }>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.join.offline);
+  const outcome = outcomeOf(
+    await readingGroup({ action: "ask", groupId, displayName }),
+    (data): { sent: true } | { groupId: string } | null =>
+      "ok" in data ? { sent: true } : "groupId" in data ? { groupId: data.groupId } : null,
+    ASK_LINES,
+    "discoverable",
+  );
+  if (outcome.kind === "ok" && "sent" in outcome.data) track("group_join_requested", {});
+  return outcome;
+}
+
+// The leader's waiting requests (Decision 8), oldest first: read when Members opens and on pull, held by the screen alone.
+export async function readJoinRequests(groupId: string): Promise<GroupOutcome<GroupJoinRequest[]>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  return outcomeOf(
+    await readingGroup({ action: "requests", groupId }),
+    (data) => data.requests,
+    CHANGE_LINES,
+    "discoverable",
+  );
+}
+
+// "Welcome" puts the person in, on their own day; "Decline" tells them nothing. `lapsed`: they can no longer join, and the
+// request is gone. A full group (GROUP_FULL) leaves the request waiting.
+export async function answerJoinRequest(
+  groupId: string,
+  requestId: string,
+  welcome: boolean,
+): Promise<GroupOutcome<"done" | "lapsed">> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  return outcomeOf(
+    await readingGroup({ action: "answer", groupId, requestId, welcome }),
+    (data): "done" | "lapsed" => ("lapsed" in data ? "lapsed" : "done"),
+    CHANGE_LINES,
+    "discoverable",
+  );
+}
+
+export type { GroupListing };
+
+// The leader's listing sheet (Decision 2): who can find the group and how it is joined, read when the sheet opens, online only.
+export async function readListing(groupId: string): Promise<GroupOutcome<GroupListing>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const result = await selectListing(groupId);
+  if (!result.ok || result.data === null) {
+    return { kind: "error", code: result.ok ? "NOT_FOUND" : result.code, message: copy.groups.post.actionFailed };
+  }
+  return { kind: "ok", data: result.data };
+}
+
+// Saves the listing: private (invitation only; its waiting requests lapse), or discoverable with its join rule and description
+// (empty clears it). A description is screened like a post when it changed: heavy, refused and LINK answer as for a post, and
+// the account's age or an upheld report refuse it (ACCOUNT_TOO_NEW, LISTING_REFUSED).
+export async function setListing(
+  groupId: string,
+  listing: { visibility: "private" } | { visibility: "discoverable"; joinRule: DiscoverableJoinRule; description: string },
+): Promise<GroupOutcome<true>> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const request =
+    listing.visibility === "private"
+      ? { action: "set-listing" as const, groupId, visibility: "private" as const }
+      : {
+          action: "set-listing" as const,
+          groupId,
+          visibility: "discoverable" as const,
+          joinRule: listing.joinRule,
+          description: listing.description.trim(),
+        };
+  const outcome = outcomeOf(await readingGroup(request), done, CHANGE_LINES, "discoverable");
+  if (outcome.kind === "ok") emitGroups();
+  return outcome;
+}
+
 // A group created or joined: the journey and the groups on the phone, then the push token (or, on a phone that never answered,
 // the notification question on the group's screen).
 async function settleJoined(journey: ReadingJourney): Promise<void> {
@@ -436,7 +630,7 @@ export async function leaveGroup(groupId: string, stop: boolean): Promise<GroupO
     await readingGroup(stop ? { action: "leave", groupId, stop: true } : { action: "leave", groupId }),
     done,
     CHANGE_LINES,
-    false,
+    "none",
   );
   const alreadyOut = outcome.kind === "error" && (outcome.code === "NOT_MEMBER" || outcome.code === "NOT_FOUND");
   if (outcome.kind !== "ok" && !alreadyOut) return outcome;
@@ -564,12 +758,22 @@ export async function setHeart(postId: string, on: boolean): Promise<boolean> {
   return result.ok;
 }
 
-// A report of a post or a member. The answer is the same whatever happened; the post leaves the reporter's thread at once.
+// A report of a post or a member, or (prompt 50) of the group itself. The answer is the same whatever happened; the post leaves
+// the reporter's thread at once. A report of the group has three reasons ("worried" is about a person) and needs both switches.
 export async function report(
-  target: { groupId: string; postId: string } | { groupId: string; userId: string },
+  target: { groupId: string; postId: string } | { groupId: string; userId: string } | { groupId: string; about: "group" },
   reason: GroupReportReason,
 ): Promise<GroupOutcome<true>> {
   if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  if ("about" in target) {
+    if (reason === "worried") return { kind: "error", code: "INVALID_REQUEST", message: copy.groups.post.actionFailed };
+    return outcomeOf(
+      await groupPost({ action: "report", groupId: target.groupId, reason }),
+      done,
+      CHANGE_LINES,
+      "discoverable",
+    );
+  }
   const request =
     "postId" in target
       ? { action: "report" as const, groupId: target.groupId, postId: target.postId, reason }

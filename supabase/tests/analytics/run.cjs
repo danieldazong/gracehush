@@ -428,6 +428,7 @@ async function policyChecks() {
       ["reading_group_joined", {}],
       ["group_post_sent", {}],
       ["encouragement_sent", {}],
+      ["group_join_requested", {}],
     ];
     for (const [name, props] of kept) assert.notEqual(sanitizeEvent(message(name, props)), null, `${name} ${JSON.stringify(props)}`);
     // Prompt 46: a property the catalog does not name is stripped, as on every event: the plan a person listens to never goes.
@@ -444,6 +445,14 @@ async function policyChecks() {
     const cheer = sanitizeEvent(message("encouragement_sent", { line: "praying", groupId: "g", recipientId: "u", name: "Ruth" }));
     assert.notEqual(cheer, null);
     for (const key of ["line", "groupId", "recipientId", "name"]) assert.equal(key in cheer.properties, false, `encouragement_sent ${key}`);
+    // Prompt 50: a request to join keeps nothing of its own: never the group, a search, a filter, the name asked with or the answer.
+    const asked = sanitizeEvent(
+      message("group_join_requested", { groupId: "g", query: "grace", arrangement: "balanced", displayName: "Ruth", answer: "ok" }),
+    );
+    assert.notEqual(asked, null);
+    for (const key of ["groupId", "query", "arrangement", "displayName", "answer"]) {
+      assert.equal(key in asked.properties, false, `group_join_requested ${key}`);
+    }
     // Never an event for a heavy post, a refused post, a report or a block; nor for a push, a sharing switch or a notification
     // question (prompt 48).
     for (const name of [
@@ -454,6 +463,12 @@ async function policyChecks() {
       "push_registered",
       "group_sharing_changed",
       "group_notifications_allowed",
+      // Prompt 50: nothing for a search, a listing, a welcome, a decline or a report of a group.
+      "group_search",
+      "group_listing_changed",
+      "group_request_welcomed",
+      "group_request_declined",
+      "group_reported",
     ]) {
       assert.equal(sanitizeEvent(message(name, {})), null, name);
     }
@@ -474,11 +489,15 @@ async function policyChecks() {
   await test("policy: $screen keeps only a tracked name, and is dropped for Reflection, a Scholar conversation, Support Resources, Onboarding, Sign In, the tabs and no name", async () => {
     const { sanitizeEvent, TRACKED_SCREENS } = world().policy();
     // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day. Prompt 47: a
-    // reading group, Create and Join, never which group; prompt 48 a group's Sharing and notifications (16 in all).
+    // reading group, Create and Join, never which group; prompt 48 a group's Sharing and notifications; prompt 50 Find a group,
+    // never its search or filter (17 in all).
     assert.deepEqual(
       [...TRACKED_SCREENS],
-      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing"],
+      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
     );
+    const find = sanitizeEvent(message("$screen", { $screen_name: "ReadingGroupFind", query: "grace", arrangement: "balanced" }));
+    assert.equal(find.properties.$screen_name, "ReadingGroupFind");
+    for (const key of ["query", "arrangement"]) assert.equal(key in find.properties, false, `ReadingGroupFind ${key}`);
     for (const screen of ["ReadingGroup", "GroupSharing"]) {
       const group = sanitizeEvent(message("$screen", { $screen_name: screen, groupId: "g", name: "Grace Group", section: "today" }));
       assert.equal(group.properties.$screen_name, screen);
@@ -1274,8 +1293,8 @@ async function contractChecks() {
     // Step 39 added scholar_talk_started and scholar_talk_ended, 2026-11-20 acquisition_source_answered, prompt 42 prayer_saved
     // (entry_saved since prompt 44), prompt 45 reading_plan_started and reading_day_completed, prompt 46 reading_listen_started
     // and prompt 49 reading_plan_finished; prompt 47 reading_group_created, reading_group_joined and group_post_sent; prompt 48
-    // encouragement_sent (32 in all).
-    assert.equal(names.length, 32, names.join(","));
+    // encouragement_sent; prompt 50 group_join_requested (33 in all).
+    assert.equal(names.length, 33, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GroupHeavySheet } from "@/components/groups/GroupHeavySheet";
+import { GroupListingChoices, type ListingDraft } from "@/components/groups/GroupListingChoices";
 import { GroupRules } from "@/components/groups/GroupRules";
 import { GroupTextField } from "@/components/groups/GroupTextField";
 import { Icon } from "@/components/Icon";
@@ -16,7 +17,7 @@ import { planById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { createGroup } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
-import { useDefaultGroupName } from "@/hooks/useReadingGroups";
+import { useDefaultGroupName, useDiscoverableOpen } from "@/hooks/useReadingGroups";
 import { todayCalendar, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
@@ -48,14 +49,20 @@ export function replaceWithGroup(
 // a plan the person already follows ("Read this plan with others"). The group's name, the name the person appears as
 // (Decision 6: first name and last initial by default), the privacy line and the group rules, then "Create group". Both names
 // are screened on the server before anything is made; a heavy one opens the private sheet, and nothing is made. The AI
-// permission first (Decision 10); online only. It lands in the group's space.
+// permission first (Decision 10); online only. It lands in the group's space. Prompt 50, while groups anyone can find are open:
+// draft 06's cards in place of the privacy line (Private, or Discoverable with who can join and a description, screened with
+// the names); a refusal of Decision 5 shows its line above "Create group" and puts the choice back to Private.
 export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenProps<"ReadingGroupCreate">) {
   const params: RootStackParamList["ReadingGroupCreate"] = route.params;
   const { setLead } = useReadingPlans();
   const { allowed, setAllowed } = useAiPermission();
   const defaultName = useDefaultGroupName();
+  const discoverableOpen = useDiscoverableOpen();
   const insets = useSafeAreaInsets();
   const [name, setName] = useState("");
+  const [listing, setListing] = useState<ListingDraft>({ visibility: "private", joinRule: "request", description: "" });
+  // Decision 5's refusal, above "Create group".
+  const [listingLine, setListingLine] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -74,7 +81,13 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
     }
     setCreating(true);
     setNotice(null);
-    const input = { name: name.trim(), displayName: shownName.trim() };
+    setListingLine(null);
+    const listed = discoverableOpen && listing.visibility === "discoverable";
+    const input = {
+      name: name.trim(),
+      displayName: shownName.trim(),
+      listing: listed ? { joinRule: listing.joinRule, description: listing.description } : undefined,
+    };
     const outcome =
       "journeyId" in params
         ? await createGroup({ ...input, journeyId: params.journeyId })
@@ -89,7 +102,12 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
       return;
     }
     if (outcome.kind === "error") {
-      setNotice(outcome.message);
+      if (outcome.code === "ACCOUNT_TOO_NEW" || outcome.code === "LISTING_REFUSED") {
+        setListingLine(outcome.message);
+        setListing((current) => ({ ...current, visibility: "private" }));
+      } else {
+        setNotice(outcome.message);
+      }
       return;
     }
     setLead(outcome.data.journey.id);
@@ -117,7 +135,10 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
 
   // "Keep it in my journal": what was typed moves into a private entry, whose own path screens it again.
   function keep() {
-    const typed = [name.trim(), shownName.trim() !== defaultName.trim() ? shownName.trim() : ""].filter(Boolean).join("\n");
+    const description = discoverableOpen && listing.visibility === "discoverable" ? listing.description.trim() : "";
+    const typed = [name.trim(), shownName.trim() !== defaultName.trim() ? shownName.trim() : "", description]
+      .filter(Boolean)
+      .join("\n");
     setHeavy(null);
     navigation.navigate("NewEntry", { mode: "write", origin: "today", words: typed, returnTo: "back" });
   }
@@ -149,7 +170,11 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
             onChange={setDisplayName}
             maxLength={GROUP_DISPLAY_NAME_MAX_LENGTH}
           />
-          <Text className="text-body-sm text-mauve">{words.privacy}</Text>
+          {discoverableOpen ? (
+            <GroupListingChoices value={listing} onChange={setListing} withQuestion editable={!creating} />
+          ) : (
+            <Text className="text-body-sm text-mauve">{words.privacy}</Text>
+          )}
         </View>
       </ScrollView>
       <View
@@ -157,6 +182,11 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
         style={{ paddingBottom: insets.bottom + BOTTOM_AIR }}
       >
         <GroupRules />
+        {listingLine !== null ? (
+          <Text accessibilityLiveRegion="polite" className="text-center text-body-sm text-rosewood">
+            {listingLine}
+          </Text>
+        ) : null}
         <PrimaryButton label={words.create} disabled={!ready} loading={creating} onPress={() => void create()} />
       </View>
       <GroupHeavySheet helpKind={heavy} onKeep={keep} onClose={() => setHeavy(null)} />

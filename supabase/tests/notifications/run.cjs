@@ -1348,6 +1348,66 @@ async function pushChecks() {
     assert.deepEqual(w.analyticsCalls, [], "a group tap sends no event");
     stopRouting();
   });
+
+  await test("group tap (prompt 50): a request's notification opens its group's Members; a welcome's waits for the session's refresh, reads the account's groups again before the lookup, then opens the group's Today, and opens nothing when the group is still not this account's; a failed refresh leaves the kept groups to decide", async () => {
+    const { w, state, push } = pushWorld({ groups: [{ id: "g-one" }] });
+    const routing = w.routing();
+    assert.deepEqual(routing.readGroupTap({ kind: "group_request", groupId: "g-one" }), { groupId: "g-one", section: "members" });
+    assert.deepEqual(routing.readGroupTap({ kind: "group_welcome", groupId: "g-new" }), { groupId: "g-new", section: "today", fresh: true });
+    for (const other of [
+      { kind: "group_request", groupId: "" },
+      { kind: "group_request" },
+      { kind: "group_welcome", groupId: "" },
+      { kind: "group_welcome", groupId: 7 },
+      { kind: "group_join_request", groupId: "g-one" },
+    ]) {
+      assert.equal(routing.readGroupTap(other), null, JSON.stringify(other));
+    }
+    const stopRouting = routing.startNotificationRouting();
+    w.navigation.signedIn();
+    const stop = push().startPushRegistration();
+    await W.settle();
+    w.notifications.tap("push-1", { data: { kind: "group_request", groupId: "g-one" } });
+    await W.settle();
+    assert.deepEqual(w.navigation.navigations, [
+      { name: "ReadingGroup", params: { groupId: "g-one", section: "members" }, options: { pop: true } },
+    ]);
+    w.notifications.tap("push-2", { data: { kind: "group_welcome", groupId: "g-new" } });
+    await W.settle();
+    assert.equal(w.navigation.navigations.length, 1, "a welcome waits for the session's refresh");
+    let refreshes = 0;
+    routing.setGroupTapRefresh(async () => {
+      refreshes += 1;
+      state.groups.push({ id: "g-new" });
+    });
+    await W.settle();
+    assert.equal(refreshes, 1);
+    assert.deepEqual(
+      w.navigation.navigations.at(-1),
+      { name: "ReadingGroup", params: { groupId: "g-new", section: "today" }, options: { pop: true } },
+      "the group the welcome named is found only because the refresh ran before the lookup",
+    );
+    routing.setGroupTapRefresh(async () => {
+      refreshes += 1;
+    });
+    w.notifications.tap("push-3", { data: { kind: "group_welcome", groupId: "g-gone" } });
+    await W.settle();
+    assert.equal(refreshes, 2, "read again first");
+    assert.equal(w.navigation.navigations.length, 2, "still not this account's group: nothing opens");
+    routing.setGroupTapRefresh(async () => {
+      throw new Error("offline");
+    });
+    w.notifications.tap("push-4", { data: { kind: "group_welcome", groupId: "g-one" } });
+    await W.settle();
+    assert.deepEqual(w.navigation.navigations.at(-1), { name: "ReadingGroup", params: { groupId: "g-one", section: "today" }, options: { pop: true } });
+    routing.setGroupTapRefresh(null);
+    w.notifications.tap("push-5", { data: { kind: "group_welcome", groupId: "g-one" } });
+    await W.settle();
+    assert.equal(w.navigation.navigations.length, 3, "after the session ends a welcome waits for the next one");
+    stop();
+    assert.deepEqual(w.analyticsCalls, [], "a group tap sends no event");
+    stopRouting();
+  });
 }
 
 // ================================================================== taps

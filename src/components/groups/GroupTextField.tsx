@@ -10,23 +10,36 @@ type GroupTextFieldProps = {
   editable?: boolean;
   // An invitation code is typed in capitals, with no correction.
   code?: boolean;
+  // A group's description (prompt 50): a few lines of sentences, as the gratitude note's field.
+  multiline?: boolean;
 };
 
 // One labelled field of the group screens (prompt 47): a group's name, the name a person appears as in groups (Decision 6), an
-// invitation code. The server screens and checks every name; the field only keeps it within its length.
-export function GroupTextField({ label, value, onChange, maxLength, editable = true, code = false }: GroupTextFieldProps) {
+// invitation code, and (prompt 50) a group's description. The server screens and checks every name and description; the field
+// only keeps it within its length.
+export function GroupTextField({
+  label,
+  value,
+  onChange,
+  maxLength,
+  editable = true,
+  code = false,
+  multiline = false,
+}: GroupTextFieldProps) {
   return (
     <View className="gap-1.5">
       <Text className="text-label-md text-ink">{label}</Text>
       <TextInput
         accessibilityLabel={label}
-        className="input"
+        className={multiline ? "input min-h-[120px] py-3" : "input"}
         value={value}
         onChangeText={onChange}
         maxLength={maxLength}
         placeholderTextColor={colors.mauve}
-        autoCapitalize={code ? "characters" : "words"}
+        autoCapitalize={code ? "characters" : multiline ? "sentences" : "words"}
         autoCorrect={!code}
+        multiline={multiline}
+        textAlignVertical={multiline ? "top" : undefined}
         keyboardAppearance="light"
         editable={editable}
       />

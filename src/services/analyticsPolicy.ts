@@ -101,7 +101,10 @@ export type AnalyticsEvent =
   | { name: "group_post_sent"; props: Record<string, never> }
   // Prompt 48, Decision 12: an encouragement sent, once the server took it, with nothing of its own: never the line, the group or
   // the member. Nothing about notifications, tokens or what anyone shares.
-  | { name: "encouragement_sent"; props: Record<string, never> };
+  | { name: "encouragement_sent"; props: Record<string, never> }
+  // Prompt 50: a request to join a discoverable group, once the server took it, with nothing of its own: never the group, a
+  // search, a filter or the answer. Nothing for a heavy or refused name, a listing, a welcome, a decline or a report.
+  | { name: "group_join_requested"; props: Record<string, never> };
 
 export type AnalyticsEventName = AnalyticsEvent["name"];
 export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEvent, { name: N }>["props"];
@@ -112,7 +115,7 @@ export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEven
 // no event says which book, chapter or verse anyone reads. Profile keeps its name as a screen on the root stack.
 // The reading plans (prompt 45) add the chapter screen, the wizard, a plan and a day: names alone, never which plan or day.
 // Earlier journeys (prompt 49) is not one, like Your Entries. Reading groups (prompt 47) add a group, Create and Join, and
-// prompt 48 a group's Sharing and notifications: names alone, never which group.
+// prompt 48 a group's Sharing and notifications, and prompt 50 Find a group: names alone, never which group, search or filter.
 export const TRACKED_SCREENS = [
   "Journal",
   "Scholar",
@@ -130,6 +133,7 @@ export const TRACKED_SCREENS = [
   "ReadingGroupCreate",
   "ReadingGroupJoin",
   "GroupSharing",
+  "ReadingGroupFind",
 ] as const satisfies readonly (keyof RootStackParamList | keyof MainTabParamList)[];
 export type TrackedScreen = (typeof TRACKED_SCREENS)[number];
 
@@ -226,6 +230,7 @@ const EVENT_PROPS: {
   reading_group_joined: {},
   group_post_sent: {},
   encouragement_sent: {},
+  group_join_requested: {},
 };
 
 const SYSTEM_PROPS: Record<(typeof SYSTEM_EVENTS)[number], Record<string, Check>> = {

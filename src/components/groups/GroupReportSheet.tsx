@@ -12,9 +12,14 @@ import type { GroupReportReason } from "@/types";
 
 const words = copy.groups.report;
 const REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam", "worried"];
+// A group itself (prompt 50, Decision 11): its name, its description or what happens in it. "Worried" is about a person.
+const GROUP_REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam"];
 
-// A post or a member, in the group it was seen in.
-export type ReportTarget = { groupId: string; postId: string } | { groupId: string; userId: string };
+// A post or a member, in the group it was seen in, or (prompt 50) the group itself.
+export type ReportTarget =
+  | { groupId: string; postId: string }
+  | { groupId: string; userId: string }
+  | { groupId: string; about: "group" };
 
 type GroupReportSheetProps = {
   visible: boolean;
@@ -25,8 +30,11 @@ type GroupReportSheetProps = {
   onClose: () => void;
 };
 
-// Report (prompt 47, Decision 11): the four reasons, then the same thanks whatever happens next, with the support address.
-// "I’m worried about this person" also shows the help line for the phone's region. Nothing is tracked or logged about a report.
+// Report (prompt 47, Decision 11): the four reasons, then the same thanks whatever happens next, with the support address;
+// since prompt 50b the thanks says reports are acted on automatically (the server answers each one at once) and promises no
+// reply. "I’m worried about this person" shows the help line for the phone's region and its own thanks. Nothing is tracked or
+// logged about a report.
+// A report of the group itself (prompt 50) offers the first three reasons.
 export function GroupReportSheet({ visible, target, onReported, onClose }: GroupReportSheetProps) {
   // The thanks belongs to the target it was given for: a new target opens on the reasons again.
   const [shownFor, setShownFor] = useState<ReportTarget | null>(target);
@@ -60,7 +68,7 @@ export function GroupReportSheet({ visible, target, onReported, onClose }: Group
         <View className="gap-5 pb-2">
           {sent === "worried" ? <HelpLine kind="crisis" /> : null}
           <Text accessibilityLiveRegion="polite" className="text-center text-body text-ink">
-            {words.thanks(SUPPORT_EMAIL)}
+            {sent === "worried" ? words.thanksWorried(SUPPORT_EMAIL) : words.thanks(SUPPORT_EMAIL)}
           </Text>
           <PrimaryButton label={words.done} onPress={onClose} />
         </View>
@@ -77,7 +85,7 @@ export function GroupReportSheet({ visible, target, onReported, onClose }: Group
           {/* The reasons in one white card with a hairline between them, as the menus' rows are. */}
           <View className="rounded-card border border-petal bg-card" style={shadows.card}>
             <View className="overflow-hidden rounded-card">
-              {REASONS.map((reason, index) => (
+              {(shownFor !== null && "about" in shownFor ? GROUP_REASONS : REASONS).map((reason, index) => (
                 <View key={reason}>
                   {index > 0 ? <View className="divider mx-4" /> : null}
                   <Pressable

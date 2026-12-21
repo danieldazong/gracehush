@@ -135,4 +135,16 @@ export type ContractParity = [
   Expect<Same<App.RegisterPushResponse, Server.RegisterPushResponse>>,
   Expect<Same<App.RegisterPushErrorCode, Server.RegisterPushErrorCode>>,
   Expect<Same<App.RegisterPushError, Server.RegisterPushError>>,
+  // Groups anyone can find (prompt 50).
+  Expect<Same<App.GroupVisibility, Server.GroupVisibility>>,
+  Expect<Same<App.DiscoverableJoinRule, Server.DiscoverableJoinRule>>,
+  Expect<Same<App.GroupJoinRule, Server.GroupJoinRule>>,
+  Expect<Same<App.GroupRequestState, Server.GroupRequestState>>,
+  Expect<Same<App.GroupFindArrangement, Server.GroupFindArrangement>>,
+  Expect<Same<App.FoundGroup, Server.FoundGroup>>,
+  Expect<Same<App.ReadingGroupFindResponse, Server.ReadingGroupFindResponse>>,
+  Expect<Same<App.ReadingGroupAskResponse, Server.ReadingGroupAskResponse>>,
+  Expect<Same<App.GroupJoinRequest, Server.GroupJoinRequest>>,
+  Expect<Same<App.ReadingGroupRequestsResponse, Server.ReadingGroupRequestsResponse>>,
+  Expect<Same<App.ReadingGroupAnswerResponse, Server.ReadingGroupAnswerResponse>>,
 ];

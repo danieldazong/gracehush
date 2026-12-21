@@ -1432,6 +1432,20 @@ export const copy = {
       privacy: "Private: only people with your invitation can join.",
       create: "Create group",
       offline: "Connect to the internet to create a group.",
+      // Prompt 50, while groups anyone can find are open: draft 06's cards in place of the privacy line. Private says "your
+      // invitation" (a link or a code), and "Request to join" says "welcome", the leader's button.
+      findTitle: "Who can find your group?",
+      private: "Private",
+      privateLine: "Only people with your invitation can find this group.",
+      discoverable: "Discoverable",
+      discoverableLine: "Anyone on GraceHush can find this group.",
+      joinTitle: "Who can join?",
+      request: "Request to join",
+      requestLine: "People can ask to join, and you can welcome them.",
+      anyone: "Anyone can join",
+      anyoneLine: "Anyone who finds the group can join right away.",
+      description: "Description (optional)",
+      descriptionLine: "Anyone who finds your group can read this.",
     },
     rules: {
       line: "By taking part you agree to the group rules: kind words, and no harassment, hate, sexual content, threats, spam or anyone’s private details. GraceHush removes anyone who breaks them.",
@@ -1550,7 +1564,12 @@ export const copy = {
         spam: "Spam",
         worried: "I’m worried about this person",
       },
-      thanks: (email: string) => `Thank you. GraceHush will look at this within a day. You can also write to ${email}.`,
+      // Prompt 50b: reports are answered by the server at once, by fixed rules, and nobody is told who reported. A worry is care
+      // for a person, so its thanks speaks of them; the help line above it is for the reporter to pass on.
+      thanks: (email: string) =>
+        `Thank you for telling us. GraceHush acts on reports automatically, and no one is told who reported. You can also write to ${email}.`,
+      thanksWorried: (email: string) =>
+        `Thank you for caring. If you know this person, reaching out yourself can mean a lot. You can also write to ${email}.`,
       done: "Done",
     },
     block: {
@@ -1613,6 +1632,42 @@ export const copy = {
       already: "You’ve already encouraged them today.",
       notWelcome: "They aren’t receiving encouragement right now.",
     },
+    // Prompt 50: the leader's "Who can find this group" (a sheet with Create's cards, the description and Save), and Decision
+    // 5's refusals, shown above "Create group" or in the sheet.
+    listing: {
+      title: "Who can find this group",
+      tooNew: "You can make a group discoverable once your account is a week old.",
+      refused: "This group can’t be made discoverable.",
+    },
+    // Prompt 50: Find a group, a found group's page, and the leader's requests in Members.
+    find: {
+      title: "Find a group",
+      search: "Search by name",
+      all: "All",
+      // Beyond the prompt's list: the order chips, shorter than the plans' own names ("Traditional order").
+      arrangements: { traditional: "Traditional", chronological: "Chronological", balanced: "Balanced" },
+      // "Traditional order · 1 year · 12 members", with the group's memberCount.
+      planLine: (plan: string, members: string) => `${plan} · ${members}`,
+      ledBy: (name: string) => `Led by ${name}`,
+      showMore: "Show more",
+      none: "No groups found.",
+      offline: "Connect to the internet to find a group.",
+      failed: "We couldn’t load groups. Try again.",
+      ask: "Ask to join",
+      sent: "Your request was sent.",
+      notTaking: "This group isn’t taking new members right now.",
+      reportGroup: "Report this group",
+      asking: "Asking to join",
+      welcome: "Welcome",
+      decline: "Decline",
+      cantJoin: (name: string) => `${name} can’t join right now.`,
+      // Decision 6's words for a group the person is in (a row of Find, or its page).
+      openGroup: "Open the group",
+      // Beyond the prompt's list: an action of this step after the server's second switch went off, and the day's limit of
+      // requests (Decision 12).
+      closed: "Finding groups isn’t open yet.",
+      askLimit: "You’ve asked to join several groups today. Try again tomorrow.",
+    },
     a11y: {
       heart: (count: number, mine: boolean) =>
         `Heart, ${count} ${count === 1 ? "heart" : "hearts"}${mine ? ", including yours" : ""}`,
@@ -1637,6 +1692,11 @@ export const copy = {
       encouraged: (name: string) => `Encouraged ${name} today`,
       encourageLine: (line: string) => `Send: ${line}`,
       settingsHint: "Opens the phone’s Settings",
+      // Prompt 50: Find's search field and its clear button, and a request's two buttons with the asker's name.
+      findSearch: "Search groups by name",
+      clearSearch: "Clear search",
+      welcome: (name: string) => `Welcome ${name}`,
+      decline: (name: string) => `Decline ${name}`,
     },
   },
   // Profile & Settings (step 15). Row titles are Title Case as in the design, subtitles and dialog buttons are

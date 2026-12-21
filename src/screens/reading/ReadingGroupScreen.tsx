@@ -18,6 +18,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EncourageSheet } from "@/components/groups/EncourageSheet";
 import { GroupHeavySheet } from "@/components/groups/GroupHeavySheet";
+import { GroupListingSheet } from "@/components/groups/GroupListingSheet";
 import { GroupNameSheet } from "@/components/groups/GroupNameSheet";
 import { GroupNotifySheet } from "@/components/groups/GroupNotifySheet";
 import { GroupPostCard, type PostWriter } from "@/components/groups/GroupPostCard";
@@ -43,19 +44,21 @@ import { copy } from "@/constants/copy";
 import { planById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import {
+  answerJoinRequest,
   blockMember,
   changeGroup,
   deleteGroup,
   deletePost,
   leaveGroup,
   newInviteCode,
+  readJoinRequests,
   refreshMyPicture,
   sendPost,
   setHeart,
   type GroupOutcome,
 } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
-import { useGroupSpace, useGroupThread } from "@/hooks/useReadingGroups";
+import { useDiscoverableOpen, useGroupSpace, useGroupThread } from "@/hooks/useReadingGroups";
 import { listenToDay, usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { AiPermissionSheet } from "@/screens/journal/AiPermissionSheet";
@@ -63,7 +66,7 @@ import { openLegalPage, openSystemShare } from "@/services/externalLinks";
 import { allowGroupNotifications } from "@/services/pushRegistration";
 import { useGroupStore } from "@/store/groupStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { GroupMember, GroupThreadPost, HelpKind } from "@/types";
+import type { GroupJoinRequest, GroupMember, GroupThreadPost, HelpKind } from "@/types";
 import { formatCalendarDate } from "@/utils/format";
 import { inviteLink } from "@/utils/groupCode";
 import { cameRound, dayOn, dayTitle, isoDate, parseIsoDate } from "@/utils/planCalendar";
@@ -91,7 +94,10 @@ type MenuAction =
   | "report"
   | "block"
   | "delete"
-  | "remove";
+  | "remove"
+  // Prompt 50, while groups anyone can find are open: the leader's listing, and a report of the group itself.
+  | "listing"
+  | "reportGroup";
 // Whose menu is open: the group's, a post's or a member's. Kept while the sheet slides away, so its choice still knows.
 type Menu =
   | { kind: "group" }
@@ -109,8 +115,9 @@ type Confirm =
 type NameEdit = "set-name" | "rename";
 // What waits for the AI permission: a post, or a name (both are screened by Google's AI).
 type Asking = { kind: "post" } | { kind: "name"; edit: NameEdit };
-// A post or a name that carried a heavy moment: the private sheet's help line and the words, for "Keep it in my journal".
-type Heavy = { helpKind: HelpKind; words: string; from: "post" | "name" };
+// A post, a name or (prompt 50) a description that carried a heavy moment: the private sheet's help line and the words, for
+// "Keep it in my journal".
+type Heavy = { helpKind: HelpKind; words: string; from: "post" | "name" | "listing" };
 
 const ITEMS: Record<MenuAction, PrayerMenuItem<MenuAction>> = {
   invite: {
@@ -165,18 +172,32 @@ const ITEMS: Record<MenuAction, PrayerMenuItem<MenuAction>> = {
     icon: { android: "remove_circle", ios: "minus.circle" },
     destructive: true,
   },
+  listing: {
+    action: "listing",
+    label: words.listing.title,
+    icon: { android: "search", ios: "magnifyingglass" },
+    destructive: false,
+  },
+  reportGroup: {
+    action: "reportGroup",
+    label: words.find.reportGroup,
+    icon: { android: "flag", ios: "flag" },
+    destructive: false,
+  },
 };
 
 // The rows of a menu (Decisions 11, 12, 14): the group's (Invite, Sharing and notifications since prompt 48, Change my name in
 // groups, Leave the group, and the leader's Rename, New invitation code, Hand over and Delete the group); a post's (Report and
 // Block on another's post, Delete on one's own, Remove for the leader); a member's (Report and Block, and the leader's Hand over
-// and Remove).
-function menuItems(menu: Menu, me: string | null, leader: boolean): PrayerMenuItem<MenuAction>[] {
+// and Remove). Prompt 50, while groups anyone can find are open: the leader's "Who can find this group", and every other
+// member's "Report this group" (a leader reporting their own group would only take it out of Find).
+function menuItems(menu: Menu, me: string | null, leader: boolean, discoverable: boolean): PrayerMenuItem<MenuAction>[] {
   switch (menu.kind) {
-    case "group":
+    case "group": {
       return leader
         ? [
             ITEMS.invite,
+            ...(discoverable ? [ITEMS.listing] : []),
             ITEMS.sharing,
             ITEMS.changeName,
             ITEMS.leave,
@@ -185,7 +206,8 @@ function menuItems(menu: Menu, me: string | null, leader: boolean): PrayerMenuIt
             ITEMS.handOver,
             ITEMS.deleteGroup,
           ]
-        : [ITEMS.invite, ITEMS.sharing, ITEMS.changeName, ITEMS.leave];
+        : [ITEMS.invite, ITEMS.sharing, ITEMS.changeName, ...(discoverable ? [ITEMS.reportGroup] : []), ITEMS.leave];
+    }
     case "post":
       if (menu.post.userId === me) return [ITEMS.delete];
       return leader ? [ITEMS.report, ITEMS.block, ITEMS.remove] : [ITEMS.report, ITEMS.block];
@@ -226,6 +248,9 @@ const NO_MEMBERS: GroupMember[] = [];
 // and Encourage for a member who welcomes it ("Encouraged" for 24 hours once sent); Today shows the encouragement received in
 // the last 24 hours; after a create or a join the notification question waits here; a tapped notification opens a section
 // (and a reply's day), followed when it changes while the screen is open (one group is one screen).
+// Prompt 50, while groups anyone can find are open: the leader's menu opens "Who can find this group" (the listing sheet), every
+// member's menu "Report this group", and the leader's Members shows "Asking to join" above the members (read when Members opens,
+// on a tapped request and on pull; held here alone), each request with Welcome and Decline.
 export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"ReadingGroup">) {
   const { groupId } = route.params;
   const { userId } = useAuth();
@@ -233,6 +258,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const me = userId ?? null;
   const { allowed, setAllowed } = useAiPermission();
   const canSend = useOfflineStore(selectCanSend);
+  const discoverableOpen = useDiscoverableOpen();
   const space = useGroupSpace(groupId);
   const reload = space.reload;
   const { journeys, today, setLead, retryFile } = useReadingPlans();
@@ -266,6 +292,10 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const [nameOpen, setNameOpen] = useState(false);
   const [encouraging, setEncouraging] = useState<GroupMember | null>(null);
   const [encourageOpen, setEncourageOpen] = useState(false);
+  const [listingOpen, setListingOpen] = useState(false);
+  // The leader's waiting requests (prompt 50): read when Members opens, on a tapped request and on pull, and never kept.
+  const [requests, setRequests] = useState<GroupJoinRequest[]>([]);
+  const [answering, setAnswering] = useState<string | null>(null);
   const askNotifications = useGroupStore((state) => state.askNotifications);
   // The notification question is a Modal, and iOS drops one asked for while the screen is still sliding in (a create or a
   // join replaces its screen with this one at the moment the question is raised): it waits until this screen has arrived.
@@ -358,10 +388,54 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     setReplyTo(null);
   }
 
+  // The requests are the leader's, while groups anyone can find are open. A tapped request (new params) reads them again.
+  const readsRequests = segment === "members" && leader && discoverableOpen;
+  useEffect(() => {
+    if (!readsRequests) return;
+    let live = true;
+    void readJoinRequests(groupId).then((outcome) => {
+      if (live && outcome.kind === "ok") setRequests(outcome.data);
+    });
+    return () => {
+      live = false;
+    };
+  }, [readsRequests, groupId, followed]);
+
+  async function readRequestsNow() {
+    const outcome = await readJoinRequests(groupId);
+    if (outcome.kind === "ok") setRequests(outcome.data);
+  }
+
   async function pull() {
     setPulling(true);
-    await Promise.all([reload(), segment === "discussion" ? thread.refresh() : Promise.resolve()]);
+    await Promise.all([
+      reload(),
+      segment === "discussion" ? thread.refresh() : Promise.resolve(),
+      readsRequests ? readRequestsNow() : Promise.resolve(),
+    ]);
     setPulling(false);
+  }
+
+  // Welcome puts the person in the group (the members are read again); Decline tells them nothing. A person who can no longer
+  // join, and a request gone meanwhile, leave the list; a full group keeps the request waiting, with the line that says so.
+  async function answer(request: GroupJoinRequest, welcome: boolean) {
+    if (answering !== null) return;
+    setAnswering(request.requestId);
+    setNotice(null);
+    const outcome = await answerJoinRequest(groupId, request.requestId, welcome);
+    setAnswering(null);
+    const drop = () => setRequests((list) => list.filter((item) => item.requestId !== request.requestId));
+    if (outcome.kind === "ok") {
+      drop();
+      if (outcome.data === "lapsed") setNotice(words.find.cantJoin(request.displayName));
+      else if (welcome) void reload();
+      return;
+    }
+    if (outcome.kind === "error" && outcome.code === "NOT_FOUND") {
+      drop();
+      void reload();
+    }
+    setNotice(outcome.kind === "error" ? outcome.message : words.post.actionFailed);
   }
 
   // Send: the AI permission first (Decision 10), then the server screens the words before anything else (Decision 8).
@@ -503,6 +577,12 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       case "remove":
         if (menu.kind === "post") ask({ kind: "deletePost", post: menu.post, own: false });
         else if (menu.kind === "member") ask({ kind: "removeMember", member: menu.member });
+        return;
+      case "listing":
+        setListingOpen(true);
+        return;
+      case "reportGroup":
+        openReport({ groupId, about: "group" });
         return;
     }
   }
@@ -753,7 +833,8 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         </View>
       );
     } else {
-      pane = (
+      const shownRequests = leader && discoverableOpen ? requests : [];
+      const membersCard = (
         <View className="card px-4 py-1">
           {current.map((member, index) => {
             const isLeader = member.userId === group.leaderId;
@@ -817,6 +898,65 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           })}
         </View>
       );
+      pane =
+        shownRequests.length === 0 ? (
+          membersCard
+        ) : (
+          <View className="gap-5">
+            <View className="gap-2">
+              <Text accessibilityRole="header" className="eyebrow">
+                {words.find.asking}
+              </Text>
+              <View className="card px-4 py-1">
+                {shownRequests.map((request, index) => {
+                  const busy = answering !== null;
+                  return (
+                    <View key={request.requestId}>
+                      {index > 0 ? <View className="divider" /> : null}
+                      <View className="list-row">
+                        <MemberAvatar name={request.displayName} pictureUrl={request.pictureUrl} size={40} />
+                        <View className="flex-1">
+                          <Text className="text-label-lg text-ink">{request.displayName}</Text>
+                          <View className="flex-row flex-wrap gap-x-2">
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={words.a11y.welcome(request.displayName)}
+                              accessibilityState={{ disabled: busy, busy: answering === request.requestId }}
+                              disabled={busy}
+                              onPress={() => void answer(request, true)}
+                              style={({ pressed }) => [pressed && styles.pressed, busy && styles.disabled]}
+                            >
+                              <View className="min-h-11 justify-center">
+                                <View className="chip bg-plum">
+                                  <Text className="text-label-md text-white">{words.find.welcome}</Text>
+                                </View>
+                              </View>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={words.a11y.decline(request.displayName)}
+                              accessibilityState={{ disabled: busy }}
+                              disabled={busy}
+                              onPress={() => void answer(request, false)}
+                              style={({ pressed }) => [pressed && styles.pressed, busy && styles.disabled]}
+                            >
+                              <View className="min-h-11 justify-center">
+                                <View className="chip bg-blush">
+                                  <Text className="text-label-md text-plum">{words.find.decline}</Text>
+                                </View>
+                              </View>
+                            </Pressable>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+            {membersCard}
+          </View>
+        );
     }
 
     body = (
@@ -925,7 +1065,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       <PrayerMenuSheet
         visible={menuOpen}
         caption={menuCaption}
-        items={menu === null ? [] : menuItems(menu, me, leader)}
+        items={menu === null ? [] : menuItems(menu, me, leader, discoverableOpen)}
         onPick={pick}
         onClose={() => setMenuOpen(false)}
       />
@@ -961,6 +1101,12 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         onHeavy={(helpKind, typed) => setHeavy({ helpKind, words: typed, from: "name" })}
         onClose={() => setNameOpen(false)}
       />
+      <GroupListingSheet
+        visible={listingOpen}
+        groupId={groupId}
+        onHeavy={(helpKind, typed) => setHeavy({ helpKind, words: typed, from: "listing" })}
+        onClose={() => setListingOpen(false)}
+      />
       <GroupHeavySheet helpKind={heavy?.helpKind ?? null} onKeep={keepInJournal} onClose={() => setHeavy(null)} />
       <EncourageSheet
         visible={encourageOpen}
@@ -982,7 +1128,8 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           !reportOpen &&
           !confirmOpen &&
           !nameOpen &&
-          !encourageOpen
+          !encourageOpen &&
+          !listingOpen
         }
         onAllow={() => void allowGroupNotifications()}
         onNotNow={() => useGroupStore.getState().setAskNotifications(false)}
