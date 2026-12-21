@@ -9,7 +9,8 @@
 // PGlite is not a dependency of the app. Install it in a scratch folder OUTSIDE the repo, then point PGLITE at it:
 //   npm install @electric-sql/pglite@0.5.11            (run in the scratch folder)
 //   PGLITE=<scratch>/node_modules/@electric-sql/pglite/dist/index.js node supabase/tests/run-in-pglite.mjs
-//   add --negative to also run deliberately broken variants and prove that the tests catch them.
+//   add --negative to also run deliberately broken variants and prove that the tests catch them
+//   (--negative --only=<text>: only the variants whose label or migration name contains the text).
 //
 // Exit code 0 only when every check passes (and, with --negative, when every broken variant is caught).
 
@@ -53,6 +54,8 @@ const READING = migrations.find((name) => name.includes("reading_plans"));
 const AUDIO = migrations.find((name) => name.includes("bible_audio"));
 const GROUPS = migrations.find((name) => name.includes("reading_groups"));
 const SHARING = migrations.find((name) => name.includes("group_sharing"));
+const DISCOVER = migrations.find((name) => name.includes("discoverable_groups"));
+const REPORTS = migrations.find((name) => name.includes("report_actions"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 const lf = (text) => text.replace(/\r\n/g, "\n");
@@ -248,7 +251,8 @@ for (const model of MODELS) {
             (select count(*) from public.reading_group_reports)::int as reading_group_reports,
             (select count(*) from public.user_blocks)::int as user_blocks,
             (select count(*) from public.group_encouragements)::int as group_encouragements,
-            (select count(*) from public.push_tokens)::int as push_tokens`,
+            (select count(*) from public.push_tokens)::int as push_tokens,
+            (select count(*) from public.reading_group_requests)::int as reading_group_requests`,
   );
   console.log("rows left behind by the tests:", JSON.stringify(left.rows[0]));
   if (Object.values(left.rows[0]).some((count) => count !== 0)) failures += 1;
@@ -323,6 +327,186 @@ async function membersBeforeSharing(transform = (sql) => sql) {
   const right = await membersBeforeSharing();
   console.log(`a member from before group_sharing starts with sharing off and notifications on, a later one with all on: ${right ? "PASS" : "FAIL"}`);
   if (!right) failures += 1;
+}
+
+// ---- 2c. prompt 50b: the reports already kept when report_actions runs. The schema before it allowed what the new keys
+// refuse (the same reporter and post twice; an answered report about a group and an open one after it) and a report marked
+// answered (a time and no word). The migration must take them all: every report answered 'noted', an answered one keeping its
+// time, the earliest kept per reporter and target, nothing hidden and nobody struck, and report_in_group knowing them.
+async function reportsBeforeActions(transform = (sql) => sql) {
+  const db = await freshDatabase(MODELS[0]);
+  try {
+    const at = migrations.indexOf(REPORTS);
+    for (const name of migrations.slice(0, at)) await db.exec(read(`migrations/${name}`));
+    const G = "9a000000-0000-4000-8000-0000000000c1";
+    const P = "9b000000-0000-4000-8000-0000000000c1";
+    const R = (n) => `9c000000-0000-4000-8000-0000000000c${n}`;
+    await db.exec(`
+      insert into public.users_profile (id, created_at) values
+        ('before_a', now() - interval '30 days'), ('before_b', now() - interval '30 days'), ('before_c', now() - interval '30 days');
+      insert into public.reading_groups (id, name, plan_id, starts_on, leader_id, invite_code)
+        values ('${G}', 'Before', 'traditional-order', current_date, 'before_a', 'TESTGGG8');
+      insert into public.reading_group_members (group_id, user_id, display_name)
+        values ('${G}', 'before_a', 'A'), ('${G}', 'before_b', 'B'), ('${G}', 'before_c', 'C');
+      insert into public.reading_group_posts (id, group_id, user_id, day, body) values ('${P}', '${G}', 'before_b', 1, 'a post');
+      insert into public.reading_group_reports (id, reporter_id, group_id, post_id, reported_user_id, reason, created_at, resolved_at) values
+        ('${R(1)}', 'before_c', '${G}', '${P}', null, 'unkind', now() - interval '3 days', now() - interval '2 days'),
+        ('${R(2)}', 'before_c', '${G}', '${P}', null, 'spam', now() - interval '1 day', null),
+        ('${R(3)}', 'before_a', '${G}', null, 'before_b', 'worried', now() - interval '2 days', null),
+        ('${R(4)}', 'before_c', '${G}', null, null, 'spam', now() - interval '5 days', now() - interval '4 days'),
+        ('${R(5)}', 'before_c', '${G}', null, null, 'unkind', now() - interval '1 day', null);`);
+    const actions = transform(read(`migrations/${REPORTS}`));
+    await db.exec(actions);
+    await db.exec(actions);
+    for (const name of migrations.slice(at + 1)) await db.exec(read(`migrations/${name}`));
+    const { rows } = await db.query(`select id, resolution, resolved_at < now() - interval '1 day' as kept_its_time
+      from public.reading_group_reports order by id`);
+    const kept = rows.map((row) => `${row.id.slice(-1)}:${row.resolution}:${row.kept_its_time}`).join(" ");
+    const untouched = await db.query(`select
+      (select count(*) from public.reading_group_posts where hidden_at is not null)::int as hidden,
+      (select count(*) from public.users_profile where groups_upheld_at is not null or groups_barred_at is not null)::int as struck,
+      (select count(*) from public.reading_group_members where left_at is not null)::int as gone`);
+    const again = await db.query(`select public.report_in_group('before_c', '${G}', '${P}', null, 'inappropriate') as post,
+      public.report_in_group('before_c', '${G}', null, null, 'inappropriate') as about_group,
+      public.report_in_group('before_a', '${G}', null, 'before_b', 'unkind') as member`);
+    const { hidden, struck, gone } = untouched.rows[0];
+    const { post, about_group, member } = again.rows[0];
+    return (
+      kept === "1:noted:true 3:noted:false 4:noted:true" &&
+      hidden === 0 && struck === 0 && gone === 0 &&
+      post === "already" && about_group === "already" && member === "already"
+    );
+  } catch {
+    return false;
+  } finally {
+    await db.close();
+  }
+}
+{
+  const right = await reportsBeforeActions();
+  console.log(`reports from before report_actions are answered 'noted', an answered one keeps its time, the earliest is kept per reporter and target, and nothing is acted on: ${right ? "PASS" : "FAIL"}`);
+  if (!right) failures += 1;
+}
+
+// ---- 2d. prompt 50b: supabase/moderation.sql, the appeals tool, run statement by statement on a test database with its <...>
+// filled. Each undo must hold (the reports behind it count no more: the next report is the first that counts), lifting a bar
+// must reopen the groups the bar closed and only those (never a group whose reports removed the person in the bar's own
+// transaction, where both removals carry the same time), and the by-hand statements and the list must run.
+function moderationStatements(text) {
+  const statements = new Map();
+  for (const block of text.replace(/\r\n/g, "\n").split(/\n\s*\n/)) {
+    const lines = block.split("\n");
+    const head = lines[0].match(/^-- (\d+)\. /);
+    if (!head) continue;
+    const sql = lines.filter((line) => !line.startsWith("--")).join("\n").trim();
+    if (sql) statements.set(Number(head[1]), sql);
+  }
+  return statements;
+}
+const APPEALS_EXPECTED = [
+  "noted", "post_removed", "noted", "already", "true",
+  "noted", "member_removed", "open", "noted",
+  "noted", "leader_struck", "noted", "true",
+  "noted", "noted", "group_delisted", "ok", "noted",
+  "noted", "post_removed", "true,2", "false,0",
+  "noted", "member_removed", "true,2", "false,1",
+  "2,true,0", "4:true",
+].join(" ");
+async function appealsTool(transform = (text) => text) {
+  const db = await freshDatabase(MODELS[0]);
+  try {
+    await applyMigrations(db);
+    const statements = moderationStatements(transform(read("moderation.sql")));
+    if (statements.size !== 10) return false;
+    const G1 = "9a000000-0000-4000-8000-0000000000d1";
+    const G2 = "9a000000-0000-4000-8000-0000000000d2";
+    const P1 = "9b000000-0000-4000-8000-0000000000d1";
+    const P2 = "9b000000-0000-4000-8000-0000000000d2";
+    const run = (n, ids = {}) => {
+      let sql = statements.get(n);
+      for (const [name, value] of Object.entries(ids)) sql = sql.split(`'<${name} id>'`).join(`'${value}'`);
+      if (/'<[a-z ]+>'/.test(sql)) throw new Error(`statement ${n} still holds a placeholder`);
+      return db.query(sql);
+    };
+    const word = async (user, group, post, reported, reason) =>
+      (await db.query("select public.report_in_group($1, $2, $3, $4, $5) as w", [user, group, post, reported, reason])).rows[0].w;
+    const value = async (sql) => String(Object.values((await db.query(sql)).rows[0])[0]);
+    await db.exec(`
+      insert into public.users_profile (id, created_at)
+        select 'ap_' || x, now() - interval '30 days' from unnest(array['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) x;
+      update public.users_profile set groups_upheld_at = now() - interval '1 day', groups_upheld_group = '${G1}'
+       where id = 'ap_h';
+      insert into public.reading_groups (id, name, plan_id, starts_on, leader_id, invite_code, visibility, join_rule, description) values
+        ('${G1}', 'Appeals one', 'traditional-order', current_date, 'ap_a', 'TESTHHH9', 'discoverable', 'request', 'About'),
+        ('${G2}', 'Appeals two', 'traditional-order', current_date, 'ap_e', 'TESTJJJ2', 'private', 'invite', null);
+      insert into public.reading_group_members (group_id, user_id, display_name) values
+        ('${G1}', 'ap_a', 'A'), ('${G1}', 'ap_b', 'B'), ('${G1}', 'ap_c', 'C'), ('${G1}', 'ap_d', 'D'),
+        ('${G1}', 'ap_h', 'H'), ('${G2}', 'ap_e', 'E'), ('${G2}', 'ap_b', 'B'), ('${G2}', 'ap_h', 'H');
+      insert into public.reading_group_posts (id, group_id, user_id, day, body) values
+        ('${P1}', '${G1}', 'ap_b', 1, 'a post by b'), ('${P2}', '${G2}', 'ap_b', 1, 'another by b');`);
+    const seen = [];
+    // A post: hidden by two, shown again (2); the next report is the first that counts, and a reporter is still "already".
+    seen.push(await word("ap_c", G1, P1, null, "unkind"), await word("ap_d", G1, P1, null, "spam"));
+    await run(2, { post: P1 });
+    seen.push(await word("ap_a", G1, P1, null, "spam"), await word("ap_c", G1, P1, null, "spam"));
+    seen.push(await value(`select hidden_at is null from public.reading_group_posts where id = '${P1}'`));
+    // A member: removed by two, let back (3); the door is open, and once back in, the next report is the first that counts.
+    seen.push(await word("ap_c", G1, null, "ap_b", "unkind"), await word("ap_d", G1, null, "ap_b", "unkind"));
+    await run(3, { group: G1, user: "ap_b" });
+    seen.push(await value(`select public.reading_group_door('ap_b', '${G1}')`));
+    await db.exec(`update public.reading_group_members set left_at = null where group_id = '${G1}' and user_id = 'ap_b'`);
+    seen.push(await word("ap_a", G1, null, "ap_b", "unkind"));
+    // A leader: struck by two, the reports cleared (4) and the strike lifted (6); the next report is the first that counts.
+    seen.push(await word("ap_c", G1, null, "ap_a", "unkind"), await word("ap_d", G1, null, "ap_a", "spam"));
+    await run(4, { group: G1, user: "ap_a" });
+    await run(6, { user: "ap_a" });
+    seen.push(await word("ap_b", G1, null, "ap_a", "unkind"));
+    seen.push(await value(`select groups_upheld_at is null from public.users_profile where id = 'ap_a'`));
+    // A group: delisted by three, found again (5) with the leader's strike lifted (6) and listed again by its leader; the
+    // next report is the first that counts.
+    seen.push(await word("ap_c", G1, null, null, "spam"), await word("ap_d", G1, null, null, "spam"));
+    seen.push(await word("ap_f", G1, null, null, "unkind"));
+    await run(5, { group: G1 });
+    await run(6, { user: "ap_a" });
+    seen.push(await value(`select public.set_reading_group_listing('ap_a', '${G1}', 'discoverable', 'request', 'About')`));
+    seen.push(await word("ap_g", G1, null, null, "spam"));
+    // A bar: b's strike from group one and b's post removed in group two by two new voices (e and i reported nothing in group
+    // one) bar b from both groups; lifting the bar (7) reopens both.
+    seen.push(await word("ap_e", G2, P2, null, "unkind"), await word("ap_i", G2, P2, null, "unkind"));
+    const barState = (user) => `select (groups_barred_at is not null)::text || ',' || (select count(*)
+      from public.reading_group_members where user_id = '${user}' and removed_at is not null)::text
+      from public.users_profile where id = '${user}'`;
+    seen.push(await value(barState("ap_b")));
+    await run(7, { user: "ap_b" });
+    seen.push(await value(barState("ap_b")));
+    // A removal by reports in the bar's own transaction: h, struck in group one, is removed from group two by two reports
+    // and barred at once, so both removals carry the bar's time. Lifting the bar (7) reopens group one (the bar's) and keeps
+    // group two closed (its reports still stand; 3 would let h back).
+    seen.push(await word("ap_e", G2, null, "ap_h", "unkind"), await word("ap_i", G2, null, "ap_h", "spam"));
+    seen.push(await value(barState("ap_h")));
+    await run(7, { user: "ap_h" });
+    seen.push(await value(barState("ap_h")));
+    // By hand: d removed from group one (8), c barred (9), group two closed (10).
+    await run(8, { user: "ap_d", group: G1 });
+    await run(9, { user: "ap_c" });
+    await run(10, { group: G2 });
+    seen.push(await value(`select (select count(*) from public.reading_group_members where group_id = '${G1}' and removed_at is not null)::text
+      || ',' || (select (groups_barred_at is not null)::text from public.users_profile where id = 'ap_c')
+      || ',' || (select count(*) from public.reading_groups where id = '${G2}')::text`));
+    // The list: group one's four actions, each undone (group two's went with it).
+    const list = await run(1);
+    seen.push(`${list.rows.length}:${list.rows.every((row) => row.undone_at !== null)}`);
+    return seen.join(" ") === APPEALS_EXPECTED ? true : seen.join(" ");
+  } catch (error) {
+    return `raised: ${String(error.message).split("\n")[0].slice(0, 120)}`;
+  } finally {
+    await db.close();
+  }
+}
+{
+  const right = await appealsTool();
+  console.log(`supabase/moderation.sql: every undo holds, lifting a bar reopens only the groups it closed, the by-hand statements and the list run: ${right === true ? "PASS" : `FAIL (${right})`}`);
+  if (right !== true) failures += 1;
 }
 
 // ---- 3. deliberately broken variants: each must make the checks it should fail
@@ -520,7 +704,10 @@ if (process.argv.includes("--negative")) {
     ["a private check runs as the caller", "off", (sql) => sql.replace("create or replace function private.blocked_either_way(p_other text)\nreturns boolean\nlanguage sql\nstable\nsecurity definer", "create or replace function private.blocked_either_way(p_other text)\nreturns boolean\nlanguage sql\nstable\nsecurity invoker"), [119, 137], GROUPS],
     ["a private check without its empty search path", "off", (sql) => sql.replace("create or replace function private.reported_by_me(p_post uuid)\nreturns boolean\nlanguage sql\nstable\nsecurity definer\nset search_path = ''\n", "create or replace function private.reported_by_me(p_post uuid)\nreturns boolean\nlanguage sql\nstable\nsecurity definer\n"), [137], GROUPS],
     ["the app may create a group by itself", "off", (sql) => sql + "\ngrant execute on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date) to authenticated;", [129], GROUPS],
-    ["the app may join a group by itself", "off", (sql) => sql + "\ngrant execute on function public.join_reading_group(text, uuid, text, text, date, uuid) to authenticated;", [129], GROUPS],
+    // 2026-12-20: the discoverable groups migration (prompt 50) makes join_reading_group again (Decision 10's two caps) and sets
+    // its grants again, so the join variants break that copy: broken in this migration alone, they would be written over and
+    // never caught.
+    ["the app may join a group by itself", "off", (sql) => sql + "\ngrant execute on function public.join_reading_group(text, uuid, text, text, date, uuid) to authenticated;", [129], DISCOVER],
     ["the app may remove a member by itself", "off", (sql) => sql + "\ngrant execute on function public.leave_reading_group(text, uuid, boolean, boolean) to authenticated;", [129], GROUPS],
     ["visitors may bar a person", "off", (sql) => sql + "\ngrant execute on function public.bar_from_reading_groups(text) to anon;", [129], GROUPS],
     ["no rule for replies (no trigger)", "off", (sql) => sql.replace("create trigger reading_group_posts_reply_check\n  before insert or update of parent_id, group_id, day on public.reading_group_posts\n  for each row execute function public.reading_group_posts_reply_check();", ""), [130], GROUPS],
@@ -532,13 +719,15 @@ if (process.argv.includes("--negative")) {
     ["create takes a code already in use", "off", (sql) => sql.replace("  if exists (select 1 from public.reading_groups g where g.invite_code = p_code) then\n    return 'code_taken';\n  end if;\n", ""), [131], GROUPS],
     ["create moves a journey from its group", "off", (sql) => sql.replace("    if j.group_id is not null then return 'journey_grouped'; end if;\n", ""), [131], GROUPS],
     ["create starts the group on a journey's own start when it kept another year one", "off", (sql) => sql.replace("    g_start := case when j.year_one is null or j.year_one = extract(year from j.starts_on)::integer\n                    then j.starts_on else make_date(j.year_one, 1, 1) end;", "    g_start := j.starts_on;"), [131], GROUPS],
-    ["the 51st member joins", "off", (sql) => sql.replace("where r.group_id = p_group and r.left_at is null) >= 50 then", "where r.group_id = p_group and r.left_at is null) >= 51 then"), [132], GROUPS],
-    ["a removed member joins again", "off", (sql) => sql.replace("  if found and m.removed_at is not null then return 'removed'; end if;\n", ""), [132], GROUPS],
-    ["a joined journey's year one from the day of joining", "off", (sql) => sql.replace("values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, g_year);", "values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, extract(year from p_today)::integer);"), [132], GROUPS],
-    ["a join before the group's start starts that day", "off", (sql) => sql.replace("greatest(g.starts_on, p_today)", "p_today"), [132], GROUPS],
-    ["a journey on another day than the group is linked", "off", (sql) => sql.replace("    if (coalesce(j.year_one, extract(year from j.starts_on)::integer) - g_year) % years <> 0 then\n      return 'other_year';\n    end if;\n", ""), [132], GROUPS],
-    ["a journey that reads with another group is taken", "off", (sql) => sql.replace("    if j.group_id is not null then return 'other_group'; end if;\n", ""), [132], GROUPS],
-    ["a join past three running plans (the function's own answer)", "off", (sql) => sql.replace("      return 'plan_limit';\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id", "      null;\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id"), [132], GROUPS],
+    // Retargeted to the discoverable groups migration's copy of join_reading_group (see above). Its door has the same "removed"
+    // line, so that variant names the join's own next line.
+    ["the 51st member joins", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 200 else 51 end) then"), [132], DISCOVER],
+    ["a removed member joins again", "off", (sql) => sql.replace("  if found and m.removed_at is not null then return 'removed'; end if;\n  if found and m.left_at is null then return 'member'; end if;\n  if (select count(*)", "  if found and m.left_at is null then return 'member'; end if;\n  if (select count(*)"), [132], DISCOVER],
+    ["a joined journey's year one from the day of joining", "off", (sql) => sql.replace("values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, g_year);", "values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, extract(year from p_today)::integer);"), [132], DISCOVER],
+    ["a join before the group's start starts that day", "off", (sql) => sql.replace("greatest(g.starts_on, p_today)", "p_today"), [132], DISCOVER],
+    ["a journey on another day than the group is linked", "off", (sql) => sql.replace("    if (coalesce(j.year_one, extract(year from j.starts_on)::integer) - g_year) % years <> 0 then\n      return 'other_year';\n    end if;\n", ""), [132], DISCOVER],
+    ["a journey that reads with another group is taken", "off", (sql) => sql.replace("    if j.group_id is not null then return 'other_group'; end if;\n", ""), [132], DISCOVER],
+    ["a join past three running plans (the function's own answer)", "off", (sql) => sql.replace("      return 'plan_limit';\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id", "      null;\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id"), [132], DISCOVER],
     ["leaving deletes the journey without stop", "off", (sql) => sql.replace("  if coalesce(p_stop, false) then\n", "  if true then\n"), [133], GROUPS],
     ["leaving keeps the journey in the group", "off", (sql) => sql.replace("  update public.reading_journeys set group_id = null where user_id = p_user and group_id = p_group;\n", ""), [133, 134], GROUPS],
     ["a leader who leaves keeps the group", "off", (sql) => sql.replace("    update public.reading_groups set leader_id = next_leader where id = p_group;\n", ""), [133, 134], GROUPS],
@@ -555,7 +744,8 @@ if (process.argv.includes("--negative")) {
     ["a post of any length", "off", (sql) => sql.replace("check (char_length(body) between 1 and 1000)", "check (char_length(body) >= 0)"), [138], GROUPS],
     ["a picture from anywhere", "off", (sql) => sql.replace("picture_url ~ '^https://img\\.clerk\\.com/[^[:space:]]+$'", "picture_url ~ '^http'"), [138], GROUPS],
     ["a person may block themselves", "off", (sql) => sql.replace(",\n  constraint user_blocks_not_self check (blocker_id <> blocked_id)", ""), [138], GROUPS],
-    ["a report of a post and a member at once", "off", (sql) => sql.replace("check (num_nonnulls(post_id, reported_user_id) = 1)", "check (num_nonnulls(post_id, reported_user_id) >= 0)"), [138], GROUPS],
+    // Prompt 50 makes the report's target rule again (a report may be about the group itself), so the break is made there.
+    ["a report of a post and a member at once", "off", (sql) => sql.replace("check (num_nonnulls(post_id, reported_user_id) <= 1)", "check (num_nonnulls(post_id, reported_user_id) >= 0)"), [138], DISCOVER],
     ["ON: the group tables keep the API roles' default grants", "on", dropLine("revoke all on public.reading_groups, public.reading_group_members, public.reading_group_posts, public.reading_group_hearts,\n  public.reading_group_reports, public.user_blocks from public, anon, authenticated;"), [123, 128], GROUPS],
     ["ON: the group functions keep the API roles' default grants", "on", dropLine("revoke all on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date)\n  from public, anon, authenticated;"), [129], GROUPS],
     // Prompt 48: sharing, encouragement and push tokens (their own migration).
@@ -593,15 +783,169 @@ if (process.argv.includes("--negative")) {
     ["notifications start off", "off", (sql) => sql.replace("notifications_on boolean not null default true", "notifications_on boolean not null default false"), [148], SHARING],
     ["ON: the new tables keep the API roles' default grants", "on", dropLine("revoke all on public.group_encouragements, public.push_tokens from public, anon, authenticated;"), [143], SHARING],
     ["ON: the encouragement function keeps the API roles' default grants", "on", dropLine("revoke all on function public.send_group_encouragement(text, uuid, text, text) from public, anon, authenticated;"), [143], SHARING],
+    // Prompt 50: groups anyone can find (their own migration). The door's leader lines are indented deeper than Find's, so a
+    // Find variant begins its text with the line break before it (Find's text alone is also found inside the door's line).
+    ["row level security off on the requests", "off", (sql) => sql.replace("alter table public.reading_group_requests enable row level security;", "alter table public.reading_group_requests disable row level security;"), [149], DISCOVER],
+    ["the app may read its requests (grant and policy)", "off", (sql) => sql + "\ngrant select on public.reading_group_requests to authenticated;\ncreate policy reading_group_requests_read_own on public.reading_group_requests for select to authenticated using (user_id = (select public.requesting_user_id()));", [149], DISCOVER],
+    ["the server may only read the requests", "off", (sql) => sql.replace("grant select, insert, update, delete on public.reading_group_requests to service_role;", "grant select on public.reading_group_requests to service_role;"), [149], DISCOVER],
+    ["ON: the requests keep the API roles' default grants", "on", dropLine("revoke all on public.reading_group_requests from public, anon, authenticated;"), [149], DISCOVER],
+    ["the app may clear its upheld report", "off", (sql) => sql + "\ngrant update (groups_upheld_at) on public.users_profile to authenticated;", [150], DISCOVER],
+    ["every profile starts with an upheld report", "off", (sql) => sql.replace("add column if not exists groups_upheld_at timestamptz;", "add column if not exists groups_upheld_at timestamptz default now();"), [150], DISCOVER],
+    ["a private group open to requests", "off", (sql) => sql.replace(" and (visibility = 'private') = (join_rule = 'invite'))", ")"), [151], DISCOVER],
+    ["a visibility of any word", "off", (sql) => sql.replace("check (visibility in ('private', 'discoverable'))", "check (visibility <> '')"), [151], DISCOVER],
+    ["a join rule of any word", "off", (sql) => sql.replace("check (join_rule in ('invite', 'request', 'anyone') and ", "check ("), [151], DISCOVER],
+    ["a description on a private group", "off", (sql) => sql.replace(" and visibility = 'discoverable'))", "))"), [151], DISCOVER],
+    ["a description of any length", "off", (sql) => sql.replace("char_length(description) between 1 and 200 and ", ""), [151], DISCOVER],
+    ["a new group starts discoverable", "off", (sql) => sql.replace("visibility text not null default 'private'", "visibility text not null default 'discoverable'").replace("join_rule text not null default 'invite'", "join_rule text not null default 'anyone'"), [151], DISCOVER],
+    ["the app may write a group's listing", "off", (sql) => sql + "\ngrant update (visibility, join_rule, description) on public.reading_groups to authenticated;", [151], DISCOVER],
+    ["a discoverable group shown to anyone signed in", "off", (sql) => sql + "\ncreate policy reading_groups_select_discoverable on public.reading_groups for select to authenticated using (visibility = 'discoverable');", [136, 152], DISCOVER],
+    ["the app cannot read its group's listing", "off", (sql) => sql + "\nrevoke select on public.reading_groups from authenticated;\ngrant select (id, name, plan_id, starts_on, leader_id, invite_code, created_at) on public.reading_groups to authenticated;", [152], DISCOVER],
+    ["a discoverable group holds 50", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 50 else 50 end) then"), [153], DISCOVER],
+    ["a discoverable group takes a 201st member", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 201 else 50 end) then"), [153], DISCOVER],
+    ["a group made private keeps the cap of 200", "off", (sql) => sql.replace("(case when g.visibility = 'discoverable' then 200 else 50 end)", "200"), [132, 153], DISCOVER],
+    ["a welcome leaves its request waiting", "off", (sql) => sql.replace("    update public.reading_group_requests set decided_at = now(), decision = 'welcomed' where id = p_request;\n", ""), [154], DISCOVER],
+    ["a welcome starts the journey on the server's day", "off", (sql) => sql.replace("q.display_name, p_picture_url, p_today, p_journey);", "q.display_name, p_picture_url, current_date, p_journey);"), [154], DISCOVER],
+    ["a welcome keeps no picture", "off", (sql) => sql.replace("q.display_name, p_picture_url, p_today, p_journey);", "q.display_name, null, p_today, p_journey);"), [154], DISCOVER],
+    ["anyone may answer a request", "off", (sql) => sql.replace("r.leader_id = p_leader for update;\n  if not found then return 'not_leader'; end if;\n  select r.user_id, r.display_name", "true for update;\n  if not found then return 'not_leader'; end if;\n  select r.user_id, r.display_name"), [154], DISCOVER],
+    ["a request of another group is answered", "off", (sql) => sql.replace("where r.id = p_request and r.group_id = p_group and r.decided_at is null", "where r.id = p_request and r.decided_at is null"), [154], DISCOVER],
+    ["a request is answered twice", "off", (sql) => sql.replace("where r.id = p_request and r.group_id = p_group and r.decided_at is null", "where r.id = p_request and r.group_id = p_group"), [154], DISCOVER],
+    ["an old request is welcomed", "off", (sql) => sql.replace("  if q.created_at <= now() - interval '30 days'\n     or exists", "  if exists"), [155], DISCOVER],
+    ["a barred person is welcomed", "off", (sql) => sql.replace("\n     or exists (select 1 from public.users_profile u where u.id = q.user_id and u.groups_barred_at is not null)", ""), [155], DISCOVER],
+    ["a welcome across a block", "off", (sql) => sql.replace("\n     or exists (select 1 from public.user_blocks b\n                where (b.blocker_id = p_leader and b.blocked_id = q.user_id)\n                   or (b.blocker_id = q.user_id and b.blocked_id = p_leader))", ""), [155], DISCOVER],
+    ["a block stops a welcome only one way", "off", (sql) => sql.replace("\n                   or (b.blocker_id = q.user_id and b.blocked_id = p_leader)) then", ") then"), [155], DISCOVER],
+    ["a welcome the join refuses leaves the request waiting", "off", (sql) => sql.replace("\n  update public.reading_group_requests set decided_at = now(), decision = 'lapsed' where id = p_request;\n  return 'lapsed';\nend", "\n  return 'lapsed';\nend"), [155], DISCOVER],
+    ["a welcome to a full group lapses the request", "off", (sql) => sql.replace("  if said = 'full' then return 'full'; end if;\n", ""), [155], DISCOVER],
+    ["a decline leaves the request waiting", "off", (sql) => sql.replace("    update public.reading_group_requests set decided_at = now(), decision = 'declined' where id = p_request;\n", ""), [156], DISCOVER],
+    ["the door opens to a private group", "off", (sql) => sql.replace("  if g.visibility <> 'discoverable' or g.delisted_at is not null then return 'closed'; end if;\n", "  if g.delisted_at is not null then return 'closed'; end if;\n"), [156], REPORTS],
+    ["the door asks about the group before the person", "off", (sql) => sql.replace("  select r.left_at, r.removed_at into m\n    from public.reading_group_members r where r.group_id = p_group and r.user_id = p_user;\n  if found and m.removed_at is not null then return 'removed'; end if;\n  if found and m.left_at is null then return 'member'; end if;\n  if g.visibility <> 'discoverable' or g.delisted_at is not null then return 'closed'; end if;\n", "  if g.visibility <> 'discoverable' or g.delisted_at is not null then return 'closed'; end if;\n  select r.left_at, r.removed_at into m\n    from public.reading_group_members r where r.group_id = p_group and r.user_id = p_user;\n  if found and m.removed_at is not null then return 'removed'; end if;\n  if found and m.left_at is null then return 'member'; end if;\n"), [156], REPORTS],
+    ["the door ignores the leader's age", "off", (sql) => sql.replace("                   and u.created_at <= now() - interval '7 days'\n", ""), [156], REPORTS],
+    ["the door ignores the leader's bar", "off", (sql) => sql.replace("                   and u.groups_barred_at is null\n", ""), [156], REPORTS],
+    ["the door ignores the leader's upheld report", "off", (sql) => sql.replace("\n                   and u.groups_upheld_at is null) then", ") then"), [156], REPORTS],
+    ["the door ignores the person's own report of the group", "off", (sql) => sql.replace("  if exists (select 1 from public.reading_group_reports r\n             where r.group_id = p_group and r.reporter_id = p_user\n               and r.post_id is null and r.reported_user_id is null) then\n    return 'closed';\n  end if;\n", ""), [156], REPORTS],
+    ["the door closes on another person's report of the group", "off", (sql) => sql.replace("             where r.group_id = p_group and r.reporter_id = p_user\n", "             where r.group_id = p_group\n"), [156], REPORTS],
+    ["the door closes on a report of a post or a member", "off", (sql) => sql.replace("             where r.group_id = p_group and r.reporter_id = p_user\n               and r.post_id is null and r.reported_user_id is null) then", "             where r.group_id = p_group and r.reporter_id = p_user) then"), [156], REPORTS],
+    ["the door ignores a block", "off", (sql) => sql.replace("  if exists (select 1 from public.user_blocks b\n             where (b.blocker_id = g.leader_id and b.blocked_id = p_user)\n                or (b.blocker_id = p_user and b.blocked_id = g.leader_id)) then\n    return 'closed';\n  end if;\n", ""), [156], REPORTS],
+    ["the door minds a block only one way", "off", (sql) => sql.replace("\n                or (b.blocker_id = p_user and b.blocked_id = g.leader_id)) then", ") then"), [156], REPORTS],
+    ["the door lets a removed person back", "off", (sql) => sql.replace("  if found and m.removed_at is not null then return 'removed'; end if;\n  if found and m.left_at is null then return 'member'; end if;\n  if g.visibility", "  if found and m.left_at is null then return 'member'; end if;\n  if g.visibility"), [156], REPORTS],
+    ["the door counts one who left as a member", "off", (sql) => sql.replace("  if found and m.left_at is null then return 'member'; end if;\n  if g.visibility", "  if found then return 'member'; end if;\n  if g.visibility"), [156], REPORTS],
+    ["the door forgets a decline at once", "off", (sql) => sql.replace("and q.decided_at > now() - interval '30 days') then", "and q.decided_at > now()) then"), [156], REPORTS],
+    ["the door remembers a decline for good", "off", (sql) => sql.replace("\n               and q.decided_at > now() - interval '30 days') then", ") then"), [156], REPORTS],
+    ["the door says declined for any answer", "off", (sql) => sql.replace("q.user_id = p_user and q.decision = 'declined'", "q.user_id = p_user and q.decision is not null"), [156], REPORTS],
+    ["no last post (no trigger)", "off", (sql) => sql.replace("create trigger reading_group_posts_last_post\n  after insert on public.reading_group_posts\n  for each row execute function public.reading_group_posts_last_post();", ""), [157], DISCOVER],
+    ["the last post moves back", "off", (sql) => sql.replace("set last_post_at = greatest(coalesce(last_post_at, new.created_at), new.created_at)", "set last_post_at = new.created_at"), [157], DISCOVER],
+    ["a reply does not move the last post", "off", (sql) => sql.replace("  for each row execute function public.reading_group_posts_last_post();", "  for each row when (new.parent_id is null) execute function public.reading_group_posts_last_post();"), [157], DISCOVER],
+    ["a post moves every group's last post", "off", (sql) => sql.replace("    where id = new.group_id;\n  return null;", ";\n  return null;"), [157], DISCOVER],
+    ["a worried report about a group", "off", dropLine("alter table public.reading_group_reports add constraint reading_group_reports_worried_check\n  check (reason <> 'worried' or num_nonnulls(post_id, reported_user_id) = 1);"), [138, 158], DISCOVER],
+    ["a report about the group itself is refused", "off", (sql) => sql.replace("check (num_nonnulls(post_id, reported_user_id) <= 1)", "check (num_nonnulls(post_id, reported_user_id) = 1)"), [158], DISCOVER],
+    ["two reports about a group by one reporter", "off", dropLine("create unique index if not exists reading_group_reports_group_key\n  on public.reading_group_reports (reporter_id, group_id)\n  where post_id is null and reported_user_id is null;\n"), [158, 171], REPORTS],
+    ["one report of any kind per reporter and group", "off", (sql) => sql.replace("  on public.reading_group_reports (reporter_id, group_id)\n  where post_id is null and reported_user_id is null;", "  on public.reading_group_reports (reporter_id, group_id);"), [158, 171], REPORTS],
+    ["one report about a group per reporter, in every group", "off", (sql) => sql.replace("  on public.reading_group_reports (reporter_id, group_id)\n  where post_id is null and reported_user_id is null;", "  on public.reading_group_reports (reporter_id)\n  where post_id is null and reported_user_id is null;"), [158], REPORTS],
+    ["a person may report a member twice", "off", dropLine("create unique index if not exists reading_group_reports_member_key\n  on public.reading_group_reports (reporter_id, group_id, reported_user_id)\n  where reported_user_id is not null;\n"), [171], REPORTS],
+    ["a group made private keeps its waiting requests", "off", (sql) => sql.replace("    update public.reading_group_requests\n      set decided_at = now(), decision = 'lapsed'\n      where group_id = p_group and decided_at is null;\n", ""), [159], REPORTS],
+    ["a group made private keeps its description", "off", (sql) => sql.replace("set visibility = 'private', join_rule = 'invite', description = null where id = p_group;", "set visibility = 'private', join_rule = 'invite' where id = p_group;"), [159], REPORTS],
+    ["anyone may change a group's listing", "off", (sql) => sql.replace("r.leader_id = p_leader for update;\n  if not found then return 'not_leader'; end if;\n  if p_visibility = 'private' then", "true for update;\n  if not found then return 'not_leader'; end if;\n  if p_visibility = 'private' then"), [159], REPORTS],
+    ["a group made private lapses answered requests again", "off", (sql) => sql.replace("      where group_id = p_group and decided_at is null;\n  else", "      where group_id = p_group;\n  else"), [159], REPORTS],
+    ["a group made private lapses every group's requests", "off", (sql) => sql.replace("      where group_id = p_group and decided_at is null;\n  else", "      where decided_at is null;\n  else"), [159], REPORTS],
+    ["an ask to a group anyone can join", "off", (sql) => sql.replace("if door <> 'open' or g.join_rule <> 'request' then", "if door <> 'open' then"), [160], DISCOVER],
+    ["an ask past 200", "off", (sql) => sql.replace("  if (select count(*) from public.reading_group_members r where r.group_id = p_group and r.left_at is null) >= 200 then\n    return 'full';\n  end if;\n", ""), [160], DISCOVER],
+    ["an ask through a closed door", "off", (sql) => sql.replace("door := public.reading_group_door(p_user, p_group);", "door := 'open';"), [160], DISCOVER],
+    ["an ask while declined", "off", (sql) => sql.replace("if door <> 'open' or g.join_rule", "if door not in ('open', 'declined') or g.join_rule"), [160], DISCOVER],
+    ["an old request keeps waiting (no lapse)", "off", (sql) => sql.replace("  update public.reading_group_requests\n    set decided_at = now(), decision = 'lapsed'\n    where group_id = p_group and decided_at is null and created_at <= now() - interval '30 days';\n", ""), [160], DISCOVER],
+    ["a waiting request lapses at once", "off", (sql) => sql.replace("decided_at is null and created_at <= now() - interval '30 days';", "decided_at is null and created_at <= now();"), [160], DISCOVER],
+    ["a second waiting request from one person", "off", (sql) => sql.replace("  if exists (select 1 from public.reading_group_requests q\n             where q.group_id = p_group and q.user_id = p_user and q.decided_at is null) then\n    return 'waiting';\n  end if;\n", ""), [160], DISCOVER],
+    ["an ask from a member is turned away", "off", (sql) => sql.replace("  if door = 'member' then return 'member'; end if;\n", ""), [160], DISCOVER],
+    ["Find lists a private group", "off", (sql) => sql.replace("       where g.visibility = 'discoverable'\n", "       where true\n"), [161], REPORTS],
+    ["Find lists a new account's group", "off", (sql) => sql.replace("\n         and u.created_at <= now() - interval '7 days'\n", "\n"), [161], REPORTS],
+    ["Find lists a barred leader's group", "off", (sql) => sql.replace("\n         and u.groups_barred_at is null\n", "\n"), [161], REPORTS],
+    ["Find lists an upheld leader's group", "off", (sql) => sql.replace("\n         and u.groups_upheld_at is null\n", "\n"), [161], REPORTS],
+    ["Find shows the invitation code", "off", (sql) => sql.replace("  member boolean)\nlanguage plpgsql", "  member boolean,\n  invite_code text)\nlanguage plpgsql").replace("select g.id, g.name, g.plan_id, g.leader_id,", "select g.id, g.name, g.plan_id, g.leader_id, g.invite_code,").replace("and y.left_at is null)\n      from listed l", "and y.left_at is null), l.invite_code\n      from listed l"), [161], REPORTS],
+    ["Find names a member as the leader", "off", (sql) => sql.replace("lm.user_id = l.leader_id and lm.left_at is null", "lm.user_id <> l.leader_id and lm.left_at is null"), [161], REPORTS],
+    ["Find leaves out a group the person reported a post or a member in", "off", (sql) => sql.replace("                          where r.group_id = g.id and r.reporter_id = p_user\n                            and r.post_id is null and r.reported_user_id is null)\n", "                          where r.group_id = g.id and r.reporter_id = p_user)\n"), [162], REPORTS],
+    ["Find leaves out every group once the person reported one", "off", (sql) => sql.replace("                          where r.group_id = g.id and r.reporter_id = p_user\n", "                          where r.reporter_id = p_user\n"), [162], REPORTS],
+    ["Find lists a full group", "off", (sql) => sql.replace("     where l.current_members < 200\n", "     where l.current_members < 1000\n"), [162], REPORTS],
+    ["Find lists a group the person was removed from", "off", (sql) => sql.replace("         and not exists (select 1 from public.reading_group_members x\n                          where x.group_id = g.id and x.user_id = p_user and x.removed_at is not null)\n", ""), [162], REPORTS],
+    ["Find leaves out a group the person left", "off", (sql) => sql.replace("x.user_id = p_user and x.removed_at is not null)", "x.user_id = p_user and x.left_at is not null)"), [162], REPORTS],
+    ["Find lists a blocked leader's group", "off", (sql) => sql.replace("         and not exists (select 1 from public.user_blocks b\n                          where (b.blocker_id = g.leader_id and b.blocked_id = p_user)\n                             or (b.blocker_id = p_user and b.blocked_id = g.leader_id))\n", ""), [162], REPORTS],
+    ["Find minds a block only one way", "off", (sql) => sql.replace("\n                             or (b.blocker_id = p_user and b.blocked_id = g.leader_id))", ")"), [162], REPORTS],
+    ["Find never marks the person's own group", "off", (sql) => sql.replace("exists (select 1 from public.reading_group_members y\n                    where y.group_id = l.id and y.user_id = p_user and y.left_at is null)", "false"), [162], REPORTS],
+    ["Find marks a group the person left", "off", (sql) => sql.replace("where y.group_id = l.id and y.user_id = p_user and y.left_at is null)", "where y.group_id = l.id and y.user_id = p_user)"), [162], REPORTS],
+    ["Find takes % and _ as wildcards", "off", (sql) => sql.replace("pattern := case when p_query is null then null\n", "pattern := case when p_query is null then null when true then '%' || p_query || '%'\n"), [163], REPORTS],
+    ["Find minds case", "off", (sql) => sql.replace("g.name ilike pattern", "g.name like pattern"), [163], REPORTS],
+    ["Find ignores the plan's order", "off", (sql) => sql.replace("\n         and (p_arrangement is null or p.arrangement = p_arrangement)", ""), [163], REPORTS],
+    ["Find ignores the search", "off", (sql) => sql.replace("and (pattern is null or g.name ilike pattern", "and (true or g.name ilike pattern"), [163], REPORTS],
+    ["Find puts the newest group first, whatever its posts", "off", (sql) => sql.replace("order by l.last_post_at desc nulls last, l.created_at desc, l.id", "order by l.created_at desc, l.id"), [163], REPORTS],
+    ["Find puts a group with no post first", "off", (sql) => sql.replace("order by l.last_post_at desc nulls last,", "order by l.last_post_at desc nulls first,"), [163], REPORTS],
+    ["Find puts the oldest of two quiet groups first", "off", (sql) => sql.replace("nulls last, l.created_at desc, l.id", "nulls last, l.created_at, l.id"), [163], REPORTS],
+    ["Find answers every group at once", "off", (sql) => sql.replace("     limit 21;", "     limit 1000;"), [163], REPORTS],
+    ["Find ignores the offset", "off", (sql) => sql.replace("     offset coalesce(p_offset, 0)\n", ""), [163], REPORTS],
+    ["Find takes any order word", "off", (sql) => sql.replace("  if p_arrangement is not null and p_arrangement not in ('traditional', 'chronological', 'balanced') then\n    raise exception 'unknown order' using errcode = '22023';\n  end if;\n", ""), [163], REPORTS],
+    ["Find takes a search of any length", "off", (sql) => sql.replace("  if p_query is not null and char_length(p_query) not between 2 and 40 then\n    raise exception 'a search is 2 to 40 characters' using errcode = '22023';\n  end if;\n", ""), [163], REPORTS],
+    ["Find takes a negative offset", "off", (sql) => sql.replace("  if p_offset is not null and p_offset < 0 then\n    raise exception 'an offset is 0 or more' using errcode = '22023';\n  end if;\n", ""), [163], REPORTS],
+    ["the app may open the door by itself", "off", (sql) => sql + "\ngrant execute on function public.reading_group_door(text, uuid) to authenticated;", [164], REPORTS],
+    ["the app may find groups by itself", "off", (sql) => sql + "\ngrant execute on function public.find_reading_groups(text, text, text, integer) to authenticated;", [164], REPORTS],
+    ["the app may ask to join by itself", "off", (sql) => sql + "\ngrant execute on function public.ask_reading_group(text, uuid, text, text) to authenticated;", [164], DISCOVER],
+    ["visitors may answer a request", "off", (sql) => sql + "\ngrant execute on function public.answer_reading_group_request(text, uuid, uuid, boolean, text, date, uuid) to anon;", [164], DISCOVER],
+    ["the app may set a listing by itself", "off", (sql) => sql + "\ngrant execute on function public.set_reading_group_listing(text, uuid, text, text, text) to authenticated;", [164], REPORTS],
+    // The door's and Find's revokes are stated twice: where the functions are made (the discoverable groups migration) and where
+    // they are replaced (the report migration; a replaced function keeps its privileges). Either one alone holds the rule, so
+    // these two variants drop both.
+    ["the door keeps its default grant to everyone", "off", dropLine("revoke all on function public.reading_group_door(text, uuid) from public, anon, authenticated;\n"), [164], REPORTS, { also: { [DISCOVER]: dropLine("revoke all on function public.reading_group_door(text, uuid) from public, anon, authenticated;\n") } }],
+    ["ON: Find keeps the API roles' default grants", "on", dropLine("revoke all on function public.find_reading_groups(text, text, text, integer) from public, anon, authenticated;\n"), [164], REPORTS, { also: { [DISCOVER]: dropLine("revoke all on function public.find_reading_groups(text, text, text, integer) from public, anon, authenticated;\n") } }],
+    ["ON: the last-post trigger keeps the API roles' default grants", "on", dropLine("revoke all on function public.reading_group_posts_last_post() from public, anon, authenticated;\n"), [164], DISCOVER],
+    ["the ask runs as its owner", "off", (sql) => sql.replace("p_display_name text, p_picture_url text)\nreturns text\nlanguage plpgsql\nsecurity invoker", "p_display_name text, p_picture_url text)\nreturns text\nlanguage plpgsql\nsecurity definer"), [164], DISCOVER],
+    ["the listing function without its empty search path", "off", (sql) => sql.replace("p_join_rule text, p_description text)\nreturns text\nlanguage plpgsql\nsecurity invoker\nset search_path = ''\n", "p_join_rule text, p_description text)\nreturns text\nlanguage plpgsql\nsecurity invoker\n"), [164], REPORTS],
+    ["the last-post trigger runs as its owner", "off", (sql) => sql.replace("returns trigger\nlanguage plpgsql\nsecurity invoker", "returns trigger\nlanguage plpgsql\nsecurity definer"), [164], DISCOVER],
+    ["join runs as its owner", "off", (sql) => sql.replace("p_display_name text, p_picture_url text, p_today date, p_journey uuid)\nreturns text\nlanguage plpgsql\nsecurity invoker", "p_display_name text, p_picture_url text, p_today date, p_journey uuid)\nreturns text\nlanguage plpgsql\nsecurity definer"), [137, 164], DISCOVER],
+    ["two waiting requests by one person in a group", "off", dropLine("create unique index if not exists reading_group_requests_waiting_key\n  on public.reading_group_requests (group_id, user_id)\n  where decided_at is null;\n"), [165], DISCOVER],
+    ["one request per person and group, ever", "off", (sql) => sql.replace("  on public.reading_group_requests (group_id, user_id)\n  where decided_at is null;", "  on public.reading_group_requests (group_id, user_id);"), [165], DISCOVER],
+    ["one waiting request per person, in every group", "off", (sql) => sql.replace("  on public.reading_group_requests (group_id, user_id)\n  where decided_at is null;", "  on public.reading_group_requests (user_id)\n  where decided_at is null;"), [165], DISCOVER],
+    ["a request's name of any length", "off", (sql) => sql.replace("check (char_length(display_name) between 1 and 40)", "check (char_length(display_name) >= 0)"), [165], DISCOVER],
+    ["a request's picture from anywhere", "off", (sql) => sql.replace("picture_url ~ '^https://img\\.clerk\\.com/[^[:space:]]+$'", "picture_url ~ '^http'"), [165], DISCOVER],
+    ["an answer of any word", "off", (sql) => sql.replace("check (decision is null or decision in ('welcomed', 'declined', 'lapsed'))", "check (true)"), [165], DISCOVER],
+    ["an answer without its time", "off", (sql) => sql.replace(",\n  constraint reading_group_requests_decided_check check ((decision is null) = (decided_at is null))", ""), [165], DISCOVER],
+    ["requests stay when their account goes", "off", (sql) => sql.replace("  user_id      text        not null references public.users_profile (id) on delete cascade,", "  user_id      text        not null references public.users_profile (id),"), [165], DISCOVER],
+    ["requests stay when their group goes", "off", (sql) => sql.replace("  group_id     uuid        not null references public.reading_groups (id) on delete cascade,", "  group_id     uuid        not null references public.reading_groups (id),"), [165], DISCOVER],
+    // Prompt 50b: reports answered at once (report_in_group), checks 162 and 166 to 173.
+    ["a fresh account's report counts", "off", (sql) => sql.replace("       and r.overturned_at is null\n       and u.created_at <= now() - interval '7 days';", "       and r.overturned_at is null;"), [166], REPORTS],
+    ["one report hides a post", "off", (sql) => sql.replace("      if v_weighted >= 2 then\n        update public.reading_group_posts", "      if v_weighted >= 1 then\n        update public.reading_group_posts"), [166], REPORTS],
+    ["a worried report counts against the person", "off", (sql) => sql.replace("       and r.reason <> 'worried'\n       and r.overturned_at is null", "       and r.overturned_at is null"), [167], REPORTS],
+    ["a person may report a post twice", "off", (sql) => sql.replace(/create unique index if not exists reading_group_reports_post_key\s+on public\.reading_group_reports \(reporter_id, post_id\)\s+where post_id is not null;/, ""), [166, 171], REPORTS],
+    ["the leader is removed like a member", "off", (sql) => sql.replace("        if p_reported = g.leader_id then\n          v_struck := p_reported;\n        elsif exists", "        if false then\n          v_struck := p_reported;\n        elsif exists"), [168], REPORTS],
+    ["two reports delist a group", "off", (sql) => sql.replace("if v_weighted >= 3 and g.delisted_at is null then", "if v_weighted >= 2 and g.delisted_at is null then"), [169], REPORTS],
+    ["a delisted group can be listed again", "off", (sql) => sql.replace("    if g.delisted_at is not null then return 'delisted'; end if;\n", ""), [169], REPORTS],
+    ["a delisted group is still found", "off", (sql) => sql.replace("         and g.delisted_at is null\n", ""), [162, 169], REPORTS],
+    ["the door opens a delisted group", "off", (sql) => sql.replace("  if g.visibility <> 'discoverable' or g.delisted_at is not null then return 'closed'; end if;", "  if g.visibility <> 'discoverable' then return 'closed'; end if;"), [169], REPORTS],
+    ["Find lists a group the person reported", "off", (sql) => sql.replace("         and not exists (select 1 from public.reading_group_reports r\n                          where r.group_id = g.id and r.reporter_id = p_user\n                            and r.post_id is null and r.reported_user_id is null)\n", ""), [162], REPORTS],
+    // The same group is guarded twice (the condition, and new voices: every reporter there has reported in it), so its
+    // variant removes both.
+    ["a second strike in the same group bars", "off", (sql) => sql.replace("        elsif prof.groups_upheld_group is distinct from p_group then", "        else").replace("          if v_new >= 2 then\n", "          if true then\n"), [170], REPORTS],
+    ["no bar at the second strike", "off", (sql) => sql.replace("            perform public.bar_from_reading_groups(v_struck);\n", ""), [170], REPORTS],
+    ["the same reporters bar someone in a second group", "off", (sql) => sql.replace("          if v_new >= 2 then\n", "          if true then\n"), [170], REPORTS],
+    ["one new voice bars", "off", (sql) => sql.replace("          if v_new >= 2 then\n", "          if v_new >= 1 then\n"), [170], REPORTS],
+    ["a reporter of the first group is a new voice", "off", (sql) => sql.replace("                              where e.group_id = prof.groups_upheld_group and e.reporter_id = r.reporter_id);", "                              where false);"), [170], REPORTS],
+    ["a report's resolution without its time", "off", (sql) => sql.replace("  check ((resolution is null) = (resolved_at is null));", "  check (true);"), [171], REPORTS],
+    ["the app may answer reports itself", "off", (sql) => sql + "\ngrant execute on function public.report_in_group(text, uuid, uuid, text, text) to authenticated;", [172], REPORTS],
+    ["an overturned report still counts", "off", (sql) => sql.replace("       and r.overturned_at is null\n", ""), [173], REPORTS],
+    ["a report overturned before it is answered", "off", (sql) => sql.replace("  check (overturned_at is null or resolved_at is not null);", "  check (true);"), [173], REPORTS],
+    ["report_in_group keeps its default grant to everyone", "off", dropLine("revoke all on function public.report_in_group(text, uuid, uuid, text, text) from public, anon, authenticated;\n"), [172], REPORTS],
+    ["ON: report_in_group keeps the API roles' default grants", "on", dropLine("revoke all on function public.report_in_group(text, uuid, uuid, text, text) from public, anon, authenticated;\n"), [172], REPORTS],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],
   ];
-  console.log("\n===== broken variants (every one must be caught) =====");
+  // --only=<text> runs the variants whose label or migration name contains the text (a fix's quick re-run); the whole
+  // list runs before a push.
+  const only = (process.argv.find((arg) => arg.startsWith("--only=")) || "").slice("--only=".length);
+  console.log(`\n===== broken variants (every one must be caught)${only ? ` whose label or migration contains "${only}"` : ""} =====`);
   for (const [label, modelId, transform, expected, file = V1, options = {}] of variants) {
+    if (only && !label.includes(only) && !file.includes(only)) continue;
     const model = MODELS.find((item) => item.id === modelId);
     const original = read(`migrations/${file}`);
-    if (transform !== null && transform(original) === original) {
+    // options.also: the same break in another migration too, for a rule that two migrations state (breaking one alone
+    // breaks nothing: the other still holds it).
+    const also = options.also ?? {};
+    const alsoChangesNothing = Object.entries(also).some(([name, change]) => change(read(`migrations/${name}`)) === read(`migrations/${name}`));
+    if (transform !== null && (transform(original) === original || alsoChangesNothing)) {
       console.log(`  ${label.padEnd(66)} RUNNER BUG: the variant changed nothing`);
       failures += 1;
       continue;
@@ -609,7 +953,7 @@ if (process.argv.includes("--negative")) {
     const db = await freshDatabase(model, options.stub);
     let outcome;
     try {
-      await applyMigrations(db, { transforms: transform === null ? {} : { [file]: transform } });
+      await applyMigrations(db, { transforms: transform === null ? {} : { ...also, [file]: transform } });
       const rows = await runSqlFile(db, "tests/rls_selftest.sql");
       const failed = rows.filter((row) => row.passed === false).map((row) => row.position);
       const skipped = rows.filter((row) => row.passed === null).map((row) => row.position);
@@ -647,6 +991,53 @@ if (process.argv.includes("--negative")) {
       console.log(`  ${label.padEnd(66)} ${right ? "MISSED" : "CAUGHT"}  (section 2b's check)`);
       if (right) failures += 1;
     }
+  }
+}
+
+// Prompt 50b: a migration that mishandles the reports already kept is caught by section 2c's own check.
+if (process.argv.includes("--negative")) {
+  const earlier = [
+    ["the checks are added before old reports are answered", (sql) => {
+      const backfill = sql.slice(sql.indexOf("update public.reading_group_reports\n   set resolution = 'noted'"), sql.indexOf("alter table public.reading_group_reports drop constraint if exists reading_group_reports_resolution_check;"));
+      const checks = sql.slice(sql.indexOf("alter table public.reading_group_reports drop constraint if exists reading_group_reports_resolution_check;"), sql.indexOf("-- Keep the earliest report per reporter and target"));
+      return sql.replace(backfill + checks, checks + backfill);
+    }],
+    ["old reports stay unanswered", (sql) => sql.replace("update public.reading_group_reports\n   set resolution = 'noted', resolved_at = coalesce(resolved_at, now())\n where resolution is null;\n", "")],
+    ["an answered report loses its time", (sql) => sql.replace("set resolution = 'noted', resolved_at = coalesce(resolved_at, now())", "set resolution = 'noted', resolved_at = now()")],
+    ["the latest report is kept, not the earliest", (sql) => sql.replace("and (o.created_at, o.id) < (r.created_at, r.id);", "and (o.created_at, o.id) > (r.created_at, r.id);")],
+    ["duplicates are kept", (sql) => sql.replace(/delete from public\.reading_group_reports r\n using public\.reading_group_reports o\n[^;]+;\n/, "")],
+    ["old reports are acted on", (sql) => sql.replace("set resolution = 'noted', resolved_at = coalesce(resolved_at, now())", "set resolution = 'post_removed', resolved_at = coalesce(resolved_at, now())")],
+  ];
+  for (const [label, broken] of earlier) {
+    const original = read(`migrations/${REPORTS}`);
+    if (broken(original) === original) {
+      console.log(`  ${label.padEnd(66)} RUNNER BUG: the variant changed nothing`);
+      failures += 1;
+      continue;
+    }
+    const right = await reportsBeforeActions(broken);
+    console.log(`  ${label.padEnd(66)} ${right ? "MISSED" : "CAUGHT"}  (section 2c's check)`);
+    if (right) failures += 1;
+  }
+  // An appeals tool whose undo does not hold is caught by section 2d's own check.
+  const appeals = [
+    ["showing a post again leaves its reports counting", (text) => text.replace("update public.reading_group_reports set overturned_at = now()\n where post_id in (select id from shown) and overturned_at is null;", "select 1 from shown;")],
+    ["letting a member back leaves the reports about them counting", (text) => text.replace("update public.reading_group_reports r set overturned_at = now()\n  from back\n where r.group_id = back.group_id and r.reported_user_id = back.user_id and r.overturned_at is null;", "select 1 from back;")],
+    ["clearing a leader's reports leaves them counting", (text) => text.replace("update public.reading_group_reports set overturned_at = now()\n where group_id = '<group id>' and reported_user_id = '<user id>' and overturned_at is null;", "select 1 where '<group id>' <> '<user id>';")],
+    ["finding a group again leaves its reports counting", (text) => text.replace("update public.reading_group_reports set overturned_at = now()\n where group_id in (select id from found_again) and post_id is null and reported_user_id is null and overturned_at is null;", "select 1 from found_again;")],
+    ["lifting a bar keeps the groups it closed", (text) => text.replace("   where m.user_id = lifted.id and m.removed_at = lifted.groups_barred_at\n", "   where false\n")],
+    ["lifting a bar lets a member back where reports removed them", (text) => text.replace("\n     and not exists (\n       select 1 from public.reading_group_reports r\n        where r.group_id = m.group_id and r.reported_user_id = m.user_id\n          and r.resolution = 'member_removed' and r.overturned_at is null)", "")],
+  ];
+  for (const [label, broken] of appeals) {
+    const original = read("moderation.sql");
+    if (broken(original) === original) {
+      console.log(`  ${label.padEnd(66)} RUNNER BUG: the variant changed nothing`);
+      failures += 1;
+      continue;
+    }
+    const right = (await appealsTool(broken)) === true;
+    console.log(`  ${label.padEnd(66)} ${right ? "MISSED" : "CAUGHT"}  (section 2d's check)`);
+    if (right) failures += 1;
   }
 }
 

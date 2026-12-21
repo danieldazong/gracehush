@@ -278,6 +278,84 @@ from (
                              where table_schema = 'public' and table_name = 'reading_group_members'
                                and column_name in ('share_finished_days', 'share_progress', 'welcome_encouragement',
                                                    'notifications_on', 'finished_on', 'days_read')), 'nothing')
+        end),
+    -- Prompt 50: groups anyone can find. The requests to join are the server's alone, and only the server runs the five
+    -- functions (catalog functions only, so it parses without them; a missing function is not counted).
+    (29, 'Groups anyone can find (prompt 50)',
+        case
+          when to_regclass('public.reading_group_requests') is null then 'absent'
+          else 'requests: row level security '
+               || case (select relrowsecurity from pg_class where oid = to_regclass('public.reading_group_requests'))
+                    when true then 'on' else 'OFF' end
+               || ', the app may touch them: '
+               || case when has_any_column_privilege('authenticated', 'public.reading_group_requests', 'select, insert, update')
+                         or has_table_privilege('authenticated', 'public.reading_group_requests', 'delete')
+                       then 'YES' else 'no' end
+               || ', visitors may touch them: '
+               || case when has_any_column_privilege('anon', 'public.reading_group_requests', 'select, insert, update')
+                         or has_table_privilege('anon', 'public.reading_group_requests', 'delete')
+                       then 'YES' else 'no' end
+               || ', groups gained: '
+               || coalesce((select string_agg(column_name, ', ' order by column_name) from information_schema.columns
+                             where table_schema = 'public' and table_name = 'reading_groups'
+                               and column_name in ('visibility', 'join_rule', 'description', 'last_post_at')), 'nothing')
+               || ', profiles gained: '
+               || coalesce((select string_agg(column_name, ', ' order by column_name) from information_schema.columns
+                             where table_schema = 'public' and table_name = 'users_profile'
+                               and column_name = 'groups_upheld_at'), 'nothing')
+               || ', functions only the server runs: '
+               || (select count(*)
+                     from (values ('public.reading_group_door(text, uuid)'),
+                                  ('public.find_reading_groups(text, text, text, integer)'),
+                                  ('public.ask_reading_group(text, uuid, text, text)'),
+                                  ('public.answer_reading_group_request(text, uuid, uuid, boolean, text, date, uuid)'),
+                                  ('public.set_reading_group_listing(text, uuid, text, text, text)')) as f (signature)
+                    where to_regprocedure(f.signature) is not null
+                      and not has_function_privilege('authenticated', to_regprocedure(f.signature), 'execute')
+                      and not has_function_privilege('anon', to_regprocedure(f.signature), 'execute')
+                      and has_function_privilege('service_role', to_regprocedure(f.signature), 'execute'))::text
+               || ' of 5'
+        end),
+    -- Prompt 50b: reports answered at once. The resolution, the delisting, the strike's group, the three keys (one report per
+    -- reporter and target; the open-report key gone) and the one function only the server runs. Catalog reads only.
+    (30, 'Reports answered at once (prompt 50b)',
+        case
+          when not exists (select 1 from information_schema.columns
+                            where table_schema = 'public' and table_name = 'reading_group_reports' and column_name = 'resolution')
+            then 'absent'
+          else 'reports gained: '
+               || coalesce((select string_agg(column_name, ', ' order by column_name desc) from information_schema.columns
+                             where table_schema = 'public' and table_name = 'reading_group_reports'
+                               and column_name in ('resolution', 'overturned_at')), 'nothing')
+               || ', groups gained: '
+               || coalesce((select string_agg(column_name, ', ') from information_schema.columns
+                             where table_schema = 'public' and table_name = 'reading_groups'
+                               and column_name = 'delisted_at'), 'nothing')
+               || ', profiles gained: '
+               || coalesce((select string_agg(column_name, ', ') from information_schema.columns
+                             where table_schema = 'public' and table_name = 'users_profile'
+                               and column_name = 'groups_upheld_group'), 'nothing')
+               || ', one report per reporter and target: '
+               || (select count(*) from pg_indexes
+                    where schemaname = 'public' and tablename = 'reading_group_reports'
+                      and indexname in ('reading_group_reports_post_key', 'reading_group_reports_member_key',
+                                        'reading_group_reports_group_key'))::text
+               || ' of 3 keys, the open-report key: '
+               || case when exists (select 1 from pg_indexes
+                                     where schemaname = 'public' and indexname = 'reading_group_reports_group_open_key')
+                       then 'STILL THERE' else 'gone' end
+               || ', report_in_group only the server runs: '
+               || case when to_regprocedure('public.report_in_group(text, uuid, uuid, text, text)') is null then 'MISSING'
+                       when not has_function_privilege('authenticated',
+                                                       to_regprocedure('public.report_in_group(text, uuid, uuid, text, text)'),
+                                                       'execute')
+                        and not has_function_privilege('anon',
+                                                       to_regprocedure('public.report_in_group(text, uuid, uuid, text, text)'),
+                                                       'execute')
+                        and has_function_privilege('service_role',
+                                                   to_regprocedure('public.report_in_group(text, uuid, uuid, text, text)'),
+                                                   'execute')
+                       then 'yes' else 'NO' end
         end)
 ) as checks (position, item, found)
 order by position;
