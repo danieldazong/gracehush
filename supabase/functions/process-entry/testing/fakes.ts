@@ -6,6 +6,7 @@ import { pushTiming } from "../../_shared/push/expo.ts";
 import { clearTokenCache } from "../../_shared/tts/googleAuth.ts";
 import { ttsTiming } from "../../_shared/tts/synthesize.ts";
 import { makeServiceAccount, synthOk, tokenOk } from "../../_shared/tts/testing.ts";
+import { REPORTS } from "../../_shared/groups/constants.ts";
 import { listenSpeechTiming } from "../../_shared/voice/constants.ts";
 import { VOICE_KEYS, type VoiceKey, VOICES } from "../../_shared/voice/voices.ts";
 import { speechTiming } from "../constants.ts";
@@ -215,6 +216,9 @@ const COLUMNS: Record<string, string[]> = {
     // Prompt 47: the person's name in groups, and when GraceHush barred them from every group. Only the server writes them.
     "group_name",
     "groups_barred_at",
+    // Prompt 50 and 50b: the person's first strike (an automatic action against them, report_in_group) and its group.
+    "groups_upheld_at",
+    "groups_upheld_group",
   ],
   journal_entries: ["id", "user_id", "created_at", "updated_at", ...Object.keys(ENTRY_DEFAULTS())],
   daily_affirmations: [
@@ -239,7 +243,33 @@ const COLUMNS: Record<string, string[]> = {
   reading_journeys: ["id", "user_id", "plan_id", "starts_on", "created_at", "finished_at", "group_id", "year_one"],
   reading_progress: ["journey_id", "user_id", "day", "position", "read_at"],
   // Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): reading groups, as the migration shapes them.
-  reading_groups: ["id", "name", "plan_id", "starts_on", "leader_id", "invite_code", "created_at"],
+  reading_groups: [
+    "id",
+    "name",
+    "plan_id",
+    "starts_on",
+    "leader_id",
+    "invite_code",
+    "created_at",
+    // Prompt 50 (supabase/migrations/20261220120000_discoverable_groups.sql): the group's listing, and its last post.
+    "visibility",
+    "join_rule",
+    "description",
+    "last_post_at",
+    // Prompt 50b (supabase/migrations/20261220180000_report_actions.sql): set when three people reported the group itself.
+    "delisted_at",
+  ],
+  // Prompt 50: a person's request to join a group, the server's alone.
+  reading_group_requests: [
+    "id",
+    "group_id",
+    "user_id",
+    "display_name",
+    "picture_url",
+    "created_at",
+    "decided_at",
+    "decision",
+  ],
   reading_group_members: [
     "group_id",
     "user_id",
@@ -267,6 +297,10 @@ const COLUMNS: Record<string, string[]> = {
     "reason",
     "created_at",
     "resolved_at",
+    // Prompt 50b: what the report led to, set with resolved_at; and when an action was undone on appeal (its reports then
+    // count no more).
+    "resolution",
+    "overturned_at",
   ],
   user_blocks: ["blocker_id", "blocked_id", "blocked_name", "created_at"],
   // Prompt 48: encouragement between members, and the phones' push tokens.
@@ -408,6 +442,8 @@ export type World = {
     talksRead: number;
     // Prompt 47: a call of one of the reading groups' functions that fails.
     groupRpc: number;
+    // Prompt 50: a call of set_reading_group_listing that fails (the other functions keep groupRpc).
+    listingRpc: number;
   };
   // RevenueCat (step 30): GET /v1/subscribers/{id} with a secret key. A queued reply answers first; otherwise the customer
   // stored here for that app user id (200), or, as the real API does for an id it has never seen, a new empty customer (201).
@@ -475,6 +511,9 @@ export type World = {
   // Prompt 48: encouragements (written only by send_group_encouragement, served as PostgREST serves an RPC) and push tokens.
   encouragements: Row[];
   pushTokens: Row[];
+  // Prompt 50: requests to join a group (written by ask_reading_group, answer_reading_group_request and
+  // set_reading_group_listing, served as PostgREST serves an RPC, with the migration's rules: discoverRpc below).
+  groupRequests: Row[];
   // Expo's push service (prompt 48): POST /--/api/v2/push/send takes at most 100 messages and answers one ticket each, in order:
   // an error ticket with DeviceNotRegistered for a token in expoUnregistered, otherwise an ok ticket with a new id (each message
   // is kept in expoSent with its ticket's id). POST /--/api/v2/push/getReceipts answers, for at most 1,000 ids, the receipts in
@@ -522,6 +561,9 @@ export type World = {
   elevenSpeechNoHistoryId: boolean;
   elevenHistoryDeleteFails: boolean;
   rpcCalls: { name: string; args: Row }[];
+  // Prompt 50b: a word report_in_group answers once in place of its own, after doing its work (a database whose function is
+  // newer than the deployed handler). Not a counter, so not in `fail`.
+  reportWordOnce: string | null;
   storageTimes: Map<string, string>;
   beforeReply: (() => void) | null;
   // Runs after each database request has been applied (2026-11-27), with its table and the request: a test can change the world
@@ -719,6 +761,7 @@ function check(table: string, row: Row, world: World, inserting = true): void {
 const INVITE_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
 const CLERK_IMAGE = /^https:\/\/img\.clerk\.com\/\S+$/;
 const GROUP_REPORT_REASONS = ["unkind", "inappropriate", "spam", "worried"];
+const REPORT_RESOLUTIONS = ["noted", "post_removed", "member_removed", "leader_struck", "group_delisted"];
 const GROUP_TABLES = new Set([
   "reading_groups",
   "reading_group_members",
@@ -728,8 +771,15 @@ const GROUP_TABLES = new Set([
   "user_blocks",
   "group_encouragements",
   "push_tokens",
+  "reading_group_requests",
 ]);
 const ENCOURAGEMENT_KEYS = ["keep_going", "praying", "together"];
+// Prompt 50: a group's listing, a request's answer, and the days and caps the migration holds.
+const GROUP_VISIBILITIES = ["private", "discoverable"];
+const GROUP_JOIN_RULES = ["invite", "request", "anyone"];
+const REQUEST_DECISIONS = ["welcomed", "declined", "lapsed"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const memberCap = (group: Row) => (group.visibility === "discoverable" ? 200 : 50);
 const PUSH_TOKEN = /^Expo(nent)?PushToken\[[^\s]+\]$/;
 
 function checkGroups(
@@ -766,6 +816,44 @@ function checkGroups(
     if (inserting && world.groups.some((other) => other.id === row.id)) fail("23505", "reading_groups_pkey");
     if (!isUser(row.leader_id)) fail("23503", "reading_groups_leader_id_fkey");
     if (!PLAN_CATALOG.some((plan) => plan.id === row.plan_id)) fail("23503", "reading_groups_plan_id_fkey");
+    // Prompt 50: private exactly when invitation only, and a description only on a discoverable group, 1 to 200 characters.
+    if (!GROUP_VISIBILITIES.includes(String(row.visibility))) fail("23514", "reading_groups_visibility_check");
+    if (
+      !GROUP_JOIN_RULES.includes(String(row.join_rule)) ||
+      (row.visibility === "private") !== (row.join_rule === "invite")
+    ) {
+      fail("23514", "reading_groups_join_rule_check");
+    }
+    if ((row.description ?? null) !== null && (!text(row.description, 1, 200) || row.visibility !== "discoverable")) {
+      fail("23514", "reading_groups_description_check");
+    }
+  }
+  if (table === "reading_group_requests") {
+    if (!text(row.display_name, 1, 40)) fail("23514", "reading_group_requests_display_name_check");
+    if ((row.picture_url ?? null) !== null && !CLERK_IMAGE.test(String(row.picture_url))) {
+      fail("23514", "reading_group_requests_picture_url_check");
+    }
+    if ((row.decision ?? null) !== null && !REQUEST_DECISIONS.includes(String(row.decision))) {
+      fail("23514", "reading_group_requests_decision_check");
+    }
+    if (((row.decision ?? null) === null) !== ((row.decided_at ?? null) === null)) {
+      fail("23514", "reading_group_requests_decided_check");
+    }
+    if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", "reading_group_requests_group_id_fkey");
+    if (!isUser(row.user_id)) fail("23503", "reading_group_requests_user_id_fkey");
+    if (inserting && world.groupRequests.some((other) => other.id === row.id)) {
+      fail("23505", "reading_group_requests_pkey");
+    }
+    // One waiting request per person and group (a partial unique index).
+    if (
+      (row.decided_at ?? null) === null &&
+      world.groupRequests.some((other) =>
+        other !== row && other.id !== row.id && other.group_id === row.group_id && other.user_id === row.user_id &&
+        (other.decided_at ?? null) === null
+      )
+    ) {
+      fail("23505", "reading_group_requests_waiting_key");
+    }
   }
   if (table === "reading_group_members") {
     // Prompt 48's trigger: a member who left or was removed keeps no fact.
@@ -827,8 +915,34 @@ function checkGroups(
   }
   if (table === "reading_group_reports") {
     if (!GROUP_REPORT_REASONS.includes(String(row.reason))) fail("23514", "reading_group_reports_reason_check");
-    if (((row.post_id ?? null) === null) === ((row.reported_user_id ?? null) === null)) {
-      fail("23514", "reading_group_reports_target_check");
+    // Prompt 50: a post, a member, or the group itself (neither); "worried" only about a post or a member. Prompt 50b: one
+    // report per reporter and target, for good, and a resolution exactly when the report is answered.
+    const targets = [row.post_id, row.reported_user_id].filter((value) => (value ?? null) !== null).length;
+    if (targets > 1) fail("23514", "reading_group_reports_target_check");
+    if (row.reason === "worried" && targets !== 1) fail("23514", "reading_group_reports_worried_check");
+    if ((row.resolution ?? null) !== null && !REPORT_RESOLUTIONS.includes(String(row.resolution))) {
+      fail("23514", "reading_group_reports_resolution_check");
+    }
+    if (((row.resolution ?? null) === null) !== ((row.resolved_at ?? null) === null)) {
+      fail("23514", "reading_group_reports_resolved_check");
+    }
+    if ((row.overturned_at ?? null) !== null && (row.resolved_at ?? null) === null) {
+      fail("23514", "reading_group_reports_overturned_check");
+    }
+    const sameTarget = (other: Row) =>
+      other !== row && other.id !== row.id && other.reporter_id === row.reporter_id &&
+      (other.post_id ?? null) === (row.post_id ?? null) &&
+      (other.reported_user_id ?? null) === (row.reported_user_id ?? null) &&
+      ((row.post_id ?? null) !== null || other.group_id === row.group_id);
+    if (world.groupReports.some(sameTarget)) {
+      fail(
+        "23505",
+        (row.post_id ?? null) !== null
+          ? "reading_group_reports_post_key"
+          : (row.reported_user_id ?? null) !== null
+          ? "reading_group_reports_member_key"
+          : "reading_group_reports_group_key",
+      );
     }
     if (!isUser(row.reporter_id)) fail("23503", "reading_group_reports_reporter_id_fkey");
     if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", "reading_group_reports_group_id_fkey");
@@ -893,6 +1007,8 @@ function dropGroups(world: World, groups: Row[]): void {
   keep(world.encouragements, (row) => !gone.has(row.group_id));
   dropGroupPosts(world, world.groupPosts.filter((row) => gone.has(row.group_id)));
   keep(world.groupReports, (row) => !gone.has(row.group_id));
+  // Prompt 50: its requests to join.
+  keep(world.groupRequests, (row) => !gone.has(row.group_id));
   for (const journey of world.journeys) if (gone.has(journey.group_id)) journey.group_id = null;
 }
 
@@ -1059,6 +1175,7 @@ function groupRpc(world: World, name: string, request: Recorded): Response {
       leader_id: user,
       invite_code: args.p_code,
       created_at: now,
+      ...GROUP_LISTING_DEFAULTS,
     };
     check("reading_groups", group, world);
     world.groups.push(group);
@@ -1091,77 +1208,466 @@ function groupRpc(world: World, name: string, request: Recorded): Response {
     return word("ok");
   }
 
-  if (name === "join_reading_group") {
-    const group = world.groups.find((row) => row.id === args.p_group);
-    if (!group) return word("invalid");
-    const member = world.groupMembers.find((row) => row.group_id === args.p_group && row.user_id === user);
-    if (member && (member.removed_at ?? null) !== null) return word("removed");
-    if (member && (member.left_at ?? null) === null) return word("member");
-    const current = world.groupMembers.filter((row) => row.group_id === args.p_group && (row.left_at ?? null) === null);
-    if (current.length >= 50) return word("full");
-    const groupYear = yearOf(group.starts_on);
-    const years = planYears(group.plan_id);
-    const journey = openJourneys(world, user).find((row) => row.plan_id === group.plan_id);
-    if (journey) {
-      if ((journey.group_id ?? null) !== null) return word("other_group");
-      const ownYear = (journey.year_one ?? null) === null ? yearOf(journey.starts_on) : Number(journey.year_one);
-      if ((ownYear - groupYear) % years !== 0) return word("other_year");
-      Object.assign(journey, { group_id: args.p_group, year_one: groupYear });
-    } else {
-      if (openJourneys(world, user).length >= 3) return word("plan_limit");
-      const today = String(args.p_today);
-      world.journeys.push({
-        id: args.p_journey,
-        user_id: user,
-        plan_id: group.plan_id,
-        starts_on: today > String(group.starts_on) ? today : group.starts_on,
-        created_at: world.now(),
-        finished_at: null,
-        group_id: args.p_group,
-        year_one: groupYear,
-      });
-    }
-    const now = world.now();
-    if (member) {
-      Object.assign(member, {
-        display_name: args.p_display_name,
-        picture_url: args.p_picture_url ?? null,
-        joined_at: now,
-        left_at: null,
-      });
-      check("reading_group_members", member, world, false);
-    } else {
-      const row: Row = {
-        group_id: args.p_group,
-        user_id: user,
-        display_name: args.p_display_name,
-        picture_url: args.p_picture_url ?? null,
-        joined_at: now,
-        left_at: null,
-        removed_at: null,
-        ...NEW_MEMBER_SHARING,
-      };
-      check("reading_group_members", row, world);
-      world.groupMembers.push(row);
-    }
-    return word("ok");
-  }
+  if (name === "join_reading_group") return word(joinGroup(world, user, args));
 
   if (name === "leave_reading_group") {
     return word(leaveGroup(world, user, args.p_group, args.p_stop === true, args.p_removed === true));
   }
 
   if (name === "release_reading_groups" || name === "bar_from_reading_groups") {
-    if (name === "bar_from_reading_groups") {
-      const profile = world.users.find((row) => row.id === user);
-      if (profile) profile.groups_barred_at ??= world.now();
-    }
-    const groups = world.groupMembers
-      .filter((row) => row.user_id === user && (row.left_at ?? null) === null)
-      .map((row) => row.group_id);
-    for (const groupId of groups) leaveGroup(world, user, groupId, false, name === "bar_from_reading_groups");
+    if (name === "bar_from_reading_groups") barFromGroups(world, user);
+    else for (const groupId of currentGroupsOf(world, user)) leaveGroup(world, user, groupId, false, false);
     return new Response(null, { status: 204 });
   }
+  throw new PgError(404, "PGRST202", `Could not find the function public.${name}`);
+}
+
+const currentGroupsOf = (world: World, user: unknown) =>
+  world.groupMembers.filter((row) => row.user_id === user && (row.left_at ?? null) === null).map((row) => row.group_id);
+
+// The migration's bar_from_reading_groups: the person is stamped barred and removed from every group they are in.
+function barFromGroups(world: World, user: unknown): void {
+  const profile = world.users.find((row) => row.id === user);
+  if (profile) profile.groups_barred_at ??= world.now();
+  for (const groupId of currentGroupsOf(world, user)) leaveGroup(world, user, groupId, false, true);
+}
+
+// A new group's listing, as the migration's defaults make it (prompt 50): private, invitation only, no description, no post.
+export const GROUP_LISTING_DEFAULTS = {
+  visibility: "private",
+  join_rule: "invite",
+  description: null,
+  last_post_at: null,
+  // Prompt 50b: not delisted.
+  delisted_at: null,
+};
+
+// The migration's join_reading_group (prompt 47, with prompt 50's two caps: 50 current members in a private group, 200 in a
+// discoverable one): one word. Run by its RPC and by answer_reading_group_request's welcome, in the same step.
+function joinGroup(world: World, user: unknown, args: Row): string {
+  if (args.p_group == null || args.p_today == null || args.p_journey == null) {
+    throw new PgError(400, "22023", "user, group, day and journey are required");
+  }
+  const group = world.groups.find((row) => row.id === args.p_group);
+  if (!group) return "invalid";
+  const member = world.groupMembers.find((row) => row.group_id === args.p_group && row.user_id === user);
+  if (member && (member.removed_at ?? null) !== null) return "removed";
+  if (member && (member.left_at ?? null) === null) return "member";
+  const current = world.groupMembers.filter((row) => row.group_id === args.p_group && (row.left_at ?? null) === null);
+  if (current.length >= memberCap(group)) return "full";
+  const groupYear = yearOf(group.starts_on);
+  const years = planYears(group.plan_id);
+  const journey = openJourneys(world, user).find((row) => row.plan_id === group.plan_id);
+  if (journey) {
+    if ((journey.group_id ?? null) !== null) return "other_group";
+    const ownYear = (journey.year_one ?? null) === null ? yearOf(journey.starts_on) : Number(journey.year_one);
+    if ((ownYear - groupYear) % years !== 0) return "other_year";
+    Object.assign(journey, { group_id: args.p_group, year_one: groupYear });
+  } else {
+    if (openJourneys(world, user).length >= 3) return "plan_limit";
+    const today = String(args.p_today);
+    world.journeys.push({
+      id: args.p_journey,
+      user_id: user,
+      plan_id: group.plan_id,
+      starts_on: today > String(group.starts_on) ? today : group.starts_on,
+      created_at: world.now(),
+      finished_at: null,
+      group_id: args.p_group,
+      year_one: groupYear,
+    });
+  }
+  const now = world.now();
+  if (member) {
+    Object.assign(member, {
+      display_name: args.p_display_name,
+      picture_url: args.p_picture_url ?? null,
+      joined_at: now,
+      left_at: null,
+    });
+    check("reading_group_members", member, world, false);
+  } else {
+    const row: Row = {
+      group_id: args.p_group,
+      user_id: user,
+      display_name: args.p_display_name,
+      picture_url: args.p_picture_url ?? null,
+      joined_at: now,
+      left_at: null,
+      removed_at: null,
+      ...NEW_MEMBER_SHARING,
+    };
+    check("reading_group_members", row, world);
+    world.groupMembers.push(row);
+  }
+  return "ok";
+}
+
+// Decision 5 (prompt 50) on a group's leader: an account at least 7 days old, not barred, with no upheld report.
+function mayListGroups(world: World, userId: unknown): boolean {
+  const profile = world.users.find((row) => row.id === userId);
+  return profile !== undefined && Date.parse(String(profile.created_at)) <= Date.now() - 7 * DAY_MS &&
+    (profile.groups_barred_at ?? null) === null && (profile.groups_upheld_at ?? null) === null;
+}
+
+const blockedEitherWay = (world: World, one: unknown, other: unknown) =>
+  world.userBlocks.some((row) =>
+    (row.blocker_id === one && row.blocked_id === other) || (row.blocker_id === other && row.blocked_id === one)
+  );
+
+const currentMembers = (world: World, groupId: unknown) =>
+  world.groupMembers.filter((row) => row.group_id === groupId && (row.left_at ?? null) === null);
+
+// Prompt 50b: whether the person reported the group itself (Find leaves it out for them, and the door says closed).
+const reportedGroup = (world: World, user: unknown, groupId: unknown) =>
+  world.groupReports.some((row) =>
+    row.group_id === groupId && row.reporter_id === user && (row.post_id ?? null) === null &&
+    (row.reported_user_id ?? null) === null
+  );
+
+// The migration's reading_group_door (prompt 50, as 50b rewrote it), in its order: no such group; the person's own membership
+// (removed, or current whatever else holds); a private or delisted group; Decision 5 on the leader, the person's own report of
+// the group, a block either way between the leader and the person; a request of theirs declined in the last 30 days;
+// otherwise open.
+function doorWord(world: World, user: unknown, groupId: unknown): string {
+  const group = world.groups.find((row) => row.id === groupId);
+  if (!group) return "closed";
+  const member = world.groupMembers.find((row) => row.group_id === groupId && row.user_id === user);
+  if (member && (member.removed_at ?? null) !== null) return "removed";
+  if (member && (member.left_at ?? null) === null) return "member";
+  if (group.visibility !== "discoverable" || (group.delisted_at ?? null) !== null) return "closed";
+  if (!mayListGroups(world, group.leader_id)) return "closed";
+  if (reportedGroup(world, user, groupId)) return "closed";
+  if (blockedEitherWay(world, group.leader_id, user)) return "closed";
+  const declined = world.groupRequests.some((row) =>
+    row.group_id === groupId && row.user_id === user && row.decision === "declined" &&
+    Date.parse(String(row.decided_at)) > Date.now() - 30 * DAY_MS
+  );
+  return declined ? "declined" : "open";
+}
+
+// The migration's find_reading_groups (prompt 50): the discoverable groups the person may find, the most recent post first,
+// then the newest group, then the id; by the plan's order and a part of the name (case ignored, every character literal);
+// 21 rows at most from the offset.
+function findGroups(world: World, user: unknown, args: Row): Row[] {
+  const arrangement = args.p_arrangement ?? null;
+  const query = args.p_query ?? null;
+  const offset = args.p_offset ?? null;
+  if (arrangement !== null && !["traditional", "chronological", "balanced"].includes(String(arrangement))) {
+    throw new PgError(400, "22023", "unknown order");
+  }
+  if (query !== null && (typeof query !== "string" || [...query].length < 2 || [...query].length > 40)) {
+    throw new PgError(400, "22023", "a search is 2 to 40 characters");
+  }
+  if (offset !== null && (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)) {
+    throw new PgError(400, "22023", "an offset is 0 or more");
+  }
+  const listed = world.groups.filter((group) => {
+    const plan = PLAN_CATALOG.find((candidate) => candidate.id === group.plan_id);
+    if (group.visibility !== "discoverable" || plan === undefined) return false;
+    if (arrangement !== null && plan.arrangement !== arrangement) return false;
+    if (query !== null && !String(group.name).toLowerCase().includes(String(query).toLowerCase())) return false;
+    if ((group.delisted_at ?? null) !== null || !mayListGroups(world, group.leader_id)) return false;
+    if (reportedGroup(world, user, group.id)) return false;
+    const removed = world.groupMembers.some((row) =>
+      row.group_id === group.id && row.user_id === user && (row.removed_at ?? null) !== null
+    );
+    if (removed || blockedEitherWay(world, group.leader_id, user)) return false;
+    const current = currentMembers(world, group.id);
+    return current.some((row) => row.user_id === group.leader_id) && current.length < 200;
+  });
+  const order = (group: Row) => String(group.last_post_at ?? "");
+  listed.sort((a, b) =>
+    (order(a) === order(b) ? 0 : order(a) === "" ? 1 : order(b) === "" ? -1 : order(a) < order(b) ? 1 : -1) ||
+    (String(a.created_at) === String(b.created_at) ? 0 : String(a.created_at) < String(b.created_at) ? 1 : -1) ||
+    (String(a.id) === String(b.id) ? 0 : String(a.id) < String(b.id) ? -1 : 1)
+  );
+  const from = Number(offset ?? 0);
+  return listed.slice(from, from + 21).map((group) => {
+    const current = currentMembers(world, group.id);
+    return {
+      group_id: group.id,
+      name: group.name,
+      plan_id: group.plan_id,
+      members: current.length,
+      leader_name: current.find((row) => row.user_id === group.leader_id)?.display_name,
+      description: group.description ?? null,
+      join_rule: group.join_rule,
+      member: current.some((row) => row.user_id === user),
+    };
+  });
+}
+
+// The migration's ask_reading_group (prompt 50), with the group's row as the migration locks it: a waiting request older than
+// 30 days lapses first; then the door ('member', or 'closed' unless it is open and the group takes requests), one waiting
+// request per person and group ('waiting'), the 200 ('full'), and the request.
+function askWord(world: World, user: unknown, args: Row): string {
+  if (typeof args.p_group !== "string" || typeof args.p_display_name !== "string") {
+    throw new PgError(400, "22023", "user, group and name are required");
+  }
+  const group = world.groups.find((row) => row.id === args.p_group);
+  if (!group) return "closed";
+  for (const row of world.groupRequests) {
+    if (
+      row.group_id === group.id && (row.decided_at ?? null) === null &&
+      Date.parse(String(row.created_at)) <= Date.now() - 30 * DAY_MS
+    ) {
+      Object.assign(row, { decided_at: world.now(), decision: "lapsed" });
+    }
+  }
+  const door = doorWord(world, user, group.id);
+  if (door === "member") return "member";
+  if (door !== "open" || group.join_rule !== "request") return "closed";
+  if (
+    world.groupRequests.some((row) =>
+      row.group_id === group.id && row.user_id === user && (row.decided_at ?? null) === null
+    )
+  ) {
+    return "waiting";
+  }
+  if (currentMembers(world, group.id).length >= 200) return "full";
+  const request: Row = {
+    id: crypto.randomUUID(),
+    group_id: group.id,
+    user_id: user,
+    display_name: args.p_display_name,
+    picture_url: args.p_picture_url ?? null,
+    created_at: world.now(),
+    decided_at: null,
+    decision: null,
+  };
+  check("reading_group_requests", request, world);
+  world.groupRequests.push(request);
+  return "ok";
+}
+
+// The migration's answer_reading_group_request (prompt 50): the leader's answer to a waiting request of their group. A decline is
+// kept; a welcome puts the person in through join_reading_group with the name they asked with, or lapses the request when they
+// can no longer join (over 30 days, barred, a block either way, or join's own refusal); a full group leaves it waiting.
+function answerWord(world: World, args: Row): string {
+  const { p_leader: leader, p_group: groupId, p_request: requestId, p_welcome: welcome } = args;
+  if ([leader, groupId, requestId].some((value) => typeof value !== "string" || value === "")) {
+    throw new PgError(400, "22023", "leader, group, request and answer are required");
+  }
+  if (typeof welcome !== "boolean") throw new PgError(400, "22023", "leader, group, request and answer are required");
+  const group = world.groups.find((row) => row.id === groupId && row.leader_id === leader);
+  if (!group) return "not_leader";
+  const request = world.groupRequests.find((row) =>
+    row.id === requestId && row.group_id === groupId && (row.decided_at ?? null) === null
+  );
+  if (!request) return "gone";
+  const decide = (decision: string) => Object.assign(request, { decided_at: world.now(), decision });
+  if (!welcome) {
+    decide("declined");
+    return "declined";
+  }
+  const asker = request.user_id;
+  const barred = (world.users.find((row) => row.id === asker)?.groups_barred_at ?? null) !== null;
+  if (
+    Date.parse(String(request.created_at)) <= Date.now() - 30 * DAY_MS || barred ||
+    blockedEitherWay(world, leader, asker)
+  ) {
+    decide("lapsed");
+    return "lapsed";
+  }
+  const said = joinGroup(world, asker, {
+    p_group: groupId,
+    p_display_name: request.display_name,
+    p_picture_url: args.p_picture_url ?? null,
+    p_today: args.p_today,
+    p_journey: args.p_journey,
+  });
+  if (said === "full") return "full";
+  if (said === "ok" || said === "member") {
+    decide("welcomed");
+    return said === "ok" ? "welcomed" : "member";
+  }
+  decide("lapsed");
+  return "lapsed";
+}
+
+// The migration's set_reading_group_listing (prompt 50): private (invitation only, the description goes, every waiting request
+// lapses) or discoverable with its join rule and description, as the table's checks allow.
+function listingWord(world: World, args: Row): string {
+  const { p_leader: leader, p_group: groupId, p_visibility: visibility } = args;
+  if ([leader, groupId, visibility].some((value) => typeof value !== "string" || value === "")) {
+    throw new PgError(400, "22023", "leader, group and visibility are required");
+  }
+  const group = world.groups.find((row) => row.id === groupId && row.leader_id === leader);
+  if (!group) return "not_leader";
+  if (visibility === "private") {
+    Object.assign(group, { visibility: "private", join_rule: "invite", description: null });
+    for (const row of world.groupRequests) {
+      if (row.group_id === groupId && (row.decided_at ?? null) === null) {
+        Object.assign(row, { decided_at: world.now(), decision: "lapsed" });
+      }
+    }
+    return "ok";
+  }
+  // Prompt 50b: a delisted group is never discoverable again.
+  if ((group.delisted_at ?? null) !== null) return "delisted";
+  const next: Row = {
+    ...group,
+    visibility,
+    join_rule: args.p_join_rule ?? null,
+    description: args.p_description ?? null,
+  };
+  check("reading_groups", next, world, false);
+  Object.assign(group, next);
+  return "ok";
+}
+
+// The migration's report_in_group (prompt 50b), with the group's row as the migration locks it: the report is kept once per
+// reporter and target ('already' for a second), the distinct reporters whose account is at least REPORTS.reporterDays old are
+// counted ("worried" never), and at the threshold the post is hidden, the member removed, the leader struck or the group
+// delisted, with a strike for the person concerned: the first stamps them (groups_upheld_at and its group), a second in a
+// different group bars them when REPORTS.barNewReporters of its counted reporters reported nothing in the first strike's
+// group. The resolution is written on the report, and answered.
+function reportWord(world: World, args: Row): string {
+  const { p_user: user, p_group: groupId, p_post: postId = null, p_reported: reported = null, p_reason: reason } = args;
+  if (typeof user !== "string" || user === "" || typeof groupId !== "string" || typeof reason !== "string") {
+    throw new PgError(400, "22023", "user, group and reason are required");
+  }
+  if (postId !== null && reported !== null) {
+    throw new PgError(400, "22023", "a report is about a post, a member or the group");
+  }
+  const group = world.groups.find((row) => row.id === groupId);
+  if (!group) return "invalid";
+  if (postId !== null && !world.groupPosts.some((row) => row.id === postId && row.group_id === groupId)) {
+    return "invalid";
+  }
+  const report: Row = {
+    id: crypto.randomUUID(),
+    reporter_id: user,
+    group_id: groupId,
+    post_id: postId,
+    reported_user_id: reported,
+    reason,
+    created_at: world.now(),
+    resolved_at: null,
+    resolution: null,
+    overturned_at: null,
+  };
+  try {
+    check("reading_group_reports", report, world);
+  } catch (error) {
+    if (error instanceof PgError && error.code === "23505") return "already";
+    throw error;
+  }
+  world.groupReports.push(report);
+
+  let outcome = "noted";
+  let struck: unknown = null;
+  if (reason !== "worried") {
+    const counted = new Set(
+      world.groupReports
+        .filter((row) =>
+          row.group_id === groupId && (row.post_id ?? null) === postId && (row.reported_user_id ?? null) === reported &&
+          row.reason !== "worried" && (row.overturned_at ?? null) === null &&
+          accountDays(world, row.reporter_id) >= REPORTS.reporterDays
+        )
+        .map((row) => row.reporter_id),
+    );
+    const weighted = counted.size;
+    if (postId !== null) {
+      const post = world.groupPosts.find((row) => row.id === postId);
+      if (weighted >= REPORTS.postRemovedAt && post && (post.hidden_at ?? null) === null) {
+        post.hidden_at = world.now();
+        outcome = "post_removed";
+        struck = post.user_id;
+      }
+    } else if (reported !== null) {
+      if (weighted >= REPORTS.memberRemovedAt) {
+        if (reported === group.leader_id) {
+          struck = reported;
+        } else if (currentMembers(world, groupId).some((row) => row.user_id === reported)) {
+          leaveGroup(world, reported, groupId, false, true);
+          outcome = "member_removed";
+          struck = reported;
+        }
+      }
+    } else if (weighted >= REPORTS.groupDelistedAt && (group.delisted_at ?? null) === null) {
+      Object.assign(group, { delisted_at: world.now(), visibility: "private", join_rule: "invite", description: null });
+      for (const row of world.groupRequests) {
+        if (row.group_id === groupId && (row.decided_at ?? null) === null) {
+          Object.assign(row, { decided_at: world.now(), decision: "lapsed" });
+        }
+      }
+      outcome = "group_delisted";
+      struck = group.leader_id;
+    }
+    if (struck !== null) {
+      const profile = world.users.find((row) => row.id === struck);
+      if (profile && (profile.groups_barred_at ?? null) === null) {
+        if ((profile.groups_upheld_at ?? null) === null) {
+          Object.assign(profile, { groups_upheld_at: world.now(), groups_upheld_group: groupId });
+          if (outcome === "noted") outcome = "leader_struck";
+        } else if ((profile.groups_upheld_group ?? null) !== groupId) {
+          const first = profile.groups_upheld_group;
+          const fresh = [...counted].filter((id) =>
+            !world.groupReports.some((row) => row.group_id === first && row.reporter_id === id)
+          );
+          if (fresh.length >= REPORTS.barNewReporters) {
+            barFromGroups(world, struck);
+            if (outcome === "noted") outcome = "leader_struck";
+          }
+        }
+      }
+    }
+  }
+  Object.assign(report, { resolution: outcome, resolved_at: world.now() });
+  return outcome;
+}
+
+// How old a person's account is, in days (users_profile.created_at).
+const accountDays = (world: World, userId: unknown) => {
+  const profile = world.users.find((row) => row.id === userId);
+  return profile ? (Date.now() - Date.parse(String(profile.created_at))) / DAY_MS : -1;
+};
+
+function reportRpc(world: World, request: Recorded): Response {
+  if (request.method !== "POST") throw new PgError(405, "PGRST105", "method not allowed");
+  const args = (request.json ?? {}) as Row;
+  world.rpcCalls.push({ name: "report_in_group", args: { ...args } });
+  if (world.fail.groupRpc > 0) {
+    world.fail.groupRpc -= 1;
+    throw new PgError(500, "XX000", "report_in_group failed");
+  }
+  const said = reportWord(world, args);
+  if (world.reportWordOnce !== null) {
+    const other = world.reportWordOnce;
+    world.reportWordOnce = null;
+    return jsonResponse(200, other);
+  }
+  return jsonResponse(200, said);
+}
+
+// Prompt 50's five functions, as PostgREST serves an RPC: one word each, and find_reading_groups its rows.
+function discoverRpc(world: World, name: string, request: Recorded): Response {
+  if (request.method !== "POST") throw new PgError(405, "PGRST105", "method not allowed");
+  const args = (request.json ?? {}) as Row;
+  world.rpcCalls.push({ name, args: { ...args } });
+  if (world.fail.groupRpc > 0) {
+    world.fail.groupRpc -= 1;
+    throw new PgError(500, "XX000", `${name} failed`);
+  }
+  const word = (value: string) => jsonResponse(200, value);
+  if (name === "answer_reading_group_request") return word(answerWord(world, args));
+  if (name === "set_reading_group_listing") {
+    if (world.fail.listingRpc > 0) {
+      world.fail.listingRpc -= 1;
+      throw new PgError(500, "XX000", `${name} failed`);
+    }
+    return word(listingWord(world, args));
+  }
+  const user = args.p_user;
+  if (typeof user !== "string" || user === "") throw new PgError(400, "22023", "user is required");
+  if (name === "reading_group_door") {
+    if (typeof args.p_group !== "string") throw new PgError(400, "22023", "user and group are required");
+    return word(doorWord(world, user, args.p_group));
+  }
+  if (name === "find_reading_groups") return jsonResponse(200, findGroups(world, user, args));
+  if (name === "ask_reading_group") return word(askWord(world, user, args));
   throw new PgError(404, "PGRST202", `Could not find the function public.${name}`);
 }
 
@@ -1415,6 +1921,8 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.encouragements
     : table === "push_tokens"
     ? world.pushTokens
+    : table === "reading_group_requests"
+    ? world.groupRequests
     : world.affirmations;
   const filters = filtersOf(request.url);
   const wants = prefer(request);
@@ -1508,6 +2016,8 @@ function rest(world: World, table: string, request: Recorded): Response {
           scholar_closed_at: null,
           group_name: null,
           groups_barred_at: null,
+          groups_upheld_at: null,
+          groups_upheld_group: null,
           ...record,
         };
       } else if (table === "journal_entries") {
@@ -1519,7 +2029,16 @@ function rest(world: World, table: string, request: Recorded): Response {
       } else if (table === "reading_journeys") {
         row = { created_at: now, finished_at: null, group_id: null, year_one: null, ...record };
       } else if (table === "reading_groups") {
-        row = { id: crypto.randomUUID(), created_at: now, ...record };
+        row = { id: crypto.randomUUID(), created_at: now, ...GROUP_LISTING_DEFAULTS, ...record };
+      } else if (table === "reading_group_requests") {
+        row = {
+          id: crypto.randomUUID(),
+          picture_url: null,
+          created_at: now,
+          decided_at: null,
+          decision: null,
+          ...record,
+        };
       } else if (table === "reading_group_members") {
         row = { picture_url: null, joined_at: now, left_at: null, removed_at: null, ...NEW_MEMBER_SHARING, ...record };
       } else if (table === "group_encouragements") {
@@ -1592,6 +2111,11 @@ function rest(world: World, table: string, request: Recorded): Response {
       check(table, row, world);
       rows.push(row);
       created.push(row);
+      // Prompt 50's trigger: every published post (a reply too) moves its group's last post forward.
+      if (table === "reading_group_posts") {
+        const group = world.groups.find((candidate) => candidate.id === row.group_id);
+        if (group && String(group.last_post_at ?? "") < String(row.created_at)) group.last_post_at = row.created_at;
+      }
     }
     return representation ? jsonResponse(201, created.map((row) => ({ ...row }))) : new Response(null, { status: 201 });
   }
@@ -1681,6 +2205,8 @@ function rest(world: World, table: string, request: Recorded): Response {
       // Prompt 48: encouragements sent or received, and the account's push tokens.
       keep(world.encouragements, (row) => !gone.has(row.sender_id) && !gone.has(row.recipient_id));
       keep(world.pushTokens, (row) => !gone.has(row.user_id));
+      // Prompt 50: the requests to join they sent.
+      keep(world.groupRequests, (row) => !gone.has(row.user_id));
     }
     // Like PostgREST: the deleted rows come back when the request asks for them.
     return representation ? jsonResponse(200, removed.map((row) => ({ ...row }))) : new Response(null, { status: 204 });
@@ -2258,6 +2784,7 @@ export function installWorld(): World {
       free: 0,
       talksRead: 0,
       groupRpc: 0,
+      listingRpc: 0,
     },
     revenuecat: new Map(),
     revenuecatQueue: [],
@@ -2296,6 +2823,7 @@ export function installWorld(): World {
     userBlocks: [],
     encouragements: [],
     pushTokens: [],
+    groupRequests: [],
     expoCalls: [],
     expoQueue: [],
     expoSent: [],
@@ -2322,6 +2850,7 @@ export function installWorld(): World {
     elevenSpeechNoHistoryId: false,
     elevenHistoryDeleteFails: false,
     rpcCalls: [],
+    reportWordOnce: null,
     storageTimes: new Map(),
     beforeReply: null,
     afterRest: null,
@@ -2356,6 +2885,8 @@ export function installWorld(): World {
           scholar_closed_at: null,
           group_name: null,
           groups_barred_at: null,
+          groups_upheld_at: null,
+          groups_upheld_group: null,
         });
       }
     },
@@ -2535,6 +3066,11 @@ export function installWorld(): World {
             .exec(url.pathname);
         if (groupCall) return groupRpc(world, groupCall[1], recorded);
         if (url.pathname === "/rest/v1/rpc/send_group_encouragement") return encourageRpc(world, recorded);
+        const discoverCall =
+          /^\/rest\/v1\/rpc\/(reading_group_door|find_reading_groups|ask_reading_group|answer_reading_group_request|set_reading_group_listing)$/
+            .exec(url.pathname);
+        if (discoverCall) return discoverRpc(world, discoverCall[1], recorded);
+        if (url.pathname === "/rest/v1/rpc/report_in_group") return reportRpc(world, recorded);
         if (url.pathname.startsWith("/rest/v1/")) {
           const table = url.pathname.slice("/rest/v1/".length);
           const slow = world.slowInsert;
@@ -2793,6 +3329,8 @@ export function unscopedRequests(world: World, userId: string): string[] {
       "reading_group_members",
       "reading_group_posts",
       "reading_group_hearts",
+      // Prompt 50: the requests to join they sent.
+      "reading_group_requests",
     ];
     // Prompt 48: an encouragement is read only as the person's own, sent or received.
     if (

@@ -23,3 +23,14 @@ export function replyWords(name: string, group: string): string {
 export function encouragementWords(name: string, line: GroupEncouragementLine): string {
   return `${name} sent you encouragement: ${ENCOURAGEMENT_LINES[line]}`;
 }
+
+// Prompt 50 (Decision 13), to a group's leader: "{name} asked to join {group}." The name is the one the person asked with,
+// screened when they asked; never the group's description.
+export function requestWords(name: string, group: string): string {
+  return `${name} asked to join ${group}.`;
+}
+
+// Prompt 50 (Decision 13), to a person the leader welcomed: "You’re in {group}."
+export function welcomeWords(group: string): string {
+  return `You’re in ${group}.`;
+}

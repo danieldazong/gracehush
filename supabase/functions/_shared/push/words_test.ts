@@ -1,5 +1,12 @@
 import { assertEquals } from "../../process-entry/testing/assert.ts";
-import { ENCOURAGEMENT_LINES, encouragementWords, isEncouragementLine, replyWords } from "./words.ts";
+import {
+  ENCOURAGEMENT_LINES,
+  encouragementWords,
+  isEncouragementLine,
+  replyWords,
+  requestWords,
+  welcomeWords,
+} from "./words.ts";
 
 // The words of a notification (prompt 48, Decisions 3 and 8). The app's copy of the three lines is kept equal to these by
 // supabase/tests/reading-groups/app.cjs.
@@ -27,4 +34,9 @@ Deno.test("words: the three lines by key, and nothing else is a line", () => {
   for (const other of ["", "Keep going", "__proto__", "toString", "constructor", null, undefined, 1, {}]) {
     assertEquals(isEncouragementLine(other), false, String(other));
   }
+});
+
+Deno.test("words (prompt 50): a request to the leader and a welcome, as Decision 13 writes them", () => {
+  assertEquals(requestWords("Dana R.", "Evening readers"), "Dana R. asked to join Evening readers.");
+  assertEquals(welcomeWords("Evening readers"), "You’re in Evening readers.");
 });

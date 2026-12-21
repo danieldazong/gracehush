@@ -11,7 +11,9 @@ import { AppError } from "../errors.ts";
 // person's own memberships. No other member's words, name or id is read. The email is never read (Clerk has it; the session
 // token does not carry it). Prompt 48: a membership's columns now hold the person's four switches in the group and the facts they
 // share, and each group gains the encouragements the person sent and received there, as which way it went, the line and the
-// time: never the other person's id or name.
+// time: never the other person's id or name. Prompt 50: a group the person leads carries its description (no other group's),
+// and `groupRequests` holds the requests to join they sent, oldest first: the group's name, when and the answer (null while
+// waiting), never another person's name.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -20,15 +22,18 @@ export type UserRow = Record<string, unknown>;
 export type UserEntry = UserRow & { affirmations: UserRow[] };
 export type UserConversation = UserRow & { messages: UserRow[] };
 export type UserJourney = UserRow & { ticks: UserRow[] };
-// A membership with what the export says of its group: the name, the plan, the start and whether the person leads it.
+// A membership with what the export says of its group: the name, the plan, the start, whether the person leads it and, when
+// they do, its description.
 export type UserGroup = UserRow & { posts: UserRow[]; encouragements: UserEncouragement[] };
 export type UserEncouragement = { direction: "sent" | "received"; line: unknown; sent_at: unknown };
+export type UserGroupRequest = { group: unknown; created_at: unknown; decision: unknown };
 export type UserData = {
   profile: UserRow | null;
   entries: UserEntry[];
   conversations: UserConversation[];
   readingPlans: UserJourney[];
   readingGroups: UserGroup[];
+  groupRequests: UserGroupRequest[];
 };
 
 // How many groups one read names.
@@ -36,16 +41,18 @@ const GROUP_PAGE_SIZE = 100;
 
 // Every row of the person in one table, in pages of ROW_PAGE_SIZE, ordered by `order` (each column ascending), so no row is
 // read twice or skipped between pages. The default order fits the tables with a creation time and an id; a tick of a reading
-// plan has neither, so it is ordered by its own key.
+// plan has neither, so it is ordered by its own key. `columns`: every column, unless the export keeps fewer (prompt 50's
+// requests).
 async function readAll(
   admin: SupabaseClient,
   table: string,
   userId: string,
   order: readonly string[] = ["created_at", "id"],
+  columns = "*",
 ): Promise<UserRow[]> {
   const rows: UserRow[] = [];
   for (let from = 0;; from += ROW_PAGE_SIZE) {
-    let query = admin.from(table).select("*").eq("user_id", userId);
+    let query = admin.from(table).select<string, UserRow>(columns).eq("user_id", userId);
     for (const column of order) query = query.order(column, { ascending: true });
     const { data, error } = await query.range(from, from + ROW_PAGE_SIZE - 1);
     if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:export_read");
@@ -54,11 +61,16 @@ async function readAll(
   }
 }
 
-// The groups of the person's memberships: only what the export says of them, never the code or another member's id.
-async function readGroups(admin: SupabaseClient, ids: string[]): Promise<UserRow[]> {
+// The groups of the person's memberships: only what the export says of them, never the code or another member's id. The groups
+// they asked to join: their names alone (prompt 50).
+async function readGroups(
+  admin: SupabaseClient,
+  ids: string[],
+  columns = "id, name, plan_id, starts_on, leader_id, description",
+): Promise<UserRow[]> {
   const rows: UserRow[] = [];
   for (let from = 0; from < ids.length; from += GROUP_PAGE_SIZE) {
-    const { data, error } = await admin.from("reading_groups").select("id, name, plan_id, starts_on, leader_id")
+    const { data, error } = await admin.from("reading_groups").select<string, UserRow>(columns)
       .in("id", ids.slice(from, from + GROUP_PAGE_SIZE));
     if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:export_read");
     rows.push(...(data as UserRow[]));
@@ -102,6 +114,9 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
   const groups = new Map(
     (await readGroups(admin, memberships.map((row) => String(row.group_id)))).map((row) => [row.id, row]),
   );
+  const requests = await readAll(admin, "reading_group_requests", userId, undefined, "group_id, created_at, decision");
+  const askedGroups = await readGroups(admin, [...new Set(requests.map((row) => String(row.group_id)))], "id, name");
+  const asked = new Map(askedGroups.map((row) => [row.id, row.name]));
 
   const byEntry = new Map<unknown, UserRow[]>();
   for (const row of affirmations) {
@@ -153,16 +168,22 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
     readingGroups: memberships.flatMap(({ group_id, ...own }) => {
       const group = groups.get(group_id);
       if (group === undefined) return [];
+      const leader = group.leader_id === userId;
       return [{
         group_id,
         name: group.name,
         plan_id: group.plan_id,
         starts_on: group.starts_on,
-        leader: group.leader_id === userId,
+        leader,
+        description: leader ? group.description ?? null : null,
         ...own,
         posts: byGroup.get(group_id) ?? [],
         encouragements: encouragementsByGroup.get(group_id) ?? [],
       }];
     }),
+    // Read oldest first. A group deleted between the reads took its requests with it.
+    groupRequests: requests.flatMap(({ group_id, created_at, decision }) =>
+      asked.has(group_id) ? [{ group: asked.get(group_id), created_at, decision }] : []
+    ),
   };
 }

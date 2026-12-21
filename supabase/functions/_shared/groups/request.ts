@@ -9,6 +9,7 @@ import {
   type CrisisSource,
   type GroupAction,
   type KindnessStatus,
+  type ReportOutcome,
   type ScreenStatus,
   writeLog,
 } from "../log.ts";
@@ -43,6 +44,8 @@ export type GroupContext = {
   screenAttempts: number;
   crisisSource: CrisisSource | null;
   kindness: KindnessStatus | null;
+  // Prompt 50b: what the database did with a report (group-post's `report` alone).
+  reportOutcome: ReportOutcome | null;
 };
 
 export function newGroupContext(): GroupContext {
@@ -62,6 +65,7 @@ export function newGroupContext(): GroupContext {
     screenAttempts: 0,
     crisisSource: null,
     kindness: null,
+    reportOutcome: null,
   };
 }
 
@@ -244,6 +248,7 @@ export async function serveGroupRequest(
       crisisSource: context.crisisSource,
       groupAction: context.action,
       kindness: context.kindness,
+      reportOutcome: context.reportOutcome,
     }));
   }
 }

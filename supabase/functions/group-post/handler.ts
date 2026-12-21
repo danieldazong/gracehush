@@ -18,8 +18,15 @@ import {
   userIdField,
   uuidField,
 } from "../_shared/groups/request.ts";
-import { isCurrent, readGroup, readMembership, refuseClosed, windowStart } from "../_shared/groups/store.ts";
-import { type GroupAction, shortHash } from "../_shared/log.ts";
+import {
+  isCurrent,
+  readGroup,
+  readMembership,
+  refuseClosed,
+  refuseDiscoverableClosed,
+  windowStart,
+} from "../_shared/groups/store.ts";
+import { type GroupAction, type ReportOutcome, shortHash } from "../_shared/log.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
 import type { GroupPost, GroupReportReason } from "../process-entry/contracts.ts";
 
@@ -34,14 +41,24 @@ import type { GroupPost, GroupReportReason } from "../process-entry/contracts.ts
 // the push.
 //
 // `delete`: the person's own post, or any post of a group they lead (its replies, hearts and reports go with it). `report`:
-// kept for GraceHush to read (supabase/moderation.sql), the post hidden at the third member's report, and the same answer
-// whatever happened. `block`: kept with the name the other person has in the group; each one's posts are hidden from the
-// other in every group (row level security). Unblocking is the app's own: it deletes its row of user_blocks.
+// answered by the database at once (report_in_group, prompt 50b: a post two people reported is hidden from everyone, a member
+// two people reported is removed, a group three people reported is delisted), and the same answer whatever happened; since
+// prompt 50 also about the group itself, from a member or from anyone who can find the group. `block`: kept with the name the
+// other person has in the group; each one's posts are hidden from the other in every group (row level security). Unblocking is
+// the app's own: it deletes its row of user_blocks.
 
 const ACTIONS: readonly GroupAction[] = ["post", "delete", "report", "block"];
 const REPORT_REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam", "worried"];
-// The third member's report of a post hides it (Decision 12).
-const HIDE_AT_REPORTERS = 3;
+// The words report_in_group answers (prompt 50b); any other is an error of ours.
+const REPORT_OUTCOMES: readonly ReportOutcome[] = [
+  "invalid",
+  "already",
+  "noted",
+  "post_removed",
+  "member_removed",
+  "leader_struck",
+  "group_delisted",
+];
 // The most days a plan has (the four-year plans); the group's own plan is checked after the membership.
 const MAX_PLAN_DAYS = 1_460;
 
@@ -162,16 +179,21 @@ async function deletePost(admin: SupabaseClient, context: GroupContext, me: stri
   return ok({ ok: true });
 }
 
-// A report of a post or of a member, kept for GraceHush. Once the reporter is known to be in the group, the answer is the same
-// whatever happened: a post of another group, the person's own post or someone never in the group is not recorded, and nothing
-// tells the reporter whether a post was hidden.
+// A report of a post, of a member, or (prompt 50) of the group itself. The handler decides who may report what, exactly as
+// before; the database then keeps the report and answers it at once, by fixed rules (report_in_group, prompt 50b): a post two
+// people reported is hidden from everyone, a member two people reported is removed, a leader is struck, a group three people
+// reported is delisted for good, and "worried" is never counted. Only reporters whose account is a week old count, and a
+// person reports a target once. Once the reporter is known to be in the group, the answer is the same whatever happened: a post
+// of another group, the person's own post or someone never in the group is not recorded, and nothing tells the reporter what
+// the database did; the log line says it in one word (reportOutcome).
 async function report(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
   const groupId = uuidField(body, "groupId");
   const reason = REPORT_REASONS.find((known) => known === body.reason);
   if (reason === undefined) throw new AppError("INVALID_REQUEST", "reason");
   const ofPost = body.postId !== undefined && body.postId !== null;
   const ofMember = body.userId !== undefined && body.userId !== null;
-  if (ofPost === ofMember) throw new AppError("INVALID_REQUEST", "report_shape");
+  if (ofPost && ofMember) throw new AppError("INVALID_REQUEST", "report_shape");
+  if (!ofPost && !ofMember) return await reportGroup(admin, context, me, groupId, reason);
   const postId = ofPost ? uuidField(body, "postId") : null;
   const target = ofMember ? userIdField(body, "userId") : null;
   await refuseClosed(admin, context, me);
@@ -180,36 +202,65 @@ async function report(admin: SupabaseClient, context: GroupContext, me: string, 
   if (postId !== null) {
     const reported = await readPost(admin, context, postId);
     if (reported !== null && reported.group_id === groupId && reported.user_id !== me) {
-      await insertReport(admin, context, { reporter_id: me, group_id: groupId, post_id: postId, reason });
-      await hideWhenReported(admin, context, reported);
+      await answerReport(admin, context, {
+        p_user: me,
+        p_group: groupId,
+        p_post: postId,
+        p_reported: null,
+        p_reason: reason,
+      });
     }
   } else if (target !== null && target !== me && (await readMembership(admin, context, groupId, target)) !== null) {
-    await insertReport(admin, context, { reporter_id: me, group_id: groupId, reported_user_id: target, reason });
+    await answerReport(admin, context, {
+      p_user: me,
+      p_group: groupId,
+      p_post: null,
+      p_reported: target,
+      p_reason: reason,
+    });
   }
   return ok({ ok: true });
 }
 
-async function insertReport(admin: SupabaseClient, context: GroupContext, row: Record<string, unknown>): Promise<void> {
-  const { error } = await timedDb(context, () => admin.from("reading_group_reports").insert(row));
-  if (error) throw new AppError("INTERNAL", "db:insert_report");
+// Prompt 50 (Decision 11): a report about the group itself, behind both switches, from a member, or from anyone while the
+// group is discoverable (no such group reads as a stranger's: NOT_MEMBER). Never "worried": that one is about a person. The
+// database answers it like the others (three people delist the group); a second report by the same person changes nothing.
+async function reportGroup(
+  admin: SupabaseClient,
+  context: GroupContext,
+  me: string,
+  groupId: string,
+  reason: GroupReportReason,
+): Promise<Response> {
+  if (reason === "worried") throw new AppError("INVALID_REQUEST", "reason");
+  await refuseDiscoverableClosed(admin, context, me);
+  const group = await readGroup(admin, context, groupId);
+  if (group === null) throw new AppError("NOT_MEMBER", "no_group");
+  if (group.visibility !== "discoverable" && !isCurrent(await readMembership(admin, context, groupId, me))) {
+    throw new AppError("NOT_MEMBER", "not_member");
+  }
+  await answerReport(admin, context, {
+    p_user: me,
+    p_group: groupId,
+    p_post: null,
+    p_reported: null,
+    p_reason: reason,
+  });
+  return ok({ ok: true });
 }
 
-// The post is hidden once HIDE_AT_REPORTERS different members have reported it.
-async function hideWhenReported(admin: SupabaseClient, context: GroupContext, reported: PostRow): Promise<void> {
-  if ((reported.hidden_at ?? null) !== null) return;
-  const { data, error } = await timedDb(
-    context,
-    () => admin.from("reading_group_reports").select("reporter_id").eq("post_id", reported.id),
-  );
-  if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:count_reports");
-  if (new Set((data as { reporter_id: string }[]).map((row) => row.reporter_id)).size < HIDE_AT_REPORTERS) return;
-  const { error: hideError } = await timedDb(
-    context,
-    () =>
-      admin.from("reading_group_posts").update({ hidden_at: new Date().toISOString() }).eq("id", reported.id)
-        .is("hidden_at", null),
-  );
-  if (hideError) throw new AppError("INTERNAL", "db:hide_post");
+// The database's answer to a report (report_in_group): kept, counted and acted on in one transaction, with the group's row
+// locked. Its one word goes to the log line and nowhere else; a word the function does not know is an error of ours.
+async function answerReport(
+  admin: SupabaseClient,
+  context: GroupContext,
+  args: Record<string, unknown>,
+): Promise<void> {
+  const { data, error } = await timedDb(context, () => admin.rpc("report_in_group", args));
+  if (error) throw new AppError("INTERNAL", "db:report_in_group");
+  const said = REPORT_OUTCOMES.find((known) => known === data);
+  if (said === undefined) throw new AppError("INTERNAL", "rpc:report_in_group:unknown");
+  context.reportOutcome = said;
 }
 
 // A block of a member of a group the person is or was in, with the name the member has there (Profile lists blocks by it).

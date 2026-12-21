@@ -3,10 +3,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getClerkPicture, readClerkSecret } from "../_shared/account/clerk.ts";
 import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
-import { corsHeaders } from "../_shared/cors.ts";
-import { AppError, jsonResponse } from "../_shared/errors.ts";
+import { AppError } from "../_shared/errors.ts";
 import { makeInviteCode, normalizeCode } from "../_shared/groups/code.ts";
-import { GROUP_LIMITS, GROUP_TEXT, groupsEnabled, PLANS_AT_ONCE } from "../_shared/groups/constants.ts";
+import {
+  discoverableEnabled,
+  GROUP_LIMITS,
+  GROUP_TEXT,
+  groupsEnabled,
+  PLANS_AT_ONCE,
+} from "../_shared/groups/constants.ts";
+import { hasLink } from "../_shared/groups/links.ts";
 import {
   type Body,
   dayNumber,
@@ -28,12 +34,33 @@ import {
   readGroup,
   readMembership,
   refuseClosed,
+  refuseDiscoverableClosed,
   windowStart,
 } from "../_shared/groups/store.ts";
 import { type GroupAction, shortHash } from "../_shared/log.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
 import { isEncouragementLine } from "../_shared/push/words.ts";
 import type { GroupJourney, ReadingGroupSharingResponse } from "../process-entry/contracts.ts";
+import {
+  admit,
+  given,
+  JOURNEY_COLUMNS,
+  type JourneyRow,
+  type Listing,
+  listingField,
+  ok,
+  pictureOrNone,
+  previewOf,
+  readGroupJourney,
+  readLedGroup,
+  readOpenJourneys,
+  refuseUnlisted,
+  rpcWord,
+  todayField,
+  toGroupJourney,
+  word,
+} from "./common.ts";
+import { answer, ask, find, joinById, previewById, requests, setListing } from "./discover.ts";
 import { refusalFor, ruleRefusal } from "./words.ts";
 
 // reading-group (prompt 47): private reading groups, one function with actions, POST only, the Clerk token. `status` answers
@@ -51,6 +78,11 @@ import { refusalFor, ruleRefusal } from "./words.ts";
 // the phone sends (a finished day, the days read) only while their switch is on; `encourage` sends one of three fixed lines to
 // another member through send_group_encouragement, then pushes it behind the answer. Each is for a current member (NOT_MEMBER
 // otherwise), behind the switch and the bar, and none has words to screen.
+//
+// Prompt 50: groups anyone can find. `status` also answers whether they are open (both switches); `create` may list the group
+// (its description screened with the two names, refused with a link, and Decision 5 asked of the leader); `preview` and `join`
+// by a group's id, `set-listing`, `find`, `ask`, `requests` and `answer` are discover.ts's, behind both switches; a join by code
+// meets the group's own cap (50, or 200 when it is discoverable).
 
 const ACTIONS: readonly GroupAction[] = [
   "status",
@@ -69,40 +101,21 @@ const ACTIONS: readonly GroupAction[] = [
   "set-sharing",
   "progress",
   "encourage",
+  "set-listing",
+  "find",
+  "ask",
+  "requests",
+  "answer",
 ];
 
 // How many times a new group draws its invitation code before giving up (a code another group holds is drawn again).
 const CODE_DRAWS = 3;
 // The days a new plan's group may start on: from yesterday to this far ahead, on the server's calendar.
 const STARTS_AHEAD_DAYS = 400;
-
-const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one";
-
-type JourneyRow = {
-  id: string;
-  plan_id: string;
-  starts_on: string;
-  created_at: string;
-  finished_at: string | null;
-  group_id: string | null;
-  year_one: number | null;
-};
+// The fields of a group's listing (prompt 50): any of them given puts `create` behind both switches.
+const LISTING_FIELDS = ["visibility", "joinRule", "description"] as const;
 
 type Deps = { makeCode: () => string };
-
-const ok = (body: unknown) => jsonResponse(200, body, corsHeaders);
-
-function toGroupJourney(row: JourneyRow): GroupJourney {
-  return {
-    id: row.id,
-    planId: row.plan_id,
-    startsOn: row.starts_on,
-    createdAt: row.created_at,
-    finishedAt: row.finished_at ?? null,
-    groupId: row.group_id ?? null,
-    yearOne: row.year_one ?? null,
-  };
-}
 
 // ---- reads ------------------------------------------------------------------------------------------------------------
 async function readGroupByCode(admin: SupabaseClient, context: GroupContext, code: string): Promise<GroupRow | null> {
@@ -112,53 +125,6 @@ async function readGroupByCode(admin: SupabaseClient, context: GroupContext, cod
   );
   if (error) throw new AppError("INTERNAL", "db:read_group");
   return (data as GroupRow | null) ?? null;
-}
-
-// The group, when the person leads it; NOT_FOUND otherwise (no such group, or not theirs to change).
-async function readLedGroup(admin: SupabaseClient, context: GroupContext, me: string, groupId: string) {
-  const group = await readGroup(admin, context, groupId);
-  if (group === null || group.leader_id !== me) throw new AppError("NOT_FOUND", "not_leader");
-  return group;
-}
-
-async function countCurrentMembers(admin: SupabaseClient, context: GroupContext, groupId: string): Promise<number> {
-  const { count, error } = await timedDb(
-    context,
-    () =>
-      admin.from("reading_group_members").select("user_id", { count: "exact", head: true }).eq("group_id", groupId)
-        .is("left_at", null),
-  );
-  if (error || typeof count !== "number") throw new AppError("INTERNAL", "db:count_members");
-  return count;
-}
-
-async function readOpenJourneys(admin: SupabaseClient, context: GroupContext, me: string): Promise<JourneyRow[]> {
-  const { data, error } = await timedDb(
-    context,
-    () => admin.from("reading_journeys").select(JOURNEY_COLUMNS).eq("user_id", me).is("finished_at", null),
-  );
-  if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:read_journeys");
-  return data as JourneyRow[];
-}
-
-// The person's journey on a group's plan as the server now holds it: the unfinished one, else the newest.
-async function readGroupJourney(
-  admin: SupabaseClient,
-  context: GroupContext,
-  me: string,
-  groupId: string,
-): Promise<GroupJourney> {
-  const { data, error } = await timedDb(
-    context,
-    () => admin.from("reading_journeys").select(JOURNEY_COLUMNS).eq("user_id", me).eq("group_id", groupId),
-  );
-  if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:read_journey");
-  const rows = data as JourneyRow[];
-  const open = rows.find((row) => (row.finished_at ?? null) === null);
-  const newest = [...rows].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-  const journey = open ?? newest;
-  if (journey === undefined) throw new AppError("NOT_FOUND", "journey_missing");
-  return toGroupJourney(journey);
 }
 
 async function readJourneyById(
@@ -186,79 +152,6 @@ async function refuseCreatedToday(admin: SupabaseClient, context: GroupContext, 
   );
   if (error || typeof count !== "number") throw new AppError("INTERNAL", "db:count_created");
   if (count >= GROUP_LIMITS.createdPerDay) throw new AppError("RATE_LIMITED", "groups_created");
-}
-
-// Joins: the person's memberships that began in the window, in groups they do not lead (a group they made has their
-// membership too, and is counted as made).
-async function refuseJoinedToday(admin: SupabaseClient, context: GroupContext, me: string): Promise<void> {
-  const { data, error } = await timedDb(
-    context,
-    () =>
-      admin.from("reading_group_members").select("group_id").eq("user_id", me)
-        .gte("joined_at", windowStart(GROUP_LIMITS.windowMs)).limit(100),
-  );
-  if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:count_joined");
-  const ids = (data as { group_id: string }[]).map((row) => row.group_id);
-  if (ids.length < GROUP_LIMITS.joinedPerDay) return;
-  const { data: led, error: ledError } = await timedDb(
-    context,
-    () => admin.from("reading_groups").select("id").eq("leader_id", me).in("id", ids),
-  );
-  if (ledError || !Array.isArray(led)) throw new AppError("INTERNAL", "db:count_joined");
-  const leads = new Set((led as { id: string }[]).map((row) => row.id));
-  if (ids.filter((id) => !leads.has(id)).length >= GROUP_LIMITS.joinedPerDay) {
-    throw new AppError("RATE_LIMITED", "groups_joined");
-  }
-}
-
-// ---- Decision 4: a journey and a group ----------------------------------------------------------------------------------
-// A plan's calendar years, as the migration and src/utils/planCalendar.ts count them: 1 for the six-month and one-year plans.
-function planYears(planId: string): number {
-  return Math.max(1, Math.round((planInfo(planId)?.totalDays ?? 365) / 365));
-}
-
-const yearOf = (isoDate: string) => Number(String(isoDate).slice(0, 4));
-
-// join_reading_group's own rules for the person's unfinished journeys, as its words.
-function joinRule(group: GroupRow, open: JourneyRow[]): "other_group" | "other_year" | "plan_limit" | null {
-  const journey = open.find((row) => row.plan_id === group.plan_id);
-  if (journey === undefined) return open.length >= PLANS_AT_ONCE ? "plan_limit" : null;
-  if ((journey.group_id ?? null) !== null) return "other_group";
-  const own = journey.year_one ?? yearOf(journey.starts_on);
-  return (own - yearOf(group.starts_on)) % planYears(group.plan_id) === 0 ? null : "other_year";
-}
-
-// ---- the picture ------------------------------------------------------------------------------------------------------
-// The person's own picture from Clerk for a new membership, or none (the member then shows initials): a failure never stops a
-// group from being made or joined.
-async function pictureOrNone(me: string): Promise<string | null> {
-  const clerk = readClerkSecret((name) => Deno.env.get(name));
-  if (!clerk.ok) return null;
-  const picture = await getClerkPicture(clerk.secretKey, me);
-  return picture.ok ? picture.url : null;
-}
-
-async function rpcWord(
-  admin: SupabaseClient,
-  context: GroupContext,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<{ word: string } | { pgCode: string }> {
-  const { data, error } = await timedDb(context, () => admin.rpc(name, args));
-  if (error) return { pgCode: typeof error.code === "string" ? error.code : "unknown" };
-  if (typeof data !== "string") throw new AppError("INTERNAL", `rpc:${name}:shape`);
-  return { word: data };
-}
-
-async function word(
-  admin: SupabaseClient,
-  context: GroupContext,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<string> {
-  const answer = await rpcWord(admin, context, name, args);
-  if ("pgCode" in answer) throw new AppError("INTERNAL", `db:${name}`);
-  return answer.word;
 }
 
 // ---- the actions --------------------------------------------------------------------------------------------------------
@@ -290,10 +183,21 @@ async function create(
   }
   const plan = fromJourney ? null : newPlan(body);
   const journeyId = fromJourney ? uuidField(body, "journeyId") : crypto.randomUUID();
-  await refuseClosed(admin, context, me);
+  // Prompt 50: the group's listing, when one is given, behind both switches; none is 47's private group.
+  const listing = LISTING_FIELDS.some((key) => given(body[key])) ? listingField(body) : null;
+  if (listing === null) await refuseClosed(admin, context, me);
+  else await refuseDiscoverableClosed(admin, context, me);
+  const listed = listing?.visibility === "discoverable" ? listing : null;
+  const about = listed?.description ?? null;
 
-  // The group's name and the person's name are screened, and checked, as one text.
-  const answer = await screenAndCheck(context, `${name}\n${displayName}`, async () => {
+  // The group's name and the person's name are screened, and checked, as one text, with a listed group's description. A
+  // listed group's description has no link, and its leader meets Decision 5, before 47's rules.
+  const text = about === null ? `${name}\n${displayName}` : `${name}\n${displayName}\n${about}`;
+  const answer = await screenAndCheck(context, text, async () => {
+    if (listed !== null) {
+      if (about !== null && hasLink(about)) throw new AppError("LINK", "link");
+      await refuseUnlisted(admin, context, me);
+    }
     if (plan === null) {
       const own = (await readOpenJourneys(admin, context, me)).find((row) => row.id === journeyId);
       if (own === undefined) throw ruleRefusal("create", "journey_missing");
@@ -329,10 +233,38 @@ async function create(
     if (result.word !== "ok") throw refusalFor("create", result.word);
     break;
   }
+  if (listed !== null) await listCreated(admin, context, me, groupId, listed);
   return ok({ groupId, journey: await readJourneyById(admin, context, me, journeyId) });
 }
 
+// create_reading_group (47's) makes a private group; a listed one is then listed by a second call. Should that call fail, the
+// group stays private and is answered as made (never a second group): its leader may list it from the group's page.
+async function listCreated(
+  admin: SupabaseClient,
+  context: GroupContext,
+  me: string,
+  groupId: string,
+  listed: Extract<Listing, { visibility: "discoverable" }>,
+): Promise<void> {
+  try {
+    await word(admin, context, "set_reading_group_listing", {
+      p_leader: me,
+      p_group: groupId,
+      p_visibility: "discoverable",
+      p_join_rule: listed.joinRule,
+      p_description: listed.description ?? null,
+    });
+  } catch {
+    // The group is made, private.
+  }
+}
+
+// By code (47's, with prompt 50's four fields), or by the group's id (discover.ts, through the door): never both.
 async function preview(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  if (given(body.groupId)) {
+    if (given(body.code)) throw new AppError("INVALID_REQUEST", "preview_shape");
+    return await previewById(admin, context, me, body);
+  }
   const code = normalizeCode(body.code);
   if (code === null) throw new AppError("INVALID_REQUEST", "code");
   await refuseClosed(admin, context, me);
@@ -340,16 +272,18 @@ async function preview(admin: SupabaseClient, context: GroupContext, me: string,
   if (group === null) throw new AppError("INVITE_INVALID", "no_group");
   const mine = await readMembership(admin, context, group.id, me);
   if ((mine?.removed_at ?? null) !== null) throw new AppError("INVITE_INVALID", "removed");
-  const members = await countCurrentMembers(admin, context, group.id);
-  return ok({ name: group.name, planId: group.plan_id, members, groupId: isCurrent(mine) ? group.id : null });
+  return ok(await previewOf(admin, context, me, group, isCurrent(mine)));
 }
 
 async function join(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  if (given(body.groupId)) {
+    if (given(body.code)) throw new AppError("INVALID_REQUEST", "join_shape");
+    return await joinById(admin, context, me, body);
+  }
   const code = normalizeCode(body.code);
   if (code === null) throw new AppError("INVALID_REQUEST", "code");
   const displayName = textField(body, "displayName", GROUP_TEXT.displayNameMax);
-  const today = dayNumber(body.today);
-  if (today === null || Math.abs(today - serverDay()) > 1) throw new AppError("INVALID_REQUEST", "today");
+  const today = todayField(body);
   await refuseClosed(admin, context, me);
 
   const group = await readGroupByCode(admin, context, code);
@@ -358,25 +292,7 @@ async function join(admin: SupabaseClient, context: GroupContext, me: string, bo
   if ((mine?.removed_at ?? null) !== null) throw new AppError("INVITE_INVALID", "removed");
   // Already in it: the group opens at once, and nothing is screened or written.
   if (isCurrent(mine)) return ok({ groupId: group.id, journey: await readGroupJourney(admin, context, me, group.id) });
-
-  const answer = await screenAndCheck(context, displayName, async () => {
-    if (await countCurrentMembers(admin, context, group.id) >= GROUP_LIMITS.members) throw ruleRefusal("join", "full");
-    const rule = joinRule(group, await readOpenJourneys(admin, context, me));
-    if (rule !== null) throw ruleRefusal("join", rule);
-    await refuseJoinedToday(admin, context, me);
-  });
-  if (answer !== null) return ok(answer);
-
-  const said = await word(admin, context, "join_reading_group", {
-    p_user: me,
-    p_group: group.id,
-    p_display_name: displayName,
-    p_picture_url: await pictureOrNone(me),
-    p_today: body.today,
-    p_journey: crypto.randomUUID(),
-  });
-  if (said !== "ok" && said !== "member") throw refusalFor("join", said);
-  return ok({ groupId: group.id, journey: await readGroupJourney(admin, context, me, group.id) });
+  return await admit(admin, context, me, group, { displayName, today, rpc: "join" });
 }
 
 // Open while the switch is off and to a barred person (who is in no group): a plan read with a group can always be stopped.
@@ -661,7 +577,7 @@ async function run(req: Request, context: GroupContext, makeCode: () => string):
   const action = ACTIONS.find((known) => known === body.action);
   if (action === undefined) throw new AppError("INVALID_REQUEST", "action");
   context.action = action;
-  if (action === "status") return ok({ enabled: groupsEnabled() });
+  if (action === "status") return ok({ enabled: groupsEnabled(), discoverable: discoverableEnabled() });
 
   const admin = createAdmin();
   switch (action) {
@@ -695,6 +611,16 @@ async function run(req: Request, context: GroupContext, makeCode: () => string):
       return await progress(admin, context, me, body);
     case "encourage":
       return await encourage(admin, context, me, body);
+    case "set-listing":
+      return await setListing(admin, context, me, body);
+    case "find":
+      return await find(admin, context, me, body);
+    case "ask":
+      return await ask(admin, context, me, body);
+    case "requests":
+      return await requests(admin, context, me, body);
+    case "answer":
+      return await answer(admin, context, me, body);
     default:
       throw new AppError("INVALID_REQUEST", "action");
   }

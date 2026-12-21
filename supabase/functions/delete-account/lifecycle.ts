@@ -10,8 +10,9 @@ import { AppError } from "../_shared/errors.ts";
 const BUCKETS = ["journal_media", "exports"] as const;
 // Prompt 47: what the person has in reading groups, cleared in this order before the profile goes, each by the column that holds
 // them: their hearts, their posts (with the replies to them, and the hearts and reports of both), the reports they made and the
-// reports of them, the blocks either way, then their memberships. The groups they lead were handed on or deleted first
-// (release_reading_groups, Decision 14), so the profile's delete is never refused for a group's leader.
+// reports of them, the blocks either way, their requests to join (prompt 50), then their memberships. The groups they lead were
+// handed on or deleted first (release_reading_groups, Decision 14), so the profile's delete is never refused for a group's
+// leader.
 const GROUP_TABLES = [
   ["reading_group_hearts", "user_id"],
   ["reading_group_posts", "user_id"],
@@ -19,6 +20,7 @@ const GROUP_TABLES = [
   ["reading_group_reports", "reported_user_id"],
   ["user_blocks", "blocker_id"],
   ["user_blocks", "blocked_id"],
+  ["reading_group_requests", "user_id"],
   ["reading_group_members", "user_id"],
 ] as const;
 // Deleted one by one when the profile's cascade left rows behind. A Scholar message goes before its conversation (step 38), a

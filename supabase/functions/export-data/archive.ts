@@ -8,6 +8,7 @@ import type {
   UserJourney,
   UserRow,
 } from "../_shared/account/userData.ts";
+import { DAY_MS, LISTING } from "../_shared/groups/constants.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
 import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.ts";
 
@@ -36,12 +37,17 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // Prompt 48: a membership's columns now hold the person's four switches in the group (and the facts they share), so each group in
 // the JSON carries them; and each group gains `encouragements`, the ones the person sent and received there, as which way it went,
 // the line and the time, never the other person's id or name (in the Markdown, the line's words and the day). Schema version 6.
+//
+// Prompt 50: a group the person leads carries its description (in the Markdown under "You lead this group."), and the JSON's
+// `groupRequests` holds the requests to join they sent, oldest first: the group's name, when they asked and the answer
+// ("waiting", "welcomed", "declined" or "lapsed"; a request still waiting 30 days after it was sent lapsed). The requests are in
+// the JSON alone. Schema version 7.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -214,6 +220,14 @@ export function buildJson(
       sent_at: item.sent_at,
     })),
   }));
+  // Prompt 50: the requests to join the person sent, oldest first as read.
+  const exportedMs = Date.parse(options.exportedAt);
+  const groupRequests = data.groupRequests.map((row) => ({
+    group: row.group,
+    sentAt: row.created_at,
+    answer: row.decision ??
+      (exportedMs - Date.parse(String(row.created_at)) >= LISTING.requestDays * DAY_MS ? "lapsed" : "waiting"),
+  }));
   const document = {
     exportedAt: options.exportedAt,
     schemaVersion: SCHEMA_VERSION,
@@ -223,6 +237,7 @@ export function buildJson(
     conversations,
     readingPlans,
     readingGroups,
+    groupRequests,
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -409,8 +424,9 @@ const joinedMs = (row: UserGroup) => {
 };
 
 // One group: its name, its plan, the day the person joined and the name they had there, the day they left or were removed (or
-// that they lead it), and their own posts in order, each with the plan's day, the day it was written and whether it is a reply,
-// then (prompt 48) the encouragement they sent and received there, each with its day and its line.
+// that they lead it, with its description: prompt 50), and their own posts in order, each with the plan's day, the day it was
+// written and whether it is a reply, then (prompt 48) the encouragement they sent and received there, each with its day and its
+// line.
 function groupSection(row: UserGroup, zone: string): string[] {
   const out = [`## ${words(row.name) ?? "A reading group"}`, "", planName(row.plan_id)];
   const joined = momentOf(row.joined_at);
@@ -421,6 +437,8 @@ function groupSection(row: UserGroup, zone: string): string[] {
   if (removed !== null) out.push("", `Removed on ${longDay(removed, zone)}`);
   else if (left !== null) out.push("", `Left on ${longDay(left, zone)}`);
   else if (row.leader === true) out.push("", "You lead this group.");
+  const about = row.leader === true ? words(row.description) : null;
+  if (about !== null) out.push("", `Description: ${about}`);
   for (const post of row.posts) {
     const said = words(post.body);
     if (said === null) continue;
@@ -494,7 +512,8 @@ export function buildReadme(options: {
     "- audio/devotionals: your spoken devotionals.",
     "- Scholar conversations: your conversations with Scholar, at the end of journal.md and in journal.json.",
     "- Reading plans: the Bible reading plans you follow and the readings you marked as read, at the end of journal.md and in journal.json.",
-    "- Reading groups: the reading groups you are or were in, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
+    "- Reading groups: the reading groups you are or were in, the description of each group you lead, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
+    "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${
       count(options.included, "audio file", "audio files")

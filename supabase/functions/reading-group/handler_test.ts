@@ -93,7 +93,7 @@ Deno.test(
 Deno.test(
   "switch: status answers whether groups are open, and every other action is GROUPS_OFF while they are not",
   flow(async (world) => {
-    assertEquals(await json(await send(world, { action: "status" })), { enabled: false });
+    assertEquals(await json(await send(world, { action: "status" })), { enabled: false, discoverable: false });
     for (
       const body of [createNew(), { action: "preview", code: "ABCD2345" }, { action: "set-name", displayName: "A" }]
     ) {
@@ -104,7 +104,7 @@ Deno.test(
     assertEquals(world.screenCalls.length, 0, "nothing is screened while groups are closed");
     assertEquals(lastLog(world).groupAction, "set-name");
     await withGroupsOn(async () => {
-      assertEquals(await json(await send(world, { action: "status" })), { enabled: true });
+      assertEquals(await json(await send(world, { action: "status" })), { enabled: true, discoverable: false });
     });
   }, { on: false }),
 );
@@ -127,7 +127,7 @@ Deno.test(
       assertEquals(await failure(response), "BARRED");
     }
     assertEquals(world.screenCalls.length, 0);
-    assertEquals(await json(await send(world, { action: "status" })), { enabled: true });
+    assertEquals(await json(await send(world, { action: "status" })), { enabled: true, discoverable: false });
   }),
 );
 
@@ -292,7 +292,16 @@ Deno.test(
     const seen = (await json(
       await send(world, { action: "preview", code: String(group.invite_code).toLowerCase() }),
     )) as unknown as ReadingGroupPreviewResponse;
-    assertEquals(seen, { name: "Evening readers", planId: "traditional-order", members: 1, groupId: null });
+    assertEquals(seen, {
+      name: "Evening readers",
+      planId: "traditional-order",
+      members: 1,
+      groupId: null,
+      leaderName: "Reader ther",
+      description: null,
+      joinRule: "invite",
+      request: null,
+    });
     seedMember(world, String(group.id), ME);
     const member = (await json(await send(world, { action: "preview", code: group.invite_code }))) as Row;
     assertEquals([member.members, member.groupId], [2, group.id]);
@@ -668,7 +677,8 @@ Deno.test(
     const line = lastLog(world);
     assertEquals(
       Object.keys(line).sort(),
-      Object.keys(blankLogLine({ requestId: "x", status: 200, groupAction: null, kindness: null })).sort(),
+      Object.keys(blankLogLine({ requestId: "x", status: 200, groupAction: null, kindness: null, reportOutcome: null }))
+        .sort(),
     );
     assertEquals([line.groupAction, line.screen, line.crisisSource, line.kindness], ["join", "crisis", "model", null]);
     const text = world.logs.join("\n");

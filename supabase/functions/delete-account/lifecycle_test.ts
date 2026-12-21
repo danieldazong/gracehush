@@ -8,7 +8,7 @@ import {
   unscopedStorage,
   type World,
 } from "../process-entry/testing/fakes.ts";
-import { hoursAgo, seedGroup, seedMember, seedPost } from "../_shared/groups/testing.ts";
+import { hoursAgo, seedGroup, seedMember, seedPost, seedRequest } from "../_shared/groups/testing.ts";
 import { deleteUserRows, removeUserFiles } from "./lifecycle.ts";
 
 // The storage and database halves of delete-account (step 31): every file of the person in both buckets, and every row, with the
@@ -98,6 +98,14 @@ function seedGroups(world: World, userId: string): { led: Record<string, unknown
     });
   token(userId, 1);
   token("user_other", 2);
+  // Prompt 50: a request the person once sent to join another's group (declined; they joined it later by its code), and
+  // one a third person sent to the group the person leads.
+  seedRequest(world, String(theirs.id), userId, {
+    created_at: hoursAgo(72),
+    decided_at: hoursAgo(70),
+    decision: "declined",
+  });
+  seedRequest(world, String(led.id), "user_third");
   return { led, alone };
 }
 
@@ -239,6 +247,7 @@ Deno.test(
         blocks: world.userBlocks,
         encouragements: world.encouragements,
         tokens: world.pushTokens,
+        requests: world.groupRequests,
       })
     ) {
       assertEquals(rows.filter(mentions).length, 0, name);
@@ -252,6 +261,8 @@ Deno.test(
     // Prompt 48: the person's push tokens and their encouragements went with the profile, and nobody else's.
     assertEquals(world.encouragements.map((row) => [row.sender_id, row.recipient_id]), [["user_third", "user_other"]]);
     assertEquals(world.pushTokens.map((row) => row.user_id), ["user_other"]);
+    // Prompt 50: the requests the person sent went; a request to the group they handed on stays with its new leader.
+    assertEquals(world.groupRequests.map((row) => [row.group_id, row.user_id]), [[led.id, "user_third"]]);
     assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 0, leftover: 0 });
     assertEquals(unscopedRequests(world, USER), []);
   }),
@@ -284,9 +295,11 @@ Deno.test(
     assertEquals([world.scholarCredits.length, world.scholarFree.length, world.voiceSessions.length], [0, 0, 0]);
     assertEquals([world.journeys.length, world.readingTicks.length], [0, 0]);
     // Reading groups (prompt 47) are cleared before the profile goes: hearts, posts, the reports the person made and the
-    // reports of them, the blocks either way, then the memberships. They were not left behind, so they are no leftover.
+    // reports of them, the blocks either way, the requests to join (prompt 50), then the memberships. They were not left
+    // behind, so they are no leftover.
     // A message goes before its conversation, a plan's ticks before the plan, and an affirmation before its entry.
     assertEquals(world.groupMembers.filter((row) => row.user_id === USER).length, 0);
+    assertEquals(world.groupRequests.filter((row) => row.user_id === USER).length, 0);
     const deletes = world.requests.filter((request) => request.method === "DELETE").map((request) =>
       `${request.url.pathname.replace("/rest/v1/", "")}${
         [...request.url.searchParams.keys()].filter((key) => key.endsWith("_id")).map((key) => `:${key}`).join("")
@@ -299,6 +312,7 @@ Deno.test(
       "reading_group_reports:reported_user_id",
       "user_blocks:blocker_id",
       "user_blocks:blocked_id",
+      "reading_group_requests:user_id",
       "reading_group_members:user_id",
       "users_profile",
       "scholar_messages:user_id",

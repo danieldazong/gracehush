@@ -141,8 +141,26 @@ export type GroupAction =
   | "sharing"
   | "set-sharing"
   | "progress"
-  | "encourage";
+  | "encourage"
+  // Prompt 50: groups anyone can find. Never a search's words, a description or a request's id.
+  | "set-listing"
+  | "find"
+  | "ask"
+  | "requests"
+  | "answer";
 export type KindnessStatus = "clear" | "refused" | "failed";
+
+// What the database did with a report (prompt 50b), as report_in_group answered it: "already" (the person had reported this
+// target), "noted" (kept; no threshold reached, or "worried"), "post_removed", "member_removed", "leader_struck" or
+// "group_delisted"; "invalid" when nothing was kept. Never who reported whom, the reason or an id.
+export type ReportOutcome =
+  | "invalid"
+  | "already"
+  | "noted"
+  | "post_removed"
+  | "member_removed"
+  | "leader_struck"
+  | "group_delisted";
 
 // Push (prompt 48): what a register-push request did, as one word (null for a request that named neither).
 export type PushAction = "save" | "remove";
@@ -213,6 +231,8 @@ export type LogLine = {
   // every other function's line keeps its fields.
   groupAction?: GroupAction | null;
   kindness?: KindnessStatus | null;
+  // Prompt 50b: group-post's `report` writes what the database did with the report, one word (null for every other action).
+  reportOutcome?: ReportOutcome | null;
   // Push (prompt 48): register-push writes pushAction; a push writes a second line (the same requestId, the reason "push",
   // the group action that caused it) with how many notifications Expo took, how many failed, how many tokens were deleted
   // because Apple no longer knows them, and the time spent, also when nothing was sent. Counts only, never a token, a ticket,

@@ -22,7 +22,10 @@
 // Decision 4's refusals of a journey, and LINK (422) for a post with a web address in it. reading-group's encourage (prompt
 // 48) answers ENCOURAGED_RECENTLY (409) for a second encouragement to the same member within 24 hours and NOT_WELCOME (409) to
 // a member who turned encouragement off; a block, yourself and a member who is not in the group answer NOT_FOUND, so a block
-// is never told.
+// is never told. Prompt 50: reading-group answers NOT_TAKING_MEMBERS (409) when a group reached by its id is not open to the
+// person (one answer for a private group, a report, a block either way, a removal or a recent decline), ACCOUNT_TOO_NEW (403)
+// to a leader whose account is under a week old and LISTING_REFUSED (403) to one against whom a report was upheld, when they
+// make a group discoverable; GROUP_FULL is now also a discoverable group of 200, and RATE_LIMITED the day's ten requests.
 
 export type ErrorCode =
   | "INVALID_REQUEST"
@@ -57,7 +60,10 @@ export type ErrorCode =
   | "PLAN_LIMIT"
   | "NOT_MEMBER"
   | "ENCOURAGED_RECENTLY"
-  | "NOT_WELCOME";
+  | "NOT_WELCOME"
+  | "NOT_TAKING_MEMBERS"
+  | "ACCOUNT_TOO_NEW"
+  | "LISTING_REFUSED";
 
 export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   INVALID_REQUEST: 400,
@@ -93,6 +99,9 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   NOT_MEMBER: 403,
   ENCOURAGED_RECENTLY: 409,
   NOT_WELCOME: 409,
+  NOT_TAKING_MEMBERS: 409,
+  ACCOUNT_TOO_NEW: 403,
+  LISTING_REFUSED: 403,
 };
 
 // The only text a response ever carries about a failure: calm, user-safe, and never built from a provider's words.
@@ -132,6 +141,9 @@ export const MESSAGE_BY_CODE: Record<ErrorCode, string> = {
   NOT_MEMBER: "You’re no longer in this group.",
   ENCOURAGED_RECENTLY: "You’ve already encouraged them today.",
   NOT_WELCOME: "They aren’t receiving encouragement right now.",
+  NOT_TAKING_MEMBERS: "This group isn’t taking new members right now.",
+  ACCOUNT_TOO_NEW: "You can make a group discoverable once your account is a week old.",
+  LISTING_REFUSED: "This group can’t be made discoverable.",
 };
 
 export class AppError extends Error {

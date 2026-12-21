@@ -1,6 +1,7 @@
 import {
   geminiError,
   geminiOk,
+  GROUP_LISTING_DEFAULTS,
   NEW_MEMBER_SHARING,
   screenOutput,
   type World,
@@ -48,11 +49,44 @@ export function seedGroup(world: World, leaderId: string, fields: Row = {}): Row
     leader_id: leaderId,
     invite_code: seedCode(),
     created_at: hoursAgo(48),
+    ...GROUP_LISTING_DEFAULTS,
     ...fields,
   };
   world.groups.push(group);
   seedMember(world, String(group.id), leaderId, { joined_at: group.created_at });
   return group;
+}
+
+// Prompt 50: a person's account made `days` ago (Decision 5 counts a leader's from users_profile.created_at).
+export function ageAccount(world: World, userId: string, days: number): void {
+  world.seedUser(userId);
+  (world.users.find((row) => row.id === userId) as Row).created_at = new Date(Date.now() - days * 86_400_000)
+    .toISOString();
+}
+
+// A discoverable group ("Request to join" unless the fields say otherwise) whose leader may list it: an account 30 days old.
+export function seedDiscoverable(world: World, leaderId: string, fields: Row = {}): Row {
+  const group = seedGroup(world, leaderId, { visibility: "discoverable", join_rule: "request", ...fields });
+  ageAccount(world, leaderId, 30);
+  return group;
+}
+
+// A person's request to join a group: waiting, made an hour ago, unless the fields say otherwise.
+export function seedRequest(world: World, groupId: string, userId: string, fields: Row = {}): Row {
+  world.seedUser(userId);
+  const request: Row = {
+    id: crypto.randomUUID(),
+    group_id: groupId,
+    user_id: userId,
+    display_name: `Asker ${userId.slice(-4)}`,
+    picture_url: null,
+    created_at: hoursAgo(1),
+    decided_at: null,
+    decision: null,
+    ...fields,
+  };
+  world.groupRequests.push(request);
+  return request;
 }
 
 export function seedMember(world: World, groupId: string, userId: string, fields: Row = {}): Row {
@@ -102,6 +136,9 @@ export function seedPost(world: World, groupId: string, userId: string, fields: 
     ...fields,
   };
   world.groupPosts.push(post);
+  // The migration's trigger (prompt 50): a published post moves its group's last post forward.
+  const group = world.groups.find((row) => row.id === groupId);
+  if (group && String(group.last_post_at ?? "") < String(post.created_at)) group.last_post_at = post.created_at;
   return post;
 }
 
@@ -120,6 +157,12 @@ export const kindnessDown = () => [geminiError(503), geminiError(503)];
 export function withGroupsOn<T>(work: () => Promise<T>): Promise<T> {
   Deno.env.set("READING_GROUPS_ENABLED", "true");
   return work().finally(() => Deno.env.delete("READING_GROUPS_ENABLED"));
+}
+
+// Prompt 50: both switches on (discoverable groups exist only while both are).
+export function withDiscoverableOn<T>(work: () => Promise<T>): Promise<T> {
+  Deno.env.set("DISCOVERABLE_GROUPS_ENABLED", "true");
+  return withGroupsOn(work).finally(() => Deno.env.delete("DISCOVERABLE_GROUPS_ENABLED"));
 }
 
 // Every log line the function wrote, parsed.

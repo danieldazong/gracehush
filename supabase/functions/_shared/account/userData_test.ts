@@ -71,10 +71,17 @@ Deno.test(
   "collect: a person with no profile row and no entries reads as nothing, after one request per table",
   flow(async (world) => {
     const data = await collectUserData(createAdmin(), USER);
-    assertEquals(data, { profile: null, entries: [], conversations: [], readingPlans: [], readingGroups: [] });
+    assertEquals(data, {
+      profile: null,
+      entries: [],
+      conversations: [],
+      readingPlans: [],
+      readingGroups: [],
+      groupRequests: [],
+    });
     // Prompt 47: the memberships and the posts are read too; with no membership, no group is. Prompt 48: and the encouragements
-    // sent and received.
-    assertEquals(world.requests.length, 11);
+    // sent and received. Prompt 50: and the requests to join sent; with none, no group is read for them.
+    assertEquals(world.requests.length, 12);
   }),
 );
 

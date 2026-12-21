@@ -1,14 +1,16 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import type { GroupJoinRule, GroupVisibility } from "../../process-entry/contracts.ts";
 import { AppError } from "../errors.ts";
-import { groupsEnabled } from "./constants.ts";
+import { discoverableEnabled, groupsEnabled } from "./constants.ts";
 import { type GroupContext, timedDb } from "./request.ts";
 
 // The reads reading-group and group-post share (prompt 47). The service role bypasses row level security, so every read of a
 // person's own rows filters by the verified user id, and a group's rows are read only after the function knows the person may
-// see them. Named columns only.
+// see them. Named columns only. Prompt 50: a group's listing (who can find it, how it is joined, its description) is read with it.
 
-export const GROUP_COLUMNS = "id, name, plan_id, starts_on, leader_id, invite_code, created_at";
+export const GROUP_COLUMNS =
+  "id, name, plan_id, starts_on, leader_id, invite_code, created_at, visibility, join_rule, description";
 export const MEMBER_COLUMNS = "group_id, user_id, display_name, picture_url, joined_at, left_at, removed_at";
 
 export type GroupRow = {
@@ -19,6 +21,9 @@ export type GroupRow = {
   leader_id: string;
   invite_code: string;
   created_at: string;
+  visibility: GroupVisibility;
+  join_rule: GroupJoinRule;
+  description: string | null;
 };
 
 export type MemberRow = {
@@ -41,6 +46,16 @@ export async function refuseClosed(admin: SupabaseClient, context: GroupContext,
   );
   if (error) throw new AppError("INTERNAL", "db:read_profile");
   if ((data as { groups_barred_at?: string | null } | null)?.groups_barred_at) throw new AppError("BARRED", "barred");
+}
+
+// Prompt 50: every action of this step, and 47's actions given its fields, pass both switches (GROUPS_OFF), then the bar.
+export async function refuseDiscoverableClosed(
+  admin: SupabaseClient,
+  context: GroupContext,
+  userId: string,
+): Promise<void> {
+  if (!discoverableEnabled()) throw new AppError("GROUPS_OFF", "discoverable_off");
+  await refuseClosed(admin, context, userId);
 }
 
 export async function readGroup(

@@ -334,7 +334,8 @@ Deno.test(
     ]);
     assertEquals(
       Object.keys(lines[0]).sort(),
-      Object.keys(blankLogLine({ requestId: "x", status: 200, groupAction: null, kindness: null })).sort(),
+      Object.keys(blankLogLine({ requestId: "x", status: 200, groupAction: null, kindness: null, reportOutcome: null }))
+        .sort(),
     );
     assertEquals(
       Object.keys(lines[3]).sort(),
@@ -344,6 +345,7 @@ Deno.test(
           status: 200,
           groupAction: null,
           kindness: null,
+          reportOutcome: null,
           pushSent: 0,
           pushFailed: 0,
           pushRemoved: 0,

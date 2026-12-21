@@ -567,13 +567,49 @@ export interface ReadBibleAudioError {
 // plan's page. `encourage` sends one of three fixed lines to a member: ENCOURAGED_RECENTLY for a second one to the same member
 // within 24 hours, NOT_WELCOME to a member who turned encouragement off, and NOT_FOUND for a block either way, yourself or a
 // member who is not in the group, so a block is never told.
+// Prompt 50 (groups anyone can find): a second server switch; `status` answers `discoverable` only while both are on, and
+// every action of this step answers GROUPS_OFF otherwise. A leader may make their group discoverable (`create`'s listing
+// fields, or `set-listing`), joined by request ("request") or at once ("anyone"); a private group is invitation only. A
+// description (1 to 200 characters, a discoverable group's alone) is screened with the names, refused with a link (LINK) and
+// checked for kindness; `set-listing` screens it only when it changed, and an empty one clears it. ACCOUNT_TOO_NEW: the
+// leader's account is under 7 days old. LISTING_REFUSED: GraceHush upheld a report about them. `find` answers 20 discoverable
+// groups at a time, the most recent post first, by order or by part of the name (2 to 40 characters), with what a stranger
+// may see and nothing else. `preview` and `join` by a group's id (`join` only for "anyone") and `ask` (a "request" group)
+// answer NOT_TAKING_MEMBERS when the group is not open to the person (private, reported, a block either way, removed, or a
+// request declined in the last 30 days); `ask` answers { groupId } to a member, and RATE_LIMITED after 10 requests in 24
+// hours. `requests` and `answer` are the leader's: a welcome puts the person in on their own day, or answers
+// { lapsed: true } when they can no longer join; GROUP_FULL leaves the request waiting.
 export type GroupEncouragementLine = "keep_going" | "praying" | "together";
+export type GroupVisibility = "private" | "discoverable";
+export type DiscoverableJoinRule = "request" | "anyone";
+export type GroupJoinRule = "invite" | DiscoverableJoinRule;
+export type GroupRequestState = "waiting" | "declined";
+export type GroupFindArrangement = "traditional" | "chronological" | "balanced";
 export type ReadingGroupRequest =
   | { action: "status" }
-  | { action: "create"; name: string; displayName: string; planId: string; startsOn: string }
-  | { action: "create"; name: string; displayName: string; journeyId: string }
+  | {
+    action: "create";
+    name: string;
+    displayName: string;
+    planId: string;
+    startsOn: string;
+    visibility?: GroupVisibility;
+    joinRule?: DiscoverableJoinRule;
+    description?: string;
+  }
+  | {
+    action: "create";
+    name: string;
+    displayName: string;
+    journeyId: string;
+    visibility?: GroupVisibility;
+    joinRule?: DiscoverableJoinRule;
+    description?: string;
+  }
   | { action: "preview"; code: string }
+  | { action: "preview"; groupId: string }
   | { action: "join"; code: string; displayName: string; today: string }
+  | { action: "join"; groupId: string; displayName: string; today: string }
   | { action: "leave"; groupId: string; stop?: boolean }
   | { action: "remove"; groupId: string; userId: string }
   | { action: "hand-over"; groupId: string; userId: string }
@@ -592,7 +628,18 @@ export type ReadingGroupRequest =
     notificationsOn?: boolean;
   }
   | { action: "progress"; groupId: string; finishedOn: string | null; daysRead: number }
-  | { action: "encourage"; groupId: string; recipientId: string; line: GroupEncouragementLine };
+  | { action: "encourage"; groupId: string; recipientId: string; line: GroupEncouragementLine }
+  | {
+    action: "set-listing";
+    groupId: string;
+    visibility: GroupVisibility;
+    joinRule?: DiscoverableJoinRule;
+    description?: string;
+  }
+  | { action: "find"; arrangement?: GroupFindArrangement; query?: string; offset?: number }
+  | { action: "ask"; groupId: string; displayName: string }
+  | { action: "requests"; groupId: string }
+  | { action: "answer"; groupId: string; requestId: string; welcome: boolean };
 export type ScreenedRefusal = { heavy: true; helpKind: HelpKind } | { refused: true };
 export interface GroupJourney {
   id: string;
@@ -605,6 +652,7 @@ export interface GroupJourney {
 }
 export interface ReadingGroupStatusResponse {
   enabled: boolean;
+  discoverable: boolean;
 }
 export type ReadingGroupJoinedResponse = { groupId: string; journey: GroupJourney } | ScreenedRefusal; // create, join
 export interface ReadingGroupPreviewResponse {
@@ -612,6 +660,10 @@ export interface ReadingGroupPreviewResponse {
   planId: string;
   members: number;
   groupId: string | null;
+  leaderName: string | null;
+  description: string | null;
+  joinRule: GroupJoinRule;
+  request: GroupRequestState | null;
 }
 export interface ReadingGroupCodeResponse {
   inviteCode: string;
@@ -619,7 +671,8 @@ export interface ReadingGroupCodeResponse {
 export interface ReadingGroupPictureResponse {
   pictureUrl: string | null;
 }
-export type ReadingGroupDoneResponse = { ok: true } | ScreenedRefusal; // leave, remove, hand-over, rename, delete, set-name
+// leave, remove, hand-over, rename, delete, set-name, set-listing
+export type ReadingGroupDoneResponse = { ok: true } | ScreenedRefusal;
 // sharing, set-sharing
 export interface ReadingGroupSharingResponse {
   shareFinishedDays: boolean;
@@ -631,6 +684,35 @@ export interface ReadingGroupSharingResponse {
 export interface ReadingGroupOkResponse {
   ok: true;
 }
+// find
+export interface FoundGroup {
+  groupId: string;
+  name: string;
+  planId: string;
+  members: number;
+  leaderName: string;
+  description: string | null;
+  joinRule: DiscoverableJoinRule;
+  member: boolean;
+}
+export interface ReadingGroupFindResponse {
+  groups: FoundGroup[];
+  more: boolean;
+}
+// ask: the request waits (sent now or before), the person is already in the group (it opens), or the name was not taken.
+export type ReadingGroupAskResponse = { ok: true } | { groupId: string } | ScreenedRefusal;
+// requests: the group's waiting requests, oldest first.
+export interface GroupJoinRequest {
+  requestId: string;
+  displayName: string;
+  pictureUrl: string | null;
+  createdAt: string;
+}
+export interface ReadingGroupRequestsResponse {
+  requests: GroupJoinRequest[];
+}
+// answer: done (welcomed, already in, or declined), or the person can no longer join and the request lapsed.
+export type ReadingGroupAnswerResponse = { ok: true } | { lapsed: true };
 export type ReadingGroupErrorCode =
   | "INVALID_REQUEST"
   | "UNAUTHORIZED"
@@ -649,6 +731,10 @@ export type ReadingGroupErrorCode =
   | "NOT_MEMBER"
   | "ENCOURAGED_RECENTLY"
   | "NOT_WELCOME"
+  | "LINK"
+  | "NOT_TAKING_MEMBERS"
+  | "ACCOUNT_TOO_NEW"
+  | "LISTING_REFUSED"
   | "INTERNAL";
 export interface ReadingGroupError {
   error: { code: ReadingGroupErrorCode; message: string; requestId: string };
@@ -660,12 +746,18 @@ export interface ReadingGroupError {
 // reply answers a post of the same day that is not itself a reply. `delete`: the person's own post, or any post of a group
 // they lead. `report` answers the same whatever it was; `block` hides each one's posts from the other in every group and is
 // never told. NOT_MEMBER: the person is not in the group. NOT_FOUND: no such post, or not one the person may delete.
+// Prompt 50: a report about the group itself names neither a post nor a member, with one of three reasons; it needs both
+// switches (GROUPS_OFF) and comes from a member, or from anyone while the group is discoverable (else NOT_MEMBER).
+// Prompt 50b: the database answers every report at once (report_in_group), by fixed rules: a post two people reported is
+// hidden from everyone, a member two people reported is removed, a group three people reported is delisted for good, and
+// "worried" is never counted. Nothing of that reaches the answer: the reporter is never told what happened.
 export type GroupReportReason = "unkind" | "inappropriate" | "spam" | "worried";
 export type GroupPostRequest =
   | { action: "post"; groupId: string; day: number; body: string; parentId?: string }
   | { action: "delete"; postId: string }
   | { action: "report"; groupId: string; postId: string; reason: GroupReportReason }
   | { action: "report"; groupId: string; userId: string; reason: GroupReportReason }
+  | { action: "report"; groupId: string; reason: Exclude<GroupReportReason, "worried"> }
   | { action: "block"; groupId: string; userId: string };
 export interface GroupPost {
   id: string;

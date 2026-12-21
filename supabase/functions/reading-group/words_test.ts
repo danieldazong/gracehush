@@ -29,3 +29,27 @@ Deno.test("words: a word the function does not know is INTERNAL, and it never na
   await expectAppError(() => Promise.reject(refusalFor("join", "something new")), "INTERNAL", "rpc:join:unknown");
   await expectAppError(() => Promise.reject(refusalFor("create", "ok")), "INTERNAL", "rpc:create:unknown");
 });
+
+Deno.test("words (prompt 50): the door's refusals by a group's id, ask, answer and the listing have their codes", () => {
+  const expected: [Parameters<typeof refusalFor>[0], string, string][] = [
+    ["join-by-id", "invalid", "NOT_TAKING_MEMBERS"],
+    ["join-by-id", "removed", "NOT_TAKING_MEMBERS"],
+    ["join-by-id", "full", "GROUP_FULL"],
+    ["join-by-id", "other_group", "JOURNEY_IN_GROUP"],
+    ["join-by-id", "other_year", "JOURNEY_OTHER_YEAR"],
+    ["join-by-id", "plan_limit", "PLAN_LIMIT"],
+    ["ask", "closed", "NOT_TAKING_MEMBERS"],
+    ["ask", "full", "GROUP_FULL"],
+    ["answer", "full", "GROUP_FULL"],
+    ["answer", "gone", "NOT_FOUND"],
+    ["answer", "not_leader", "NOT_FOUND"],
+    ["listing", "not_leader", "NOT_FOUND"],
+  ];
+  for (const [rpc, word, code] of expected) {
+    const error = refusalFor(rpc, word);
+    assertEquals([error.code, error.reason], [code, `rpc:${rpc}:${word}`], `${rpc} ${word}`);
+  }
+  for (const [rpc, word] of [["ask", "ok"], ["ask", "waiting"], ["answer", "welcomed"], ["listing", "ok"]] as const) {
+    assertEquals(refusalFor(rpc, word).code, "INTERNAL", `${rpc} ${word} is answered by the function itself`);
+  }
+});

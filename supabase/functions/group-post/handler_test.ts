@@ -4,6 +4,7 @@ import { installWorld, post, type World } from "../process-entry/testing/fakes.t
 import type { GroupPost, GroupPostError, GroupPostRequest } from "../process-entry/contracts.ts";
 import { blankLogLine } from "../_shared/log.ts";
 import {
+  ageAccount,
   hoursAgo,
   kindnessDown,
   logLines,
@@ -226,39 +227,63 @@ Deno.test(
 );
 
 Deno.test(
-  "report: kept for GraceHush, the same answer whatever it was, and the third member's report hides the post",
+  "report: answered by the database at once and the same answer whatever it was; two week-old members' reports hide a post " +
+    "for everyone and strike its writer, a younger account's counts for nothing, and a second report by one person changes nothing",
   flow(async (world, group) => {
     seedMember(world, String(group.id), THIRD);
     seedMember(world, String(group.id), FOURTH);
+    ageAccount(world, ME, 30);
+    ageAccount(world, THIRD, 8);
+    ageAccount(world, FOURTH, 2);
     const target = seedPost(world, String(group.id), OTHER);
     const report = (sub: string) =>
       send(world, { action: "report", groupId: group.id, postId: target.id, reason: "unkind" }, sub);
     assertEquals(await json(await report(ME)), { ok: true });
+    assertEquals(lastLog(world).reportOutcome, "noted");
     assertEquals(await json(await report(ME)), { ok: true });
-    assertEquals(await json(await report(THIRD)), { ok: true });
-    assertEquals(target.hidden_at, null, "two members have reported it");
+    assertEquals([lastLog(world).reportOutcome, world.groupReports.length], ["already", 1], "one report per person");
     assertEquals(await json(await report(FOURTH)), { ok: true });
-    assert(target.hidden_at !== null, "the third member's report hides it");
-    assertEquals(world.groupReports.filter((row) => row.post_id === target.id).length, 4);
+    assertEquals(
+      [lastLog(world).reportOutcome, target.hidden_at],
+      ["noted", null],
+      "a two-day-old account counts for nothing",
+    );
+    assertEquals(await json(await report(THIRD)), { ok: true });
+    assertEquals(lastLog(world).reportOutcome, "post_removed");
+    assert(target.hidden_at !== null, "the second week-old member's report hides it for everyone");
+    assertEquals(
+      world.groupReports.map((row) => [row.reporter_id, row.resolution, row.resolved_at !== null]),
+      [[ME, "noted", true], [FOURTH, "noted", true], [THIRD, "post_removed", true]],
+    );
+    const writer = world.users.find((row) => row.id === OTHER)!;
+    assertEquals(
+      [writer.groups_upheld_at !== null, writer.groups_upheld_group, writer.groups_barred_at],
+      [true, group.id, null],
+      "the writer's first strike",
+    );
 
     const member = await send(world, { action: "report", groupId: group.id, userId: OTHER, reason: "worried" });
     assertEquals(await json(member), { ok: true });
-    assertEquals(world.groupReports.at(-1)!.reported_user_id, OTHER);
+    assertEquals([world.groupReports.at(-1)!.reported_user_id, lastLog(world).reportOutcome], [OTHER, "noted"]);
 
     const elsewhere = seedGroup(world, THIRD);
     const foreign = seedPost(world, String(elsewhere.id), THIRD);
     const reports = world.groupReports.length;
     assertEquals(
       await json(await send(world, { action: "report", groupId: group.id, postId: foreign.id, reason: "spam" })),
-      {
-        ok: true,
-      },
+      { ok: true },
     );
     assertEquals(
-      world.groupReports.length,
-      reports,
+      [world.groupReports.length, lastLog(world).reportOutcome],
+      [reports, null],
       "a post of another group is not recorded, and the answer is the same",
     );
+    const mine = seedPost(world, String(group.id), ME);
+    assertEquals(
+      await json(await send(world, { action: "report", groupId: group.id, postId: mine.id, reason: "spam" })),
+      { ok: true },
+    );
+    assertEquals(world.groupReports.length, reports, "the person's own post is not recorded");
     assertEquals(
       await failure(await send(world, { action: "report", groupId: group.id, postId: target.id, reason: "rude" })),
       "INVALID_REQUEST",
@@ -294,7 +319,8 @@ Deno.test(
     const line = lastLog(world);
     assertEquals(
       Object.keys(line).sort(),
-      Object.keys(blankLogLine({ requestId: "x", status: 200, groupAction: null, kindness: null })).sort(),
+      Object.keys(blankLogLine({ requestId: "x", status: 200, groupAction: null, kindness: null, reportOutcome: null }))
+        .sort(),
     );
     assertEquals([line.groupAction, line.screen, line.crisisSource], ["post", "crisis", "model"]);
     const text = world.logs.join("\n");

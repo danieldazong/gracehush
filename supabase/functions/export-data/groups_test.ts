@@ -1,12 +1,17 @@
+import { createAdmin } from "../_shared/admin.ts";
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
-import type { UserData, UserGroup } from "../_shared/account/userData.ts";
+import { installWorld, unscopedRequests } from "../process-entry/testing/fakes.ts";
+import { collectUserData, type UserData, type UserGroup } from "../_shared/account/userData.ts";
+import { hoursAgo, seedDiscoverable, seedMember, seedRequest } from "../_shared/groups/testing.ts";
 import { buildJson, buildMarkdown, buildReadme } from "./archive.ts";
 
 // The export's reading groups (prompt 47, schema version 5): every group the person is or was in, with its name, its plan and
 // the dates, and under it the person's own posts with their words, day and dates. Nothing another member wrote is in it, and
 // no other member's id: a group's leader is a yes or no about the person. Prompt 48 (schema version 6): each group also carries
 // the person's four switches and facts (its membership's columns), and the encouragement they sent and received there, as which
-// way it went, the line and the time: never the other person's id or name.
+// way it went, the line and the time: never the other person's id or name. Prompt 50 (schema version 7): each group carries the
+// description of a group the person leads (none of another's), and `groupRequests` the requests to join they sent: the group's
+// name, when, and the answer (a request still waiting after 30 days lapsed).
 
 const EXPORTED = "2026-12-18T10:00:00.000Z";
 const USER = "user_test";
@@ -23,6 +28,7 @@ function group(overrides: Partial<UserGroup> = {}): UserGroup {
     plan_id: "traditional-order",
     starts_on: "2026-01-01",
     leader: false,
+    description: null,
     user_id: USER,
     display_name: "Dana R.",
     picture_url: null,
@@ -76,6 +82,7 @@ const data: UserData = {
       plan_id: "balanced-6-month",
       starts_on: "2026-07-01",
       leader: true,
+      description: "Slow reading and kind words.",
       joined_at: "2026-07-01T05:00:00.000Z",
     }),
     group({
@@ -92,12 +99,13 @@ const data: UserData = {
       removed_at: "2026-01-12T05:00:00.000Z",
     }),
   ],
+  groupRequests: [],
 };
 
-Deno.test("json: schema version 6, each group with its name, plan and dates, and the person's own posts under it", () => {
+Deno.test("json: schema version 7, each group with its name, plan and dates, and the person's own posts under it", () => {
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
-  assertEquals(json.schemaVersion, 6);
-  assertEquals(Object.keys(json).at(-1), "readingGroups");
+  assertEquals(json.schemaVersion, 7);
+  assertEquals(Object.keys(json).slice(-2), ["readingGroups", "groupRequests"]);
   assertEquals(json.readingGroups.length, 4);
   assertEquals(Object.keys(json.readingGroups[0]), [
     "group_id",
@@ -105,6 +113,7 @@ Deno.test("json: schema version 6, each group with its name, plan and dates, and
     "plan_id",
     "starts_on",
     "leader",
+    "description",
     "display_name",
     "picture_url",
     "joined_at",
@@ -148,7 +157,11 @@ Deno.test("json: schema version 6, each group with its name, plan and dates, and
       hidden_at: "2026-03-16T09:00:00.000Z",
     },
   ]);
-  assertEquals(json.readingGroups[1].leader, true);
+  assertEquals([json.readingGroups[1].leader, json.readingGroups[1].description], [
+    true,
+    "Slow reading and kind words.",
+  ]);
+  assertEquals(json.readingGroups[0].description, null, "a group the person does not lead has no description here");
   assertEquals(json.profile.group_name, "Dana R.", "the profile keeps every column");
   assert(!JSON.stringify(json.readingGroups).includes("user_id"), "no user id in the groups");
 });
@@ -183,7 +196,8 @@ Deno.test("markdown: a section per group, newest first, with its plan, the dates
   );
   assert(
     section.includes(
-      "## Evening readers\n\nBalanced reading · 6 months\n\nJoined on July 1, 2026 as Dana R.\n\nYou lead this group.",
+      "## Evening readers\n\nBalanced reading · 6 months\n\nJoined on July 1, 2026 as Dana R.\n\nYou lead this group." +
+        "\n\nDescription: Slow reading and kind words.",
     ),
     section,
   );
@@ -247,8 +261,74 @@ Deno.test("readme: the reading groups are named among what is inside", () => {
   const readme = buildReadme({ exportedAt: EXPORTED, zone: "UTC", entries: 1, included: 0, leftOut: [] });
   assert(
     readme.includes(
-      "- Reading groups: the reading groups you are or were in, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
+      "- Reading groups: the reading groups you are or were in, the description of each group you lead, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
+    ),
+    readme,
+  );
+  assert(
+    readme.includes(
+      "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
     ),
     readme,
   );
 });
+
+Deno.test("json (prompt 50): the requests the person sent, oldest first as read: the group, when and the answer", () => {
+  const withRequests: UserData = {
+    ...data,
+    groupRequests: [
+      { group: "Old readers", created_at: "2026-11-18T10:00:00.000Z", decision: null },
+      { group: "Night readers", created_at: "2026-11-20T10:00:00.000Z", decision: "declined" },
+      { group: "Day readers", created_at: "2026-11-25T10:00:00.000Z", decision: "welcomed" },
+      { group: "Lunch readers", created_at: "2026-11-26T10:00:00.000Z", decision: "lapsed" },
+      { group: "Evening readers", created_at: "2026-11-18T10:00:00.001Z", decision: null },
+    ],
+  };
+  const json = JSON.parse(buildJson(withRequests, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
+  assertEquals(json.groupRequests, [
+    { group: "Old readers", sentAt: "2026-11-18T10:00:00.000Z", answer: "lapsed" },
+    { group: "Night readers", sentAt: "2026-11-20T10:00:00.000Z", answer: "declined" },
+    { group: "Day readers", sentAt: "2026-11-25T10:00:00.000Z", answer: "welcomed" },
+    { group: "Lunch readers", sentAt: "2026-11-26T10:00:00.000Z", answer: "lapsed" },
+    { group: "Evening readers", sentAt: "2026-11-18T10:00:00.001Z", answer: "waiting" },
+  ]);
+  const md = buildMarkdown(withRequests, { exportedAt: EXPORTED, zone: "UTC" });
+  assert(!md.includes("Old readers"), "the requests are in journal.json only");
+});
+
+Deno.test(
+  "collect (prompt 50): the person's own requests, with each group's name, and the description of the groups they lead",
+  async () => {
+    const world = installWorld();
+    try {
+      const led = seedDiscoverable(world, USER, { name: "Led by me", description: "Our own words." });
+      seedRequest(world, String(led.id), "user_other", { display_name: "Not mine" });
+      const theirs = seedDiscoverable(world, "user_other", { name: "Theirs", description: "Their words." });
+      seedMember(world, String(theirs.id), USER);
+      const asked = seedDiscoverable(world, "user_third", { name: "Asked group", description: "Asked words." });
+      const declined = seedDiscoverable(world, "user_third", { name: "Declined group" });
+      seedRequest(world, String(declined.id), USER, {
+        created_at: hoursAgo(72),
+        decided_at: hoursAgo(48),
+        decision: "declined",
+      });
+      seedRequest(world, String(asked.id), USER, { created_at: hoursAgo(5) });
+      const data = await collectUserData(createAdmin(), USER);
+      assertEquals(
+        data.groupRequests.map((row) => [row.group, row.decision]),
+        [["Declined group", "declined"], ["Asked group", null]],
+      );
+      assertEquals(
+        data.readingGroups.map((row) => [row.name, row.leader, row.description]),
+        [["Led by me", true, "Our own words."], ["Theirs", false, null]],
+      );
+      const text = JSON.stringify(data);
+      for (const other of ["user_other", "user_third", "Not mine", "Their words.", "Asked words."]) {
+        assert(!text.includes(other), other);
+      }
+      assertEquals(unscopedRequests(world, USER), []);
+    } finally {
+      world.restore();
+    }
+  },
+);
