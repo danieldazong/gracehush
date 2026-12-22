@@ -21,7 +21,7 @@ Scholar is a computer program. It is not a person, a pastor or a counselor, and 
 
 Scholar’s answers are written by Google’s AI (Gemini), following GraceHush’s own rules. To write an answer, your message is sent to Google, and only after you say yes in the app. Google’s paid terms, which GraceHush uses, say Google does not use what you send to improve its products; it may keep it for a limited time to check for misuse. GraceHush does not use your conversations to train AI models.
 
-Bible passages are shown in passage cards, read word for word from the Berean Standard Bible. Scholar can be wrong. If something it says troubles you, talk it over with someone you trust.
+Bible passages are shown in passage cards, read word for word from the public-domain Bible translation you choose (the Berean Standard Bible unless you choose another). Scholar can be wrong. If something it says troubles you, talk it over with someone you trust.
 
 ## When a message shows you may be in danger
 

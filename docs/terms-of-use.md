@@ -16,7 +16,7 @@ You must be at least 18 and able to enter a binding contract where you live. The
 
 ## 2. What GraceHush is, and is not
 
-GraceHush is a private audio prayer journal. You speak or write a prayer, and GraceHush creates a reflection for you: a Bible passage from the Berean Standard Bible, a short spoken devotional, a closing prayer and three affirmations, each with a Bible verse. GraceHush also includes Scholar, an AI Bible companion you can ask, by typing or speaking, about Scripture and your day, and talk with out loud in a live voice talk.
+GraceHush is a private audio prayer journal. You speak or write a prayer, and GraceHush creates a reflection for you: a Bible passage from the public-domain Bible translation you choose (the Berean Standard Bible unless you choose another), a short spoken devotional, a closing prayer and three affirmations, each with a Bible verse. GraceHush also includes Scholar, an AI Bible companion you can ask, by typing or speaking, about Scripture and your day, and talk with out loud in a live voice talk.
 
 Scholar is a computer program, not a person, and it can be wrong, in a live talk as in writing. GraceHush, Scholar included, is **not** pastoral counseling, therapy, medical advice or an emergency or crisis service, and it is not a substitute for a pastor, a counselor, a doctor or emergency services. If you are in danger or thinking about harming yourself, contact your local emergency number; in the US you can call or text 988.
 
@@ -34,7 +34,7 @@ You sign in with Apple, Google or an emailed code. Keep your sign-in secure, giv
 
 ## 5. AI-written content
 
-Your devotional, closing prayer and affirmations, and Scholar’s answers and prayers, are written with the help of artificial intelligence. They can contain mistakes or miss what you meant. We check that each Bible passage and verse we show matches the text of the Berean Standard Bible, but everything written around it is an AI-written reflection, not the teaching of any church, and not professional advice. Use your own judgment and the counsel of people you trust.
+Your devotional, closing prayer and affirmations, and Scholar’s answers and prayers, are written with the help of artificial intelligence. They can contain mistakes or miss what you meant. We check that each Bible passage and verse we show matches the text of the translation it is shown in, but everything written around it is an AI-written reflection, not the teaching of any church, and not professional advice. Use your own judgment and the counsel of people you trust.
 
 ## 6. Using GraceHush fairly
 
@@ -81,7 +81,7 @@ Signing in and paying use services from Apple, Google, Clerk and RevenueCat, whi
 
 ## 12. Our property, and Scripture
 
-GraceHush, its design, text, code and name belong to us or our licensors. We give you a personal, non-exclusive, non-transferable, revocable license to use the app as these Terms allow. Scripture is from the Berean Standard Bible (public domain), provided through the Free Use Bible API.
+GraceHush, its design, text, code and name belong to us or our licensors. We give you a personal, non-exclusive, non-transferable, revocable license to use the app as these Terms allow. Scripture comes from public-domain translations GraceHush keeps on its own servers: the Berean Standard Bible, and where the app offers a choice, the King James Version, the World English Bible and the American Standard Version.
 
 ## 13. Ending your use
 

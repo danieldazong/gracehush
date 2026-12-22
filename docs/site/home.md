@@ -2,7 +2,7 @@
 
 # A quiet place for your heart.
 
-GraceHush is a private audio prayer journal. Speak or write what you are carrying, and GraceHush gives you a passage from the Berean Standard Bible, a short spoken devotional, a closing prayer and three gentle affirmations, written from your own words.
+GraceHush is a private audio prayer journal. Speak or write what you are carrying, and GraceHush gives you a passage from the public-domain Bible translation you choose (the Berean Standard Bible unless you choose another), a short spoken devotional, a closing prayer and three gentle affirmations, written from your own words.
 
 - [Support](/support/)
 - [Privacy Policy](/privacy/)

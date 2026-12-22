@@ -90,7 +90,7 @@ Also:
 - Do not build Spiritual Memory / Insights (V2).
 - Scholar (step 38) keeps no memory across conversations: a conversation knows itself and, when it was opened from one, its reflection. Memory across conversations stays V2.
 - English (en-US) only for V1.
-- Scripture is Berean Standard Bible only, and must always be verified text.
+- Scripture is one of the four public-domain translations GraceHush keeps in its own storage (the Berean Standard Bible by default, and always in a heavy moment; prompt 43b), and must always be verified text.
 - Never expose secrets. Never trust unverified tokens.
 - Never show misquoted or unverified scripture.
 - Never skip crisis handling.
