@@ -21,8 +21,9 @@ export type ReadingGroupHeartRow = GeneratedTables["reading_group_hearts"]["Row"
 export type UserBlockRow = GeneratedTables["user_blocks"]["Row"];
 export type GroupEncouragementRow = GeneratedTables["group_encouragements"]["Row"];
 
-// The columns the `authenticated` role is granted (supabase/migrations/20261022120100_gracehush_v1_schema.sql, section 6).
-// subscription_tier, created_at, updated_at and last_active_at are not here on purpose: only the server writes them.
+// The columns the `authenticated` role is granted (supabase/migrations/20261022120100_gracehush_v1_schema.sql, section 6, and
+// bible_translation since supabase/migrations/20261221120000_bible_translations.sql). subscription_tier, created_at,
+// updated_at and last_active_at are not here on purpose: only the server writes them.
 export type UserProfileInsert = Pick<
   GeneratedTables["users_profile"]["Insert"],
   | "id"
@@ -33,6 +34,7 @@ export type UserProfileInsert = Pick<
   | "affirmations_enabled"
   | "ambient_sound"
   | "ambient_volume"
+  | "bible_translation"
 >;
 export type UserProfileUpdate = Omit<UserProfileInsert, "id">;
 

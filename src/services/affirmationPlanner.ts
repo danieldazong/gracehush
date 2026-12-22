@@ -63,7 +63,11 @@ export function planAffirmations(input: PlanInput): PlannedAffirmation[] {
   if (!USER_HASH.test(input.userHash)) return [];
   return input.deal.map(({ day, slot, time, fireAt, word }) => {
     const verse = word.verse
-      ? copy.notifications.affirmationVerse(quoteVerse(flowVerse(word.verse.text)), word.verse.reference.trim())
+      ? copy.notifications.affirmationVerse(
+          quoteVerse(flowVerse(word.verse.text)),
+          word.verse.reference.trim(),
+          word.verse.translation,
+        )
       : null;
     const title = verse ? word.headline : copy.notifications.affirmationTitle(copy.onboarding.rhythm.slots[slot].name);
     const body = verse ?? word.headline;

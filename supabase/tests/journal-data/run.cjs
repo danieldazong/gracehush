@@ -210,10 +210,11 @@ async function gatewayChecks() {
     const api = w.use("@/api/journalApi");
     const verse = { reference: "Psalm 46:1", text: "God is our refuge and strength,\nan ever-present help in times of trouble." };
     const base = readyResult(text("c1")).response;
+    // Prompt 43b: the verse names the translation it was made in, kept as it came.
     const answer = {
       ...base,
       affirmations: [
-        { ...base.affirmations[0], verse },
+        { ...base.affirmations[0], verse: { ...verse, translation: "KJV" } },
         (({ verse: _gone, ...rest }) => rest)(base.affirmations[1]),
         { ...base.affirmations[2], verse: { reference: "Psalm 23:1", text: "   " } },
       ],
@@ -221,7 +222,7 @@ async function gatewayChecks() {
     w.server.state.functions["process-entry"].push(() => json(200, answer));
     const result = await api.processEntry(text("c1"));
     assert.equal(result.ok, true);
-    assert.deepEqual(result.data.affirmations.map((item) => item.verse), [verse, null, null]);
+    assert.deepEqual(result.data.affirmations.map((item) => item.verse), [{ ...verse, translation: "KJV" }, null, null]);
   });
 
   await test("gateway: every response the function can give is accepted as it is (the seven fixtures of the contract)", async (w) => {
@@ -316,7 +317,7 @@ async function gatewayChecks() {
     for (const [name, call, timeout] of [
       ["process-entry", () => api.processEntry(text("c1")), PROCESS_ENTRY_TIMEOUT_MS],
       ["confirm-scripture", () => api.confirmScripture("e1"), CONFIRM_SCRIPTURE_TIMEOUT_MS],
-      ["read-bible", () => api.readBible({ bookId: "JHN", chapter: 3 }), READ_BIBLE_TIMEOUT_MS],
+      ["read-bible", () => api.readBible({ bookId: "JHN", chapter: 3, translation: "BSB" }), READ_BIBLE_TIMEOUT_MS],
     ]) {
       w.server.state.functions[name].push(() => new Promise(() => undefined));
       let settled = null;
@@ -606,6 +607,32 @@ async function queryChecks() {
     assert.equal(toJournalEntry(older).devotional.validation, null, "a cached row written before the column existed");
   }, { signIn: false });
 
+  await test("mapper (prompt 43b): an entry keeps the translation its passage was shown in, and a row from before 1.6 or with a code the app does not know reads as the BSB", async (w) => {
+    const { toJournalEntry } = w.use("@/data/mappers");
+    const { ENTRY_COLUMNS } = w.use("@/data/columns");
+    assert.ok(ENTRY_COLUMNS.split(",").map((name) => name.trim()).includes("scripture_translation"), "the entry is read with its translation");
+    for (const code of ["KJV", "WEB", "ASV", "BSB"]) {
+      assert.equal(toJournalEntry(serverRow(1, { scripture_translation: code })).scripture.translation, code);
+    }
+    const older = serverRow(2);
+    delete older.scripture_translation;
+    assert.equal(toJournalEntry(older).scripture.translation, "BSB", "a cached row written before the column existed");
+    for (const odd of ["NIV", "kjv", "", null, 7]) {
+      assert.equal(toJournalEntry(serverRow(3, { scripture_translation: odd })).scripture.translation, "BSB", String(odd));
+    }
+  }, { signIn: false });
+
+  await test("footer (prompt 43b): Profile's credit names the four translations while the server offers a choice, and the BSB alone otherwise", async (w) => {
+    const { copy } = w.use("@/constants/copy");
+    const { line } = copy.profile.footer;
+    assert.equal(line("1.6.0", true), "GraceHush v1.6.0 • Scripture quotes from public-domain Bibles: BSB, KJV, WEB and ASV.");
+    assert.equal(line("1.6.0", false), "GraceHush v1.6.0 • Scripture quotes from Berean Standard Bible (BSB).");
+    assert.equal(line(null, true), "Scripture quotes from public-domain Bibles: BSB, KJV, WEB and ASV.");
+    const screen = fs.readFileSync(path.join(REPO, "src/screens/profile/ProfileScreen.tsx"), "utf8");
+    assert.match(screen, /useBibleStore\(\(state\) => state\.offered\.length > 1\)/, "the choice is the server's list, kept on the phone");
+    assert.match(screen, /text\.footer\.line\(version, translations\)/);
+  }, { signIn: false });
+
   await test("headline: the validation line first, then the devotional's first sentence, then the fixed line of the emotion (step 36)", async (w) => {
     const { getReflectionHeadline, firstSentence, getValidationHeadline } = w.use("@/utils/format");
     const { copy } = w.use("@/constants/copy");
@@ -701,14 +728,27 @@ async function liveChecks() {
     const rows = affirmationRows(serverRow(1).id);
     rows[0].verse_reference = "Psalm 23:1";
     rows[0].verse_text = "The LORD is my shepherd;\nI shall not want.";
+    // Prompt 43b: the verse's translation comes with it, and the second row's verse has a code the app does not know.
+    rows[0].verse_translation = "WEB";
+    rows[1].verse_reference = "Psalm 46:1";
+    rows[1].verse_text = "God is our refuge and strength,\nan ever-present help in times of trouble.";
+    rows[1].verse_translation = "NIV";
     w.server.state.affirmations.push(...rows);
     const list = await live.fetchAffirmations(serverRow(1).id);
     assert.deepEqual(list.map((item) => item.verse), [
-      { reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want." },
-      null,
+      { reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want.", translation: "WEB" },
+      { reference: "Psalm 46:1", text: "God is our refuge and strength,\nan ever-present help in times of trouble.", translation: "BSB" },
       null,
     ]);
+    assert.ok(
+      affirmationReads(w).length > 0 && affirmationReads(w).every((call) => (query(call).get("select") ?? "").split(",").includes("verse_translation")),
+      "the verse's translation is read with it",
+    );
     assert.deepEqual(await cache.listAffirmationsForEntry(serverRow(1).id), list);
+    // A verse cached before 1.6 names no translation: it is read as the BSB.
+    const before16 = list.map((item) => (item.verse === null ? item : { ...item, verse: { reference: item.verse.reference, text: item.verse.text } }));
+    await cache.upsertAffirmations(serverRow(1).id, before16);
+    assert.deepEqual((await cache.listAffirmationsForEntry(serverRow(1).id)).map((item) => item.verse?.translation ?? null), ["BSB", "BSB", null]);
     // A row cached by an older app has no verse key at all: it is read as none, never as undefined.
     const older = list.map(({ verse: _gone, ...rest }) => rest);
     await cache.upsertAffirmations(serverRow(1).id, older);
@@ -1475,10 +1515,13 @@ async function engineChecks() {
     await db.execAsync("PRAGMA user_version = 1");
     await database.closeUserDatabase();
     await database.openUserDatabase("user_a");
-    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 9);
+    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 10);
     const names = (await database.getDb().getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
     assert.ok(names.includes("word_calendar"), "version 4's table is made");
     assert.ok(names.includes("bible_chapters"), "version 6's table is made");
+    // Version 10 (prompt 43b): the chapters are kept per translation.
+    const keys = (await database.getDb().getAllAsync("PRAGMA table_info(bible_chapters)")).filter((column) => column.pk > 0);
+    assert.deepEqual(keys.sort((a, b) => a.pk - b.pk).map((column) => column.name), ["translation", "book_id", "chapter"]);
     for (const table of ["reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) assert.ok(names.includes(table), `version 8's ${table} is made`);
     assert.ok(names.includes("reading_groups"), "version 9's table is made");
     const columnsOf = async (table) => (await database.getDb().getAllAsync(`PRAGMA table_info(${table})`)).map((row) => row.name);
@@ -3011,7 +3054,7 @@ async function todayChecks() {
     has(feed, "onNearEnd={ready.loadMore}", "the deck goes on into the next page of reflections");
     has(feed, "copy.today.word.tiedTo(getAffirmationSource(card.entry.createdAt, ready.now))", "an earlier card with no verse says what it is tied to");
     // Since 2026-11-20 Share sends the card as a picture (supabase/tests/share-card); the verse as text is what it falls back to.
-    has(feed, "shareSheet.share(copy.reflection.share.message(quoteVerse(verse.text), verse.reference))", "the text share sends the verse the way Reflection does");
+    has(feed, "shareSheet.share(copy.reflection.share.message(quoteVerse(verse.text), verse.reference, verse.translation))", "the text share sends the verse the way Reflection does, with its own translation");
     has(feed, "<ShareSheet text={shareSheet.text} whatsApp={shareSheet.whatsApp} onClose={shareSheet.close} />", "through the share panel");
     has(feed, "    if (!verse) return;\n", "and the screen shares nothing without a verse");
     has(feed, "const asPicture = card.entry !== null && !card.entry.isCrisis;", "a heavy moment's word, and a word whose reflection is not held, keep the text share");
@@ -3242,18 +3285,43 @@ async function bibleChecks() {
   const phoneStorage = (w) => w.use("@react-native-async-storage/async-storage").default;
   const kept = (w) => w.use("@/db/database").getDb();
   const keptCount = async (w) => (await kept(w).getFirstAsync("SELECT COUNT(*) AS n FROM bible_chapters")).n;
-  const keptRow = (w, bookId, chapter) =>
-    kept(w).getFirstAsync("SELECT blocks_json, read_at FROM bible_chapters WHERE book_id = ? AND chapter = ?", bookId, chapter);
+  const keptRow = (w, bookId, chapter, translation = "BSB") =>
+    kept(w).getFirstAsync(
+      "SELECT blocks_json, read_at FROM bible_chapters WHERE translation = ? AND book_id = ? AND chapter = ?",
+      translation,
+      bookId,
+      chapter,
+    );
   const bibleCalls = (w) => functionCalls(w, "read-bible");
+  // Prompt 43b: the four translations, in the app's order, as the server offers them with its switch on.
+  const FOUR = ["BSB", "KJV", "WEB", "ASV"];
 
-  await test("bible gateway: read-bible sends the book and chapter, or the reference, alone, and takes only a whole chapter back", async (w) => {
+  await test("bible gateway: read-bible sends the book and chapter, or the reference, with the translation alone, and takes only a whole chapter back", async (w) => {
     const api = w.use("@/api/journalApi");
-    let result = await api.readBible({ bookId: "JHN", chapter: 3 });
+    let result = await api.readBible({ bookId: "JHN", chapter: 3, translation: "BSB" });
     assert.equal(result.ok, true);
-    assert.deepEqual(result.data, { bookId: "JHN", bookName: "Book JHN", chapter: 3, chapters: 50, blocks: bibleBlocks(3), highlight: null });
-    result = await api.readBible({ reference: "Philippians 4:6–7" });
+    assert.deepEqual(result.data, {
+      bookId: "JHN",
+      bookName: "Book JHN",
+      chapter: 3,
+      chapters: 50,
+      blocks: bibleBlocks(3),
+      highlight: null,
+      translation: "BSB",
+      translations: FOUR,
+    });
+    result = await api.readBible({ reference: "Philippians 4:6–7", translation: "KJV" });
     assert.deepEqual(result.data.highlight, { start: 6, end: 7 });
-    assert.deepEqual(bibleCalls(w).map((call) => call.body), [{ bookId: "JHN", chapter: 3 }, { reference: "Philippians 4:6–7" }]);
+    assert.equal(result.data.translation, "KJV");
+    assert.deepEqual(bibleCalls(w).map((call) => call.body), [
+      { bookId: "JHN", chapter: 3, translation: "BSB" },
+      { reference: "Philippians 4:6–7", translation: "KJV" },
+    ]);
+    // Prompt 43b: a server from before 1.6 names neither: it served the BSB and offers the BSB alone.
+    const { translation: _served, translations: _offered, ...older } = result.data;
+    w.server.state.functions["read-bible"].push(() => json(200, older));
+    const fromOlder = await api.readBible({ bookId: "JHN", chapter: 3, translation: "KJV" });
+    assert.deepEqual({ translation: fromOlder.data.translation, translations: fromOlder.data.translations }, { translation: "BSB", translations: ["BSB"] });
     const good = result.data;
     const bad = [
       {},
@@ -3266,13 +3334,19 @@ async function bibleChecks() {
       { ...good, highlight: { start: 6 } },
       { ...good, chapters: "4" },
       { ...good, bookName: null },
+      // Prompt 43b: a translation the app does not know, and a list that is not one of the four's.
+      { ...good, translation: "NIV" },
+      { ...good, translation: 1 },
+      { ...good, translations: [] },
+      { ...good, translations: ["BSB", "NIV"] },
+      { ...good, translations: "BSB" },
     ];
     for (const body of bad) {
       w.server.state.functions["read-bible"].push(() => json(200, body));
-      assert.equal((await api.readBible({ bookId: "JHN", chapter: 3 })).code, "UNKNOWN", JSON.stringify(body).slice(0, 100));
+      assert.equal((await api.readBible({ bookId: "JHN", chapter: 3, translation: "BSB" })).code, "UNKNOWN", JSON.stringify(body).slice(0, 100));
     }
     w.server.state.functions["read-bible"].push(() => fnError(503, "BIBLE_UNAVAILABLE"));
-    result = await api.readBible({ bookId: "JHN", chapter: 3 });
+    result = await api.readBible({ bookId: "JHN", chapter: 3, translation: "BSB" });
     assert.deepEqual({ status: result.status, code: result.code }, { status: 503, code: "BIBLE_UNAVAILABLE" });
   });
 
@@ -3287,8 +3361,20 @@ async function bibleChecks() {
     result = await bible.readChapter("JHN", 3);
     assert.deepEqual(
       result,
-      { ok: true, data: { bookId: "JHN", bookName: "John", chapter: 3, chapters: 21, blocks: bibleBlocks(3), highlight: null } },
-      "the kept chapter, named from the books on the phone, with nothing marked",
+      {
+        ok: true,
+        data: {
+          bookId: "JHN",
+          bookName: "John",
+          chapter: 3,
+          chapters: 21,
+          blocks: bibleBlocks(3),
+          highlight: null,
+          translation: "BSB",
+          translations: FOUR,
+        },
+      },
+      "the kept chapter, named from the books on the phone, with nothing marked, in the translation it was kept in",
     );
     assert.equal(bibleCalls(w).length, 1, "no call for a kept chapter");
     result = await bible.readChapter("JHN", 4);
@@ -3345,7 +3431,7 @@ async function bibleChecks() {
   await test("bible: what is kept and cannot be read is asked for again and replaced", async (w) => {
     const bible = w.use("@/data/bibleRepository");
     for (const [n, stored] of [[1, "not json"], [2, JSON.stringify([{ type: "paragraph" }])], [3, JSON.stringify({ blocks: [] })]]) {
-      await kept(w).runAsync("INSERT INTO bible_chapters (book_id, chapter, blocks_json, read_at) VALUES ('JHN', ?, ?, 1)", n, stored);
+      await kept(w).runAsync("INSERT INTO bible_chapters (translation, book_id, chapter, blocks_json, read_at) VALUES ('BSB', 'JHN', ?, ?, 1)", n, stored);
       const result = await bible.readChapter("JHN", n);
       assert.deepEqual(result.data.blocks, bibleBlocks(n), stored);
       assert.equal(bibleCalls(w).length, n);
@@ -3375,30 +3461,38 @@ async function bibleChecks() {
     assert.equal(places.length, 301);
     for (const [bookId, chapter] of places.slice(0, 300)) {
       clock.now += 1000;
-      await chapters.keepChapter(bookId, chapter, bibleBlocks(chapter));
+      await chapters.keepChapter("BSB", bookId, chapter, bibleBlocks(chapter));
     }
     assert.equal(await keptCount(w), 300);
     clock.now += 1000;
-    assert.deepEqual(await chapters.getKeptChapter("PSA", 1), bibleBlocks(1), "the first one read is read again");
+    assert.deepEqual(await chapters.getKeptChapter("BSB", "PSA", 1), bibleBlocks(1), "the first one read is read again");
     assert.equal((await keptRow(w, "PSA", 1)).read_at, clock.now, "now the newest read");
     clock.now += 1000;
-    await chapters.keepChapter(...places[300], bibleBlocks(33));
+    await chapters.keepChapter("BSB", ...places[300], bibleBlocks(33));
     assert.equal(await keptCount(w), 300);
     assert.notEqual(await keptRow(w, "PSA", 1), null, "read again, so kept");
     assert.equal(await keptRow(w, "PSA", 2), null, "the one read longest ago went");
     assert.notEqual(await keptRow(w, "GEN", 33), null);
-    assert.equal(await chapters.getKeptChapter("PSA", 2), null);
+    assert.equal(await chapters.getKeptChapter("BSB", "PSA", 2), null);
+    // Prompt 43b: a chapter is kept per translation, side by side, and the 300 count every translation together.
+    assert.equal(await chapters.getKeptChapter("KJV", "PSA", 1), null, "the BSB's chapter is not the KJV's");
+    clock.now += 1000;
+    await chapters.keepChapter("KJV", "GEN", 33, bibleBlocks(33, "KJV"));
+    assert.equal(await keptCount(w), 300);
+    assert.equal(await keptRow(w, "PSA", 3), null, "the one read longest ago went, whatever its translation");
+    assert.deepEqual(await chapters.getKeptChapter("KJV", "GEN", 33), bibleBlocks(33, "KJV"));
+    assert.deepEqual(await chapters.getKeptChapter("BSB", "GEN", 33), bibleBlocks(33));
   });
 
   await test("bible hook: a chapter opens and becomes the last one read; offline, a retry opens it once the phone is back", async (w) => {
     const { useBibleChapter } = w.use("@/hooks/useBibleChapter");
     const store = w.use("@/store/bibleStore").useBibleStore;
-    let handle = w.renderHook(useBibleChapter, null, null, null);
+    let handle = w.renderHook(useBibleChapter, null, null, null, "BSB");
     assert.equal(handle.result.current.state.phase, "idle");
     handle.unmount();
     assert.equal(bibleCalls(w).length, 0, "nothing asked, nothing sent");
 
-    handle = w.renderHook(useBibleChapter, "JHN", 3, null);
+    handle = w.renderHook(useBibleChapter, "JHN", 3, null, "BSB");
     assert.equal(handle.result.current.state.phase, "loading");
     let shown = await until(handle, (s) => s.state.phase === "ready", "John 3");
     assert.deepEqual({ place: `${shown.state.chapter.bookId} ${shown.state.chapter.chapter}`, highlight: shown.state.chapter.highlight }, { place: "JHN 3", highlight: null });
@@ -3406,7 +3500,7 @@ async function bibleChecks() {
     handle.unmount();
 
     net(w, false);
-    handle = w.renderHook(useBibleChapter, "JHN", 4, null);
+    handle = w.renderHook(useBibleChapter, "JHN", 4, null, "BSB");
     await until(handle, (s) => s.state.phase === "offline", "offline");
     assert.deepEqual(store.getState().last, { bookId: "JHN", chapter: 3 }, "a chapter that did not open is not the last one read");
     net(w, true);
@@ -3420,23 +3514,29 @@ async function bibleChecks() {
   await test("bible hook: a reference opens its chapter with the passage marked; a missing chapter and a Bible that cannot be read are states of their own", async (w) => {
     const { useBibleChapter } = w.use("@/hooks/useBibleChapter");
     const store = w.use("@/store/bibleStore").useBibleStore;
-    let handle = w.renderHook(useBibleChapter, null, null, "Philippians 4:6–7");
+    let handle = w.renderHook(useBibleChapter, null, null, "Philippians 4:6–7", "BSB");
     const shown = await until(handle, (s) => s.state.phase === "ready", "Philippians 4");
     assert.deepEqual(shown.state.chapter.highlight, { start: 6, end: 7 });
     assert.deepEqual(store.getState().last, { bookId: "PHP", chapter: 4 }, "the chapter, never the reference");
     handle.unmount();
 
-    handle = w.renderHook(useBibleChapter, "JHN", 22, null);
+    handle = w.renderHook(useBibleChapter, "JHN", 22, null, "BSB");
     await until(handle, (s) => s.state.phase === "notFound", "John 22");
     handle.unmount();
 
     w.server.state.functions["read-bible"].push(() => fnError(503, "BIBLE_UNAVAILABLE"));
-    handle = w.renderHook(useBibleChapter, "ROM", 8, null);
+    handle = w.renderHook(useBibleChapter, "ROM", 8, null, "BSB");
     await until(handle, (s) => s.state.phase === "unavailable", "a Bible that cannot be read");
     handle.result.current.retry();
     await until(handle, (s) => s.state.phase === "ready", "Romans 8 after the retry");
     handle.unmount();
     assert.equal(bibleCalls(w).length, 3);
+    // Prompt 43b: the hook reads in the translation it is given, and a chapter in another is a chapter of its own.
+    handle = w.renderHook(useBibleChapter, "ROM", 8, null, "KJV");
+    const inKjv = await until(handle, (s) => s.state.phase === "ready", "Romans 8 in the KJV");
+    assert.deepEqual({ translation: inKjv.state.chapter.translation, blocks: inKjv.state.chapter.blocks }, { translation: "KJV", blocks: bibleBlocks(8, "KJV") });
+    handle.unmount();
+    assert.deepEqual(bibleCalls(w).map((call) => call.body.translation), ["BSB", "BSB", "BSB", "KJV"]);
   });
 
   await test("bible: the last chapter read is kept on the phone as a place alone, and a damaged one is no place", async (w) => {
@@ -3444,7 +3544,7 @@ async function bibleChecks() {
     store.getState().setLast({ bookId: "PHP", chapter: 4 });
     await settle(2);
     const saved = await phoneStorage(w).getItem("gracehush.bible");
-    assert.deepEqual(JSON.parse(saved), { state: { last: { bookId: "PHP", chapter: 4 } }, version: 1 });
+    assert.deepEqual(JSON.parse(saved), { state: { last: { bookId: "PHP", chapter: 4 }, offered: ["BSB"] }, version: 1 });
     for (const damaged of [{ last: { bookId: "PHP", chapter: 5 } }, { last: { bookId: "XYZ", chapter: 1 } }, { last: "PHP 4" }, { last: { bookId: "PHP", chapter: "4" } }]) {
       await phoneStorage(w).setItem("gracehush.bible", JSON.stringify({ state: damaged, version: 1 }));
       await store.persist.rehydrate();
@@ -3453,6 +3553,95 @@ async function bibleChecks() {
     await phoneStorage(w).setItem("gracehush.bible", JSON.stringify({ state: { last: { bookId: "PSA", chapter: 150 } }, version: 1 }));
     await store.persist.rehydrate();
     assert.deepEqual(store.getState().last, { bookId: "PSA", chapter: 150 });
+  });
+
+  await test("bible (prompt 43b): a chapter is read in the translation asked for while the server offers it, kept under the one served, side by side with the others", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    const store = w.use("@/store/bibleStore").useBibleStore;
+    assert.deepEqual(store.getState().offered, ["BSB"], "the BSB alone until the server says more");
+    let result = await bible.readChapter("JHN", 3, "KJV");
+    assert.deepEqual({ translation: result.data.translation, blocks: result.data.blocks }, { translation: "KJV", blocks: bibleBlocks(3, "KJV") });
+    assert.deepEqual(store.getState().offered, FOUR, "the answer's list is kept");
+    assert.deepEqual(JSON.parse((await keptRow(w, "JHN", 3, "KJV")).blocks_json), bibleBlocks(3, "KJV"));
+    assert.equal(await keptRow(w, "JHN", 3), null, "nothing kept under the BSB");
+    result = await bible.readChapter("JHN", 3, "KJV");
+    assert.equal(bibleCalls(w).length, 1, "the KJV chapter kept opens with no call");
+    assert.deepEqual({ translation: result.data.translation, translations: result.data.translations }, { translation: "KJV", translations: FOUR });
+    result = await bible.readChapter("JHN", 3, "BSB");
+    assert.deepEqual(result.data.blocks, bibleBlocks(3));
+    assert.equal(bibleCalls(w).length, 2, "the BSB is a chapter of its own");
+    assert.equal(await keptCount(w), 2, "John 3 kept in two translations");
+    net(w, false);
+    assert.equal((await bible.readChapter("JHN", 3, "BSB")).data.translation, "BSB");
+    assert.equal((await bible.readChapter("JHN", 3, "KJV")).data.translation, "KJV");
+    assert.deepEqual(await bible.readChapter("JHN", 3, "WEB"), { ok: false, code: "NETWORK", message: words(w).offline }, "a translation never read is not on the phone");
+    net(w, true);
+    result = await bible.readReference("Philippians 4:6–7", "WEB");
+    assert.deepEqual({ translation: result.data.translation, highlight: result.data.highlight }, { translation: "WEB", highlight: { start: 6, end: 7 } });
+    assert.notEqual(await keptRow(w, "PHP", 4, "WEB"), null);
+    assert.deepEqual(bibleCalls(w).map((call) => call.body.translation), ["KJV", "BSB", "WEB"]);
+  });
+
+  await test("bible (prompt 43b): with the server's switch off a chosen translation reads the BSB, kept as the BSB, which opens offline, and the list goes back to the BSB alone", async (w) => {
+    const bible = w.use("@/data/bibleRepository");
+    const store = w.use("@/store/bibleStore").useBibleStore;
+    store.getState().setOffered(FOUR);
+    w.server.state.bibleTranslations = ["BSB"];
+    let result = await bible.readChapter("JHN", 3, "KJV");
+    assert.deepEqual({ translation: result.data.translation, translations: result.data.translations }, { translation: "BSB", translations: ["BSB"] });
+    assert.deepEqual(bibleCalls(w)[0].body, { bookId: "JHN", chapter: 3, translation: "KJV" }, "the setting is sent; the server decides");
+    assert.deepEqual(store.getState().offered, ["BSB"]);
+    assert.notEqual(await keptRow(w, "JHN", 3), null, "kept under the BSB, the one served");
+    assert.equal(await keptRow(w, "JHN", 3, "KJV"), null);
+    net(w, false);
+    result = await bible.readChapter("JHN", 3, "KJV");
+    assert.deepEqual({ ok: result.ok, translation: result.data.translation }, { ok: true, translation: "BSB" }, "the BSB kept opens offline");
+    assert.equal(bibleCalls(w).length, 1);
+  });
+
+  await test("bible (prompt 43b): the translations offered are the server's, in the app's order, kept on the phone with the place; sign-out keeps them, and a damaged or older save is the BSB alone", async (w) => {
+    const store = w.use("@/store/bibleStore").useBibleStore;
+    store.getState().setOffered(["KJV", "ASV", "NIV", "BSB", "KJV"]);
+    assert.deepEqual(store.getState().offered, ["BSB", "KJV", "ASV"]);
+    store.getState().setOffered([]);
+    assert.deepEqual(store.getState().offered, ["BSB"], "the BSB is always there");
+    store.getState().setOffered(FOUR);
+    store.getState().setLast({ bookId: "JHN", chapter: 3 });
+    store.getState().forget();
+    assert.deepEqual({ last: store.getState().last, offered: store.getState().offered }, { last: null, offered: FOUR }, "the place goes, the server's list stays");
+    await settle(2);
+    assert.deepEqual(JSON.parse(await phoneStorage(w).getItem("gracehush.bible")), { state: { last: null, offered: FOUR }, version: 1 });
+    for (const damaged of [{ last: null }, { last: null, offered: "KJV" }, { last: null, offered: ["NIV"] }, { last: null, offered: null }]) {
+      await phoneStorage(w).setItem("gracehush.bible", JSON.stringify({ state: damaged, version: 1 }));
+      await store.persist.rehydrate();
+      assert.deepEqual(store.getState().offered, ["BSB"], JSON.stringify(damaged));
+    }
+  });
+
+  await test("bible (prompt 43b): a screen reads in the person's setting as this phone knows it, and the phone looks for a kept chapter in it only while the server offers it", async (w) => {
+    const repo = w.use("@/data/journalRepository");
+    const bible = w.use("@/data/bibleRepository");
+    const prefs = w.use("@/store/profilePrefsStore").useProfilePrefsStore;
+    const store = w.use("@/store/bibleStore").useBibleStore;
+    assert.equal(repo.getKnownBibleTranslation(), "BSB", "before the first sync");
+    prefs.getState().saveSnapshot("user_a", {
+      createdAt: "2026-10-01T12:00:00.000Z",
+      subscriptionTier: "free",
+      syncedAt: ISO(clock.now),
+      affirmationsEnabled: true,
+      ambientSound: "off",
+      ambientVolume: 0.5,
+      bibleTranslation: "KJV",
+    });
+    assert.equal(repo.getKnownBibleTranslation(), "KJV");
+    prefs.getState().saveUnsent("user_a", { bibleTranslation: "WEB" });
+    assert.equal(repo.getKnownBibleTranslation(), "WEB", "a choice not yet sent wins");
+    assert.equal(bible.bibleTranslationToRead(), "BSB", "the server has offered the BSB alone so far");
+    store.getState().setOffered(FOUR);
+    assert.equal(bible.bibleTranslationToRead(), "WEB");
+    await bible.readChapter("JHN", 3);
+    await bible.readReference("Philippians 4:6–7");
+    assert.deepEqual(bibleCalls(w).map((call) => call.body.translation), ["WEB", "WEB"], "a read with no translation given asks in the setting");
   });
 
   await test("bible: the chapter before and after cross the books; a verse's reference is the one reflections write", async (w) => {

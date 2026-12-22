@@ -4,7 +4,7 @@ import { AppState } from "react-native";
 
 import { READING_PASSAGES_AT_ONCE, READING_PLANS_MAX_OPEN } from "@/constants/app";
 import { planById, type ReadingPlanInfo } from "@/constants/readingPlans";
-import { readChapter } from "@/data/bibleRepository";
+import { bibleTranslationToRead, readChapter } from "@/data/bibleRepository";
 import { getDeviceTimezone } from "@/data/mappers";
 import {
   completeReadingDay,
@@ -20,7 +20,15 @@ import { haptics } from "@/services/haptics";
 import { startReadings } from "@/services/readingPlayer";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import { useReadingStore } from "@/store/readingStore";
-import type { BibleBlock, PlanDay, PlanReading, ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
+import type {
+  BibleBlock,
+  BibleTranslation,
+  PlanDay,
+  PlanReading,
+  ReadingJourney,
+  ReadingTick,
+  ReadPlanResponse,
+} from "@/types";
 import { cameRound, dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
 import { planName } from "@/utils/planName";
 import { passageBlocks } from "@/utils/planPassage";
@@ -354,7 +362,7 @@ export function finishedViews<T extends Pick<JourneyView, "journey" | "finished"
 
 export type PassageState =
   | { status: "loading" }
-  | { status: "ready"; bookName: string; chapters: number; blocks: BibleBlock[] }
+  | { status: "ready"; bookName: string; chapters: number; blocks: BibleBlock[]; translation: BibleTranslation }
   | { status: "offline" }
   | { status: "unavailable" };
 
@@ -369,6 +377,8 @@ export type ReadingDayView = {
   // The calendar date this day falls on for the journey.
   date: CalendarDay;
   readings: ReadingView[];
+  // The translation the passages are shown in (prompt 43b): the one the first passage came in, else the one they are asked in.
+  translation: BibleTranslation;
   complete: boolean;
   finished: boolean;
   daysRead: number;
@@ -456,6 +466,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
             bookName: result.data.bookName,
             chapters: result.data.chapters,
             blocks: passageBlocks(result.data.blocks, item.reading.verses),
+            translation: result.data.translation,
           }
         : result.code === "NETWORK"
           ? { status: "offline" }
@@ -552,6 +563,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
     read: isRead(position),
     passage: passages.get(position) ?? LOADING_PASSAGE,
   }));
+  const shownIn = readings.map((item) => item.passage).find((passage) => passage.status === "ready");
   return {
     status: "ready",
     view: {
@@ -562,6 +574,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
       title: dayTitle(planDay),
       date: dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day, view.journey.yearOne),
       readings,
+      translation: shownIn?.status === "ready" ? shownIn.translation : bibleTranslationToRead(),
       complete: completeWith(isRead),
       finished: view.finished,
       daysRead: view.daysRead,

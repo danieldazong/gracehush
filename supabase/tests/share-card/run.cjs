@@ -513,6 +513,9 @@ async function layoutChecks() {
     assert.equal(wordPictureFileName("Psalm 4:8 · BSB"), "GraceHush-Psalm-4-8-BSB.jpg");
     assert.equal(wordPictureFileName("Lamentations 3:22–23 · BSB"), "GraceHush-Lamentations-3-22-23-BSB.jpg");
     assert.equal(wordPictureFileName("1 Peter 5:7 · BSB"), "GraceHush-1-Peter-5-7-BSB.jpg");
+    // Prompt 43b: a verse in another translation names its picture after that translation.
+    assert.equal(wordPictureFileName("Psalm 4:8 · KJV"), "GraceHush-Psalm-4-8-KJV.jpg");
+    assert.equal(wordPictureFileName("John 3:16 · WEB"), "GraceHush-John-3-16-WEB.jpg");
     assert.equal(wordPictureFileName(""), "GraceHush-verse.jpg");
     assert.equal(wordPictureFileName(" · "), "GraceHush-verse.jpg");
     // Whatever the reference holds, the name is one plain file name: nothing that could climb out of its folder.
@@ -1273,7 +1276,8 @@ async function sourceChecks() {
     assert.match(card, /backgroundColor: colors\.plumDeep/);
     // The words are the same words: the verse in curly quotes as one flowing paragraph, and the reference with its translation.
     assert.match(card, /quoteVerse\(flowVerse\(verse\.text\)\)/);
-    assert.match(card, /copy\.affirmationVerse\.reference\(verse\.reference\)/);
+    // Prompt 43b: the translation is the verse's own, the one the server read it in.
+    assert.match(card, /copy\.affirmationVerse\.reference\(verse\.reference, verse\.translation\)/);
     // Share waits while the picture is made.
     assert.match(card, /accessibilityState=\{\{ busy: sharing, disabled: sharing \}\}\s+disabled=\{sharing\}/, "the Share button waits, and says so");
     assert.match(card, /\{sharing \? \(\s*<ActivityIndicator size="small" color="white" \/>/, "and shows a spinner in the icon's place");
@@ -1287,14 +1291,14 @@ async function sourceChecks() {
     // A picture only for a word whose reflection the screen holds, and never for a heavy moment's.
     assert.match(feed, /const asPicture = [\w.?]+ !== null && !\s*[\w.?]+\.isCrisis;/, "a heavy moment's word is not sent as a picture");
     assert.match(feed, /if \(!asPicture\) \{\s*asText\(\);\s*return;\s*\}/, "it goes the text's way");
-    assert.match(feed, /const asText = \(\) =>\s*shareSheet\.share\(copy\.reflection\.share\.message\(quoteVerse\([\w.]+\), [\w.]+\)\);/, "the text share is Reflection's own");
+    assert.match(feed, /const asText = \(\) =>\s*shareSheet\.share\(copy\.reflection\.share\.message\(quoteVerse\([\w.]+\), [\w.]+, [\w.]+\.translation\)\);/, "the text share is Reflection's own, in the verse's translation");
     // The picture is asked for with what the card shows: its words, its scene, its width on this phone and the phone's text size.
     const call = /wordShare\.share\(\s*\{([^}]*)\},\s*asText,?\s*\)/.exec(feed);
     assert.ok(call, "the picture, with the text as its fallback");
     for (const field of [
       /headline: \w+\.headline,/,
       /detail: quoteVerse\(flowVerse\([\w.]+\)\),/,
-      /reference: copy\.affirmationVerse\.reference\([\w.]+\),/,
+      /reference: copy\.affirmationVerse\.reference\([\w.]+, [\w.]+\.translation\),/,
       /\bscene,/,
       /width: width - 2 \* sidePadding,/,
       /\bfontScale,/,

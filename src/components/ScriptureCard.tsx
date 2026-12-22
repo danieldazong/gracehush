@@ -19,19 +19,27 @@ type ScriptureCardProps = {
 // note: its text is null in the data, and never shown. The verse is set as one flowing paragraph
 // (flowVerse): the Bible's own lines of poetry would wrap at the wrong places in a card this narrow,
 // and the breaks are balanced so that no word is left alone on a line. The passage is one element for a
-// screen reader, and the link under it is its own.
+// screen reader, and the link under it is its own. The pill is the passage's own translation (prompt 43b: the one it was made in),
+// and the spoken label says its name.
 export function ScriptureCard({ scripture, tone = "blush", onReadChapter }: ScriptureCardProps) {
-  const { reference, text, verified } = scripture;
+  const { reference, text, translation, verified } = scripture;
   const flowed = verified && text ? flowVerse(text) : null;
 
   return (
     <View className={tone === "white" ? "card" : "card card--blush"}>
-      <View accessible accessibilityLabel={scriptureCopy.a11y(reference, flowed ?? scriptureCopy.confirming)}>
+      <View
+        accessible
+        accessibilityLabel={scriptureCopy.a11y(
+          reference,
+          copy.bible.translations.names[translation],
+          flowed ?? scriptureCopy.confirming,
+        )}
+      >
         {/* No flex-1 on the reference, so the pill drops under it when they do not fit side by side. */}
         <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <Text className="text-scripture-ref">{reference}</Text>
           <View className="shrink-0 rounded-full border border-petal bg-card/70 px-2 py-0.5">
-            <Text className="eyebrow">{scriptureCopy.translation}</Text>
+            <Text className="eyebrow">{translation}</Text>
           </View>
         </View>
         {flowed ? (

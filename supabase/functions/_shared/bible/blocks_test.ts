@@ -1,23 +1,12 @@
 import { assert, assertEquals } from "../../process-entry/testing/assert.ts";
 import type { BibleBlock } from "../../process-entry/contracts.ts";
 import type { UsfmBookId } from "./books.ts";
-import {
-  BIBLE_API_BASE,
-  bibleTiming,
-  CHAPTER_CACHE_SIZE,
-  clearChapterCache,
-  fetchChapter,
-  fetchChapterBlocks,
-  MAX_RESPONSE_BYTES,
-  parseAudioLinks,
-  parseChapter,
-  parseChapterBlocks,
-  tidyVerse,
-} from "./helloao.ts";
+import { parseChapter, parseChapterBlocks, tidyVerse } from "./helloao.ts";
 
 // The Bible tab's chapter text (prompt 43): parseChapterBlocks keeps what the reader shows (the headings, the paragraph
 // breaks and the verses, in order) from the same replies parseChapter reads, with the same refusals and the same text.
-// The chapters are the real ones in fixtures/.
+// The chapters are the real ones in fixtures/. Since prompt 43b only the build parses them (build_text.ts, build_test.ts): the
+// functions read GraceHush's own book files (store_test.ts).
 
 const FIXTURES = ["DEU_31", "ISA_41", "JHN_3", "MAT_17", "PHP_4", "PSA_127", "PSA_23", "PSA_46", "PSA_9"] as const;
 const fixtureText = (name: string) => Deno.readTextFileSync(new URL(`./fixtures/${name}.simple.json`, import.meta.url));
@@ -35,37 +24,8 @@ const outline = (blocks: BibleBlock[]) =>
     " ",
   );
 
-const json = (body: string, init: ResponseInit = {}) =>
-  new Response(body, { status: 200, headers: { "Content-Type": "application/json" }, ...init });
-
-type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>;
-
-// Runs `work` with fetch replaced, empty caches and short waits; returns the URLs that were asked for.
-async function withFetch(handler: Handler, work: (calls: string[]) => Promise<void>) {
-  const original = globalThis.fetch;
-  const saved = { ...bibleTiming };
-  const calls: string[] = [];
-  globalThis.fetch = (input, init) => {
-    const request = new Request(input, init);
-    calls.push(request.url);
-    return Promise.resolve(handler(new URL(request.url), init));
-  };
-  bibleTiming.retryDelayMs = 1;
-  bibleTiming.requestTimeoutMs = 200;
-  clearChapterCache();
-  try {
-    await work(calls);
-  } finally {
-    globalThis.fetch = original;
-    Object.assign(bibleTiming, saved);
-    clearChapterCache();
-  }
-}
-
-const serveFixture = (name: string): Handler => () => json(fixtureText(name));
-
 Deno.test("parseChapterBlocks keeps a chapter's headings, paragraph breaks and verses in their order (DEU 31)", () => {
-  const blocks = parseChapterBlocks(fixtureJson("DEU_31"), "DEU", 31);
+  const blocks = parseChapterBlocks(fixtureJson("DEU_31"), "BSB", "DEU", 31);
   assert(blocks !== null);
   assertEquals(
     outline(blocks),
@@ -86,7 +46,7 @@ Deno.test("parseChapterBlocks keeps a chapter's headings, paragraph breaks and v
 });
 
 Deno.test("parseChapterBlocks keeps a psalm's poetry lines and says each verse is poetry (PSA 23)", () => {
-  const blocks = parseChapterBlocks(fixtureJson("PSA_23"), "PSA", 23);
+  const blocks = parseChapterBlocks(fixtureJson("PSA_23"), "BSB", "PSA", 23);
   assert(blocks !== null);
   assertEquals(outline(blocks), "1 2 3 4 5 6");
   assertEquals(blocks[0], {
@@ -100,7 +60,7 @@ Deno.test("parseChapterBlocks keeps a psalm's poetry lines and says each verse i
 });
 
 Deno.test("a psalm's title and its choirmaster's line are headings (PSA 9), and Selah gets its space", () => {
-  const blocks = parseChapterBlocks(fixtureJson("PSA_9"), "PSA", 9);
+  const blocks = parseChapterBlocks(fixtureJson("PSA_9"), "BSB", "PSA", 9);
   assert(blocks !== null);
   assertEquals(blocks.slice(0, 3), [
     { type: "heading", text: "I Will Give Thanks to the LORD" },
@@ -123,7 +83,7 @@ Deno.test("every verse is the API's text after tidyVerse, character for characte
       text: string;
       poem?: unknown[];
     }[];
-    const blocks = parseChapterBlocks(fixtureJson(name), book, chapter);
+    const blocks = parseChapterBlocks(fixtureJson(name), "BSB", book, chapter);
     assert(blocks !== null, name);
     assertEquals(
       versesOf(blocks),
@@ -136,7 +96,7 @@ Deno.test("every verse is the API's text after tidyVerse, character for characte
       name,
     );
     // The same words and the same poetry flag the reflections read (parseChapter, unchanged).
-    const verses = parseChapter(fixtureJson(name), book, chapter);
+    const verses = parseChapter(fixtureJson(name), "BSB", book, chapter);
     assert(verses !== null, name);
     assertEquals(
       versesOf(blocks).map((verse) => [verse.number, { text: verse.text, poetic: verse.poetic }]),
@@ -151,7 +111,7 @@ Deno.test("parseChapterBlocks refuses every reply parseChapter refuses", () => {
   const cases: [string, unknown, UsfmBookId, number][] = [
     ["another chapter", good, "PHP", 3],
     ["another book", good, "PHM", 4],
-    ["another translation", { ...good, translation: { id: "KJV" } }, "PHP", 4],
+    ["another translation", { ...good, translation: { id: "eng_kjv" } }, "PHP", 4],
     ["no translation id", { ...good, translation: {} }, "PHP", 4],
     ["no content", { ...good, chapter: { number: 4 } }, "PHP", 4],
     ["no verses", { ...good, chapter: { number: 4, content: [] } }, "PHP", 4],
@@ -187,8 +147,8 @@ Deno.test("parseChapterBlocks refuses every reply parseChapter refuses", () => {
     ["an empty object", {}, "PHP", 4],
   ];
   for (const [what, reply, book, chapter] of cases) {
-    assertEquals(parseChapter(reply, book, chapter), null, `parseChapter: ${what}`);
-    assertEquals(parseChapterBlocks(reply, book, chapter), null, what);
+    assertEquals(parseChapter(reply, "BSB", book, chapter), null, `parseChapter: ${what}`);
+    assertEquals(parseChapterBlocks(reply, "BSB", book, chapter), null, what);
   }
 });
 
@@ -210,7 +170,7 @@ Deno.test("a verse or a heading with no text is left out, and what the reader do
       ],
     },
   };
-  assertEquals(parseChapterBlocks(reply, "PHP", 4), [
+  assertEquals(parseChapterBlocks(reply, "BSB", "PHP", 4), [
     { type: "heading", text: "Rejoice in the Lord" },
     { type: "paragraph" },
     { type: "verse", number: 1, text: "First verse.", poetic: false },
@@ -218,118 +178,36 @@ Deno.test("a verse or a heading with no text is left out, and what the reader do
   ]);
 });
 
-Deno.test("the chapter's recorded narrations (prompt 46): the narrators' https links are kept with the chapter, and none when the answer has none", async () => {
-  const links = {
-    david: "https://audio.bible.helloao.org/api/BSB/PSA/23/audio/david.mp3",
-    hays: "https://audio.bible.helloao.org/api/BSB/PSA/23/audio/hays.mp3",
-  };
-  const odd = { ...links, plain: "http://plain.example/x.mp3", "Bad Key": "https://x.example/y.mp3", seven: 7 };
-  assertEquals(parseAudioLinks({ ...fixtureJson("PSA_23"), thisChapterAudioLinks: odd }), links);
-  assertEquals(parseAudioLinks(fixtureJson("PSA_23")), {});
-  assertEquals(parseAudioLinks({ thisChapterAudioLinks: "none" }), {});
-  assertEquals(parseAudioLinks(null), {});
-  await withFetch(
-    () => json(JSON.stringify({ ...fixtureJson("PSA_23"), thisChapterAudioLinks: { david: links.david } })),
-    async () => {
-      const first = await fetchChapterBlocks("PSA", 23);
-      assert(first.ok && !first.cached);
-      assertEquals(first.audioLinks, { david: links.david });
-      const second = await fetchChapterBlocks("PSA", 23);
-      assert(second.ok && second.cached, "kept with the chapter");
-      assertEquals(second.audioLinks, { david: links.david });
+Deno.test("a KJV verse that opens with the paragraph sign starts a paragraph, unless one is there or it is the first verse", () => {
+  const reply = {
+    translation: { id: "eng_kjv" },
+    book: { id: "JHN" },
+    chapter: {
+      number: 3,
+      content: [
+        { type: "verse", number: 1, text: "¶ First, with the sign." },
+        { type: "verse", number: 2, text: "Second." },
+        { type: "verse", number: 3, text: "¶ Third, with the sign." },
+        { type: "line_break" },
+        { type: "verse", number: 4, text: "¶Fourth, after a break." },
+      ],
     },
-  );
-  await withFetch(serveFixture("DEU_31"), async () => {
-    const result = await fetchChapterBlocks("DEU", 31);
-    assert(result.ok);
-    assertEquals(result.audioLinks, {});
-  });
-});
-
-Deno.test("fetchChapterBlocks asks the simplified BSB endpoint for that chapter, and says when it came from the cache", async () => {
-  await withFetch(serveFixture("DEU_31"), async (calls) => {
-    const first = await fetchChapterBlocks("DEU", 31);
-    assert(first.ok);
-    assertEquals(first.cached, false);
-    assertEquals(calls, [`${BIBLE_API_BASE}/BSB/DEU/31.simple.json`]);
-    assertEquals(versesOf(first.blocks).length, 30);
-    const second = await fetchChapterBlocks("DEU", 31);
-    assert(second.ok);
-    assertEquals(second.cached, true);
-    assertEquals(second.blocks, first.blocks);
-    assertEquals(calls.length, 1, "a chapter read once is not fetched again");
-  });
-});
-
-Deno.test("fetchChapterBlocks fails as fetchChapter does: NOT_FOUND at once, TRANSIENT after one more try, INVALID at once", async () => {
-  await withFetch(() => new Response("Not Found", { status: 404 }), async (calls) => {
-    assertEquals(await fetchChapterBlocks("PSA", 23), { ok: false, kind: "NOT_FOUND" });
-    assertEquals(calls.length, 1);
-  });
-  await withFetch(() => new Response("busy", { status: 503 }), async (calls) => {
-    assertEquals(await fetchChapterBlocks("PSA", 23), { ok: false, kind: "TRANSIENT" });
-    assertEquals(calls.length, 2);
-  });
-  await withFetch(() => Promise.reject(new TypeError("network down")), async (calls) => {
-    assertEquals(await fetchChapterBlocks("PSA", 23), { ok: false, kind: "TRANSIENT" });
-    assertEquals(calls.length, 2);
-  });
-  let n = 0;
-  await withFetch(() => (n += 1) === 1 ? new Response("busy", { status: 503 }) : json(fixtureText("PSA_23")), async (
-    calls,
-  ) => {
-    assert((await fetchChapterBlocks("PSA", 23)).ok);
-    assertEquals(calls.length, 2);
-  });
-  const invalid: [string, Handler][] = [
-    ["another chapter", () => json(fixtureText("PSA_127"))],
-    ["html", () => json("<html>maintenance</html>")],
-    ["too big", () => json("{}", { headers: { "content-length": String(MAX_RESPONSE_BYTES + 1) } })],
-  ];
-  for (const [what, handler] of invalid) {
-    await withFetch(handler, async (calls) => {
-      assertEquals(await fetchChapterBlocks("PSA", 23), { ok: false, kind: "INVALID" }, what);
-      assertEquals(calls.length, 1, what);
-    });
+  };
+  assertEquals(parseChapterBlocks(reply, "eng_kjv", "JHN", 3), [
+    { type: "verse", number: 1, text: "First, with the sign.", poetic: false },
+    { type: "verse", number: 2, text: "Second.", poetic: false },
+    { type: "paragraph" },
+    { type: "verse", number: 3, text: "Third, with the sign.", poetic: false },
+    { type: "paragraph" },
+    { type: "verse", number: 4, text: "Fourth, after a break.", poetic: false },
+  ]);
+  // The real chapter: the six verses that open with the sign (14, 16, 18, 22, 23 and 25) each start a paragraph, and no sign is
+  // left anywhere.
+  const blocks = parseChapterBlocks(fixtureJson("KJV/JHN_3"), "eng_kjv", "JHN", 3);
+  assert(blocks !== null);
+  for (const number of [14, 16, 18, 22, 23, 25]) {
+    const at = blocks.findIndex((block) => block.type === "verse" && block.number === number);
+    assertEquals(blocks[at - 1], { type: "paragraph" }, `verse ${number}`);
   }
-});
-
-Deno.test("only a good chapter is kept, the two caches are apart, and clearChapterCache empties both", async () => {
-  let n = 0;
-  await withFetch(
-    () => (n += 1) <= 2 ? new Response("down", { status: 500 }) : json(fixtureText("PSA_23")),
-    async (calls) => {
-      assertEquals((await fetchChapterBlocks("PSA", 23)).ok, false);
-      assert((await fetchChapterBlocks("PSA", 23)).ok);
-      assertEquals(calls.length, 3, "the failure was asked for again");
-      // The reflections' verses have their own cache, untouched by the reader's.
-      assert((await fetchChapter("PSA", 23)).ok);
-      assertEquals(calls.length, 4);
-      clearChapterCache();
-      assertEquals((await fetchChapterBlocks("PSA", 23)).ok && calls.length, 5);
-    },
-  );
-});
-
-Deno.test("the blocks cache holds 64 chapters and lets the least recently used go", async () => {
-  const chapterFor: Handler = (url) => {
-    const match = /\/BSB\/([^/]+)\/(\d+)\.simple\.json$/.exec(url.pathname);
-    if (!match) return new Response("?", { status: 404 });
-    return json(JSON.stringify({
-      translation: { id: "BSB" },
-      book: { id: match[1] },
-      chapter: { number: Number(match[2]), content: [{ type: "verse", number: 1, text: "One." }] },
-    }));
-  };
-  await withFetch(chapterFor, async (calls) => {
-    const wanted: [UsfmBookId, number][] = [];
-    for (let chapter = 1; chapter <= CHAPTER_CACHE_SIZE + 1; chapter += 1) wanted.push(["PSA", chapter]);
-    for (const [book, chapter] of wanted) assert((await fetchChapterBlocks(book, chapter)).ok);
-    assertEquals(calls.length, CHAPTER_CACHE_SIZE + 1);
-    const newest = await fetchChapterBlocks("PSA", CHAPTER_CACHE_SIZE + 1);
-    assert(newest.ok && newest.cached);
-    const first = await fetchChapterBlocks("PSA", 1);
-    assert(first.ok && !first.cached, "the first one was pushed out");
-    assertEquals(calls.length, CHAPTER_CACHE_SIZE + 2);
-  });
+  assert(!JSON.stringify(blocks).includes("¶"));
 });

@@ -1,22 +1,31 @@
-// A manual check of the whole Berean Standard Bible against the code that reads it. It is not a test and never runs on a
-// deploy. Download the translation once (8.6 MB) and point this at it:
+// A manual check of a whole translation against the code that builds GraceHush's own Bible from it (prompt 43b; the BSB alone
+// since 2026-10-23). It is not a test and never runs on a deploy. Download the translation once (build_text.ts names the
+// command) and point this at it, with the translation's code:
 //
-//   curl -o complete.simple.json https://bible.helloao.org/api/BSB/complete.simple.json
-//   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --allow-read \
-//     supabase/functions/_shared/bible/sweep_check.ts complete.simple.json
+//   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --config supabase/functions/process-entry/deno.json \
+//     --allow-read supabase/functions/_shared/bible/sweep_check.ts KJV KJV.json
 //
-// It feeds every chapter of every book through the real parser (parseChapter, tidyVerse) and checks, for all verses:
-// the book and chapter counts match the table in books.ts, every chapter parses, no letter or mark was changed by the
-// whitespace repair, and no verse is left with a glued word, a line that starts with a closing mark or a space before one.
-// Run it again if bible.helloao.org says the data changed (its Last-Modified date was 2026-10-12 when this was written).
+// It feeds every chapter of every book through the real parsers (parseChapter, parseChapterBlocks, tidyVerse) and the build's
+// own chapter (build.ts) and checks: the download is the translation asked for; the book and chapter counts match books.ts;
+// every chapter parses; the verses taken from the blocks equal the verse parser's; the service's count of verses equals the
+// verses with text plus the empty ones it numbers; no letter or mark was changed by the whitespace repair; and no verse or
+// heading is left with a glued word, a word run into the next (a lowercase letter right before a capital), the KJV's paragraph
+// sign, a line that starts with a closing mark, a space before one or stray whitespace. It counts, by character, every mark
+// outside letters, digits, whitespace and the marks the BSB uses. Run it again if the service says its data changed.
 import { BSB_BOOKS } from "./books.ts";
+import { buildChapter, serviceChapter } from "./build.ts";
 import { parseChapter, tidyVerse } from "./helloao.ts";
+import { isBibleTranslation, SERVICE_IDS } from "./translations.ts";
 
-const path = Deno.args[0];
-if (!path) {
-  console.error("usage: sweep_check.ts <complete.simple.json>");
+// The marks the Berean Standard Bible uses (counted on 2026-12-21): anything else in a translation is counted by character.
+const BSB_MARKS = ",.“”;’?:!—‘-()–[]…";
+
+const [code, path] = Deno.args;
+if (!isBibleTranslation(code) || !path) {
+  console.error("usage: sweep_check.ts <BSB|KJV|WEB|ASV> <complete.simple.json>");
   Deno.exit(2);
 }
+const serviceId = SERVICE_IDS[code];
 
 type Json = Record<string, unknown>;
 const whole = JSON.parse(await Deno.readTextFile(path)) as { translation: Json; books: Json[] };
@@ -30,10 +39,30 @@ const fail = (message: string) => {
 
 let chapters = 0;
 let verses = 0;
+let empty = 0;
 let repaired = 0;
+let glued = 0;
+let signs = 0;
 let longest = 0;
 const gaps: string[] = [];
+const otherMarks = new Map<string, number>();
 
+// The checks every shown line meets, a verse's or a heading's.
+function checkLine(where: string, text: string): void {
+  if (/¶/.test(text)) fail(`${where}: a paragraph sign is left`);
+  if (/\p{Ll}\p{Lu}/u.test(text)) fail(`${where}: a word runs into the next`);
+  if (/[.!?;:,)”]\p{L}/u.test(text)) fail(`${where}: a word is still glued to the sentence before it`);
+  if (/\n[”’)?!.,;:]/.test(text)) fail(`${where}: a line still starts with a closing mark`);
+  if (/\s[”’)?!.,;:]/.test(text)) fail(`${where}: a space is still before a closing mark`);
+  if (/ {2}|\n\n|^\s|\s$/.test(text)) fail(`${where}: stray whitespace`);
+  for (const char of text) {
+    if (!/[\p{L}\p{N}\s]/u.test(char) && !BSB_MARKS.includes(char)) {
+      otherMarks.set(char, (otherMarks.get(char) ?? 0) + 1);
+    }
+  }
+}
+
+if (whole.translation?.id !== serviceId) fail(`the download is not ${serviceId}`);
 if (whole.books.length !== BSB_BOOKS.length) fail(`${whole.books.length} books, the table has ${BSB_BOOKS.length}`);
 
 for (const book of whole.books) {
@@ -49,42 +78,58 @@ for (const book of whole.books) {
   for (const entry of list) {
     const chapter = entry.chapter as Json & { number: number; content: Json[] };
     chapters += 1;
-    const parsed = parseChapter({ translation: { id: "BSB" }, book: { id }, chapter }, known.id, chapter.number);
-    if (!parsed) {
-      fail(`${id} ${chapter.number}: the chapter did not parse`);
+    const json = serviceChapter(code, known.id, chapter);
+    const parsed = parseChapter(json, serviceId, known.id, chapter.number);
+    const built = buildChapter(code, known.id, chapter.number, json);
+    if (!parsed || !built.ok) {
+      fail(`${id} ${chapter.number}: the chapter did not build (${built.ok ? "unparsed" : built.why})`);
       continue;
     }
-    if (parsed.size !== entry.numberOfVerses) {
-      fail(`${id} ${chapter.number}: ${parsed.size} verses, numberOfVerses says ${entry.numberOfVerses}`);
+    glued += built.glued;
+    signs += built.signs;
+    const numbered = chapter.content.filter((item) => item.type === "verse").length;
+    if (numbered !== entry.numberOfVerses) {
+      fail(`${id} ${chapter.number}: ${numbered} verses numbered, numberOfVerses says ${entry.numberOfVerses}`);
     }
+    empty += numbered - parsed.size;
     const highest = Math.max(...parsed.keys());
     if (highest !== parsed.size) gaps.push(`${id} ${chapter.number}`);
 
-    for (const item of chapter.content) {
-      if (item.type !== "verse") continue;
-      const ref = `${id} ${chapter.number}:${item.number}`;
-      const raw = String(item.text);
-      const tidy = tidyVerse(raw);
+    for (const block of built.blocks) {
+      if (block.type === "heading") checkLine(`${id} ${chapter.number} heading`, block.text);
+      if (block.type !== "verse") continue;
+      const where = `${id} ${chapter.number}:${block.number}`;
       verses += 1;
+      longest = Math.max(longest, block.text.length);
+      checkLine(where, block.text);
+      if (tidyVerse(block.text) !== block.text) fail(`${where}: the repair is not stable`);
+    }
+    // The repair itself changes only whitespace: every letter and mark of the service's text (its paragraph sign aside).
+    for (const item of chapter.content) {
+      if (item.type !== "verse" || typeof item.text !== "string") continue;
+      const raw = item.text.replace(/^\s*¶\s*/, "");
+      const tidy = tidyVerse(raw);
       if (tidy !== raw) repaired += 1;
-      if (strip(tidy) !== strip(raw)) fail(`${ref}: the repair changed a letter or a mark`);
-      if (tidy === "") fail(`${ref}: empty`);
-      if (/[.!?;:,)”]\p{L}/u.test(tidy)) fail(`${ref}: a word is still glued to the sentence before it`);
-      if (/\n[”’)?!.,;:]/.test(tidy)) fail(`${ref}: a line still starts with a closing mark`);
-      if (/\s[”’)?!.,;:]/.test(tidy)) fail(`${ref}: a space is still before a closing mark`);
-      if (/ {2}|\n\n|^\s|\s$/.test(tidy)) fail(`${ref}: stray whitespace`);
-      longest = Math.max(longest, tidy.length);
-      if (tidyVerse(tidy) !== tidy) fail(`${ref}: the repair is not stable`);
+      if (strip(tidy) !== strip(raw)) {
+        fail(`${id} ${chapter.number}:${item.number}: the repair changed a letter or a mark`);
+      }
     }
   }
 }
 
-const expected = Number((whole.translation as Json).totalNumberOfVerses);
-if (verses !== expected) fail(`${verses} verses read, the translation says ${expected}`);
-if (chapters !== Number((whole.translation as Json).totalNumberOfChapters)) fail(`${chapters} chapters read`);
+if (verses + empty !== Number(whole.translation.totalNumberOfVerses)) {
+  fail(`${verses + empty} verses numbered, the translation says ${whole.translation.totalNumberOfVerses}`);
+}
+if (chapters !== Number(whole.translation.totalNumberOfChapters)) fail(`${chapters} chapters read`);
 
-console.log(`${whole.books.length} books, ${chapters} chapters, ${verses} verses read`);
-console.log(`${repaired} verses had whitespace repaired; the longest verse is ${longest} characters`);
+const marks = [...otherMarks.entries()].map(([char, count]) => `${JSON.stringify(char)} ${count}`).join(", ");
+console.log(
+  `${code}: ${whole.books.length} books, ${chapters} chapters, ${verses} verses with text, ${empty} numbered and empty`,
+);
+console.log(
+  `${repaired} verses had whitespace repaired (${glued} words run into the next), ${signs} paragraph signs dropped`,
+);
+console.log(`the longest verse is ${longest} characters; marks beyond the BSB's: ${marks === "" ? "none" : marks}`);
 console.log(`${gaps.length} chapters leave verse numbers out: ${gaps.join(", ")}`);
 console.log(problems === 0 ? "every check passed" : `${problems} problem(s)`);
 Deno.exit(problems === 0 ? 0 : 1);

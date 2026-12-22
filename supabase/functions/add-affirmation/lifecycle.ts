@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { AppError } from "../_shared/errors.ts";
-import type { TimeSlot } from "../process-entry/contracts.ts";
+import type { BibleTranslation, TimeSlot } from "../process-entry/contracts.ts";
 import { type AffirmationRow, dbFailure } from "../process-entry/lifecycle.ts";
 
 // Every database call of add-affirmation that process-entry and confirm-scripture do not already have. The service-role client
@@ -17,6 +17,8 @@ export type NewAffirmation = {
   affirmation_text: string;
   verse_reference: string | null;
   verse_text: string | null;
+  // Prompt 43b: the verse's translation, the reflection's (the column's default, the BSB, with no verse).
+  verse_translation: BibleTranslation;
 };
 
 // Inserts the one new affirmation and answers the row as the database wrote it. A position already taken (two requests at

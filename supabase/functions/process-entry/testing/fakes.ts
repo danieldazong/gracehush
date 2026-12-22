@@ -1,7 +1,10 @@
 import { exportJWK, exportPKCS8, generateKeyPair, jwtVerify, SignJWT } from "jose";
 
 import { PLAN_CATALOG } from "../../_shared/plans/catalog.ts";
-import { bibleTiming, clearChapterCache } from "../../_shared/bible/helloao.ts";
+import { buildBookFile } from "../../_shared/bible/bookFile.ts";
+import { bookById, type UsfmBookId } from "../../_shared/bible/books.ts";
+import { buildChapter, serviceChapter } from "../../_shared/bible/build.ts";
+import { clearBibleStore, storeTiming } from "../../_shared/bible/store.ts";
 import { pushTiming } from "../../_shared/push/expo.ts";
 import { clearTokenCache } from "../../_shared/tts/googleAuth.ts";
 import { ttsTiming } from "../../_shared/tts/synthesize.ts";
@@ -10,10 +13,12 @@ import { REPORTS } from "../../_shared/groups/constants.ts";
 import { listenSpeechTiming } from "../../_shared/voice/constants.ts";
 import { VOICE_KEYS, type VoiceKey, VOICES } from "../../_shared/voice/voices.ts";
 import { speechTiming } from "../constants.ts";
+import type { BibleBlock, BibleTranslation } from "../contracts.ts";
 import type { EntryRow } from "../lifecycle.ts";
 
-// An offline world for the tests: a stand-in for Clerk's key set, Gemini, the Bible API, Google (its token endpoint and
-// Text-to-Speech), PostgREST and Storage that is installed as `globalThis.fetch`. The real handler, the real jose and the
+// An offline world for the tests: a stand-in for Clerk's key set, Gemini, Google (its token endpoint and Text-to-Speech),
+// PostgREST and Storage (with the Bible's own bucket, prompt 43b) that is installed as `globalThis.fetch`. It refuses every
+// host it does not serve, so a function that reads an outside Bible service fails here. The real handler, the real jose and the
 // real supabase-js run unchanged on top of it, so a test sees the same requests the hosted function would send.
 //
 // The fake database enforces what the migrations enforce for these tables (check constraints, the unique keys, the foreign
@@ -23,9 +28,6 @@ import type { EntryRow } from "../lifecycle.ts";
 export const ISSUER = "https://clerk.test";
 export const SUPABASE_URL = "https://project.supabase.test";
 export const GEMINI_HOST = "generativelanguage.googleapis.com";
-export const BIBLE_HOST = "bible.helloao.org";
-// The Bible service's recorded narrations (prompt 46): the host its chapter answers link to.
-export const NARRATION_HOST = "audio.bible.helloao.org";
 export const GOOGLE_TOKEN_HOST = "oauth2.googleapis.com";
 export const GOOGLE_TTS_HOST = "texttospeech.googleapis.com";
 export const REVENUECAT_HOST = "api.revenuecat.com";
@@ -110,9 +112,10 @@ export const SPEECH_VOICE = "en-US-Chirp3-HD-Aoede";
 export const SPEECH_EMAIL = SPEECH_ACCOUNT.account.clientEmail;
 const SPEECH_NAMES = ["GOOGLE_TTS_CREDENTIALS_B64", "TTS_VOICE_NAME", "TTS_SPEAKING_RATE"];
 
-// Listening to a plan's readings (prompt 46): off in a fresh world; bibleAudioOn() turns it on, with or without the recorded
-// narration. The names are cleared with the speech secrets and put back with them. The bible-audio bucket takes 25 MiB a file.
-const AUDIO_NAMES = ["BIBLE_AUDIO_ENABLED", "BIBLE_AUDIO_RECORDED", "BIBLE_AUDIO_NARRATOR"];
+// Listening to a plan's readings (prompt 46) and the four translations (prompt 43b): off in a fresh world; bibleAudioOn() and
+// bibleTranslationsOn() turn them on. The names are cleared with the speech secrets and put back with them. The bible-audio
+// bucket takes 25 MiB a file.
+const AUDIO_NAMES = ["BIBLE_AUDIO_ENABLED", "BIBLE_TRANSLATIONS_ENABLED"];
 export const BIBLE_AUDIO_MAX_BYTES = 26_214_400;
 
 // The Sign in with Apple secrets of the test world (step 35). They are off in a fresh world: appleOn(world) sets them. The two
@@ -143,8 +146,12 @@ export const VOICE_TEST = {
   agents: Object.fromEntries(VOICE_KEYS.map((key) => [key, `agent_test_${key}`])) as Record<VoiceKey, string>,
 };
 
-// What the Bible API answers for one chapter, keyed "PHP/4". A chapter with no entry is served from the real chapters in
-// _shared/bible/fixtures (404 when there is no fixture for it).
+// The bible-text bucket (prompt 43b). A book's file is built on request by the build's own functions (_shared/bible/build.ts and
+// bookFile.ts) from the chapters in _shared/bible/fixtures as the Bible service served them (the BSB's at the folder's top, the
+// other translations' in a folder of their code), each other chapter a one-verse stand-in. world.bible overrides one chapter,
+// keyed "PHP/4" for the BSB and "KJV:JHN/3" for another translation: a chapter in the service's shape (json) is built into the
+// book, and one the build refuses makes the whole file broken; a status, a network failure or a hang is what the whole book's
+// download meets (a 404 is a file that is not there).
 export type BibleReply =
   | { kind: "status"; status: number }
   | { kind: "json"; body: unknown }
@@ -201,7 +208,12 @@ const ENTRY_DEFAULTS = (): Row => ({
   help_line: null,
   // Prompt 42 (supabase/migrations/20261216120000_prayers_of_their_own.sql): when a prayer was saved, null on every other entry.
   prayed_at: null,
+  // Prompt 43b (supabase/migrations/20261221120000_bible_translations.sql): the translation the passage was made in.
+  scripture_translation: "BSB",
 });
+
+// The four codes the migration's checks accept (prompt 43b), written out as the migration writes them.
+const TRANSLATION_CODES = ["BSB", "KJV", "WEB", "ASV"];
 
 const COLUMNS: Record<string, string[]> = {
   users_profile: [
@@ -219,6 +231,8 @@ const COLUMNS: Record<string, string[]> = {
     // Prompt 50 and 50b: the person's first strike (an automatic action against them, report_in_group) and its group.
     "groups_upheld_at",
     "groups_upheld_group",
+    // Prompt 43b: the Bible translation the person chose in the Bible tab, one of four codes.
+    "bible_translation",
   ],
   journal_entries: ["id", "user_id", "created_at", "updated_at", ...Object.keys(ENTRY_DEFAULTS())],
   daily_affirmations: [
@@ -237,6 +251,8 @@ const COLUMNS: Record<string, string[]> = {
     "verse_text",
     // 2026-11-09 (more affirmations).
     "position",
+    // Prompt 43b: the translation the verse was made in.
+    "verse_translation",
   ],
   deleted_devotionals: ["entry_id", "user_id", "made_at", "deleted_at"],
   // Prompt 45 (supabase/migrations/20261217130000_reading_plans.sql): a person's reading plans and their ticks.
@@ -403,7 +419,9 @@ export type World = {
   kindnessCalls: Recorded[];
   kindnessQueue: GeminiReply[];
   bible: Map<string, BibleReply>;
+  // Every download of a book's file from the bible-text bucket, and files that replace a built one by name ("BSB-JHN.json").
   bibleCalls: Recorded[];
+  bibleTextFiles: Map<string, Uint8Array>;
   // Google, for the speech step (step 22). A token request is answered with a fresh token ("ya29.test-1", "-2"...) unless
   // tokenQueue holds a reply, and a synthesize request with FIXTURE_WAV unless ttsQueue does.
   tokenCalls: Recorded[];
@@ -527,13 +545,9 @@ export type World = {
   plans: Map<string, Uint8Array>;
   planDownloads: string[];
   // Listening (prompt 46): the private bible-audio bucket (the files by path, and every file read-bible-audio stored, as
-  // storage-js sent it), and the Bible service's recorded narrations: the MP3 bytes by the link's path, every request for one,
-  // and queued replies that answer first (a 503, a network failure, a hang).
+  // storage-js sent it).
   bibleAudio: Map<string, Uint8Array>;
   bibleAudioUploads: { path: string; contentType: string; upsert: boolean }[];
-  narrations: Map<string, Uint8Array>;
-  narrationCalls: Recorded[];
-  narrationQueue: GeminiReply[];
   // ElevenLabs (step 39): the three calls the voice functions make, each with the workspace's API key in xi-api-key (anything
   // else is a 401). GET /v1/convai/conversation/token?agent_id= answers a fresh one-time token for an agent the workspace has
   // (elevenAgents) and 404 for any other; GET /v1/convai/conversations?agent_id= lists that agent's talks from elevenTalks, in
@@ -639,6 +653,9 @@ function check(table: string, row: Row, world: World, inserting = true): void {
     if (row.scripture_verified === true && (row.scripture_reference === null || row.scripture_text === null)) {
       fail("23514", "scripture_verified_check");
     }
+    if (!TRANSLATION_CODES.includes(String(row.scripture_translation))) {
+      fail("23514", "journal_entries_scripture_translation_check");
+    }
     if (!world.users.some((user) => user.id === row.user_id)) fail("23503", "journal_entries_user_id_fkey");
     const clash = world.entries.some((other) =>
       other.id !== row.id && row.client_entry_id !== null &&
@@ -675,6 +692,9 @@ function check(table: string, row: Row, world: World, inserting = true): void {
     const reference = row.verse_reference ?? null;
     const verse = row.verse_text ?? null;
     if ((reference === null) !== (verse === null)) fail("23514", "affirmation_verse_pair");
+    if (!TRANSLATION_CODES.includes(String(row.verse_translation))) {
+      fail("23514", "daily_affirmations_verse_translation_check");
+    }
     if (
       typeof verse === "string" &&
       (verse.length === 0 || verse.length > 200 || String(reference).length === 0 || String(reference).length > 60)
@@ -795,6 +815,10 @@ function checkGroups(
   if (table === "users_profile") {
     if ((row.group_name ?? null) !== null && !text(row.group_name, 1, 40)) {
       fail("23514", "users_profile_group_name_check");
+    }
+    // Prompt 43b: one of the four codes.
+    if (!TRANSLATION_CODES.includes(String(row.bible_translation))) {
+      fail("23514", "users_profile_bible_translation_check");
     }
   }
   if (table === "reading_journeys") {
@@ -2018,6 +2042,7 @@ function rest(world: World, table: string, request: Recorded): Response {
           groups_barred_at: null,
           groups_upheld_at: null,
           groups_upheld_group: null,
+          bible_translation: "BSB",
           ...record,
         };
       } else if (table === "journal_entries") {
@@ -2095,6 +2120,7 @@ function rest(world: World, table: string, request: Recorded): Response {
           is_favorite: false,
           scheduled_for: null,
           created_at: now,
+          verse_translation: "BSB",
           ...record,
         };
         // The migration's trigger (2026-11-09): a row inserted with no position takes the next one of its entry, so the rows the
@@ -2486,14 +2512,66 @@ function uploadBibleAudio(world: World, path: string, headers: Headers, bytes: U
   return jsonResponse(200, { Id: crypto.randomUUID(), Key: `bible-audio/${path}` });
 }
 
-// The real chapter from _shared/bible/fixtures, or a 404 when there is none (the API answers 404 for a chapter it lacks).
-function bibleFixture(key: string): BibleReply {
+// A chapter as the Bible service served it, from _shared/bible/fixtures (the BSB's at the folder's top, another translation's in
+// the folder of its code), or null when there is none.
+function fixtureChapter(translation: BibleTranslation, book: UsfmBookId, chapter: number): unknown {
+  const folder = translation === "BSB" ? "" : `${translation}/`;
   try {
-    const path = new URL(`../../_shared/bible/fixtures/${key.replace("/", "_")}.simple.json`, import.meta.url);
-    return { kind: "json", body: JSON.parse(Deno.readTextFileSync(path)) };
+    const path = new URL(`../../_shared/bible/fixtures/${folder}${book}_${chapter}.simple.json`, import.meta.url);
+    return JSON.parse(Deno.readTextFileSync(path));
   } catch {
-    return { kind: "status", status: 404 };
+    return null;
   }
+}
+
+// A chapter no fixture holds: one verse, in the service's shape, so every book has every chapter.
+function standInChapter(translation: BibleTranslation, book: UsfmBookId, chapter: number): unknown {
+  return serviceChapter(translation, book, {
+    number: chapter,
+    content: [{ type: "verse", number: 1, text: `The first verse of ${book} ${chapter}.` }],
+  });
+}
+
+const BOOK_FILE = /^(BSB|KJV|WEB|ASV)-([1-3A-Z][A-Z0-9]{2})\.json$/;
+
+// GET /storage/v1/object/bible-text/{code}-{BOOK}.json: a book's file, built from the fixtures by the build's own functions
+// (BibleReply above), or a file a test put in its place, or what a test made the download meet. Storage answers a file that is
+// not there with a 400 whose body says 404.
+async function bibleTextFile(world: World, name: string, request: Request): Promise<Response> {
+  const notThere = () => jsonResponse(400, { statusCode: "404", error: "not_found", message: "Object not found" });
+  const fileResponse = (bytes: Uint8Array) =>
+    new Response(new Uint8Array(bytes), { status: 200, headers: { "Content-Type": "application/json" } });
+  const replaced = world.bibleTextFiles.get(name);
+  if (replaced !== undefined) return fileResponse(replaced);
+  const match = BOOK_FILE.exec(name);
+  const book = match === null ? null : bookById(match[2]);
+  if (match === null || book === null) return notThere();
+  const translation = match[1] as BibleTranslation;
+  const prefix = translation === "BSB" ? "" : `${translation}:`;
+  const chapters: BibleBlock[][] = [];
+  for (let chapter = 1; chapter <= book.chapters; chapter += 1) {
+    const reply = world.bible.get(`${prefix}${book.id}/${chapter}`);
+    if (reply !== undefined && reply.kind !== "json") {
+      if (reply.kind === "network") throw new TypeError("network down");
+      if (reply.kind === "hang") {
+        return await new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }
+      if (reply.status === 404) return notThere();
+      return jsonResponse(reply.status, {
+        statusCode: String(reply.status),
+        error: "Internal",
+        message: "Storage is busy",
+      });
+    }
+    const json = reply?.body ?? fixtureChapter(translation, book.id, chapter) ??
+      standInChapter(translation, book.id, chapter);
+    const built = buildChapter(translation, book.id, chapter, json);
+    if (!built.ok) return fileResponse(new TextEncoder().encode(JSON.stringify({ broken: built.why })));
+    chapters.push(built.blocks);
+  }
+  return fileResponse(new TextEncoder().encode(JSON.stringify(buildBookFile(translation, book.id, chapters))));
 }
 
 // storage-js remove(): DELETE /object/{bucket} with { prefixes }. Storage answers with the objects it removed; a path that is not
@@ -2722,14 +2800,15 @@ export function installWorld(): World {
   }
   const originalLog = console.log;
   const originalRuntime = (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
-  const savedBibleTiming = { ...bibleTiming };
+  const savedStoreTiming = { ...storeTiming };
   // Prompt 48: a request to Expo is cut off after 300 milliseconds here, not five seconds, and the access token is unset.
   const savedPushTiming = { ...pushTiming };
   pushTiming.requestMs = 300;
   saved.EXPO_ACCESS_TOKEN = Deno.env.get("EXPO_ACCESS_TOKEN");
   Deno.env.delete("EXPO_ACCESS_TOKEN");
-  bibleTiming.retryDelayMs = 1;
-  bibleTiming.requestTimeoutMs = 300;
+  // A book's download is cut off after 300 milliseconds here, not five seconds, and tried again after one.
+  storeTiming.retryDelayMs = 1;
+  storeTiming.downloadTimeoutMs = 300;
   // A busy Google is tried again after a millisecond here, not a second. A test that shortens the speech budget gets it
   // back as it was when the world is restored.
   const savedTtsTiming = { ...ttsTiming };
@@ -2738,7 +2817,7 @@ export function installWorld(): World {
   ttsTiming.retryPauseMs = 1;
   // A Listen reading's item not saved yet is tried again after 20 milliseconds here, for at most 400 (a second, for 15, live).
   Object.assign(listenSpeechTiming, { deleteEveryMs: 20, deleteForMs: 400 });
-  clearChapterCache();
+  clearBibleStore();
   clearTokenCache();
   let googleTokens = 0;
 
@@ -2761,6 +2840,7 @@ export function installWorld(): World {
     kindnessQueue: [],
     bible: new Map(),
     bibleCalls: [],
+    bibleTextFiles: new Map(),
     tokenCalls: [],
     tokenQueue: [],
     ttsCalls: [],
@@ -2833,9 +2913,6 @@ export function installWorld(): World {
     planDownloads: [],
     bibleAudio: new Map(),
     bibleAudioUploads: [],
-    narrations: new Map(),
-    narrationCalls: [],
-    narrationQueue: [],
     elevenAgents: new Set(),
     elevenTalks: [],
     elevenDeleteFails: new Set(),
@@ -2887,6 +2964,7 @@ export function installWorld(): World {
           groups_barred_at: null,
           groups_upheld_at: null,
           groups_upheld_group: null,
+          bible_translation: "BSB",
         });
       }
     },
@@ -2902,12 +2980,12 @@ export function installWorld(): World {
       console.log = originalLog;
       if (originalRuntime === undefined) delete (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
       else (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime = originalRuntime;
-      Object.assign(bibleTiming, savedBibleTiming);
+      Object.assign(storeTiming, savedStoreTiming);
       Object.assign(pushTiming, savedPushTiming);
       Object.assign(ttsTiming, savedTtsTiming);
       Object.assign(speechTiming, savedSpeechTiming);
       Object.assign(listenSpeechTiming, savedListenTiming);
-      clearChapterCache();
+      clearBibleStore();
       clearTokenCache();
       for (const [name, value] of Object.entries(saved)) {
         if (value === undefined) Deno.env.delete(name);
@@ -3026,30 +3104,18 @@ export function installWorld(): World {
       });
     }
 
-    // A chapter's recorded narration (prompt 46): the MP3 at the link the chapter answer gave, or 404.
-    if (url.host === NARRATION_HOST) {
-      world.narrationCalls.push(recorded);
-      const queued = world.narrationQueue.shift();
-      if (queued) return await play(queued, request);
-      const bytes = world.narrations.get(url.pathname);
-      return bytes
-        ? new Response(new Uint8Array(bytes), { status: 200, headers: { "Content-Type": "audio/mpeg" } })
-        : new Response("not found", { status: 404 });
-    }
-
-    if (url.host === BIBLE_HOST) {
+    // The private bible-text bucket (prompt 43b): the store downloads a book's file with the service role. Counted in
+    // bibleCalls only, as the Bible service's reads were, so world.requests still holds only what is about the person.
+    if (
+      url.origin === SUPABASE_URL && url.pathname.startsWith("/storage/v1/object/bible-text/") &&
+      request.method === "GET"
+    ) {
       world.bibleCalls.push(recorded);
-      const key = url.pathname.slice("/api/BSB/".length, -".simple.json".length);
-      const reply = world.bible.get(key) ?? bibleFixture(key);
-      if (reply.kind === "network") throw new TypeError("network down");
-      if (reply.kind === "hang") {
-        return await new Promise<Response>((_resolve, reject) => {
-          request.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-        });
-      }
-      return reply.kind === "status"
-        ? new Response("Bible API error", { status: reply.status })
-        : jsonResponse(200, reply.body);
+      return await bibleTextFile(
+        world,
+        decodeURIComponent(url.pathname.slice("/storage/v1/object/bible-text/".length)),
+        request,
+      );
     }
 
     if (url.origin === SUPABASE_URL) {
@@ -3254,13 +3320,14 @@ export function speechOn(world: World): void {
   clearTokenCache();
 }
 
-// Listening to a plan's readings (prompt 46): the server's switch on, and the recorded narration on with its narrator when asked.
-export function bibleAudioOn(options: { recorded?: boolean; narrator?: string } = {}): void {
+// Listening to a plan's readings (prompt 46): the server's switch on.
+export function bibleAudioOn(): void {
   Deno.env.set("BIBLE_AUDIO_ENABLED", "true");
-  if (options.recorded) Deno.env.set("BIBLE_AUDIO_RECORDED", "true");
-  else Deno.env.delete("BIBLE_AUDIO_RECORDED");
-  if (options.narrator !== undefined) Deno.env.set("BIBLE_AUDIO_NARRATOR", options.narrator);
-  else Deno.env.delete("BIBLE_AUDIO_NARRATOR");
+}
+
+// The four translations (prompt 43b): the server's switch on.
+export function bibleTranslationsOn(): void {
+  Deno.env.set("BIBLE_TRANSLATIONS_ENABLED", "true");
 }
 
 // A finished reflection of this user, as process-entry leaves one: ready, with its devotional and no audio. Pass fields to

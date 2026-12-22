@@ -1,5 +1,6 @@
-// The pastoral tone's evaluation (step 32), against the real Gemini API, the real Bible API and, with --speak or --speak-ids,
-// the real Text-to-Speech. It is not a test and it never runs in CI or on a deploy: it needs a key and it spends a little of it
+// The pastoral tone's evaluation (step 32), against the real Gemini API, the Bible GraceHush keeps (read from the built files on
+// this machine, prompt 43b: --bible <folder>, the repo's bible-text/ by default) and, with --speak or --speak-ids, the real
+// Text-to-Speech. It is not a test and it never runs in CI or on a deploy: it needs a key and it spends a little of it
 // (about a dollar for a full run). Run it after ANY change to the reflection's instruction (prompt.ts) or its model, with the
 // crisis evaluation (_shared/safety/eval/run_eval.ts) beside it.
 //
@@ -52,6 +53,7 @@
 // tone-eval/ at the repo root (git ignores it): out/{promptVersion}/{model}/{id}.json, runs/{time}.txt (the tables) and
 // review-sheet.md (ten reflections for a pastor or a trusted reader). The entries are made up; none is a real person's.
 import { hydrateScripture } from "../../_shared/bible/hydrate.ts";
+import { setBibleSource } from "../../_shared/bible/store.ts";
 import { formatReference } from "../../_shared/bible/reference.ts";
 import { AppError } from "../../_shared/errors.ts";
 import { readTtsConfig } from "../../_shared/tts/config.ts";
@@ -115,6 +117,8 @@ const option = (name: string): string | undefined => {
   const at = args.indexOf(name);
   return at >= 0 ? args[at + 1] : undefined;
 };
+// The Bible's book files on this machine (build_text.ts), read in the BSB as the reflections are chosen.
+setBibleSource(option("--bible") ?? "bible-text");
 const models = (option("--models") ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 const grader = option("--grader")?.trim() ?? "";
 const only = option("--only")?.split(",");
@@ -608,7 +612,7 @@ type Verses = (AffirmationVerse | null)[] | null;
 // gets only the opening mark it lacks. Kept here because the evaluation cannot import the app's module.
 function shownVerse(verse: AffirmationVerse): string {
   const text = flowText(verse.text);
-  if (!/[“”]/.test(text)) return `“${text}” — ${verse.reference} BSB`;
+  if (!/[“”]/.test(text)) return `“${text}” — ${verse.reference} ${verse.translation}`;
   let missingOpens = 0;
   let missingCloses = 0;
   for (const char of text) {
@@ -618,7 +622,7 @@ function shownVerse(verse: AffirmationVerse): string {
       else missingOpens += 1;
     }
   }
-  return `${"“".repeat(missingOpens)}${text}${"”".repeat(missingCloses)} — ${verse.reference} BSB`;
+  return `${"“".repeat(missingOpens)}${text}${"”".repeat(missingCloses)} — ${verse.reference} ${verse.translation}`;
 }
 
 async function grade(entry: string, reflection: Gradable, passage: Passage, shown: string, verses: Verses = null) {
@@ -759,7 +763,7 @@ type Result = {
 };
 
 async function passageOf(reflection: ReadyReflection): Promise<Passage> {
-  const found = await hydrateScripture(reflection.scripture);
+  const found = await hydrateScripture(reflection.scripture, "BSB");
   if (found.status === "verified") return { reference: found.reference, status: "verified", text: found.text };
   return { reference: found.reference, status: found.status, text: null };
 }
@@ -844,6 +848,7 @@ async function runCase(model: string, version: Version, item: Case): Promise<Res
         gemini: { apiKey, model, thinkingLevel: "low" },
         deadlineAt: Date.now() + GEMINI_DEADLINE_MS,
         stats: made.stats,
+        translation: "BSB",
       });
       result.verses = versesFound.verses;
       result.versesReplaced = versesFound.replaced;

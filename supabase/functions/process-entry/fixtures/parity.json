@@ -18,6 +18,7 @@
       "scripture_reference": "Philippians 4:6–7",
       "scripture_text": null,
       "scripture_verified": false,
+      "scripture_translation": "BSB",
       "devotional_title": "Peace in the Waiting",
       "validation_line": "Work has kept you anxious all week, and rest still won’t come.",
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -45,7 +46,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
@@ -59,7 +61,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
@@ -73,7 +76,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       }
     ],
     "expected": {
@@ -171,6 +175,7 @@
       "scripture_reference": "Philippians 4:6–7",
       "scripture_text": "Do not be anxious about anything.",
       "scripture_verified": true,
+      "scripture_translation": "KJV",
       "devotional_title": "Peace in the Waiting",
       "validation_line": "Your interview is tomorrow and the car broke down, and that is real.",
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -198,7 +203,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": "Psalm 46:1",
-        "verse_text": "God is our refuge and strength,\nan ever-present help in times of trouble."
+        "verse_text": "God is our refuge and strength,\nan ever-present help in times of trouble.",
+        "verse_translation": "KJV"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
@@ -212,7 +218,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "KJV"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
@@ -226,7 +233,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "KJV"
       }
     ],
     "expected": {
@@ -246,7 +254,7 @@
         "scripture": {
           "reference": "Philippians 4:6–7",
           "text": "Do not be anxious about anything.",
-          "translation": "BSB",
+          "translation": "KJV",
           "verified": true
         },
         "devotional": {
@@ -272,7 +280,8 @@
           "isFavorite": true,
           "verse": {
             "reference": "Psalm 46:1",
-            "text": "God is our refuge and strength,\nan ever-present help in times of trouble."
+            "text": "God is our refuge and strength,\nan ever-present help in times of trouble.",
+            "translation": "KJV"
           }
         },
         {
@@ -317,6 +326,7 @@
       "scripture_reference": null,
       "scripture_text": null,
       "scripture_verified": false,
+      "scripture_translation": "BSB",
       "devotional_title": null,
       "validation_line": null,
       "devotional_script": null,
@@ -374,6 +384,7 @@
       "scripture_reference": null,
       "scripture_text": null,
       "scripture_verified": false,
+      "scripture_translation": "BSB",
       "devotional_title": null,
       "validation_line": null,
       "devotional_script": null,
@@ -431,6 +442,7 @@
       "scripture_reference": "Philippians 4:6–7",
       "scripture_text": null,
       "scripture_verified": false,
+      "scripture_translation": "BSB",
       "devotional_title": "Peace in the Waiting",
       "validation_line": null,
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -458,7 +470,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
@@ -472,7 +485,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
@@ -486,7 +500,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       }
     ],
     "expected": {
@@ -584,6 +599,7 @@
       "scripture_reference": "Philippians 4:6–7",
       "scripture_text": "words that were never confirmed",
       "scripture_verified": false,
+      "scripture_translation": "BSB",
       "devotional_title": "Peace in the Waiting",
       "validation_line": null,
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -611,7 +627,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
@@ -625,7 +642,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
@@ -639,7 +657,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       }
     ],
     "expected": {
@@ -728,6 +747,7 @@
       "scripture_reference": "Philippians 4:6–7",
       "scripture_text": null,
       "scripture_verified": false,
+      "scripture_translation": "NIV",
       "devotional_title": "Peace in the Waiting",
       "validation_line": null,
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -755,7 +775,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": "Psalm 46:1",
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "NIV"
       }
     ],
     "expected": {
@@ -834,6 +855,7 @@
       "scripture_reference": "Philippians 4:6–7",
       "scripture_text": "Do not be anxious about anything.",
       "scripture_verified": true,
+      "scripture_translation": "BSB",
       "devotional_title": "Peace in the Waiting",
       "validation_line": "Your interview is tomorrow and the car broke down, and that is real.",
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -861,7 +883,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aff-heavy-2",
@@ -875,7 +898,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aff-heavy-3",
@@ -889,7 +913,8 @@
         "scheduled_for": null,
         "created_at": "2026-10-22T10:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       }
     ],
     "expected": {
@@ -978,6 +1003,7 @@
       "scripture_reference": null,
       "scripture_text": null,
       "scripture_verified": false,
+      "scripture_translation": "BSB",
       "devotional_title": null,
       "validation_line": null,
       "devotional_script": null,
@@ -1046,6 +1072,7 @@
       "scripture_reference": "Philippians 4:6–7",
       "scripture_text": "Do not be anxious about anything.",
       "scripture_verified": true,
+      "scripture_translation": "BSB",
       "devotional_title": "Courage for Friday",
       "validation_line": "Friday’s interview has been on your mind all week.",
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -1073,7 +1100,8 @@
         "scheduled_for": null,
         "created_at": "2026-12-16T08:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aff-prayer-2",
@@ -1087,7 +1115,8 @@
         "scheduled_for": null,
         "created_at": "2026-12-16T08:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aff-prayer-3",
@@ -1101,7 +1130,8 @@
         "scheduled_for": null,
         "created_at": "2026-12-16T08:00:00.000Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       }
     ],
     "expected": {
@@ -1200,6 +1230,7 @@
       "scripture_reference": "Psalm 34:18",
       "scripture_text": null,
       "scripture_verified": false,
+      "scripture_translation": "BSB",
       "devotional_title": "You Are Not Alone Tonight",
       "validation_line": "This week has been heavy, and you said so.",
       "devotional_script": "First paragraph of the devotional.\n\nSecond paragraph of the devotional.",
@@ -1227,7 +1258,8 @@
         "scheduled_for": null,
         "created_at": "2026-12-15T22:40:00.180Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aff-heavy-prayer-2",
@@ -1241,7 +1273,8 @@
         "scheduled_for": null,
         "created_at": "2026-12-15T22:40:00.180Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       },
       {
         "id": "aff-heavy-prayer-3",
@@ -1255,7 +1288,8 @@
         "scheduled_for": null,
         "created_at": "2026-12-15T22:40:00.180Z",
         "verse_reference": null,
-        "verse_text": null
+        "verse_text": null,
+        "verse_translation": "BSB"
       }
     ],
     "expected": {

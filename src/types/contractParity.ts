@@ -51,6 +51,7 @@ export type ContractParity = [
   Expect<Same<App.Affirmation, Server.Affirmation>>,
   Expect<Same<App.AffirmationVerse, Server.AffirmationVerse>>,
   Expect<Same<App.Prayer, Server.Prayer>>,
+  Expect<Same<App.BibleTranslation, Server.BibleTranslation>>,
   Expect<Same<App.Scripture, Server.Scripture>>,
   Expect<Same<App.Devotional, Server.Devotional>>,
   Expect<Same<App.EmotionKey, Server.EmotionKey>>,

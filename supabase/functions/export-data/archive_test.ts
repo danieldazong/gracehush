@@ -173,7 +173,7 @@ Deno.test("json: every column but user_id, the audio paths replaced by the files
     "readingGroups",
     "groupRequests",
   ]);
-  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 7, "Africa/Lagos"]);
+  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 8, "Africa/Lagos"]);
   assertEquals(json.profile, profile("Africa/Lagos"));
   assertEquals(json.entries.map((row: { id: string }) => row.id), [ID_1, ID_2], "oldest first, as read");
   const [first, second] = json.entries;
@@ -381,7 +381,7 @@ Deno.test("markdown and json: a saved prayer is its name, the day it was saved, 
       md.indexOf("## My new job") < md.indexOf("## Entry\n"),
   );
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
-  assertEquals(json.schemaVersion, 7);
+  assertEquals(json.schemaVersion, 8);
   assertEquals(
     json.entries.map((
       row: { prayed_at: string | null; processing_status: string },
@@ -715,7 +715,7 @@ Deno.test("json and markdown: Scholar conversations, every column but user_id; i
   };
 
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
-  assertEquals(json.schemaVersion, 7);
+  assertEquals(json.schemaVersion, 8);
   assertEquals(json.conversations.map((row: { id: string }) => row.id), [ID_3, ID_4], "oldest first, as read");
   assertEquals(json.conversations[0].messages.length, 3);
   assert(!JSON.stringify(json.conversations).includes("user_id"));
@@ -748,4 +748,64 @@ Deno.test("json and markdown: Scholar conversations, every column but user_id; i
       "Scholar",
     ),
   );
+});
+
+Deno.test("translations (prompt 43b): each passage, verse and card names the translation it was made in, and an old one the BSB", () => {
+  const data: UserData = {
+    profile: { ...profile("UTC"), bible_translation: "KJV" },
+    entries: [
+      entry({
+        scripture_reference: "Psalm 23:1–3",
+        scripture_text: "The LORD is my shepherd; I shall not want.",
+        scripture_translation: "KJV",
+        affirmations: [
+          {
+            ...affirmation("morning", "God is your refuge", "Begin the day held."),
+            verse_reference: "Psalm 23:1",
+            verse_text: "The LORD is my shepherd;\nI shall lack nothing.",
+            verse_translation: "WEB",
+          },
+        ],
+      }),
+      // Made before 1.6: no translation named, so the BSB.
+      entry({ id: ID_2, created_at: "2026-10-28T08:46:00.000Z" }),
+    ],
+    conversations: [
+      conversation({}, [
+        scholarMessage({}),
+        scholarMessage({
+          role: "scholar",
+          input_type: null,
+          created_at: "2026-11-09T10:01:00.000Z",
+          content: {
+            blocks: [
+              {
+                type: "passage",
+                reference: "Psalm 23:1",
+                text: "Jehovah is my shepherd; I shall not want.",
+                translation: "ASV",
+              },
+              { type: "text", text: "A shepherd leads and guards." },
+              { type: "passage", reference: "Psalm 46:1", text: "God is our refuge and strength." },
+            ],
+          },
+        }),
+      ]),
+    ],
+    readingPlans: [],
+    readingGroups: [],
+    groupRequests: [],
+  };
+  const md = buildMarkdown(data, { exportedAt: EXPORTED, zone: "UTC" });
+  assert(md.includes("**Psalm 23:1–3 (KJV)**"), md);
+  assert(md.includes("(Psalm 23:1, WEB)"), md);
+  assert(md.includes("**Philippians 4:6–7 (BSB)**"), md);
+  assert(md.includes("**Psalm 23:1 (ASV)**"), md);
+  assert(md.includes("**Psalm 46:1 (BSB)**"), "a card saved before 1.6 is the BSB");
+  const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
+  assertEquals(json.schemaVersion, 8);
+  assertEquals(json.profile.bible_translation, "KJV");
+  const made = json.entries.find((row: { id: string }) => row.id === ID_1);
+  assertEquals(made.scripture_translation, "KJV");
+  assertEquals(made.affirmations[0].verse_translation, "WEB");
 });

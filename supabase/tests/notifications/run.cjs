@@ -330,13 +330,15 @@ async function planChecks() {
   });
 
   // Step 37: an affirmation with a verse is its headline in bold over the verse and its reference.
+  // Each verse names the translation it was made in (prompt 43b).
   const VERSES = {
-    morning: { reference: "Psalm 46:1", text: "God is our refuge and strength,\nan ever-present help in times of trouble." },
+    morning: { reference: "Psalm 46:1", text: "God is our refuge and strength,\nan ever-present help in times of trouble.", translation: "BSB" },
     afternoon: {
       reference: "Psalm 46:10",
       text: "“Be still and know that I am God;\nI will be exalted among the nations,\nI will be exalted over the earth.”",
+      translation: "BSB",
     },
-    evening: { reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want." },
+    evening: { reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want.", translation: "BSB" },
   };
   const versed = (slots = ["morning", "afternoon", "evening"]) => ({
     entryId: "entry-1",
@@ -358,11 +360,16 @@ async function planChecks() {
     dashed.affirmations[0].verse = {
       reference: "Psalm 27:1",
       text: "The LORD is my light and my salvation—\nwhom shall I fear?\nThe LORD is the stronghold of my life—\nwhom shall I dread?",
+      translation: "BSB",
     };
     assert.equal(
       p.planAffirmations(planInput({ source: dashed }))[0].body,
       "“The LORD is my light and my salvation—whom shall I fear? The LORD is the stronghold of my life—whom shall I dread?” — Psalm 27:1 BSB",
     );
+    // Prompt 43b: the code is the verse's own translation.
+    const kjv = versed(["morning"]);
+    kjv.affirmations[0].verse = { reference: "Psalm 23:1", text: "The LORD is my shepherd; I shall not want.", translation: "KJV" };
+    assert.equal(p.planAffirmations(planInput({ source: kjv }))[0].body, "“The LORD is my shepherd; I shall not want.” — Psalm 23:1 KJV");
     for (const item of p.planAffirmations(planInput({ source: versed() }))) {
       assert.ok(!item.body.includes("\n") && !item.title.includes("\n"), "one line each");
       assert.ok(!JSON.stringify(item).includes("longer words"), "the affirmation's text never goes into a notification");
@@ -377,7 +384,7 @@ async function planChecks() {
     assert.equal(mixed[1].body, "You are held this afternoon");
     // A half verse, or an empty one, is no verse.
     const half = versed();
-    half.affirmations[0].verse = { reference: "Psalm 46:1", text: "   " };
+    half.affirmations[0].verse = { reference: "Psalm 46:1", text: "   ", translation: "BSB" };
     assert.equal(p.planAffirmations(planInput({ source: half }))[0].title, "Morning affirmation");
     // The verse is part of what an identifier hashes, so a reflection that gains its verses replaces its notifications.
     const plain = p.planAffirmations(planInput()).map((item) => item.identifier);
@@ -580,12 +587,12 @@ async function deckChecks() {
     const base = W.affirmationsFor("entry-1");
     const words = deck().deckWordsOf([
       { ...base[0], headline: "   " },
-      { ...base[1], verse: { reference: "  ", text: "x" } },
-      { ...base[2], headline: "  Rest  ", verse: { reference: " Psalm 4:8 ", text: "In peace" } },
+      { ...base[1], verse: { reference: "  ", text: "x", translation: "BSB" } },
+      { ...base[2], headline: "  Rest  ", verse: { reference: " Psalm 4:8 ", text: "In peace", translation: "WEB" } },
     ]);
     assert.deepEqual(words.map((word) => word.id), ["entry-1-afternoon", "entry-1-evening"]);
     assert.equal(words[0].verse, null);
-    assert.deepEqual(words[1].verse, { reference: "Psalm 4:8", text: "In peace" });
+    assert.deepEqual(words[1].verse, { reference: "Psalm 4:8", text: "In peace", translation: "WEB" }, "with the translation it was made in");
     assert.equal(words[1].headline, "Rest");
     for (const word of words) assert.deepEqual(Object.keys(word).sort(), ["entryId", "headline", "id", "slot", "verse"], "nothing of the person's words");
     const skipped = dealFor({ reflections: [{ entryId: "empty", tier: "week", words: [] }, made("entry-a")] });

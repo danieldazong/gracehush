@@ -405,6 +405,13 @@ async function policyChecks() {
       // Prompt 46: a day's readings read aloud say the kind of voice alone, one of two words.
       ["reading_listen_started", {}],
       ["reading_listen_started", { voice: "elevenlabs" }],
+      // Prompt 43b: the narrators' recordings are gone, so a listen is always Google's voice.
+      ["reading_listen_started", { voice: "recorded" }],
+      // Prompt 43b: a translation is one of the four codes, never another or a name.
+      ["bible_translation_changed", { translation: "NIV" }],
+      ["bible_translation_changed", { translation: "King James Version" }],
+      ["bible_translation_changed", { translation: 3 }],
+      ["bible_translation_changed", {}],
     ];
     for (const [name, props] of dropped) assert.equal(sanitizeEvent(message(name, props)), null, `${name} ${JSON.stringify(props)}`);
     const kept = [
@@ -423,14 +430,21 @@ async function policyChecks() {
       ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "beginning" }],
       ["reading_day_completed", {}],
       ["reading_listen_started", { voice: "google" }],
-      ["reading_listen_started", { voice: "recorded" }],
       ["reading_group_created", {}],
       ["reading_group_joined", {}],
       ["group_post_sent", {}],
       ["encouragement_sent", {}],
       ["group_join_requested", {}],
+      ["bible_translation_changed", { translation: "BSB" }],
+      ["bible_translation_changed", { translation: "KJV" }],
+      ["bible_translation_changed", { translation: "WEB" }],
+      ["bible_translation_changed", { translation: "ASV" }],
     ];
     for (const [name, props] of kept) assert.notEqual(sanitizeEvent(message(name, props)), null, `${name} ${JSON.stringify(props)}`);
+    // Prompt 43b: the translation event keeps the code alone: never a book, a chapter or what is read.
+    const chose = sanitizeEvent(message("bible_translation_changed", { translation: "KJV", bookId: "JHN", chapter: 3 }));
+    assert.deepEqual(Object.keys(chose.properties).filter((key) => ["translation", "bookId", "chapter"].includes(key)), ["translation"]);
+    assert.equal(chose.properties.translation, "KJV");
     // Prompt 46: a property the catalog does not name is stripped, as on every event: the plan a person listens to never goes.
     const listen = sanitizeEvent(message("reading_listen_started", { voice: "google", plan: "traditional-order" }));
     assert.equal(listen.properties.voice, "google");
@@ -1293,8 +1307,8 @@ async function contractChecks() {
     // Step 39 added scholar_talk_started and scholar_talk_ended, 2026-11-20 acquisition_source_answered, prompt 42 prayer_saved
     // (entry_saved since prompt 44), prompt 45 reading_plan_started and reading_day_completed, prompt 46 reading_listen_started
     // and prompt 49 reading_plan_finished; prompt 47 reading_group_created, reading_group_joined and group_post_sent; prompt 48
-    // encouragement_sent; prompt 50 group_join_requested (33 in all).
-    assert.equal(names.length, 33, names.join(","));
+    // encouragement_sent; prompt 50 group_join_requested; prompt 43b bible_translation_changed (34 in all).
+    assert.equal(names.length, 34, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

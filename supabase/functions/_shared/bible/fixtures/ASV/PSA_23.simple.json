@@ -1,0 +1,132 @@
+{
+  "translation": {
+    "id": "eng_asv"
+  },
+  "book": {
+    "id": "PSA"
+  },
+  "numberOfVerses": 6,
+  "chapter": {
+    "number": 23,
+    "content": [
+      {
+        "type": "hebrew_subtitle",
+        "text": "A Psalm of David.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 1,
+        "text": "Jehovah is my shepherd; I shall not want.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 41,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 2,
+        "text": "He maketh me to lie down in green pastures;\nHe leadeth me beside still waters.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 43,
+            "level": 1
+          },
+          {
+            "start": 44,
+            "end": 78,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 3,
+        "text": "He restoreth my soul:\nHe guideth me in the paths of righteousness for his name’s sake.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 21,
+            "level": 1
+          },
+          {
+            "start": 22,
+            "end": 86,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 4,
+        "text": "Yea, though I walk through the valley of the shadow of death,\nI will fear no evil; for thou art with me;\nThy rod and thy staff, they comfort me.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 61,
+            "level": 1
+          },
+          {
+            "start": 62,
+            "end": 104,
+            "level": 1
+          },
+          {
+            "start": 105,
+            "end": 144,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 5,
+        "text": "Thou preparest a table before me in the presence of mine enemies:\nThou hast anointed my head with oil;\nMy cup runneth over.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 65,
+            "level": 1
+          },
+          {
+            "start": 66,
+            "end": 102,
+            "level": 1
+          },
+          {
+            "start": 103,
+            "end": 123,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 6,
+        "text": "Surely goodness and lovingkindness shall follow me all the days of my life;\nAnd I shall dwell in the house of Jehovah for ever.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 75,
+            "level": 1
+          },
+          {
+            "start": 76,
+            "end": 127,
+            "level": 1
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1329,6 +1329,32 @@ async function rowChecks() {
     );
   });
 
+  await test("rows (prompt 43b): a card keeps the translation it was saved in, one saved before 1.6 or with a code the app does not know reads as the BSB, and the share names each card's own", async (w) => {
+    const { toScholarMessage } = w.use("@/data/mappers");
+    const { answerShareText } = w.use("@/utils/scholarRows");
+    const row = (blocks) => ({
+      id: "a1", conversation_id: CONV, role: "scholar", reply_to: "u1", input_type: null, status: "ready", error_code: null,
+      is_heavy: false, created_at: new Date(BASE).toISOString(), content: { blocks },
+    });
+    const card = (translation, reference = "Psalm 23:1", text = "The LORD is my shepherd; I shall not want.") => ({
+      type: "passage",
+      reference,
+      text,
+      ...(translation === undefined ? {} : { translation }),
+    });
+    const shownIn = (translation) => toScholarMessage(row([card(translation)])).blocks[0].scripture.translation;
+    for (const code of ["BSB", "KJV", "WEB", "ASV"]) assert.equal(shownIn(code), code, code);
+    assert.equal(shownIn(undefined), "BSB", "a card saved before 1.6 names none and is the BSB");
+    for (const odd of ["NIV", "kjv", "", 7, null]) assert.equal(shownIn(odd), "BSB", `${String(odd)} reads as the BSB`);
+    const message = toScholarMessage(
+      row([{ type: "text", text: "Rest here." }, card("KJV"), card(undefined, "Psalm 23:2", "He makes me lie down in green pastures.")]),
+    );
+    assert.equal(
+      answerShareText(message),
+      "Rest here.\n\n“The LORD is my shepherd; I shall not want.”\n— Psalm 23:1 (KJV)\n\n“He makes me lie down in green pastures.”\n— Psalm 23:2 (BSB)",
+    );
+  });
+
   await test("share: WhatsApp's and Messages' links carry the whole message, encoded, and nothing else", async (w) => {
     const { whatsAppShareUrl, messagesShareUrl } = w.use("@/utils/shareLinks");
     const message =

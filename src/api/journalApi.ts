@@ -2,7 +2,9 @@ import { FunctionRegion, FunctionsFetchError, FunctionsHttpError, FunctionsRelay
 
 import {
   ADD_AFFIRMATION_TIMEOUT_MS,
+  BIBLE_TRANSLATIONS,
   CONFIRM_SCRIPTURE_TIMEOUT_MS,
+  DEFAULT_BIBLE_TRANSLATION,
   DELETE_ACCOUNT_TIMEOUT_MS,
   DELETE_ENTRY_TIMEOUT_MS,
   EXPORT_DATA_TIMEOUT_MS,
@@ -25,6 +27,7 @@ import type {
   AddAffirmationRequest,
   AddAffirmationResponse,
   Affirmation,
+  BibleTranslation,
   ConfirmScriptureRequest,
   ConfirmScriptureResponse,
   DeleteAccountRequest,
@@ -167,12 +170,17 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
+// One of the four translations GraceHush keeps (prompt 43b).
+function isTranslation(value: unknown): value is BibleTranslation {
+  return BIBLE_TRANSLATIONS.some((code) => code === value);
+}
+
 function isScripture(value: unknown): value is Scripture {
   return (
     isRecord(value) &&
     isString(value.reference) &&
     isNullableString(value.text) &&
-    value.translation === "BSB" &&
+    isTranslation(value.translation) &&
     typeof value.verified === "boolean"
   );
 }
@@ -265,9 +273,15 @@ function isConfirmScriptureResponse(value: unknown): value is ConfirmScriptureRe
 }
 
 // read-bible (prompt 43): one chapter, its blocks the text the server read, and the passage of a reference when one was asked for.
-function isReadBibleResponse(value: unknown): value is ReadBibleResponse {
+// Prompt 43b: the translation served and the ones offered, each one of the four; a function from before 1.6 names neither (it
+// serves the BSB alone), and readBible reads that as the BSB.
+type ReadBibleAnswer = Omit<ReadBibleResponse, "translation" | "translations"> & {
+  translation?: BibleTranslation;
+  translations?: BibleTranslation[];
+};
+function isReadBibleResponse(value: unknown): value is ReadBibleAnswer {
   if (!isRecord(value)) return false;
-  const { highlight } = value;
+  const { highlight, translation, translations } = value;
   return (
     isString(value.bookId) &&
     isString(value.bookName) &&
@@ -275,7 +289,10 @@ function isReadBibleResponse(value: unknown): value is ReadBibleResponse {
     typeof value.chapters === "number" &&
     readBlocks(value.blocks) !== null &&
     (highlight === null ||
-      (isRecord(highlight) && typeof highlight.start === "number" && typeof highlight.end === "number"))
+      (isRecord(highlight) && typeof highlight.start === "number" && typeof highlight.end === "number")) &&
+    (translation === undefined || isTranslation(translation)) &&
+    (translations === undefined ||
+      (Array.isArray(translations) && translations.length > 0 && translations.every(isTranslation)))
   );
 }
 
@@ -505,9 +522,20 @@ export async function processEntry(request: ProcessEntryRequest): Promise<Functi
   };
 }
 
-// read-bible (prompt 43): one chapter of the Berean Standard Bible, by book and chapter or by a reflection's stored reference.
-export function readBible(request: ReadBibleRequest): Promise<FunctionResult<ReadBibleResponse>> {
-  return callFunction("read-bible", request, READ_BIBLE_TIMEOUT_MS, isReadBibleResponse);
+// read-bible (prompt 43): one chapter, by book and chapter or by a reflection's stored reference, in the translation asked for
+// (prompt 43b); the answer says which the server served (the BSB while its switch is off) and which it offers.
+export async function readBible(request: ReadBibleRequest): Promise<FunctionResult<ReadBibleResponse>> {
+  const result = await callFunction("read-bible", request, READ_BIBLE_TIMEOUT_MS, isReadBibleResponse);
+  if (!result.ok) return result;
+  const { translation, translations, ...chapter } = result.data;
+  return {
+    ok: true,
+    data: {
+      ...chapter,
+      translation: translation ?? DEFAULT_BIBLE_TRANSLATION,
+      translations: translations ?? [DEFAULT_BIBLE_TRANSLATION],
+    },
+  };
 }
 
 // An answer with the contract's shape, every day and reading checked (utils/planFile.ts).
@@ -521,15 +549,17 @@ export function readPlan(request: ReadPlanRequest): Promise<FunctionResult<ReadP
   return callFunction("read-plan", request, READ_PLAN_TIMEOUT_MS, isReadPlanResponse);
 }
 
-// An answer with the contract's shape: the part asked for, its count, an https link, the two lengths (null for a recording) and
-// the voice's kind.
-function isReadBibleAudioResponse(value: unknown): value is ReadBibleAudioResponse {
+// An answer with the contract's shape: the part asked for, its count, an https link, the two lengths and the voice, which is
+// always the devotional's (prompt 43b removed the narrators' recordings). The translation served is one of the four; a function
+// from before 1.6 names none (it serves the BSB alone), and readBibleAudio reads that as the BSB.
+type ReadBibleAudioAnswer = Omit<ReadBibleAudioResponse, "translation"> & { translation?: BibleTranslation };
+function isReadBibleAudioResponse(value: unknown): value is ReadBibleAudioAnswer {
   if (!isRecord(value)) return false;
-  const { part, parts, url, durationMs, readingMs, voice } = value;
+  const { part, parts, url, durationMs, readingMs, voice, translation } = value;
   const isCount = (candidate: unknown): candidate is number =>
     typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 1;
-  const isLength = (candidate: unknown): candidate is number | null =>
-    candidate === null || (typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0);
+  const isLength = (candidate: unknown): candidate is number =>
+    typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0;
   return (
     isCount(part) &&
     isCount(parts) &&
@@ -538,14 +568,18 @@ function isReadBibleAudioResponse(value: unknown): value is ReadBibleAudioRespon
     url.startsWith("https://") &&
     isLength(durationMs) &&
     isLength(readingMs) &&
-    (voice === "google" || voice === "recorded")
+    voice === "google" &&
+    (translation === undefined || isTranslation(translation))
   );
 }
 
 // read-bible-audio (prompt 46): one part of one reading of a plan's day read aloud, as a signed link the reading player
-// downloads at once (services/readingPlayer.ts). The reading is named by its place in the plan, never by a range.
-export function readBibleAudio(request: ReadBibleAudioRequest): Promise<FunctionResult<ReadBibleAudioResponse>> {
-  return callFunction("read-bible-audio", request, READ_BIBLE_AUDIO_TIMEOUT_MS, isReadBibleAudioResponse);
+// downloads at once (services/readingPlayer.ts). The reading is named by its place in the plan, never by a range, and read in
+// the translation asked for (prompt 43b); the answer says which the server served.
+export async function readBibleAudio(request: ReadBibleAudioRequest): Promise<FunctionResult<ReadBibleAudioResponse>> {
+  const result = await callFunction("read-bible-audio", request, READ_BIBLE_AUDIO_TIMEOUT_MS, isReadBibleAudioResponse);
+  if (!result.ok) return result;
+  return { ok: true, data: { ...result.data, translation: result.data.translation ?? DEFAULT_BIBLE_TRANSLATION } };
 }
 
 // ---- reading groups (prompt 47) ------------------------------------------------------------------------------------------

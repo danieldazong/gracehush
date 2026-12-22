@@ -1,4 +1,5 @@
 import { REFLECTION_BOOK_IDS } from "../../process-entry/constants.ts";
+import type { BibleTranslation } from "../../process-entry/contracts.ts";
 import { buildSystemInstruction } from "../../process-entry/prompt.ts";
 import { cutText, stripChatTags } from "../safety/screenTurn.ts";
 import { WRITER_CONTEXT } from "./constants.ts";
@@ -357,10 +358,11 @@ export function buildScholarSchema(options: { heavy: boolean; spoken?: boolean }
 
 // ---- The user turn -----------------------------------------------------------------------------------------------------
 
-// A block of a saved message (scholar_messages.content.blocks).
+// A block of a saved message (scholar_messages.content.blocks). A passage carries the translation its words are in (prompt 43b);
+// one saved before 1.6 has none and reads as the BSB.
 export type StoredBlock =
   | { type: "text"; text: string }
-  | { type: "passage"; reference: string; text: string }
+  | { type: "passage"; reference: string; text: string; translation?: BibleTranslation }
   | { type: "prayer"; text: string };
 
 // One earlier message of the conversation, as the writer sees it: the person's words, or Scholar's answer as its blocks.

@@ -1,15 +1,16 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { AMBIENT_SOUNDS } from "@/constants/app";
+import { AMBIENT_SOUNDS, BIBLE_TRANSLATIONS, DEFAULT_BIBLE_TRANSLATION } from "@/constants/app";
 import { isScholarVoiceKey, type ScholarVoiceKey } from "@/constants/scholarVoices";
 import type { ProfilePatch, SubscriptionTier } from "@/types";
 
 import { safeStorage } from "./safeStorage";
 
 // The offline copy of the signed-in user's profile, kept per Clerk user so a second account on the same phone never
-// sees the first one's (step 17; step 18 moved the three settings to users_profile columns):
-// - `snapshot` is what the server last said: when the account was created, the plan and the three settings.
+// sees the first one's (step 17; step 18 moved the three settings to users_profile columns; prompt 43b added the Bible
+// translation, the fourth):
+// - `snapshot` is what the server last said: when the account was created, the plan and the four settings.
 // - `unsent` holds the settings the user changed on this device that the server has not confirmed yet. They show on
 //   top of the snapshot and win over the server until a sync sends them, the same rule the reminder times follow.
 // - `aiPermissionAt` is when this account allowed its words and recordings to go to Google's AI (Apple's guideline 5.1.2(i)), or
@@ -61,9 +62,14 @@ interface ProfilePrefsState {
 }
 
 const TIERS: readonly SubscriptionTier[] = ["free", "trial", "pro"];
-// The column defaults of supabase/migrations/20261022120100_gracehush_v1_schema.sql, for a snapshot saved before
-// step 18 (it has no settings).
-const DEFAULT_SETTINGS: Settings = { affirmationsEnabled: true, ambientSound: "off", ambientVolume: 0.5 };
+// The column defaults of supabase/migrations/20261022120100_gracehush_v1_schema.sql (and the Bible translation's, prompt 43b),
+// for a snapshot saved before step 18 (it has no settings) or before 1.6 (it has no translation).
+const DEFAULT_SETTINGS: Settings = {
+  affirmationsEnabled: true,
+  ambientSound: "off",
+  ambientVolume: 0.5,
+  bibleTranslation: DEFAULT_BIBLE_TRANSLATION,
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -85,6 +91,8 @@ function readUnsent(value: unknown): ProfilePatch {
   if (sound !== undefined) unsent.ambientSound = sound;
   const volume = readVolume(saved.ambientVolume);
   if (volume !== undefined) unsent.ambientVolume = volume;
+  const translation = BIBLE_TRANSLATIONS.find((item) => item === saved.bibleTranslation);
+  if (translation !== undefined) unsent.bibleTranslation = translation;
   return unsent;
 }
 
@@ -102,6 +110,8 @@ function readSnapshot(value: unknown): ServerSnapshot | null {
         : DEFAULT_SETTINGS.affirmationsEnabled,
     ambientSound: AMBIENT_SOUNDS.find((item) => item === value.ambientSound) ?? DEFAULT_SETTINGS.ambientSound,
     ambientVolume: readVolume(value.ambientVolume) ?? DEFAULT_SETTINGS.ambientVolume,
+    bibleTranslation:
+      BIBLE_TRANSLATIONS.find((item) => item === value.bibleTranslation) ?? DEFAULT_SETTINGS.bibleTranslation,
   };
 }
 
@@ -118,6 +128,7 @@ export const useProfilePrefsStore = create<ProfilePrefsState>()(
           if (patch.affirmationsEnabled !== undefined) unsent.affirmationsEnabled = patch.affirmationsEnabled;
           if (patch.ambientSound !== undefined) unsent.ambientSound = patch.ambientSound;
           if (patch.ambientVolume !== undefined) unsent.ambientVolume = patch.ambientVolume;
+          if (patch.bibleTranslation !== undefined) unsent.bibleTranslation = patch.bibleTranslation;
           return { byUser: { ...state.byUser, [userId]: { ...entry, unsent } } };
         }),
       clearUnsent: (userId, sent) =>
@@ -134,6 +145,9 @@ export const useProfilePrefsStore = create<ProfilePrefsState>()(
           }
           if (sent.ambientVolume !== undefined && unsent.ambientVolume === sent.ambientVolume) {
             delete unsent.ambientVolume;
+          }
+          if (sent.bibleTranslation !== undefined && unsent.bibleTranslation === sent.bibleTranslation) {
+            delete unsent.bibleTranslation;
           }
           if (Object.keys(unsent).length === Object.keys(entry.unsent).length) return state;
           return { byUser: { ...state.byUser, [userId]: { ...entry, unsent } } };

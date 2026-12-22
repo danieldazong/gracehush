@@ -62,6 +62,7 @@ export function settingColumns(settings: ProfilePatch): UserProfileUpdate {
   if (settings.affirmationsEnabled !== undefined) columns.affirmations_enabled = settings.affirmationsEnabled;
   if (settings.ambientSound !== undefined) columns.ambient_sound = settings.ambientSound;
   if (settings.ambientVolume !== undefined) columns.ambient_volume = settings.ambientVolume;
+  if (settings.bibleTranslation !== undefined) columns.bible_translation = settings.bibleTranslation;
   return columns;
 }
 

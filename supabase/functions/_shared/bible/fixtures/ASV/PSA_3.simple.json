@@ -1,0 +1,168 @@
+{
+  "translation": {
+    "id": "eng_asv"
+  },
+  "book": {
+    "id": "PSA"
+  },
+  "numberOfVerses": 8,
+  "chapter": {
+    "number": 3,
+    "content": [
+      {
+        "type": "hebrew_subtitle",
+        "text": "A Psalm of David, when he fled from Absalom his son.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 1,
+        "text": "Jehovah, how are mine adversaries increased!\nMany are they that rise up against me.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 44,
+            "level": 1
+          },
+          {
+            "start": 45,
+            "end": 83,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 2,
+        "text": "Many there are that say of my soul,\nThere is no help for him in God. [Selah",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 35,
+            "level": 1
+          },
+          {
+            "start": 36,
+            "end": 75,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 3,
+        "text": "But thou, O Jehovah, art a shield about me;\nMy glory, and the lifter up of my head.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 43,
+            "level": 1
+          },
+          {
+            "start": 44,
+            "end": 83,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 4,
+        "text": "I cry unto Jehovah with my voice,\nAnd he answereth me out of his holy hill. [Selah",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 33,
+            "level": 1
+          },
+          {
+            "start": 34,
+            "end": 82,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 5,
+        "text": "I laid me down and slept;\nI awaked; for Jehovah sustaineth me.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 25,
+            "level": 1
+          },
+          {
+            "start": 26,
+            "end": 62,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 6,
+        "text": "I will not be afraid of ten thousands of the people\nThat have set themselves against me round about.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 51,
+            "level": 1
+          },
+          {
+            "start": 52,
+            "end": 100,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 7,
+        "text": "Arise, O Jehovah; save me, O my God:\nFor thou hast smitten all mine enemies upon the cheek bone;\nThou hast broken the teeth of the wicked.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 36,
+            "level": 1
+          },
+          {
+            "start": 37,
+            "end": 96,
+            "level": 1
+          },
+          {
+            "start": 97,
+            "end": 138,
+            "level": 1
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 8,
+        "text": "Salvation belongeth unto Jehovah:\nThy blessing be upon thy people. [Selah",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 33,
+            "level": 1
+          },
+          {
+            "start": 34,
+            "end": 73,
+            "level": 1
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -59,6 +59,7 @@ export function buildAffirmations(entries: JournalEntryRow[]): DailyAffirmationR
     scheduled_for: null,
     verse_reference: verse.reference,
     verse_text: verse.text,
+    verse_translation: "BSB",
   }));
 }
 

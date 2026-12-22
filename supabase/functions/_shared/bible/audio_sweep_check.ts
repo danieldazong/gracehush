@@ -1,11 +1,11 @@
-// A manual check of every reading of the lead's fifteen plans through the script that Listen reads aloud (prompt 46). It is
-// not a test and never runs on a deploy. Download the translation once (8 MB), and point this at it and at the plan files:
+// A manual check of every reading of the lead's fifteen plans through the script that Listen reads aloud (prompt 46), in each
+// of the four translations (prompt 43b). It is not a test and never runs on a deploy. Download the translation once
+// (build_text.ts names the command), and point this at it, with its code, and at the plan files:
 //
-//   curl -o complete.simple.json https://bible.helloao.org/api/BSB/complete.simple.json
 //   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --config supabase/functions/process-entry/deno.json \
-//     --allow-read supabase/functions/_shared/bible/audio_sweep_check.ts complete.simple.json reading-plans
+//     --allow-read supabase/functions/_shared/bible/audio_sweep_check.ts KJV KJV.json reading-plans
 //
-// It feeds every reading of every day of every plan through the real parser (parseChapterBlocks) and the real script
+// It feeds every reading of every day of every plan through the build's own chapter (build.ts) and the real script
 // (buildReadingScript) and checks: the reading has verses to read; part 1 starts with the reading's spoken name and the pause,
 // and holds whole verses within FIRST_PART_CHARS unless its first verse alone takes it past that; every later part holds whole
 // verses within PART_GROWTH times the part before and within MAX_PART_CHARS, unless it is one long verse on its own; the parts
@@ -14,7 +14,7 @@
 // heading is a block of its own, never a verse); and no part holds a bracket (the name's pause tag aside). The translation
 // writes a number inside a verse in digits ("130 years"), so a digit is not a verse number: the parts that hold one are
 // counted, not failed, and so are the readings in which a verse says a heading's own words ("Rejoice in the Lord"). Run it
-// again when a plan file or the translation changes.
+// again when a plan file or a translation changes.
 import {
   buildReadingScript,
   FIRST_PART_CHARS,
@@ -23,14 +23,16 @@ import {
   readingVerses,
   spokenReadingName,
 } from "./audioScript.ts";
+import type { BibleBlock, BibleTranslation } from "../../process-entry/contracts.ts";
 import { bookById, type UsfmBookId } from "./books.ts";
-import { parseChapterBlocks } from "./helloao.ts";
+import { buildChapter, serviceChapter } from "./build.ts";
+import { isBibleTranslation } from "./translations.ts";
 import { PLAN_CATALOG } from "../plans/catalog.ts";
 import { parsePlanFile } from "../plans/validate.ts";
 
-const [biblePath, plansDir] = Deno.args;
-if (!biblePath || !plansDir) {
-  console.error("usage: audio_sweep_check.ts <complete.simple.json> <reading-plans folder>");
+const [code, biblePath, plansDir] = Deno.args;
+if (!isBibleTranslation(code) || !biblePath || !plansDir) {
+  console.error("usage: audio_sweep_check.ts <BSB|KJV|WEB|ASV> <complete.simple.json> <reading-plans folder>");
   Deno.exit(2);
 }
 
@@ -47,15 +49,19 @@ const fail = (message: string) => {
 };
 
 // A chapter's blocks once: several plans read the same chapter.
-const blocksCache = new Map<string, ReturnType<typeof parseChapterBlocks>>();
-function blocksOf(bookId: UsfmBookId, chapter: number): ReturnType<typeof parseChapterBlocks> {
+const blocksCache = new Map<string, BibleBlock[] | null>();
+function blocksOf(bookId: UsfmBookId, chapter: number): BibleBlock[] | null {
   const key = `${bookId} ${chapter}`;
   const known = blocksCache.get(key);
   if (known !== undefined) return known;
   const entry = whole.books.find((book) => book.id === bookId)?.chapters[chapter - 1];
-  const blocks = entry === undefined
-    ? null
-    : parseChapterBlocks({ translation: { id: "BSB" }, book: { id: bookId }, chapter: entry.chapter }, bookId, chapter);
+  const built = entry === undefined ? null : buildChapter(
+    code as BibleTranslation,
+    bookId,
+    chapter,
+    serviceChapter(code as BibleTranslation, bookId, entry.chapter),
+  );
+  const blocks = built?.ok ? built.blocks : null;
   blocksCache.set(key, blocks);
   return blocks;
 }
@@ -153,7 +159,7 @@ for (const info of PLAN_CATALOG) {
 }
 
 console.log(
-  `${plans} plans, ${readings} readings, ${parts} parts (at most ${mostParts} a reading, the longest ${longest} characters); ` +
+  `${code}: ${plans} plans, ${readings} readings, ${parts} parts (at most ${mostParts} a reading, the longest ${longest} characters); ` +
     `${longFirstVerses} first parts past ${FIRST_PART_CHARS} by one long verse, ${longLoneVerses} later parts past their limit by one long verse; ` +
     `${partsWithDigits} parts with a number in the text, ${headingWordsInVerses} readings whose verses say a heading's words; ` +
     `${blocksCache.size} chapters read`,

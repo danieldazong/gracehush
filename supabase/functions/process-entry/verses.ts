@@ -1,9 +1,9 @@
-import { hydrateScripture } from "../_shared/bible/hydrate.ts";
+import { type HydrateResult, hydrateScripture, readShown } from "../_shared/bible/hydrate.ts";
 import { formatReference, parseReference, type ScriptureRef } from "../_shared/bible/reference.ts";
 import { AppError } from "../_shared/errors.ts";
 import { AFFIRMATION_VERSE_MAX_CHARS, SCRIPTURE_NUMBER_LIMITS, TIME_SLOTS } from "./constants.ts";
 import { isUsfmBookId } from "../_shared/bible/books.ts";
-import type { AffirmationVerse, TimeSlot } from "./contracts.ts";
+import type { AffirmationVerse, BibleTranslation, TimeSlot } from "./contracts.ts";
 import { GeminiBlocked, type GeminiStats, generate } from "./gemini.ts";
 import { isDeniedPassage } from "./heavy.ts";
 import { OutputInvalid, type ReplyAffirmation } from "./output.ts";
@@ -11,8 +11,12 @@ import { buildVersesInstruction, buildVersesTurn, type VerseRequest } from "./pr
 import { buildVersesSchema } from "./schema.ts";
 
 // gen-v2.5 (step 37): each affirmation carries a verse of its own, shown on the lock screen under its headline. The model says
-// where the verse is; this turns that into what is stored. The words always come from the Berean Standard Bible (_shared/bible),
-// never from the model or from this code, exactly as for the reflection's passage (scripture.ts).
+// where the verse is; this turns that into what is stored. The words always come from the Bible GraceHush keeps (_shared/bible),
+// never from the model or from this code, exactly as for the reflection's passage (scripture.ts). Chosen in the BSB, shown in
+// theirs (prompt 43b): every rule below runs on the Berean Standard Bible's text, then the verse is read in the person's
+// translation (the BSB for a heavy moment), and that text is stored. It must hold there too: the translation has the verse, at
+// most AFFIRMATION_VERSE_MAX_CHARS characters and a whole sentence; a verse that fails is asked for again in the one follow-up,
+// like a verse that broke a rule, with words that name no translation.
 //
 // A verse is kept only when every rule holds:
 //   one verse          verse_end equals verse_start
@@ -55,6 +59,8 @@ export type VersesArgs = {
   gemini: { apiKey: string; model: string; thinkingLevel: string };
   deadlineAt: number;
   stats: GeminiStats;
+  // The person's translation, as the server serves it: the verses' text is read in it (the BSB for a heavy moment).
+  translation: BibleTranslation;
 };
 
 // The follow-up answers a few numbers, but thinking is counted in this cap: at 1,024 a model that thought longer about the
@@ -118,13 +124,20 @@ function refProblem(ref: ScriptureRef, rules: Rules, taken: readonly ScriptureRe
   return null;
 }
 
-// Why a verse's text cannot be used, or null.
-function textProblem(reference: string, text: string): string | null {
+// Why a verse's text cannot be shown on a lock screen, or null: the rules the text in the person's translation must meet too.
+function shownProblem(reference: string, text: string): string | null {
   const length = flowText(text).length;
   if (length > AFFIRMATION_VERSE_MAX_CHARS) {
     return `${reference} is too long to read in full on a lock screen (${length} characters, at most ${AFFIRMATION_VERSE_MAX_CHARS})`;
   }
   if (!isWholeSentence(text)) return `${reference} is not a whole sentence on its own`;
+  return null;
+}
+
+// Why a verse's text cannot be used, or null: run on the BSB's text.
+function textProblem(reference: string, text: string): string | null {
+  const shown = shownProblem(reference, text);
+  if (shown) return shown;
   if (!speaksOfGod(text)) return `${reference} does not speak of God`;
   if (givesAnOrder(text)) return `${reference} tells them what to do; choose a verse that says what God does`;
   return null;
@@ -171,14 +184,17 @@ export function parseVersePicks(text: string): Map<TimeSlot, ScriptureRef[]> {
 
 export async function resolveAffirmationVerses(args: VersesArgs): Promise<ResolvedVerses> {
   let bibleMs = 0;
-  const look = async (ref: ScriptureRef) => {
+  const translation: BibleTranslation = args.heavy ? "BSB" : args.translation;
+  const timed = async (work: Promise<HydrateResult>): Promise<HydrateResult> => {
     const started = Date.now();
     try {
-      return await hydrateScripture(ref);
+      return await work;
     } finally {
       bibleMs += Date.now() - started;
     }
   };
+  // The choice, in the BSB.
+  const look = (ref: ScriptureRef) => timed(hydrateScripture(ref, "BSB"));
   const rules: Rules = {
     passage: args.passage,
     recent: args.recent.map(parseReference).filter((ref): ref is ScriptureRef => ref !== null),
@@ -219,7 +235,7 @@ export async function resolveAffirmationVerses(args: VersesArgs): Promise<Resolv
       reads.set(key, read.catch(() => undefined));
       return await read;
     }));
-    let kept = 0;
+    const passing: { index: number; ref: ScriptureRef; reference: string; text: string }[] = [];
     results.forEach((result, position) => {
       const { index, ref } = pending[position];
       if (result.status === "unavailable") return;
@@ -232,8 +248,32 @@ export async function resolveAffirmationVerses(args: VersesArgs): Promise<Resolv
         onFail(index, why, result.reference);
         return;
       }
-      verses[index] = { reference: result.reference, text: result.text };
-      taken.push(ref);
+      passing.push({ index, ref, reference: result.reference, text: result.text });
+    });
+    // The verses that passed, in the person's translation (the BSB's own text when that is theirs). A chapter that cannot be
+    // read right now leaves its verse out, with no follow-up, as in the BSB.
+    const shown = await Promise.all(
+      passing.map((item) => translation === "BSB" ? Promise.resolve(null) : timed(readShown(item.ref, translation))),
+    );
+    let kept = 0;
+    passing.forEach((item, position) => {
+      const result = shown[position];
+      let text = item.text;
+      if (result !== null) {
+        if (result.status === "unavailable") return;
+        if (result.status === "invalid") {
+          onFail(item.index, result.note, item.reference);
+          return;
+        }
+        const why = shownProblem(item.reference, result.text);
+        if (why) {
+          onFail(item.index, why, item.reference);
+          return;
+        }
+        text = result.text;
+      }
+      verses[item.index] = { reference: item.reference, text, translation };
+      taken.push(item.ref);
       kept += 1;
     });
     return kept;

@@ -51,6 +51,9 @@ export function settingsToPush(server: Settings, unsent: ProfilePatch): ProfileP
   if (unsent.ambientVolume !== undefined && unsent.ambientVolume !== server.ambientVolume) {
     push.ambientVolume = unsent.ambientVolume;
   }
+  if (unsent.bibleTranslation !== undefined && unsent.bibleTranslation !== server.bibleTranslation) {
+    push.bibleTranslation = unsent.bibleTranslation;
+  }
   return push;
 }
 
@@ -68,6 +71,7 @@ function toSnapshot(row: UserProfileRow): ServerSnapshot {
     affirmationsEnabled: profile.affirmationsEnabled,
     ambientSound: profile.ambientSound,
     ambientVolume: profile.ambientVolume,
+    bibleTranslation: profile.bibleTranslation,
   };
 }
 

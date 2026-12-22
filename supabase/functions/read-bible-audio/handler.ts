@@ -4,7 +4,8 @@ import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { buildReadingScript, type ReadingPlace } from "../_shared/bible/audioScript.ts";
 import { bookById } from "../_shared/bible/books.ts";
-import { bibleTiming, fetchChapterBlocks } from "../_shared/bible/helloao.ts";
+import { readBlocks } from "../_shared/bible/store.ts";
+import { isBibleTranslation, servedTranslation } from "../_shared/bible/translations.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 import { optionalEnv } from "../_shared/env.ts";
 import { AppError, errorResponse, jsonResponse } from "../_shared/errors.ts";
@@ -14,45 +15,40 @@ import { loadPlan, makePlanCache } from "../_shared/plans/load.ts";
 import { readTtsConfig, type TtsConfig } from "../_shared/tts/config.ts";
 import { synthesize } from "../_shared/tts/synthesize.ts";
 import { wavDurationMs } from "../_shared/tts/wavDuration.ts";
-import type { PlanDay, PlanReading, ReadBibleAudioResponse } from "../process-entry/contracts.ts";
+import type { BibleTranslation, PlanDay, PlanReading, ReadBibleAudioResponse } from "../process-entry/contracts.ts";
 import { readJsonBody } from "../process-entry/validate.ts";
 
 // read-bible-audio (prompt 46): one part of the speech of one reading of a plan's day, for "Listen" on the Bible tab. The
 // reading is named by its place in the plan (the plan, the day, the position), never by a verse range, so only the plans' own
 // readings are ever spoken. The server reads the reading from the plan's file (_shared/plans/load.ts) and its chapter from the
-// Bible API, builds the script (_shared/bible/audioScript.ts: the reading's name, then its verses, in parts) and has the
-// devotional's Google voice read the part the first time anyone asks for it. The part is kept in the private bible-audio
-// bucket, shared by every account (Scripture is the same for everyone, and the file holds nothing about a person), and the
-// phone gets a signed link to it. While BIBLE_AUDIO_RECORDED is on and every reading of the day is a whole chapter, the
-// narrator's recording of the chapter (BIBLE_AUDIO_NARRATOR, one of the Bible service's) is copied from its link once and
-// served instead, in one part; anything short of that falls back to the voice, so a day never changes voice halfway. No model
-// is called, no table is touched, nothing is counted: listening is free on every plan. What a person listens to is theirs:
-// the log never names the plan, the book, the chapter, the range, a path, a link or a word.
+// Bible GraceHush keeps (prompt 43b, _shared/bible/store.ts), in the translation asked for (the BSB when none is asked, and
+// whatever is asked while the server's switch is off), builds the script (_shared/bible/audioScript.ts: the reading's name,
+// then its verses, in parts) and has the devotional's Google voice read the part the first time anyone asks for it. The part is
+// kept in the private bible-audio bucket, shared by every account (Scripture is the same for everyone, and the file holds
+// nothing about a person), and the phone gets a signed link to it. The part's file is named by a hash of the voice, the rate
+// and the text, so each translation's parts are their own files with no new path segment. The narrators' recordings, copied
+// from the Bible service's links, were removed in prompt 43b (their licence was never confirmed); any recorded/ file already in
+// the bucket stays unused. No model is called, no table is touched, nothing is counted: listening is free on every plan. What a
+// person listens to is theirs: the log never names the plan, the book, the chapter, the range, a path, a link or a word.
 
 export const AUDIO_BUCKET = "bible-audio";
 // How long a part's link lasts: the phone downloads the part at once, as it does the devotional.
 export const LINK_SECONDS = 300;
-// The longest recording (Psalm 119) is 21.9 MB; the bucket takes 25 MiB a file.
-export const MAX_RECORDING_BYTES = 26_214_400;
 // Google's time for one part: the longest part is about two minutes of speech, which took the devotional's voice up to about
 // 20 seconds; within this a busy answer is tried once more (ttsTiming).
 export const SPEECH_DEADLINE_MS = 45_000;
-// The largest body this function reads: a plan id and three numbers.
+// The largest body this function reads: a plan id, three numbers and a translation's code.
 const MAX_BODY_BYTES = 1_024;
 const MAX_PLAN_ID_LENGTH = 64;
-const REQUEST_KEYS = new Set(["planId", "day", "position", "part"]);
-// A narrator's key, as the chapter answer names one ("david"): it ends up in a path, so nothing else is accepted.
-const NARRATOR_KEY = /^[a-z0-9_-]{1,32}$/;
-// Anything smaller is not a recording.
-const MIN_RECORDING_BYTES = 1_024;
+const REQUEST_KEYS = new Set(["planId", "day", "position", "part", "translation"]);
 // A part's WAV, as Cloud Text-to-Speech writes it (LINEAR16, 24 kHz, mono, 16-bit): a header of about 44 bytes, then 48 bytes a
 // millisecond. A part made in this request is measured from its bytes (wavDurationMs); one already in the bucket from the size
 // Storage's listing gives, which agrees within a millisecond (handler_test.ts proves it on the fixture WAV).
 const WAV_HEADER_BYTES = 44;
 const WAV_BYTES_PER_MS = 48;
 
-type AudioRequest = { planId: string; day: number; position: number; part: number };
-type Outcome = "found" | "made" | "recorded_found" | "recorded_copied";
+type AudioRequest = { planId: string; day: number; position: number; part: number; translation: BibleTranslation };
+type Outcome = "found" | "made";
 type Stored = { size: number };
 type Located = { day: PlanDay; reading: PlanReading; place: ReadingPlace };
 
@@ -63,7 +59,7 @@ type Context = {
   authMs: number;
   // The time spent on the bucket: the plan's file and the part's.
   dbMs: number;
-  // The time spent on the Bible service: the chapter, and a recording copied.
+  // The time spent reading the chapter from the Bible store.
   bibleMs: number;
   tts: SpeechStatus | null;
   ttsMs: number;
@@ -88,12 +84,9 @@ async function timed<T>(context: Context, bucket: "authMs" | "dbMs" | "bibleMs",
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-// The request: a plan id and three whole numbers, and nothing else. A verse range, or any other key, is refused: the server
-// speaks only what a plan's day lists.
+// The request: a plan id and three whole numbers, with the translation's code when one is asked for (absent: the BSB, as every
+// build before 1.6 asks; a code that is not one of the four is refused), and nothing else. A verse range, or any other key, is
+// refused: the server speaks only what a plan's day lists.
 async function readRequest(req: Request): Promise<AudioRequest> {
   let body: unknown;
   try {
@@ -118,14 +111,11 @@ async function readRequest(req: Request): Promise<AudioRequest> {
   if (!count(day, 1)) throw new AppError("INVALID_REQUEST", "day");
   if (!count(position, 0)) throw new AppError("INVALID_REQUEST", "position");
   if (!count(part, 1)) throw new AppError("INVALID_REQUEST", "part");
-  return { planId, day, position, part };
-}
-
-// The narrator whose recordings are served: only while the recorded narration is on and names one. Null means the voice.
-function narratorOn(): string | null {
-  if (optionalEnv("BIBLE_AUDIO_RECORDED") !== "true") return null;
-  const narrator = optionalEnv("BIBLE_AUDIO_NARRATOR");
-  return narrator !== undefined && NARRATOR_KEY.test(narrator) ? narrator : null;
+  const { translation } = body;
+  if (translation !== undefined && !isBibleTranslation(translation)) {
+    throw new AppError("INVALID_REQUEST", "translation");
+  }
+  return { planId, day, position, part, translation: translation ?? "BSB" };
 }
 
 // What was asked for, in the plan: the day, the reading and its place in the Bible, or NOT_FOUND.
@@ -239,6 +229,7 @@ async function voicePart(
   parts: readonly string[],
   request: AudioRequest,
   config: TtsConfig,
+  translation: BibleTranslation,
 ): Promise<ReadBibleAudioResponse> {
   const text = parts[request.part - 1];
   const path = partPath(place, request.part, await partKey(config, text));
@@ -268,82 +259,8 @@ async function voicePart(
     durationMs,
     readingMs: Math.round((durationMs * readingChars) / text.length),
     voice: "google",
+    translation,
   };
-}
-
-// --- The recorded narration.
-
-type Fetched = Uint8Array | "retry" | "invalid";
-
-// One attempt at the recording's link, with the chapter request's timeout: a busy or failed answer is "retry", a refusal or a
-// file past the bucket's limit "invalid".
-async function fetchRecordingOnce(link: string): Promise<Fetched> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), bibleTiming.requestTimeoutMs);
-  try {
-    const response = await fetch(link, { signal: controller.signal });
-    const discard = () => response.body?.cancel().catch(() => undefined);
-    if (response.status === 408 || response.status === 429 || response.status >= 500) {
-      await discard();
-      return "retry";
-    }
-    if (!response.ok) {
-      await discard();
-      return "invalid";
-    }
-    const length = Number(response.headers.get("content-length"));
-    if (Number.isFinite(length) && length > MAX_RECORDING_BYTES) {
-      await discard();
-      return "invalid";
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > MAX_RECORDING_BYTES || bytes.length < MIN_RECORDING_BYTES) return "invalid";
-    return bytes;
-  } catch {
-    return "retry";
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// The recording's bytes, after at most one retry; null when they could not be had.
-async function fetchRecording(link: string): Promise<Uint8Array | null> {
-  let attempt = await fetchRecordingOnce(link);
-  if (attempt === "retry") {
-    await sleep(bibleTiming.retryDelayMs);
-    attempt = await fetchRecordingOnce(link);
-  }
-  return attempt === "retry" || attempt === "invalid" ? null : attempt;
-}
-
-// The chapter's recording, as the one part of the reading: found in the bucket, or copied there once from the narrator's
-// link. Null when it could not be had (the voice reads the chapter then). The phone reads its length from the file.
-async function recordedPart(
-  admin: SupabaseClient,
-  context: Context,
-  narrator: string,
-  link: string,
-  place: ReadingPlace,
-  request: AudioRequest,
-): Promise<ReadBibleAudioResponse | null> {
-  if (request.part !== 1) throw new AppError("NOT_FOUND", "no_part");
-  const path = `recorded/${narrator}/${place.book}/${place.chapter}.mp3`;
-  const found = await timed(context, "dbMs", () => findStored(admin, path));
-  if (found !== null) {
-    context.outcome = "recorded_found";
-  } else {
-    const bytes = await timed(context, "bibleMs", () => fetchRecording(link));
-    if (bytes === null) return null;
-    try {
-      await timed(context, "dbMs", () => store(admin, path, bytes, "audio/mpeg"));
-    } catch (error) {
-      if (error instanceof AppError) return null;
-      throw error;
-    }
-    context.outcome = "recorded_copied";
-  }
-  const url = await timed(context, "dbMs", () => signStored(admin, path));
-  return { part: 1, parts: 1, url, durationMs: null, readingMs: null, voice: "recorded" };
 }
 
 // The handler, with the plans it knows, this instance's plan cache and the parts it is making. The tests make one that knows
@@ -362,25 +279,16 @@ export function makeHandler(catalog: readonly PlanInfo[] = PLAN_CATALOG): (req: 
     const info = planInfo(request.planId, catalog);
     if (info === null) throw new AppError("NOT_FOUND", "no_plan");
     const { plan } = await loadPlan(info, cache, context);
-    const { day, place } = locate(plan.days, request);
+    const { place } = locate(plan.days, request);
 
-    const chapter = await timed(context, "bibleMs", () => fetchChapterBlocks(place.book, place.chapter));
+    const translation = servedTranslation(request.translation);
+    const chapter = await timed(context, "bibleMs", () => readBlocks(translation, place.book, place.chapter));
     if (!chapter.ok) {
       if (chapter.kind === "NOT_FOUND") throw new AppError("NOT_FOUND", "no_chapter");
-      throw new AppError("BIBLE_UNAVAILABLE", chapter.kind === "TRANSIENT" ? "bible_transient" : "bible_invalid");
+      throw new AppError("BIBLE_UNAVAILABLE", "bible_unavailable");
     }
 
     const admin = createAdmin();
-    // The recording, for a day of whole chapters with a link for the narrator; the voice for everything else.
-    const narrator = narratorOn();
-    if (narrator !== null && day.readings.every((reading) => reading.verses === null)) {
-      const link = chapter.audioLinks[narrator];
-      if (link !== undefined) {
-        const recorded = await recordedPart(admin, context, narrator, link, place, request);
-        if (recorded !== null) return jsonResponse(200, recorded, corsHeaders);
-      }
-    }
-
     const parts = buildReadingScript(chapter.blocks, place);
     if (parts === null) throw new AppError("NOT_FOUND", "no_verses");
     if (request.part > parts.length) throw new AppError("NOT_FOUND", "no_part");
@@ -393,7 +301,7 @@ export function makeHandler(catalog: readonly PlanInfo[] = PLAN_CATALOG): (req: 
       context.tts = `bad_config:${setup.name}`;
       throw new AppError("SPEECH_UNAVAILABLE", `bad_config:${setup.name}`);
     }
-    const body = await voicePart(admin, context, inFlight, place, parts, request, setup.config);
+    const body = await voicePart(admin, context, inFlight, place, parts, request, setup.config, translation);
     return jsonResponse(200, body, corsHeaders);
   }
 
@@ -430,8 +338,8 @@ export function makeHandler(catalog: readonly PlanInfo[] = PLAN_CATALOG): (req: 
       return errorResponse(failure, context.requestId, corsHeaders);
     } finally {
       // The allow-listed line (_shared/log.ts): who asked (hashed), how it went and how long each step took, whether the part
-      // was found or made (or the recording found or copied), and the speech words and numbers. Never the plan, the book, the
-      // chapter, the range, a path, a link or a word.
+      // was found or made, and the speech words and numbers. Never the plan, the book, the chapter, the range, a path, a link
+      // or a word.
       writeLog(blankLogLine({
         requestId: context.requestId,
         status,

@@ -4,8 +4,11 @@ import { AppState } from "react-native";
 
 import { readBibleAudio } from "@/api/journalApi";
 import { MIN_READING_PART_BYTES, PLAYER_UPDATE_MS, READING_AUDIO_FOLDER, READING_DOWNLOAD_RETRY_MS } from "@/constants/audio";
+import { BIBLE_TRANSLATIONS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { planById } from "@/constants/readingPlans";
+import { bibleTranslationToRead } from "@/data/bibleRepository";
+import { getKnownBibleTranslation } from "@/data/journalRepository";
 import { readTicks, setReadingRead } from "@/data/readingRepository";
 import { isPreviewing, stopAmbient, stopPreview, subscribePreview } from "@/services/ambientPlayer";
 import { track } from "@/services/analytics";
@@ -16,7 +19,7 @@ import { isSamplePlaying, stopSample, subscribeSample } from "@/services/sampleP
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { READING_PLAYER_IDLE, type ReadingPlayerState, useReadingPlayerStore } from "@/store/readingPlayerStore";
-import type { PlaybackRate } from "@/types";
+import type { BibleTranslation, PlaybackRate } from "@/types";
 import {
   type DayToPlay,
   emptyReadingAudio,
@@ -43,20 +46,24 @@ import {
 // quiets, and the readings pause when a devotional plays, when Scholar's Listen, a recording, a live talk, an ambient preview
 // or a sample starts. The playlist takes the lock screen while it plays (the reading's label and "GraceHush • {plan}"), and a
 // devotional that plays again takes it back (store/playerStore.ts). Nothing here logs: a plan, a day and a reading are a
-// person's own.
-
-type Voice = "google" | "recorded";
+// person's own. Since prompt 43b a listen is read in the person's translation: the setting goes with every part request, and the
+// parts are named and their answers kept by the translation the server served (the BSB while its switch is off). The voice is
+// always Google's: the narrators' recordings are gone.
 
 // What the server said of a part, or what the phone knows of one it holds while offline (parts null: the count is unknown
 // until the server says).
-type PartAnswer = { parts: number | null; durationMs: number | null; readingMs: number | null; voice: Voice | null };
+type PartAnswer = { parts: number | null; durationMs: number | null; readingMs: number | null };
 // Why a part could not be had: no connection, the server's switch off, no such part, or anything else.
 type PartFailure = "NETWORK" | "AUDIO_OFF" | "NOT_FOUND" | "UNKNOWN";
-type PartReady = { ok: true; uri: string; answer: PartAnswer };
+// A part on the phone, with the translation it is in.
+type PartReady = { ok: true; uri: string; answer: PartAnswer; translation: BibleTranslation };
 type PartOutcome = PartReady | { ok: false; code: PartFailure };
 
-type Session = {
-  input: DayToPlay;
+// Where a listen's parts come from: the day, the translation asked for (the setting when the listen began) and the one a part
+// is looked for in on the phone (that setting while the server offers it, else the BSB).
+type PartSource = { input: DayToPlay; asked: BibleTranslation; keptIn: BibleTranslation };
+
+type Session = PartSource & {
   // The positions in the order they are heard.
   order: number[];
   labels: Map<number, string>;
@@ -67,7 +74,6 @@ type Session = {
   finished: Set<number>;
   // The positions read when the listen began, or ticked by it.
   read: Set<number>;
-  voice: Voice | null;
   // The analytics event was sent (once, when the voice first starts).
   announced: boolean;
 };
@@ -168,49 +174,45 @@ function quietOthers(): void {
 
 // ---- the parts on the phone
 
-function partKey(input: DayToPlay, part: QueuedPart): string {
-  return `${input.planId}:${input.day}:${part.position}:${part.part}`;
+function partKey(translation: BibleTranslation, input: DayToPlay, part: QueuedPart): string {
+  return `${translation}:${input.planId}:${input.day}:${part.position}:${part.part}`;
 }
 
-function partFiles(input: DayToPlay, part: QueuedPart): { wav: File; mp3: File } {
-  const dir = folder();
-  return {
-    wav: new File(dir, partFileName(input.planId, input.day, part.position, part.part, false)),
-    mp3: new File(dir, partFileName(input.planId, input.day, part.position, part.part, true)),
-  };
+function partFile(translation: BibleTranslation, input: DayToPlay, part: QueuedPart): File {
+  return new File(folder(), partFileName(translation, input.planId, input.day, part.position, part.part));
 }
 
-// A part already on the phone, whole: the voice's file or the recording's.
-function keptFile(input: DayToPlay, part: QueuedPart): File | null {
-  const { wav, mp3 } = partFiles(input, part);
-  for (const file of [wav, mp3]) {
-    try {
-      if (file.exists && file.size >= MIN_READING_PART_BYTES) return file;
-    } catch {
-      // Unreadable: downloaded again.
-    }
+// A part already on the phone, whole, in the translation it is looked for in.
+function keptFile(source: PartSource, part: QueuedPart): File | null {
+  const file = partFile(source.keptIn, source.input, part);
+  try {
+    return file.exists && file.size >= MIN_READING_PART_BYTES ? file : null;
+  } catch {
+    // Unreadable: downloaded again.
+    return null;
   }
-  return null;
 }
 
-// What the phone knows of a kept part the server has not described: the kind of voice from the file's name, no count.
-function keptAnswer(kept: File): PartAnswer {
-  return { parts: null, durationMs: null, readingMs: null, voice: kept.name.endsWith(".mp3") ? "recorded" : "google" };
-}
+// What the phone knows of a kept part the server has not described: nothing but the file, no count.
+const KEPT_ANSWER: PartAnswer = { parts: null, durationMs: null, readingMs: null };
 
-// The folder holds one day's parts. When another day starts, the parts of the day before go, and so does what the server said
-// of them. The day is told from the files' own names, so the parts a person downloaded before closing the app are still theirs
-// to hear offline when they open it again. Never throws.
+// The folder holds one day's parts, in any translation. When another day starts, the parts of the day before go, and so does
+// what the server said of them. The day is told from the files' own names ("{translation}-{plan}-{day}-{position}-{part}.wav"),
+// so the parts a person downloaded before closing the app are still theirs to hear offline when they open it again; a file named
+// any other way (a part kept before 1.6) goes. Never throws.
 function keepOnlyDay(input: DayToPlay): void {
   for (const key of [...answers.keys()]) {
-    if (!key.startsWith(`${input.planId}:${input.day}:`)) answers.delete(key);
+    const [, planId, day] = key.split(":");
+    if (planId !== input.planId || day !== String(input.day)) answers.delete(key);
   }
   const prefix = `${input.planId}-${input.day}-`;
+  const ofThisDay = (name: string) =>
+    BIBLE_TRANSLATIONS.some((translation) => name.startsWith(`${translation}-${prefix}`));
   try {
     const dir = folder();
     if (!dir.exists) return;
     for (const item of dir.list()) {
-      if (item instanceof File && !item.name.startsWith(prefix)) deleteQuietly(item);
+      if (item instanceof File && !ofThisDay(item.name)) deleteQuietly(item);
     }
   } catch {
     // Left for the next clean-up.
@@ -253,48 +255,52 @@ async function askAgain(ask: Parameters<typeof readBibleAudio>[0], first: Awaite
   return readBibleAudio(ask);
 }
 
-// The server's word on a part, and the file: the one already here when the server names it, else downloaded now. Offline, or
-// when the server cannot say, a part this phone holds plays anyway, with its count unknown until the server says.
-async function readPart(input: DayToPlay, part: QueuedPart, kept: File | null): Promise<PartOutcome> {
+// The server's word on a part, and the file: the one already here when the server names it, else downloaded now, named by the
+// translation the server served. Offline, or when the server cannot say, a part this phone holds plays anyway, with its count
+// unknown until the server says.
+async function readPart(source: PartSource, part: QueuedPart, kept: File | null): Promise<PartOutcome> {
+  const keptReady = (file: File): PartReady => ({ ok: true, uri: file.uri, answer: KEPT_ANSWER, translation: source.keptIn });
   if (!selectCanSend(useOfflineStore.getState())) {
-    return kept === null ? { ok: false, code: "NETWORK" } : { ok: true, uri: kept.uri, answer: keptAnswer(kept) };
+    return kept === null ? { ok: false, code: "NETWORK" } : keptReady(kept);
   }
-  const ask = { planId: input.planId, day: input.day, position: part.position, part: part.part };
+  const { input } = source;
+  const ask = { planId: input.planId, day: input.day, position: part.position, part: part.part, translation: source.asked };
   let result = await readBibleAudio(ask);
   if (!result.ok && result.code === "NETWORK" && kept === null) result = await askAgain(ask, result);
   if (!result.ok) {
-    if (kept !== null && result.code !== "NOT_FOUND") return { ok: true, uri: kept.uri, answer: keptAnswer(kept) };
+    if (kept !== null && result.code !== "NOT_FOUND") return keptReady(kept);
     const code = result.code === "AUDIO_OFF" || result.code === "NETWORK" || result.code === "NOT_FOUND" ? result.code : "UNKNOWN";
     return { ok: false, code };
   }
   const { data } = result;
-  const answer: PartAnswer = { parts: data.parts, durationMs: data.durationMs, readingMs: data.readingMs, voice: data.voice };
-  const files = partFiles(input, part);
-  const target = data.voice === "recorded" ? files.mp3 : files.wav;
-  if (kept !== null && kept.uri === target.uri) return { ok: true, uri: target.uri, answer };
+  const answer: PartAnswer = { parts: data.parts, durationMs: data.durationMs, readingMs: data.readingMs };
+  const target = partFile(data.translation, input, part);
+  const ready: PartReady = { ok: true, uri: target.uri, answer, translation: data.translation };
+  if (kept !== null && kept.uri === target.uri) return ready;
   if (!(await download(data.url, target)) && !(await downloadAgain(data.url, target))) {
     return { ok: false, code: selectCanSend(useOfflineStore.getState()) ? "UNKNOWN" : "NETWORK" };
   }
-  return { ok: true, uri: target.uri, answer };
+  return ready;
 }
 
-async function fetchPart(input: DayToPlay, part: QueuedPart, key: string): Promise<PartOutcome> {
-  const kept = keptFile(input, part);
+async function fetchPart(source: PartSource, part: QueuedPart, key: string): Promise<PartOutcome> {
+  const kept = keptFile(source, part);
   const known = answers.get(key);
   if (known !== undefined && kept !== null && known.uri === kept.uri) return known;
   answers.delete(key);
-  const outcome = await readPart(input, part, kept);
-  // Only the server's word is kept: a part played with its count unknown is asked about when the connection returns.
-  if (outcome.ok && outcome.answer.parts !== null) answers.set(key, outcome);
+  const outcome = await readPart(source, part, kept);
+  // Only the server's word is kept, under the translation it served: a part played with its count unknown is asked about when
+  // the connection returns.
+  if (outcome.ok && outcome.answer.parts !== null) answers.set(partKey(outcome.translation, source.input, part), outcome);
   return outcome;
 }
 
 // One part as a file on the phone, with what is known of it. A second ask for the same part waits for the first.
-function ensurePart(input: DayToPlay, part: QueuedPart): Promise<PartOutcome> {
-  const key = partKey(input, part);
+function ensurePart(source: PartSource, part: QueuedPart): Promise<PartOutcome> {
+  const key = partKey(source.keptIn, source.input, part);
   const running = fetching.get(key);
   if (running !== undefined) return running;
-  const promise = fetchPart(input, part, key).finally(() => {
+  const promise = fetchPart(source, part, key).finally(() => {
     if (fetching.get(key) === promise) fetching.delete(key);
   });
   fetching.set(key, promise);
@@ -317,7 +323,6 @@ function learn(current: Session, part: QueuedPart, answer: PartAnswer): void {
   if (answer.parts !== null) audio.parts = answer.parts;
   if (answer.durationMs !== null) audio.durations.set(part.part, answer.durationMs);
   if (answer.readingMs !== null) audio.estimateMs = answer.readingMs;
-  if (answer.voice !== null) current.voice = answer.voice;
 }
 
 function statusFor(code: PartFailure): ReadingPlayerState["status"] {
@@ -417,7 +422,7 @@ async function fillOnce(gen: number): Promise<boolean> {
   if (current.tracks.length > currentTrack + 1) return false;
   const next = nextPartToQueue(current.order, current.tracks, current.audio);
   if (next === null) return false;
-  const outcome = await ensurePart(current.input, next);
+  const outcome = await ensurePart(current, next);
   if (gen !== generation || session !== current || playlist === null) return false;
   // The queue may have moved while the part was on its way (a tap on Next or Previous): the part is added only while it is
   // still the one that comes next, so a part of the reading left never lands after a part of the reading moved to.
@@ -468,7 +473,7 @@ async function fillOnce(gen: number): Promise<boolean> {
   if (isLastPart(next, current.audio)) {
     // The next reading's first part is fetched now, so the voice does not stop between readings.
     const after = readingAfter(current.order, next.position);
-    if (after !== null) void ensurePart(current.input, after);
+    if (after !== null) void ensurePart(current, after);
   }
   return true;
 }
@@ -511,7 +516,7 @@ function onStatus(status: AudioPlaylistStatus): void {
   const queued = current.tracks[currentTrack];
   if (queued === undefined) return;
   const audio = audioOf(current, queued.position);
-  // A recording's length is the player's to measure; the voice's parts came with theirs.
+  // A part played with no answer (offline) is measured by the player; the others came with their length.
   if (status.duration > 0 && !audio.durations.has(queued.part)) {
     audio.durations.set(queued.part, Math.round(status.duration * 1000));
   }
@@ -550,7 +555,7 @@ function onStatus(status: AudioPlaylistStatus): void {
     update.isBuffering = status.isBuffering;
     if (!current.announced) {
       current.announced = true;
-      track("reading_listen_started", { voice: current.voice ?? "google" });
+      track("reading_listen_started", { voice: "google" });
     }
   } else if (wantsPlaying && (status.isBuffering || !status.isLoaded)) {
     update.status = "playing";
@@ -595,15 +600,17 @@ export async function startReadings(input: DayToPlay): Promise<void> {
   release();
   keepOnlyDay(input);
   const order = listeningOrder(input.readings);
+  const asked = getKnownBibleTranslation();
   session = {
     input,
+    asked,
+    keptIn: bibleTranslationToRead(asked),
     order,
     labels: new Map(input.readings.map((reading) => [reading.position, reading.label])),
     audio: new Map(),
     tracks: [],
     finished: new Set(),
     read: new Set(input.readings.filter((reading) => reading.read).map((reading) => reading.position)),
-    voice: null,
     announced: false,
   };
   wantsPlaying = true;
@@ -732,7 +739,7 @@ async function jumpToReading(position: number): Promise<void> {
       positionMs: 0,
       durationMs: null,
     });
-    const outcome = await ensurePart(current.input, { position, part: 1 });
+    const outcome = await ensurePart(current, { position, part: 1 });
     // A later move, or a stop, won: this one is over.
     if (gen !== generation || session !== current || playlist !== list || move !== moveSeq) return;
     if (!outcome.ok) {

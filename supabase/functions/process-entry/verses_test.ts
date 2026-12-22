@@ -54,6 +54,7 @@ const args = (affirmations: ReplyAffirmation[], over: Partial<VersesArgs> = {}):
   gemini: GEMINI,
   deadlineAt: Date.now() + 60_000,
   stats: newStats(),
+  translation: "BSB",
   ...over,
 });
 
@@ -122,13 +123,14 @@ Deno.test(
       args(three(ref("PSA", 46, 1), ref("PSA", 23, 1), ref("PHP", 4, 19))),
     );
     assertEquals(result.verses, [
-      { reference: "Psalm 46:1", text: PSA_46_1 },
-      { reference: "Psalm 23:1", text: PSA_23_1 },
-      { reference: "Philippians 4:19", text: PHP_4_19 },
+      { reference: "Psalm 46:1", text: PSA_46_1, translation: "BSB" },
+      { reference: "Psalm 23:1", text: PSA_23_1, translation: "BSB" },
+      { reference: "Philippians 4:19", text: PHP_4_19, translation: "BSB" },
     ]);
     assertEquals({ kept: result.kept, replaced: result.replaced }, { kept: 3, replaced: 0 });
     assertEquals(world.geminiCalls.length, 0);
-    assertEquals(world.bibleCalls.length, 3, "one read per chapter");
+    // Prompt 43b: a book is one file, read once (Psalm 46 and Psalm 23 share the Psalms' file).
+    assertEquals(world.bibleCalls.length, 2, "one read per book");
   }),
 );
 
@@ -140,9 +142,9 @@ Deno.test(
       args(three(ref("PSA", 46, 1), ref("ISA", 41, 10), ref("PSA", 46, 7)), { stats }),
     );
     assertEquals(result.verses, [
-      { reference: "Psalm 46:1", text: PSA_46_1 },
-      { reference: "Philippians 4:13", text: PHP_4_13 },
-      { reference: "Psalm 23:6", text: PSA_23_6 },
+      { reference: "Psalm 46:1", text: PSA_46_1, translation: "BSB" },
+      { reference: "Philippians 4:13", text: PHP_4_13, translation: "BSB" },
+      { reference: "Psalm 23:6", text: PSA_23_6, translation: "BSB" },
     ]);
     assertEquals({ kept: result.kept, replaced: result.replaced }, { kept: 1, replaced: 2 });
     assertEquals(world.geminiCalls.length, 1);
@@ -181,10 +183,10 @@ Deno.test(
     const input = followUp(world).input;
     assert(input.includes("Psalm 23:1–2 is more than one verse"));
     assert(input.includes("Philippians 4:7 is part of the reflection's passage"));
-    // The first round read only Psalm 46; the follow-up's two verses share Philippians 4.
+    // The first round read only the Psalms' file (for Psalm 46); the follow-up's two verses share Philippians' file.
     assertEquals(world.bibleCalls.map((call) => call.url.pathname), [
-      "/api/BSB/PSA/46.simple.json",
-      "/api/BSB/PHP/4.simple.json",
+      "/storage/v1/object/bible-text/BSB-PSA.json",
+      "/storage/v1/object/bible-text/BSB-PHP.json",
     ]);
   }),
 );
@@ -248,9 +250,10 @@ Deno.test(
 Deno.test(
   "a chapter that cannot be read leaves its verse out with no follow-up: another verse would meet the same outage",
   flow([], async (world) => {
-    world.bible.set("PSA/46", { kind: "status", status: 503 });
+    // A book is one file (prompt 43b): Philippians' cannot be read, the Psalms' can.
+    world.bible.set("PHP/4", { kind: "status", status: 503 });
     const result = await resolveAffirmationVerses(args(three(ref("PSA", 46, 1), ref("PSA", 23, 1), ref("PHP", 4, 19))));
-    assertEquals(result.verses.map((verse) => verse?.reference ?? null), [null, "Psalm 23:1", "Philippians 4:19"]);
+    assertEquals(result.verses.map((verse) => verse?.reference ?? null), ["Psalm 46:1", "Psalm 23:1", null]);
     assertEquals(world.geminiCalls.length, 0);
   }),
 );
@@ -310,7 +313,7 @@ Deno.test(
     const input = followUp(world).input;
     assert(input.includes("John 14:2 is not right for this reflection"));
     assert(input.includes("Choose verses of God’s nearness and care"));
-    assert(!world.bibleCalls.some((call) => call.url.pathname.includes("/JHN/14.")), "a denied chapter is never read");
+    assert(!world.bibleCalls.some((call) => call.url.pathname.endsWith("-JHN.json")), "a denied chapter is never read");
   }),
 );
 
@@ -319,7 +322,11 @@ Deno.test(
   flow([], async (world) => {
     world.bible.set("JHN/14", chapterReply("JHN", 14, { 2: "My Father’s house has many rooms." }));
     const result = await resolveAffirmationVerses(args(three(ref("JHN", 14, 2), null, null)));
-    assertEquals(result.verses[0], { reference: "John 14:2", text: "My Father’s house has many rooms." });
+    assertEquals(result.verses[0], {
+      reference: "John 14:2",
+      text: "My Father’s house has many rooms.",
+      translation: "BSB",
+    });
     assertEquals(world.geminiCalls.length, 0);
   }),
 );
@@ -531,3 +538,73 @@ Deno.test("the follow-up's reply is read leniently: an item that is not a verse 
     }
   }
 });
+
+// -- Prompt 43b: chosen in the BSB, shown in theirs -------------------------------------------------------------------------
+
+const KJV_PSA_23_1 = "The LORD is my shepherd; I shall not want.";
+const WEB_PSA_23_1 = "The LORD is my shepherd;\nI shall lack nothing.";
+const fileOf = (world: World) => world.bibleCalls.map((call) => call.url.pathname.split("/").pop());
+const NAMES = ["Berean", "BSB", "King James", "KJV", "World English", "WEB", "translation"];
+
+Deno.test(
+  "a verse is chosen in the BSB and shown in the person's translation: the KJV's words, kept as the KJV",
+  flow([], async (world) => {
+    const result = await resolveAffirmationVerses(args(three(ref("PSA", 23, 1), null, null), { translation: "KJV" }));
+    assertEquals(result.verses[0], { reference: "Psalm 23:1", text: KJV_PSA_23_1, translation: "KJV" });
+    assertEquals(fileOf(world), ["BSB-PSA.json", "KJV-PSA.json"], "the rules read the BSB, the text the KJV");
+    assertEquals(world.geminiCalls.length, 0);
+  }),
+);
+
+Deno.test(
+  "a verse whose text in the KJV is too long for a lock screen is asked for again in the one follow-up (John 3:16, 141)",
+  flow([picks(["morning", "PSA", 23, 1])], async (world) => {
+    const result = await resolveAffirmationVerses(args(three(ref("JHN", 3, 16), null, null), { translation: "KJV" }));
+    assertEquals(result.verses[0], { reference: "Psalm 23:1", text: KJV_PSA_23_1, translation: "KJV" });
+    const input = followUp(world).input;
+    assert(input.includes("John 3:16 is too long to read in full on a lock screen (141 characters"));
+    for (const name of NAMES) assert(!input.includes(name), `the follow-up names no translation (${name})`);
+    // The same verse in the BSB passes every rule, and is kept with no follow-up.
+    const bsb = await resolveAffirmationVerses(args(three(ref("JHN", 3, 16), null, null)));
+    assertEquals([bsb.verses[0]?.reference, bsb.verses[0]?.translation], ["John 3:16", "BSB"]);
+    assertEquals(world.geminiCalls.length, 1, "still the one follow-up");
+  }),
+);
+
+Deno.test(
+  "a verse the person's translation does not have is asked for again with words that name no translation (WEB, Romans 16:25)",
+  flow([picks(["morning", "PSA", 23, 1])], async (world) => {
+    // The BSB's Romans 16 with a verse 25 that passes every rule (the fixtures hold the WEB's, which leaves 16:25 empty).
+    world.bible.set("ROM/16", chapterReply("ROM", 16, { 25: "The LORD is able to strengthen you." }));
+    const result = await resolveAffirmationVerses(args(three(ref("ROM", 16, 25), null, null), { translation: "WEB" }));
+    assertEquals(result.verses[0], { reference: "Psalm 23:1", text: WEB_PSA_23_1, translation: "WEB" });
+    const input = followUp(world).input;
+    assert(input.includes("Romans 16:25 cannot be shown"));
+    for (const name of NAMES) assert(!input.includes(name), `the follow-up names no translation (${name})`);
+  }),
+);
+
+Deno.test(
+  "a heavy moment's verses are the BSB's whatever the person's translation, and the KJV is never read",
+  flow([], async (world) => {
+    const result = await resolveAffirmationVerses(
+      args(three(ref("PSA", 23, 1), ref("JHN", 3, 16), null), { translation: "KJV", heavy: true }),
+    );
+    assertEquals(result.verses.map((verse) => verse?.translation ?? null), ["BSB", "BSB", null]);
+    assertEquals(result.verses[0]?.text, PSA_23_1);
+    assert(!fileOf(world).some((name) => name?.startsWith("KJV-")), "the KJV is never read");
+  }),
+);
+
+Deno.test(
+  "a verse whose text in the person's translation cannot be read right now is left out, with no follow-up",
+  flow([], async (world) => {
+    world.bible.set("KJV:PSA/23", { kind: "status", status: 503 });
+    const result = await resolveAffirmationVerses(
+      args(three(ref("PSA", 23, 1), ref("JHN", 3, 17), null), { translation: "KJV" }),
+    );
+    assertEquals(result.verses.map((verse) => verse?.reference ?? null), [null, "John 3:17", null]);
+    assertEquals(result.verses[1]?.translation, "KJV");
+    assertEquals(world.geminiCalls.length, 0);
+  }),
+);

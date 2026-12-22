@@ -62,12 +62,12 @@ const count = async (db, table = "outbox") => (await db.getFirstAsync(`SELECT CO
 
 // ================================================================== database
 async function databaseChecks() {
-  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 9, with a key in the keychain", async (w) => {
+  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 10, with a key in the keychain", async (w) => {
     const { db } = await openAs(w, "user_secret_id");
     const hash = sha16("user_secret_id");
     assert.deepEqual(w.sqlite.stats.opens, [`gracehush-${hash}.db`]);
     assert.ok(!w.sqlite.files().join(" ").includes("secret"));
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 9);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
     assert.equal((await db.getFirstAsync("PRAGMA journal_mode")).journal_mode, "wal");
     const tables = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map((r) => r.name);
     for (const name of ["outbox", "entries_cache", "affirmations_cache", "mutations", "word_calendar", "bible_chapters", "reading_plans", "reading_journeys", "reading_progress", "reading_changes", "reading_groups"]) assert.ok(tables.includes(name), name);
@@ -162,8 +162,8 @@ async function databaseChecks() {
       "kept",
     );
     await database.migrate(db);
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 9);
-    assert.equal(MIGRATIONS.length, 9);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
+    assert.equal(MIGRATIONS.length, 10);
     const kept = await db.getFirstAsync("SELECT client_entry_id, text, kind, name, origin FROM outbox");
     assert.deepEqual({ ...kept }, { client_entry_id: "kept", text: "v1.sealed", kind: "prayer", name: "v1.name", origin: null });
     await db.runAsync("UPDATE outbox SET origin = 'today' WHERE client_entry_id = 'kept'");
@@ -186,8 +186,8 @@ async function databaseChecks() {
       "INSERT INTO reading_changes (key, journey_id, kind, value_json, next_attempt_at, updated_at) VALUES ('start:j1', 'j1', 'start', '{}', 1000, 1000)",
     );
     await database.migrate(db);
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 9);
-    assert.equal(MIGRATIONS.length, 9);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
+    assert.equal(MIGRATIONS.length, 10);
     const journey = await db.getFirstAsync("SELECT id, plan_id, group_id, year_one FROM reading_journeys");
     assert.deepEqual({ ...journey }, { id: "j1", plan_id: "traditional-order-1-year", group_id: null, year_one: null });
     const change = await db.getFirstAsync("SELECT key, kind, after_journey_id FROM reading_changes");
@@ -204,6 +204,40 @@ async function databaseChecks() {
       () => db.runAsync("INSERT INTO reading_groups (id, name, plan_id, starts_on, is_leader) VALUES ('g1', 'v1.sealed', 'x', '2026-01-01', 0)"),
       /UNIQUE|PRIMARY/,
     );
+    await db.closeAsync();
+  });
+
+  // Prompt 43b: the chapters are kept per translation. Version 10 makes the table again, empty, so the BSB chapters kept before
+  // are read again once (which also brings the server's repaired words); nothing else changes.
+  await test("version 10 (prompt 43b): a database of version 9 keeps its outbox and journeys, and its kept chapters are made again, empty, keyed by translation", async (w) => {
+    const database = w.use("@/db/database");
+    const { MIGRATIONS } = w.use("@/db/schema");
+    const db = await w.sqlite.module.openDatabaseAsync("version9.db");
+    await database.migrate(db, MIGRATIONS.slice(0, 9));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 9);
+    await db.runAsync("INSERT INTO bible_chapters (book_id, chapter, blocks_json, read_at) VALUES ('JHN', 3, '[]', 1)");
+    await db.runAsync(
+      "INSERT INTO outbox (client_entry_id, input_type, text, status, next_attempt_at, created_at, updated_at, kind, name) VALUES (?, 'text', 'v1.sealed', 'queued', 1000, 1000, 1000, 'prayer', 'v1.name')",
+      "kept",
+    );
+    await db.runAsync(
+      "INSERT INTO reading_journeys (id, plan_id, starts_on, created_at, finished_at) VALUES ('j1', 'traditional-order-1-year', '2026-01-01', '2026-01-01T09:00:00.000Z', NULL)",
+    );
+    await database.migrate(db);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
+    assert.equal(MIGRATIONS.length, 10);
+    assert.equal(await count(db, "bible_chapters"), 0, "the kept chapters are read again once");
+    assert.equal(await count(db, "outbox"), 1, "the outbox is kept");
+    assert.equal(await count(db, "reading_journeys"), 1, "the journeys are kept");
+    await db.runAsync("INSERT INTO bible_chapters (translation, book_id, chapter, blocks_json, read_at) VALUES ('BSB', 'JHN', 3, '[]', 1)");
+    await db.runAsync("INSERT INTO bible_chapters (translation, book_id, chapter, blocks_json, read_at) VALUES ('KJV', 'JHN', 3, '[]', 1)");
+    await assert.rejects(
+      () => db.runAsync("INSERT INTO bible_chapters (translation, book_id, chapter, blocks_json, read_at) VALUES ('KJV', 'JHN', 3, '[]', 2)"),
+      /UNIQUE|PRIMARY/,
+    );
+    await assert.rejects(() => db.runAsync("INSERT INTO bible_chapters (book_id, chapter, blocks_json, read_at) VALUES ('JHN', 4, '[]', 1)"), /NOT NULL/);
+    const indexes = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'bible_chapters'")).map((r) => r.name);
+    assert.ok(indexes.includes("bible_chapters_read"), indexes.join(", "));
     await db.closeAsync();
   });
 

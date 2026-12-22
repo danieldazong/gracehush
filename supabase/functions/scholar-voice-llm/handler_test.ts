@@ -13,6 +13,7 @@ import { turnMessageId } from "../_shared/voice/turnId.ts";
 import { MAX_ATTEMPTS, timing } from "../process-entry/gemini.ts";
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import {
+  bibleTranslationsOn,
   geminiError,
   geminiOk,
   type GeminiReply,
@@ -1964,5 +1965,52 @@ Deno.test(
     await ask(world, { raw: cut(session, ASK) });
     assertEquals([world.conversations[0].is_heavy, talk.is_heavy], [true, true]);
     assertEquals([lastLog(world).reason, world.screenCalls.length, people(world).length], ["voice:heavy:whole", 2, 1]);
+  }),
+);
+
+// ---- Prompt 43b: the person's Bible translation -----------------------------------------------------------------------------
+
+const bibleFiles = (world: World) => world.bibleCalls.map((call) => call.url.pathname.split("/").pop() ?? "");
+const choosesKjv = (world: World) => {
+  bibleTranslationsOn();
+  (world.users.find((row) => row.id === USER) as Row).bible_translation = "KJV";
+};
+const passagesOf = (row: Row | undefined) =>
+  blocksOf(row).flatMap((block) => block.type === "passage" ? [block as StoredBlock & { translation?: string }] : []);
+
+Deno.test(
+  "translation: a talk's reading is chosen in the BSB and read aloud in the person's translation, and saved with it",
+  flow(async (world) => {
+    choosesKjv(world);
+    seedTalk(world);
+    world.geminiQueue.push(
+      geminiOk(answerOutput({ lead_passage: { book_id: "JHN", chapter: 3, verse_start: 16, verse_end: 16 } })),
+    );
+    const heard = await ask(world);
+    assertEquals(heard.status, 200);
+    assert(heard.text.includes("A reading from John chapter 3, verse 16."), heard.text);
+    assert(heard.text.includes("whosoever believeth in him"), "the KJV's words are heard");
+    assert(!heard.text.includes("¶"), "the KJV's paragraph sign is never read");
+    const answer = answerRow(world, await turnId(1, ASK));
+    assertEquals(passagesOf(answer).map((block) => block.translation), ["KJV"]);
+    assert(bibleFiles(world).includes("BSB-JHN.json") && bibleFiles(world).includes("KJV-JHN.json"));
+  }),
+);
+
+Deno.test(
+  "translation: a heavy talk's reading is the BSB's whatever the person chose",
+  flow(async (world) => {
+    choosesKjv(world);
+    seedTalk(world);
+    world.screenQueue.push(crisis());
+    // The everyday writer starts beside the screening and takes the first reply, which is thrown away.
+    world.geminiQueue.push(geminiOk(answerOutput()), geminiOk(heavyAnswer()));
+    const heard = await ask(world, { words: TIRED });
+    assertEquals(lastLog(world).reason, "voice:heavy");
+    assert(heard.text.includes("A reading from Psalm 46, verse 1."), heard.text);
+    const answer = answerRow(world, await turnId(1, TIRED));
+    assert(heard.text.includes("an ever-present help in times of trouble"), "the BSB's words are heard");
+    const passages = passagesOf(answer);
+    assert(passages.length > 0 && passages.every((block) => block.translation === "BSB"));
   }),
 );

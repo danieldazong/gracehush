@@ -1,4 +1,4 @@
-import { AMBIENT_SOUNDS, DEFAULT_REMINDERS } from "@/constants/app";
+import { AMBIENT_SOUNDS, BIBLE_TRANSLATIONS, DEFAULT_BIBLE_TRANSLATION, DEFAULT_REMINDERS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import type {
   Affirmation,
@@ -90,6 +90,8 @@ export function toUserProfile(row: UserProfileRow): UserProfile {
     ambientSound: pick(AMBIENT_SOUNDS, row.ambient_sound) ?? "off",
     ambientVolume: typeof volume === "number" && Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0.5,
     affirmationsEnabled: row.affirmations_enabled ?? true,
+    // Prompt 43b: one the app does not know (or a row read before the column existed) is the BSB.
+    bibleTranslation: pick(BIBLE_TRANSLATIONS, row.bible_translation) ?? DEFAULT_BIBLE_TRANSLATION,
   };
 }
 
@@ -106,8 +108,16 @@ export function toAffirmation(row: AffirmationRow): Affirmation {
     headline: row.headline,
     text: row.affirmation_text,
     isFavorite: row.is_favorite === true,
-    // Step 37: both or neither (the table's affirmation_verse_pair rule); an affirmation without them has no verse.
-    verse: row.verse_reference && row.verse_text ? { reference: row.verse_reference, text: row.verse_text } : null,
+    // Step 37: both or neither (the table's affirmation_verse_pair rule); an affirmation without them has no verse. Prompt 43b:
+    // with the translation it was made in (the BSB before 1.6, and for a code the app does not know).
+    verse:
+      row.verse_reference && row.verse_text
+        ? {
+            reference: row.verse_reference,
+            text: row.verse_text,
+            translation: pick(BIBLE_TRANSLATIONS, row.verse_translation) ?? DEFAULT_BIBLE_TRANSLATION,
+          }
+        : null,
   };
 }
 
@@ -129,7 +139,8 @@ function toScripture(row: EntryRow): Scripture | null {
     reference: row.scripture_reference,
     // Unverified scripture has no text, so a screen cannot render it by accident.
     text: verified ? (row.scripture_text ?? null) : null,
-    translation: "BSB",
+    // Prompt 43b: the translation it was made in (the BSB before 1.6, and for a code the app does not know).
+    translation: pick(BIBLE_TRANSLATIONS, row.scripture_translation) ?? DEFAULT_BIBLE_TRANSLATION,
     verified,
   };
 }
@@ -221,14 +232,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 // A saved block, or null for one that does not have the shape of one (never shown). A passage is saved as its reference and the
-// Bible's words, and Scholar never saves one it did not read: it is verified BSB scripture.
+// Bible's words, and Scholar never saves one it did not read: it is verified scripture, in the translation saved with it (prompt
+// 43b); a card saved before 1.6 names none and is the BSB.
 function toBlock(block: unknown): ScholarBlock | null {
   if (!isObject(block)) return null;
-  const { type, text, reference } = block;
+  const { type, text, reference, translation } = block;
   if (typeof text !== "string" || text === "") return null;
   if (type === "text" || type === "prayer") return { type, text };
   if (type === "passage" && typeof reference === "string" && reference !== "") {
-    return { type: "passage", scripture: { reference, text, translation: "BSB", verified: true } };
+    const saved = (typeof translation === "string" ? pick(BIBLE_TRANSLATIONS, translation) : null) ?? DEFAULT_BIBLE_TRANSLATION;
+    return { type: "passage", scripture: { reference, text, translation: saved, verified: true } };
   }
   return null;
 }

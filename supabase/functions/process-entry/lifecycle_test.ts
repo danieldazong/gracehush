@@ -41,6 +41,7 @@ const fields = {
   scripture_reference: "John 3:16",
   scripture_text: "For God so loved the world.",
   scripture_verified: true,
+  scripture_translation: "BSB" as const,
   is_active_prayer: false,
   prayer_title: null,
   prayer_category: null,
@@ -362,23 +363,45 @@ Deno.test(
   "readProfile gives the plan, the time zone and when a paid plan ends, reads an unknown plan as free, and fails plainly",
   withWorld(async (world, admin) => {
     const row = world.users.find((user) => user.id === USER)!;
-    assertEquals(await readProfile(admin, USER), { tier: "free", timezone: "UTC", expiresAt: null });
+    assertEquals(await readProfile(admin, USER), {
+      tier: "free",
+      timezone: "UTC",
+      expiresAt: null,
+      bibleTranslation: "BSB",
+    });
     for (const tier of ["trial", "pro"] as const) {
       row.subscription_tier = tier;
       row.timezone = "Africa/Lagos";
       row.subscription_expires_at = "2026-11-29T12:00:00.000Z";
+      row.bible_translation = "KJV";
       assertEquals(await readProfile(admin, USER), {
         tier,
         timezone: "Africa/Lagos",
         expiresAt: "2026-11-29T12:00:00.000Z",
+        bibleTranslation: "KJV",
       });
     }
+    // Prompt 43b: the translation is read in the same query, and one the code does not know reads as the BSB.
+    const before = world.requests.length;
+    row.bible_translation = "NIV";
+    assertEquals(
+      (await readProfile(admin, USER)).bibleTranslation,
+      "BSB",
+      "a code the server does not know is the BSB",
+    );
+    assertEquals(world.requests.length - before, 1, "one query, the plan and the translation together");
     row.subscription_expires_at = null;
     row.subscription_tier = "platinum";
     assertEquals((await readProfile(admin, USER)).tier, "free", "a plan this code does not know is not a free pass");
     row.subscription_tier = null;
     row.timezone = null;
-    assertEquals(await readProfile(admin, USER), { tier: "free", timezone: "UTC", expiresAt: null });
+    row.bible_translation = null;
+    assertEquals(await readProfile(admin, USER), {
+      tier: "free",
+      timezone: "UTC",
+      expiresAt: null,
+      bibleTranslation: "BSB",
+    });
 
     // No row at all is a failure, with Postgres' code or "error" and nothing of its message.
     world.users.length = 0;
@@ -569,21 +592,22 @@ Deno.test(
 // ---- Step 37: affirmation verses ------------------------------------------------------------------------------------------
 
 Deno.test(
-  "an affirmation's verse is saved as its reference and its text, and one with none as two nulls",
+  "an affirmation's verse is saved as its reference, its text and its translation, and one with none as two nulls and the BSB",
   withWorld(async (world, admin) => {
     const claim = await claimEntry(admin, USER, text, null, Date.now());
     assert(claim.kind === "claimed");
-    await saveReadyEntry(admin, USER, claim.row.id, fields, [
-      { ...three[0], verse: { reference: "Psalm 46:1", text: "God is our refuge and strength." } },
+    const saved = await saveReadyEntry(admin, USER, claim.row.id, { ...fields, scripture_translation: "KJV" }, [
+      { ...three[0], verse: { reference: "Psalm 46:1", text: "God is our refuge and strength.", translation: "KJV" } },
       { ...three[1], verse: null },
       three[2],
     ]);
+    assertEquals(saved.scripture_translation, "KJV");
     assertEquals(
-      world.affirmations.map((row) => [row.time_slot, row.verse_reference, row.verse_text]),
+      world.affirmations.map((row) => [row.time_slot, row.verse_reference, row.verse_text, row.verse_translation]),
       [
-        ["morning", "Psalm 46:1", "God is our refuge and strength."],
-        ["afternoon", null, null],
-        ["evening", null, null],
+        ["morning", "Psalm 46:1", "God is our refuge and strength.", "KJV"],
+        ["afternoon", null, null, "BSB"],
+        ["evening", null, null, "BSB"],
       ],
     );
   }),

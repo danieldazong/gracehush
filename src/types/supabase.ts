@@ -54,6 +54,7 @@ export type Database = {
           user_id: string
           verse_reference: string | null
           verse_text: string | null
+          verse_translation: string
         }
         ComputedFields: never
         Insert: {
@@ -70,6 +71,7 @@ export type Database = {
           user_id: string
           verse_reference?: string | null
           verse_text?: string | null
+          verse_translation?: string
         }
         Update: {
           affirmation_text?: string
@@ -85,6 +87,7 @@ export type Database = {
           user_id?: string
           verse_reference?: string | null
           verse_text?: string | null
+          verse_translation?: string
         }
         Relationships: [
           {
@@ -210,6 +213,7 @@ export type Database = {
           processing_status: string
           scripture_reference: string | null
           scripture_text: string | null
+          scripture_translation: string
           scripture_verified: boolean
           transcript: string | null
           updated_at: string
@@ -243,6 +247,7 @@ export type Database = {
           processing_status?: string
           scripture_reference?: string | null
           scripture_text?: string | null
+          scripture_translation?: string
           scripture_verified?: boolean
           transcript?: string | null
           updated_at?: string
@@ -275,6 +280,7 @@ export type Database = {
           processing_status?: string
           scripture_reference?: string | null
           scripture_text?: string | null
+          scripture_translation?: string
           scripture_verified?: boolean
           transcript?: string | null
           updated_at?: string
@@ -1114,6 +1120,7 @@ export type Database = {
           affirmations_enabled: boolean
           ambient_sound: string
           ambient_volume: number
+          bible_translation: string
           created_at: string
           group_name: string | null
           groups_barred_at: string | null
@@ -1136,6 +1143,7 @@ export type Database = {
           affirmations_enabled?: boolean
           ambient_sound?: string
           ambient_volume?: number
+          bible_translation?: string
           created_at?: string
           group_name?: string | null
           groups_barred_at?: string | null
@@ -1157,6 +1165,7 @@ export type Database = {
           affirmations_enabled?: boolean
           ambient_sound?: string
           ambient_volume?: number
+          bible_translation?: string
           created_at?: string
           group_name?: string | null
           groups_barred_at?: string | null

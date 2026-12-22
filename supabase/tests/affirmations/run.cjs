@@ -167,15 +167,42 @@ async function gatewayChecks() {
     assert.equal(result.ok, true);
     assert.deepEqual(positions(result.data.affirmations), [1, 2, 3, 4]);
     assert.deepEqual(slots(result.data.affirmations), ["morning", "afternoon", "evening", null]);
+    // A function from before 1.6 names no translation: the verse is the BSB (prompt 43b).
     assert.deepEqual(result.data.affirmations[3].verse, {
       reference: "Psalm 46:1",
       text: "God is our refuge and strength,\nan ever-present help in times of trouble.",
+      translation: "BSB",
     });
     assert.equal(addCalls(w).length, 1);
     assert.deepEqual(addCalls(w)[0].body, { entryId: idOf(1) });
     const last = api(w).getLastFunctionCall();
     assert.equal(last.name, "add-affirmation");
     assert.equal(last.status, 200);
+  });
+
+  await test("gateway (prompt 43b): a verse keeps the translation it was made in, and one the app does not know reads as the BSB", async (w) => {
+    seedServer(w, 1);
+    const verse = { reference: "Psalm 23:1", text: "The LORD is my shepherd; I shall not want." };
+    const answer = (translation) => {
+      const item = {
+        id: "added",
+        entryId: idOf(1),
+        slot: null,
+        position: 4,
+        headline: "H",
+        text: "T",
+        isFavorite: false,
+        verse: { ...verse, translation },
+      };
+      return () => json(200, { affirmations: [item] });
+    };
+    w.server.state.functions["add-affirmation"] = [answer("KJV"), answer("NIV")];
+    let result = await api(w).addAffirmation(idOf(1));
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.data.affirmations[0].verse, { ...verse, translation: "KJV" });
+    result = await api(w).addAffirmation(idOf(1));
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.data.affirmations[0].verse, { ...verse, translation: "BSB" });
   });
 
   await test("gateway: another person's entry and a missing one are NOT_FOUND, a reflection with ten is AFFIRMATION_LIMIT, no connection is NETWORK, and a list with no positions is filled from the slots", async (w) => {
@@ -275,7 +302,7 @@ async function repositoryChecks() {
     assert.equal(result.data[3].position, 4);
     assert.equal(result.data[3].slot, null);
     assert.equal(result.data[3].headline, EXTRA_AFFIRMATIONS[0].headline);
-    assert.deepEqual(result.data[3].verse, EXTRA_AFFIRMATIONS[0].verse);
+    assert.deepEqual(result.data[3].verse, { ...EXTRA_AFFIRMATIONS[0].verse, translation: "BSB" });
     for (let n = 5; n <= 10; n += 1) {
       result = await mocked(() => repo(w).addAffirmation(ANXIOUS_ENTRY_ID));
       assert.equal(result.data.length, n);

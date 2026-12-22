@@ -170,6 +170,7 @@ export function addMockAffirmation(entryId: string): boolean {
     scheduled_for: null,
     verse_reference: extra.verse.reference,
     verse_text: extra.verse.text,
+    verse_translation: "BSB",
   });
   return true;
 }

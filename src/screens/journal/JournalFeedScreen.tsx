@@ -304,7 +304,8 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
     const asPicture = card.entry !== null && !card.entry.isCrisis;
     // The verse as text, the way Reflection shares it: also where no picture can be made (Expo Go, Android) or the drawing
     // fails.
-    const asText = () => shareSheet.share(copy.reflection.share.message(quoteVerse(verse.text), verse.reference));
+    const asText = () =>
+      shareSheet.share(copy.reflection.share.message(quoteVerse(verse.text), verse.reference, verse.translation));
     if (!asPicture) {
       asText();
       return;
@@ -316,7 +317,7 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
       {
         headline: affirmation.headline,
         detail: quoteVerse(flowVerse(verse.text)),
-        reference: copy.affirmationVerse.reference(verse.reference),
+        reference: copy.affirmationVerse.reference(verse.reference, verse.translation),
         scene,
         width: width - 2 * sidePadding,
         fontScale,

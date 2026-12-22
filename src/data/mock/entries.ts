@@ -32,6 +32,7 @@ function entryRow(id: string, createdAt: Date, fields: Partial<JournalEntryRow>)
     dominant_emotion: null,
     scripture_reference: null,
     scripture_text: null,
+    scripture_translation: "BSB",
     devotional_script: null,
     is_active_prayer: false,
     is_answered: false,

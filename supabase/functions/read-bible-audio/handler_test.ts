@@ -2,13 +2,12 @@ import { Buffer } from "node:buffer";
 
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import {
-  BIBLE_AUDIO_MAX_BYTES,
   bibleAudioOn,
+  bibleTranslationsOn,
   FIXTURE_WAV,
   FIXTURE_WAV_MS,
   type GoogleReply,
   installWorld,
-  NARRATION_HOST,
   post,
   SPEECH_VOICE,
   speechOn,
@@ -24,22 +23,21 @@ import { fixtureJson as planFixture } from "../_shared/plans/fixtures/catalog.ts
 import { AUDIO_BUCKET, LINK_SECONDS, makeHandler } from "./handler.ts";
 
 // read-bible-audio (prompt 46): one part of one reading of a plan's day, read by the devotional's Google voice the first time
-// anyone asks and kept in the private bible-audio bucket, or a narrator's recording of the chapter copied once. The fake world
-// serves the real chapters of _shared/bible/fixtures, Google's token and speech endpoints (a real WAV), the plan's file from the
-// reading-plans bucket, Storage, and the Bible service's recordings.
+// anyone asks and kept in the private bible-audio bucket, in the translation asked for (prompt 43b). The fake world serves the
+// Bible's book files (built from the real chapters of _shared/bible/fixtures), Google's token and speech endpoints (a real WAV),
+// the plan's file from the reading-plans bucket, and Storage.
 
 const USER = "user_listener";
 const PLAN: PlanInfo = { id: "fixture-audio", arrangement: "traditional", span: "1_year", totalDays: 3 };
 const encoder = new TextEncoder();
 const bibleJson = (name: string) =>
   JSON.parse(Deno.readTextFileSync(new URL(`../_shared/bible/fixtures/${name}.simple.json`, import.meta.url)));
-const blocksOf = (name: string, book: UsfmBookId, chapter: number) => {
-  const blocks = parseChapterBlocks(bibleJson(name), book, chapter);
+// A fixture's blocks as the build made them (the BSB's at the top of fixtures/, another translation's in the folder of its code).
+const blocksOf = (name: string, book: UsfmBookId, chapter: number, serviceId = "BSB") => {
+  const blocks = parseChapterBlocks(bibleJson(name), serviceId, book, chapter);
   assert(blocks !== null, name);
   return blocks;
 };
-const DAVID = `https://${NARRATION_HOST}/api/BSB/DEU/31/audio/david.mp3`;
-const MP3 = new Uint8Array(4_096).fill(1);
 const PSALM = { planId: PLAN.id, day: 1, position: 0, part: 1 };
 const DEUTERONOMY = { planId: PLAN.id, day: 2, position: 0, part: 1 };
 
@@ -123,10 +121,6 @@ const slowSpeech = (): GoogleReply => ({
   body: { audioContent: Buffer.from(FIXTURE_WAV).toString("base64") },
   delayMs: 20,
 });
-const chapterWithLinks = (name: string, links: Record<string, string>) => ({
-  kind: "json" as const,
-  body: { ...bibleJson(name), thisChapterAudioLinks: links },
-});
 
 async function refused(response: Response, status: number, code: string, what = "") {
   assertEquals(response.status, status, what);
@@ -142,7 +136,7 @@ Deno.test(
     const response = await listen(world, handle, PSALM);
     assertEquals(response.status, 200);
     const body = await answer(response);
-    assertEquals([body.part, body.parts, body.voice], [1, parts.length, "google"]);
+    assertEquals([body.part, body.parts, body.voice, body.translation], [1, parts.length, "google", "BSB"]);
     assertEquals(body.durationMs, FIXTURE_WAV_MS);
     assertEquals(body.readingMs, Math.round(FIXTURE_WAV_MS * readingChars / parts[0].length));
     assert(
@@ -200,7 +194,7 @@ Deno.test(
     const response = await listen(world, handle, { planId: PLAN.id, day: 1, position: 1, part: parts.length + 1 });
     await refused(response, 404, "NOT_FOUND");
     assertEquals(lastLog(world).reason, "no_part");
-    assertEquals(world.bibleCalls.length, 1, "the chapter is read from the API once per instance");
+    assertEquals(world.bibleCalls.length, 1, "the book is read from the bucket once per instance");
   }),
 );
 
@@ -228,6 +222,9 @@ Deno.test(
         { ...PSALM, day: "1" },
         { planId: PLAN.id },
         { ...PSALM, planId: "" },
+        { ...PSALM, translation: "NIV" },
+        { ...PSALM, translation: "kjv" },
+        { ...PSALM, translation: null },
         [],
         "listen",
       ]
@@ -310,72 +307,6 @@ Deno.test(
 );
 
 Deno.test(
-  "recorded narration: a day of whole chapters is served from the narrator's recording, copied once from the Bible service's link into the bucket, in one part with no lengths; found the next time; a second part is NOT_FOUND",
-  flow(async (world, handle) => {
-    bibleAudioOn({ recorded: true, narrator: "david" });
-    world.bible.set("DEU/31", chapterWithLinks("DEU_31", { david: DAVID, hays: DAVID.replace("david", "hays") }));
-    world.narrations.set("/api/BSB/DEU/31/audio/david.mp3", MP3);
-    const body = await answer(await listen(world, handle, DEUTERONOMY));
-    assertEquals(body, { part: 1, parts: 1, url: body.url, durationMs: null, readingMs: null, voice: "recorded" });
-    assert(body.url.includes(`/object/sign/${AUDIO_BUCKET}/recorded/david/DEU/31.mp3`), body.url);
-    assertEquals(world.narrationCalls.map((call) => call.url.href), [DAVID]);
-    assertEquals(world.bibleAudioUploads.map((upload) => [upload.path, upload.contentType, upload.upsert]), [[
-      "recorded/david/DEU/31.mp3",
-      "audio/mpeg",
-      false,
-    ]]);
-    assertEquals(world.bibleAudio.get("recorded/david/DEU/31.mp3")?.length, MP3.length);
-    assertEquals(world.ttsCalls.length, 0, "the voice is not asked");
-    assertEquals([lastLog(world).reason, lastLog(world).tts], ["recorded_copied", null]);
-    const again = await answer(await listen(world, newHandle(), DEUTERONOMY, { sub: "user_other" }));
-    assertEquals(again, body);
-    assertEquals(world.narrationCalls.length, 1, "copied once");
-    assertEquals(lastLog(world).reason, "recorded_found");
-    await refused(await listen(world, handle, { ...DEUTERONOMY, part: 2 }), 404, "NOT_FOUND");
-    assertEquals(lastLog(world).reason, "no_part");
-  }),
-);
-
-Deno.test(
-  "recorded narration falls back to the Google voice when it is off, when the day holds a range, when the chapter has no link for the narrator, when the copy fails or is too big, and when the setting is not a narrator's key",
-  flow(async (world, handle) => {
-    world.bible.set("DEU/31", chapterWithLinks("DEU_31", { david: DAVID }));
-    world.bible.set("PSA/23", chapterWithLinks("PSA_23", { david: DAVID.replace("DEU/31", "PSA/23") }));
-    world.narrations.set("/api/BSB/DEU/31/audio/david.mp3", MP3);
-    world.narrations.set("/api/BSB/PSA/23/audio/david.mp3", MP3);
-    // Off (a fresh world): the Google voice, in parts.
-    let body = await answer(await listen(world, handle, DEUTERONOMY));
-    assertEquals(body.voice, "google");
-    assert(body.parts > 1);
-    // On, but the day holds a range (day 1): the psalm beside it is read by the voice too, so a day never changes voice.
-    bibleAudioOn({ recorded: true, narrator: "david" });
-    body = await answer(await listen(world, newHandle(), PSALM));
-    assertEquals(body.voice, "google");
-    // On, a day of whole chapters, but no link for this narrator.
-    bibleAudioOn({ recorded: true, narrator: "hays" });
-    body = await answer(await listen(world, newHandle(), DEUTERONOMY));
-    assertEquals(body.voice, "google");
-    assertEquals(world.narrationCalls.length, 0);
-    // On, with a link, but the service is down (tried twice), or the file is too big.
-    bibleAudioOn({ recorded: true, narrator: "david" });
-    world.narrationQueue.push({ kind: "json", status: 503, body: "busy" }, { kind: "json", status: 503, body: "busy" });
-    body = await answer(await listen(world, newHandle(), DEUTERONOMY));
-    assertEquals([body.voice, world.narrationCalls.length], ["google", 2]);
-    world.narrations.set("/api/BSB/DEU/31/audio/david.mp3", new Uint8Array(BIBLE_AUDIO_MAX_BYTES + 1));
-    body = await answer(await listen(world, newHandle(), DEUTERONOMY));
-    assertEquals(body.voice, "google");
-    assert(world.bibleAudioUploads.every((upload) => upload.contentType === "audio/wav"), "no recording was stored");
-    // A narrator setting that is not a key is off.
-    Deno.env.set("BIBLE_AUDIO_NARRATOR", "David Cochran Heath");
-    world.narrations.set("/api/BSB/DEU/31/audio/david.mp3", MP3);
-    body = await answer(await listen(world, newHandle(), DEUTERONOMY));
-    assertEquals(body.voice, "google");
-    assertEquals(world.narrationCalls.length, 3);
-    for (const line of world.logs) assertEquals(JSON.parse(line).code, null, line);
-  }),
-);
-
-Deno.test(
   "the request is checked first: no token is 401, GET is 405, an oversized body is 400 (body_size), OPTIONS is 204, and nothing is read for a refused request",
   flow(async (world, handle) => {
     await refused(await listen(world, handle, PSALM, { token: null }), 401, "UNAUTHORIZED");
@@ -393,16 +324,13 @@ Deno.test(
 Deno.test(
   "the log holds the allow-listed fields only: the hashed account, the status, the times, the outcome and the speech words; never the plan, the book, the chapter, the range, a path, a link or a word",
   flow(async (world, handle) => {
-    bibleAudioOn({ recorded: true, narrator: "david" });
-    world.bible.set("DEU/31", chapterWithLinks("DEU_31", { david: DAVID }));
-    world.narrations.set("/api/BSB/DEU/31/audio/david.mp3", MP3);
     await listen(world, handle, PSALM);
     await listen(world, handle, PSALM);
     await listen(world, handle, { planId: PLAN.id, day: 1, position: 1, part: 1 });
     await listen(world, handle, DEUTERONOMY);
     await listen(world, handle, { ...PSALM, planId: "no-such-plan" });
     const lines = world.logs.map((line) => JSON.parse(line));
-    assertEquals(lines.map((line) => line.reason), ["made", "found", "made", "recorded_copied", "no_plan"]);
+    assertEquals(lines.map((line) => line.reason), ["made", "found", "made", "made", "no_plan"]);
     const made = lines[0];
     assertEquals([made.status, made.code], [200, null]);
     assert(typeof made.user === "string" && made.user !== USER, "the account is hashed");
@@ -423,11 +351,9 @@ Deno.test(
       "Deuteronomy",
       "bible-audio",
       "google/",
-      "recorded/",
       ".wav",
-      ".mp3",
-      "david",
-      NARRATION_HOST,
+      "bible-text",
+      ".json",
       "signed-test-token",
       "pause short",
       "Aoede",
@@ -460,5 +386,52 @@ Deno.test(
     Deno.env.delete("TTS_SPEAKING_RATE");
     await listen(world, newHandle(), PSALM);
     assertEquals([world.ttsCalls.length, lastLog(world).reason], [3, "found"]);
+  }),
+);
+
+Deno.test(
+  "the switch on: a reading is read in the translation asked, from that translation's text, into files of its own, and the answer says which",
+  flow(async (world, handle) => {
+    bibleTranslationsOn();
+    const JOHN = { planId: PLAN.id, day: 3, position: 0, part: 1 };
+    const place = { book: "JHN" as const, chapter: 3, verses: null };
+    const kjvParts = buildReadingScript(blocksOf("KJV/JHN_3", "JHN", 3, "eng_kjv"), place);
+    const bsbParts = buildReadingScript(blocksOf("JHN_3", "JHN", 3), place);
+    assert(kjvParts !== null && bsbParts !== null);
+    const kjv = await answer(await listen(world, handle, { ...JOHN, translation: "KJV" }));
+    assertEquals([kjv.parts, kjv.voice, kjv.translation], [kjvParts.length, "google", "KJV"]);
+    assertEquals(markupOf(world.ttsCalls[0]), kjvParts[0]);
+    assert(!markupOf(world.ttsCalls[0]).includes("¶"), "the voice never meets the KJV's paragraph sign");
+    // The same part in the BSB is the BSB's text, in a file of its own under the same folder.
+    const bsb = await answer(await listen(world, handle, JOHN));
+    assertEquals([bsb.parts, bsb.translation], [bsbParts.length, "BSB"]);
+    assertEquals(markupOf(world.ttsCalls[1]), bsbParts[0]);
+    const paths = world.bibleAudioUploads.map((upload) => upload.path);
+    assertEquals(paths.length, 2);
+    assert(paths.every((path) => /^google\/JHN\/3\/whole\/1-[0-9a-f]{16}\.wav$/.test(path)), paths.join());
+    assert(paths[0] !== paths[1], "each translation's part is its own file");
+    assertEquals(world.bibleCalls.map((call) => call.url.pathname.split("/").at(-1)), ["KJV-JHN.json", "BSB-JHN.json"]);
+  }),
+);
+
+Deno.test(
+  "the switch off: a reading is read in the BSB whatever is asked, and the answer says so",
+  flow(async (world, handle) => {
+    const body = await answer(await listen(world, handle, { ...PSALM, translation: "KJV" }));
+    assertEquals([body.voice, body.translation], ["google", "BSB"]);
+    const parts = buildReadingScript(blocksOf("PSA_23", "PSA", 23), { book: "PSA", chapter: 23, verses: null });
+    assert(parts !== null);
+    assertEquals(markupOf(world.ttsCalls[0]), parts[0]);
+    assertEquals(world.bibleCalls.map((call) => call.url.pathname.split("/").at(-1)), ["BSB-PSA.json"]);
+  }),
+);
+
+Deno.test(
+  "a book that cannot be read is BIBLE_UNAVAILABLE, and nothing is spoken or stored",
+  flow(async (world, handle) => {
+    world.bible.set("PSA/23", { kind: "status", status: 503 });
+    await refused(await listen(world, handle, PSALM), 503, "BIBLE_UNAVAILABLE");
+    assertEquals(lastLog(world).reason, "bible_unavailable");
+    assertEquals([world.ttsCalls.length, world.bibleAudioUploads.length], [0, 0]);
   }),
 );

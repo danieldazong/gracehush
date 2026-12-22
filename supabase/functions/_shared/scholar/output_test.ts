@@ -675,15 +675,18 @@ Deno.test("scholar-v4: a figure about people, or an appeal to studies, is asked 
 });
 
 Deno.test("scholar-v4: the saved order is the reply's opening, the lead passage, the rest, the supporting passage, the prayer", () => {
+  // Each card carries the translation its words are in (prompt 43b), and its block keeps it.
   const lead = {
     reference: "Psalm 23:1",
     text: "The LORD is my shepherd; I shall not want.",
+    translation: "KJV" as const,
   };
   const support = {
     reference: "Psalm 46:1",
     text: "God is our refuge and strength.",
+    translation: "BSB" as const,
   };
-  const passage = (card: { reference: string; text: string }) => ({
+  const passage = (card: { reference: string; text: string; translation: string }) => ({
     type: "passage",
     ...card,
   });

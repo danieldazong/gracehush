@@ -4,7 +4,14 @@ import {
   deleteEntry as deleteEntryOnServer,
   processEntry,
 } from "@/api/journalApi";
-import { AMBIENT_SOUNDS, FREE_DEVOTIONALS_PER_WEEK, MAX_GRATITUDE_NOTE_LENGTH, WEEK_STARTS_ON } from "@/constants/app";
+import {
+  AMBIENT_SOUNDS,
+  BIBLE_TRANSLATIONS,
+  DEFAULT_BIBLE_TRANSLATION,
+  FREE_DEVOTIONALS_PER_WEEK,
+  MAX_GRATITUDE_NOTE_LENGTH,
+  WEEK_STARTS_ON,
+} from "@/constants/app";
 import { copy } from "@/constants/copy";
 import type { PrayerPatch } from "@/data/columns";
 import * as live from "@/data/entriesLive";
@@ -34,6 +41,7 @@ import { useOnboardingStore } from "@/store/onboardingStore";
 import { useProfilePrefsStore } from "@/store/profilePrefsStore";
 import type {
   Affirmation,
+  BibleTranslation,
   CurrentWord,
   HomeEntry,
   InputType,
@@ -118,6 +126,7 @@ function readLocalProfile(userId: string): UserProfile | null {
     ambientSound: unsent.ambientSound ?? snapshot.ambientSound,
     ambientVolume: unsent.ambientVolume ?? snapshot.ambientVolume,
     affirmationsEnabled: unsent.affirmationsEnabled ?? snapshot.affirmationsEnabled,
+    bibleTranslation: unsent.bibleTranslation ?? snapshot.bibleTranslation,
   };
 }
 
@@ -324,6 +333,14 @@ export async function hydrateWords(entryIds: readonly string[]): Promise<boolean
 export function getKnownAffirmationsEnabled(userId: string): boolean | null {
   if (getDataSource() === "mock") return readMockProfile().affirmationsEnabled;
   return readLocalProfile(userId)?.affirmationsEnabled ?? null;
+}
+
+// The Bible translation the person chose, as this phone knows it, with no waiting (prompt 43b): a choice made here and not yet
+// sent on top of the last sync, and the BSB before the first sync. The mock data's own row in development.
+export function getKnownBibleTranslation(): BibleTranslation {
+  if (getDataSource() === "mock") return readMockProfile().bibleTranslation;
+  const userId = getSupabaseUserId();
+  return (userId === null ? null : readLocalProfile(userId))?.bibleTranslation ?? DEFAULT_BIBLE_TRANSLATION;
 }
 
 // One page of the Journal (step 25): the entries it lists, newest first, the cursor of the next page (null when there is no
@@ -654,10 +671,10 @@ export async function deleteEntry(entryId: string): Promise<RepoResult<null>> {
   }
 }
 
-// The same checks in both modes: an unknown sound or a volume that is not a number is INVALID, and a volume
-// outside 0..1 is clamped. An empty patch is fine.
+// The same checks in both modes: an unknown sound, an unknown Bible translation or a volume that is not a number is INVALID, and
+// a volume outside 0..1 is clamped. An empty patch is fine.
 function checkProfilePatch(patch: ProfilePatch): RepoResult<ProfilePatch> {
-  const { affirmationsEnabled, ambientSound, ambientVolume } = patch;
+  const { affirmationsEnabled, ambientSound, ambientVolume, bibleTranslation } = patch;
   if (affirmationsEnabled !== undefined && typeof affirmationsEnabled !== "boolean") {
     return failure("INVALID", copy.profile.errors.save);
   }
@@ -667,10 +684,14 @@ function checkProfilePatch(patch: ProfilePatch): RepoResult<ProfilePatch> {
   if (ambientVolume !== undefined && !Number.isFinite(ambientVolume)) {
     return failure("INVALID", copy.profile.errors.save);
   }
+  if (bibleTranslation !== undefined && !BIBLE_TRANSLATIONS.includes(bibleTranslation)) {
+    return failure("INVALID", copy.profile.errors.save);
+  }
   const clean: ProfilePatch = {};
   if (affirmationsEnabled !== undefined) clean.affirmationsEnabled = affirmationsEnabled;
   if (ambientSound !== undefined) clean.ambientSound = ambientSound;
   if (ambientVolume !== undefined) clean.ambientVolume = Math.min(1, Math.max(0, ambientVolume));
+  if (bibleTranslation !== undefined) clean.bibleTranslation = bibleTranslation;
   return { ok: true, data: clean };
 }
 
@@ -689,6 +710,7 @@ export async function updateProfile(patch: ProfilePatch): Promise<RepoResult<Use
     if (clean.affirmationsEnabled !== undefined) row.affirmations_enabled = clean.affirmationsEnabled;
     if (clean.ambientSound !== undefined) row.ambient_sound = clean.ambientSound;
     if (clean.ambientVolume !== undefined) row.ambient_volume = clean.ambientVolume;
+    if (clean.bibleTranslation !== undefined) row.bible_translation = clean.bibleTranslation;
     if (Object.keys(clean).length > 0) row.updated_at = new Date().toISOString();
     return { ok: true, data: readMockProfile() };
   }

@@ -1,4 +1,5 @@
 import { createAdmin } from "../_shared/admin.ts";
+import { servedTranslation, translationsOn } from "../_shared/bible/translations.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { confirmPaidPlan } from "../_shared/billing/expiry.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
@@ -35,7 +36,7 @@ import {
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_MS,
 } from "./constants.ts";
-import type { HelpKind, ProcessEntryRequest } from "./contracts.ts";
+import type { BibleTranslation, HelpKind, ProcessEntryRequest } from "./contracts.ts";
 import { GeminiBlocked, type GeminiStats, generate, newStats } from "./gemini.ts";
 import { heavyFallback } from "./heavy.ts";
 import { judgeRequest } from "./request.ts";
@@ -63,6 +64,7 @@ import {
   savePrayer,
   saveReadyEntry,
   saveTranscript,
+  type StoredProfile,
 } from "./lifecycle.ts";
 import { checkReflection, readReflection, type Reflection } from "./output.ts";
 import { firstWord, groundingCount, prayerVoice } from "./tone.ts";
@@ -366,12 +368,25 @@ async function run(req: Request, context: Context): Promise<Response> {
     return await speakThenRespond(row);
   }
 
+  // The profile as this request read it (with the plan, for the limit or the ceiling), so the translation needs no second read.
+  let profileRead: StoredProfile | null = null;
+
+  // The translation a clear reflection shows its passage and verses in (prompt 43b): the person's setting, as the server serves
+  // it (the BSB while the switch is off). A heavy moment is always the BSB and never comes here. The profile is read with the
+  // plan; only a reflection that met no limit reads it here.
+  async function reflectionTranslation(): Promise<BibleTranslation> {
+    if (!translationsOn()) return "BSB";
+    profileRead ??= await db(() => readProfile(admin, user.userId));
+    return servedTranslation(profileRead.bibleTranslation);
+  }
+
   // The free tier's limit (step 22), met only by a clear reflection, so a heavy moment is never counted and never blocked.
   // `subject` is the claimed row. Over the limit, `onBlocked` runs and the answer is a 402 that carries the entry and the week's
   // numbers; the caller's catch puts the row back (an entry is saved as failed with LIMIT_REACHED, a prayer goes back to
   // 'prayer'), and sent again after an upgrade or when the week turns, it is claimed and checked again.
   async function meetLimit(subject: LimitSubject, onBlocked: () => Promise<void>): Promise<void> {
     const stored = await db(() => readProfile(admin, user.userId));
+    profileRead = stored;
     // The expiry guard (step 30, _shared/billing/expiry.ts since step 38).
     const confirmed = await confirmPaidPlan(admin, user.userId, stored);
     context.billing = confirmed.billing;
@@ -392,6 +407,7 @@ async function run(req: Request, context: Context): Promise<Response> {
   // an edit. Over it, the prayer waits on the phone and is sent again later.
   async function meetCeiling(entryId: string): Promise<void> {
     const stored = await db(() => readProfile(admin, user.userId));
+    profileRead = stored;
     const day = dayWindow(new Date(), stored.timezone);
     const count = await db(() =>
       countPrayersBetween(admin, user.userId, day.start.toISOString(), day.end.toISOString(), entryId)
@@ -488,9 +504,11 @@ async function run(req: Request, context: Context): Promise<Response> {
     }
     const fromModel = fallbackWhy === null;
 
-    // The model said where the passage is; the words come from the Bible. If that passage does not exist (or, for a heavy
-    // moment, is one a heavy moment never gets), one small follow-up request chooses another, and if none can be found the
-    // reflection is saved without a passage (a heavy moment with the fallback's).
+    // The model said where the passage is; the words come from the Bible. If that passage does not exist, cannot be shown in
+    // the person's translation (or, for a heavy moment, is one a heavy moment never gets), one small follow-up request chooses
+    // another, and if none can be found the reflection is saved without a passage (a heavy moment with the fallback's). Chosen
+    // in the BSB and shown in the person's translation (prompt 43b); a heavy moment is the BSB alone.
+    const translation: BibleTranslation = heavy ? "BSB" : await reflectionTranslation();
     const scripture = await resolveScripture({
       ref: reflection.scripture,
       title: reflection.title,
@@ -499,6 +517,7 @@ async function run(req: Request, context: Context): Promise<Response> {
       deadlineAt,
       stats: context.stats,
       heavy,
+      translation,
     });
     context.scripture = scripture.outcome;
     context.bibleMs = scripture.bibleMs;
@@ -519,6 +538,7 @@ async function run(req: Request, context: Context): Promise<Response> {
       gemini,
       deadlineAt,
       stats: context.stats,
+      translation,
     });
     context.bibleMs += affirmationVerses.bibleMs;
     const affirmations = reflection.affirmations.map((item, index) => ({
@@ -544,6 +564,7 @@ async function run(req: Request, context: Context): Promise<Response> {
           scripture_reference: scripture.reference,
           scripture_text: scripture.text,
           scripture_verified: scripture.verified,
+          scripture_translation: scripture.translation,
           ...job.prayerColumns(heavy, written),
         },
         affirmations,

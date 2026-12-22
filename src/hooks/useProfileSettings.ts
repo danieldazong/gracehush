@@ -66,6 +66,7 @@ function pickTouched(profile: UserProfile, patch: ProfilePatch): ProfilePatch {
   if (patch.affirmationsEnabled !== undefined) touched.affirmationsEnabled = profile.affirmationsEnabled;
   if (patch.ambientSound !== undefined) touched.ambientSound = profile.ambientSound;
   if (patch.ambientVolume !== undefined) touched.ambientVolume = profile.ambientVolume;
+  if (patch.bibleTranslation !== undefined) touched.bibleTranslation = profile.bibleTranslation;
   return touched;
 }
 

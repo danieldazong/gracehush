@@ -1,6 +1,7 @@
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import { MAX_ATTEMPTS, timing } from "../process-entry/gemini.ts";
 import {
+  bibleTranslationsOn,
   geminiError,
   geminiOk,
   type GeminiReply,
@@ -23,6 +24,8 @@ import { JUDGE_NOTE_PRAYER, JUDGE_NOTE_UNANSWERED } from "../_shared/scholar/jud
 import { TYPED_VERSE_NOTE } from "../_shared/scholar/passages.ts";
 import { buildScholarInstruction, TITLE_REQUEST } from "../_shared/scholar/prompt.ts";
 import { handle } from "./handler.ts";
+import type { MessageRow } from "./lifecycle.ts";
+import { blocksOf } from "./response.ts";
 
 type Row = Record<string, unknown>;
 
@@ -1855,3 +1858,80 @@ Deno.test(
     assertEquals(world.geminiCalls.length - before, 1);
   }),
 );
+
+// ---- Prompt 43b: the person's Bible translation -----------------------------------------------------------------------------
+
+const JHN_3_16 = { book_id: "JHN", chapter: 3, verse_start: 16, verse_end: 16 };
+// The fixtures' KJV texts (the KJV's "¶" before John 3:16 is gone).
+const KJV_PSA_23_1 = "The LORD is my shepherd; I shall not want.";
+const KJV_JHN_3_16 =
+  "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.";
+type Card = { reference: string; text: string | null; translation: string; verified: boolean };
+const cardsOf = (body: { blocks: { type: string }[] }) =>
+  body.blocks.flatMap((block) => block.type === "passage" ? [(block as unknown as { scripture: Card }).scripture] : []);
+const bibleFiles = (world: World) => world.bibleCalls.map((call) => call.url.pathname.split("/").pop() ?? "");
+
+Deno.test(
+  "translation: Scholar's cards are chosen in the BSB and shown in the person's translation, each saved with it",
+  flow(async (world) => {
+    bibleTranslationsOn();
+    userRow(world).bible_translation = "KJV";
+    world.geminiQueue.push(geminiOk(answerOutput({ passage: JHN_3_16 })));
+    const body = await ok(await send(world, typed()));
+    assertEquals(cardsOf(body.answer), [
+      { reference: "Psalm 23:1", text: KJV_PSA_23_1, translation: "KJV", verified: true },
+      { reference: "John 3:16", text: KJV_JHN_3_16, translation: "KJV", verified: true },
+    ]);
+    // Saved as passage blocks, each with its translation.
+    const saved = scholarRows(world)[0].content as { blocks: { type: string; translation?: string }[] };
+    assertEquals(saved.blocks.filter((block) => block.type === "passage").map((block) => block.translation), [
+      "KJV",
+      "KJV",
+    ]);
+    assert(bibleFiles(world).includes("KJV-PSA.json") && bibleFiles(world).includes("BSB-PSA.json"));
+    assert(!JSON.stringify(lastLog(world)).includes("Psalm"), "the log never names a passage");
+  }),
+);
+
+Deno.test(
+  "translation: with the server's switch off Scholar's cards are the BSB's whatever the setting says",
+  flow(async (world) => {
+    userRow(world).bible_translation = "KJV";
+    world.geminiQueue.push(geminiOk(answerOutput({ passage: JHN_3_16 })));
+    const body = await ok(await send(world, typed()));
+    assertEquals(cardsOf(body.answer).map((card) => card.translation), ["BSB", "BSB"]);
+    assert(bibleFiles(world).every((name) => name.startsWith("BSB-")), "only the BSB is read");
+  }),
+);
+
+Deno.test(
+  "translation: a heavy answer's cards are the BSB's whatever the person chose",
+  flow(async (world) => {
+    // Screen first, so the flagged message reaches the heavy writer alone.
+    Deno.env.set("SCHOLAR_SCREEN_FIRST", "true");
+    bibleTranslationsOn();
+    userRow(world).bible_translation = "KJV";
+    world.screenQueue.push(crisis());
+    world.geminiQueue.push(geminiOk(heavyAnswer()));
+    const body = await ok(await send(world, typed(TIRED)));
+    assertEquals(textBlock(body.answer), HEAVY_REPLY);
+    const cards = cardsOf(body.answer);
+    assert(cards.length > 0, "a heavy answer has its passage");
+    assert(cards.every((card) => card.translation === "BSB"));
+    assert(bibleFiles(world).every((name) => name.startsWith("BSB-")), "the KJV is never read");
+  }),
+);
+
+Deno.test("translation: a card saved before 1.6 names no translation and is answered as the BSB, one saved in the KJV as the KJV", () => {
+  const content = {
+    blocks: [
+      { type: "passage", reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want." },
+      { type: "passage", reference: "Psalm 23:1", text: KJV_PSA_23_1, translation: "KJV" },
+      { type: "passage", reference: "Psalm 23:1", text: "Some words.", translation: "NIV" },
+    ],
+  } as unknown as MessageRow["content"];
+  assertEquals(
+    blocksOf({ content }).map((block) => block.type === "passage" ? block.scripture.translation : null),
+    ["BSB", "KJV", "BSB"],
+  );
+});

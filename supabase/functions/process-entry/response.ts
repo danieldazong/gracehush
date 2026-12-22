@@ -1,7 +1,9 @@
+import { BIBLE_TRANSLATIONS } from "../_shared/bible/translations.ts";
 import { HELP_KINDS } from "../_shared/safety/helpKind.ts";
 import { PRAYER_CATEGORIES, TIME_SLOTS } from "./constants.ts";
 import type {
   Affirmation,
+  BibleTranslation,
   Devotional,
   HelpKind,
   InputType,
@@ -50,7 +52,8 @@ export function toScripture(row: EntryRow): Scripture | null {
     reference: row.scripture_reference,
     // Unverified scripture has no text, so a screen cannot show it by accident.
     text: verified ? (row.scripture_text ?? null) : null,
-    translation: "BSB",
+    // Prompt 43b: the translation it was made in; a row from before 1.6 (or one that names none) is the BSB.
+    translation: pick<BibleTranslation>(BIBLE_TRANSLATIONS, row.scripture_translation) ?? "BSB",
     verified,
   };
 }
@@ -108,7 +111,14 @@ export function toAffirmation(row: AffirmationRow): Affirmation {
     text: row.affirmation_text,
     isFavorite: row.is_favorite === true,
     // gen-v2.5 (step 37): both or neither (the table's affirmation_verse_pair rule); a row without them has no verse.
-    verse: row.verse_reference && row.verse_text ? { reference: row.verse_reference, text: row.verse_text } : null,
+    // Prompt 43b: with the translation it was made in (the BSB before 1.6).
+    verse: row.verse_reference && row.verse_text
+      ? {
+        reference: row.verse_reference,
+        text: row.verse_text,
+        translation: pick<BibleTranslation>(BIBLE_TRANSLATIONS, row.verse_translation) ?? "BSB",
+      }
+      : null,
   };
 }
 

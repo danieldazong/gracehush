@@ -274,17 +274,27 @@ const limitBody = (entryId, resetsAt) => ({
 
 // Prompt 43: read-bible's answer when a check queues none, shaped as the real function's: the chapter asked for by its book and
 // number, or, for a reference, Philippians 4 with verses 6 and 7 marked. The words are placeholders: the app never checks them.
-const bibleBlocks = (chapter) => [
-  { type: "heading", text: "A heading" },
-  { type: "verse", number: 1, text: `Placeholder words of chapter ${chapter}, verse 1.`, poetic: false },
-  { type: "paragraph" },
-  { type: "verse", number: 2, text: `Placeholder words of chapter ${chapter}, verse 2.`, poetic: true },
-];
-function readBibleAnswer(body) {
+// Prompt 43b: the chapter is in the translation asked for while the server offers it (state.bibleTranslations, the four by
+// default: the switch on), else in the BSB, and the answer says which it served and which it offers. A translation other than
+// the BSB says its code in its placeholder words, so a check can tell them apart.
+const BIBLE_TRANSLATIONS = ["BSB", "KJV", "WEB", "ASV"];
+const bibleBlocks = (chapter, translation = "BSB") => {
+  const of = translation === "BSB" ? "" : `the ${translation}, `;
+  return [
+    { type: "heading", text: "A heading" },
+    { type: "verse", number: 1, text: `Placeholder words of ${of}chapter ${chapter}, verse 1.`, poetic: false },
+    { type: "paragraph" },
+    { type: "verse", number: 2, text: `Placeholder words of ${of}chapter ${chapter}, verse 2.`, poetic: true },
+  ];
+};
+const servedTranslation = (state, asked) => (state.bibleTranslations.includes(asked) ? asked : "BSB");
+function readBibleAnswer(state, body) {
+  const translation = servedTranslation(state, body?.translation);
+  const served = { translation, translations: [...state.bibleTranslations] };
   if (typeof body?.reference === "string") {
-    return { bookId: "PHP", bookName: "Philippians", chapter: 4, chapters: 4, blocks: bibleBlocks(4), highlight: { start: 6, end: 7 } };
+    return { bookId: "PHP", bookName: "Philippians", chapter: 4, chapters: 4, blocks: bibleBlocks(4, translation), highlight: { start: 6, end: 7 }, ...served };
   }
-  return { bookId: body.bookId, bookName: `Book ${body.bookId}`, chapter: body.chapter, chapters: 50, blocks: bibleBlocks(body.chapter), highlight: null };
+  return { bookId: body.bookId, bookName: `Book ${body.bookId}`, chapter: body.chapter, chapters: 50, blocks: bibleBlocks(body.chapter, translation), highlight: null, ...served };
 }
 
 // Prompt 46: read-bible-audio's answer when a check queues none, shaped as the real function's: every reading is read in two
@@ -292,15 +302,17 @@ function readBibleAnswer(body) {
 // placeholder the fake download takes as it is.
 const READING_PART_MS = 30_000;
 const READING_PARTS = 2;
-function readBibleAudioAnswer(body) {
+function readBibleAudioAnswer(state, body) {
   if (body.part > READING_PARTS) return fnError(404, "NOT_FOUND");
+  const translation = servedTranslation(state, body.translation);
   return json(200, {
     part: body.part,
     parts: READING_PARTS,
-    url: `https://project.example/storage/v1/object/sign/bible-audio/google/p${body.position}-${body.part}.wav?token=t`,
+    url: `https://project.example/storage/v1/object/sign/bible-audio/google/${translation}-p${body.position}-${body.part}.wav?token=t`,
     durationMs: READING_PART_MS,
     readingMs: READING_PART_MS * READING_PARTS,
     voice: "google",
+    translation,
   });
 }
 
@@ -394,6 +406,8 @@ function makeServer() {
     requests: [],
     // Everything the app sent that the real database or the platform would refuse, or that breaks a rule of AGENTS.md.
     violations: [],
+    // Prompt 43b: the translations read-bible and read-bible-audio serve: the four while the server's switch is on.
+    bibleTranslations: [...BIBLE_TRANSLATIONS],
     tokens: { tokA: "user_a", tokB: "user_b" },
     offline: false,
     // A promise every request waits for: holds the network until a check releases it.
@@ -1413,17 +1427,21 @@ function makeServer() {
         return json(200, readPlanAnswer(body.planId));
       }
       if (name === "read-bible") {
-        // Prompt 43: the app sends a book and a chapter, or a reference, and nothing else.
+        // Prompt 43: the app sends a book and a chapter, or a reference, and nothing else; since prompt 43b always with the
+        // translation to read it in, one of the four.
         const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
-        if (keys !== "bookId,chapter" && keys !== "reference") state.violations.push(`read-bible was sent "${keys}"`);
-        return json(200, readBibleAnswer(body));
+        if (keys !== "bookId,chapter,translation" && keys !== "reference,translation") state.violations.push(`read-bible was sent "${keys}"`);
+        if (!BIBLE_TRANSLATIONS.includes(body?.translation)) state.violations.push("read-bible was sent an unknown translation");
+        return json(200, readBibleAnswer(state, body));
       }
       if (name === "read-bible-audio") {
         // Prompt 46: the app names a part of a reading by its place in the plan (the plan, the day, the position and the part),
         // never by a range, and nothing else.
+        // Since prompt 43b always with the translation to read it in, one of the four.
         const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
-        if (keys !== "day,part,planId,position") state.violations.push(`read-bible-audio was sent "${keys}"`);
-        return readBibleAudioAnswer(body);
+        if (keys !== "day,part,planId,position,translation") state.violations.push(`read-bible-audio was sent "${keys}"`);
+        if (!BIBLE_TRANSLATIONS.includes(body?.translation)) state.violations.push("read-bible-audio was sent an unknown translation");
+        return readBibleAudioAnswer(state, body);
       }
       return json(200, { scripture: null });
     }

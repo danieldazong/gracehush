@@ -2,6 +2,7 @@ import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { isUsfmBookId } from "../_shared/bible/books.ts";
 import { parseReference, type ScriptureRef } from "../_shared/bible/reference.ts";
+import { isBibleTranslation } from "../_shared/bible/translations.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 import { optionalEnv, requireEnv } from "../_shared/env.ts";
 import { AppError, errorResponse, jsonResponse } from "../_shared/errors.ts";
@@ -325,7 +326,9 @@ async function run(req: Request, context: Context): Promise<Response> {
   // Its verse, read from the Bible like every verse (verses.ts): never the reflection's passage, never one the reflection or the
   // person's recent reflections already carry; one that breaks a rule costs one small follow-up, and one still unusable leaves the
   // affirmation without one. The resolver names affirmations by slot, so the new one borrows the slot it may take over (or
-  // "morning") as a label only.
+  // "morning") as a label only. It is read in the translation the reflection was made in (prompt 43b), never the profile's, so
+  // the new verse matches the reflection's own; a heavy moment's is the BSB.
+  const translation = heavy || !isBibleTranslation(row.scripture_translation) ? "BSB" : row.scripture_translation;
   const verses = await resolveAffirmationVerses({
     affirmations: [{
       slot: extra.featured ?? "morning",
@@ -344,6 +347,7 @@ async function run(req: Request, context: Context): Promise<Response> {
     gemini: { apiKey: gemini.apiKey, model: gemini.model, thinkingLevel: gemini.thinkingLevel },
     deadlineAt,
     stats: context.stats,
+    translation,
   });
   context.bibleMs = verses.bibleMs;
   const verse = verses.verses[0] ?? null;
@@ -359,6 +363,7 @@ async function run(req: Request, context: Context): Promise<Response> {
       affirmation_text: extra.text,
       verse_reference: verse?.reference ?? null,
       verse_text: verse?.text ?? null,
+      verse_translation: verse?.translation ?? "BSB",
     })
   );
   context.affirmationVerses = verse === null ? 0 : 1;

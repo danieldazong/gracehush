@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import {
+  bibleTranslationsOn,
   geminiOk,
   installWorld,
   post,
@@ -109,7 +110,7 @@ Deno.test(
     assertEquals(affirmations.map((item) => item.slot), ["morning", "afternoon", "evening", null]);
     const added = affirmations[3];
     assertEquals(added.headline, "Your refuge stands ready");
-    assertEquals(added.verse, { reference: "Psalm 46:1", text: PSA_46_1 });
+    assertEquals(added.verse, { reference: "Psalm 46:1", text: PSA_46_1, translation: "BSB" });
     assertEquals(added.isFavorite, false);
     assertEquals(world.affirmations.length, 4);
     assertEquals(world.geminiCalls.length, 1, "one model call");
@@ -359,7 +360,7 @@ Deno.test(
     const { affirmations } = await answer(await ask(world, entry.id));
     assertEquals(world.geminiCalls.length, 2, "the reply and one follow-up");
     // The follow-up's first candidate is already another affirmation's, so the second is the one kept.
-    assertEquals(affirmations[3].verse, { reference: "Philippians 4:19", text: PHP_4_19 });
+    assertEquals(affirmations[3].verse, { reference: "Philippians 4:19", text: PHP_4_19, translation: "BSB" });
     assertEquals(lastLog(world).affirmationVerses, 1);
   }),
 );
@@ -470,3 +471,64 @@ Deno.test("the user turn lists the slotted affirmations first, in the slots' ord
   assert(turn.includes("Passage: none"));
   assert(!turn.includes("<heavy_moment>"));
 });
+
+// -- Prompt 43b: the reflection's translation, never the profile's ----------------------------------------------------------
+
+const KJV_PSA_23_1 = "The LORD is my shepherd; I shall not want.";
+const bibleFiles = (world: World) => world.bibleCalls.map((call) => call.url.pathname.split("/").pop() ?? "");
+const versePick = (book_id: string, chapter: number, verse: number) => ({
+  time_slot: "morning",
+  book_id,
+  chapter,
+  verse_start: verse,
+  verse_end: verse,
+});
+
+Deno.test(
+  "the new verse is chosen in the BSB and read in the reflection's translation, never the profile's, and kept as made",
+  flow(async (world) => {
+    bibleTranslationsOn();
+    world.seedUser(USER);
+    world.users.find((user) => user.id === USER)!.bible_translation = "WEB";
+    const { entry } = seedReflection(world, { scripture_translation: "KJV" });
+    world.geminiQueue.push(geminiOk(reply({ verse: { book_id: "PSA", chapter: 23, verse_start: 1, verse_end: 1 } })));
+    const { affirmations } = await answer(await ask(world, entry.id));
+    assertEquals(affirmations[3].verse, { reference: "Psalm 23:1", text: KJV_PSA_23_1, translation: "KJV" });
+    assertEquals(world.affirmations[3].verse_translation, "KJV");
+    assertEquals(bibleFiles(world), ["BSB-PSA.json", "KJV-PSA.json"]);
+  }),
+);
+
+Deno.test(
+  "a verse whose text in the reflection's KJV is too long for a lock screen costs the one follow-up (John 3:16, 141)",
+  flow(async (world) => {
+    const { entry } = seedReflection(world, { scripture_translation: "KJV" });
+    world.geminiQueue.push(
+      geminiOk(reply({ verse: { book_id: "JHN", chapter: 3, verse_start: 16, verse_end: 16 } })),
+      geminiOk({ verses: [versePick("PSA", 23, 1), versePick("PSA", 23, 2)] }),
+    );
+    const { affirmations } = await answer(await ask(world, entry.id));
+    assertEquals(world.geminiCalls.length, 2, "the reply and one follow-up");
+    assertEquals(affirmations[3].verse, { reference: "Psalm 23:1", text: KJV_PSA_23_1, translation: "KJV" });
+    const followUp = inputOf(world.geminiCalls[1]);
+    assert(followUp.includes("John 3:16 is too long to read in full on a lock screen (141 characters"));
+    assert(!/King James|KJV|Berean|BSB/.test(followUp), "the follow-up names no translation");
+  }),
+);
+
+Deno.test(
+  "a heavy reflection's new verse is the BSB's whatever its row or the profile says",
+  flow(async (world) => {
+    bibleTranslationsOn();
+    world.seedUser(USER);
+    world.users.find((user) => user.id === USER)!.bible_translation = "KJV";
+    const { entry } = seedReflection(world, { is_crisis: true, help_line: "crisis", scripture_translation: "KJV" });
+    world.geminiQueue.push(geminiOk(reply({ verse: { book_id: "PSA", chapter: 23, verse_start: 1, verse_end: 1 } })));
+    const response = await ask(world, entry.id);
+    assertEquals(response.status, 200);
+    const { affirmations } = await answer(response);
+    assertEquals(affirmations[3].verse?.translation, "BSB");
+    assertEquals(world.affirmations[3].verse_translation, "BSB");
+    assert(bibleFiles(world).every((name) => name.startsWith("BSB-")), "the KJV is never read");
+  }),
+);

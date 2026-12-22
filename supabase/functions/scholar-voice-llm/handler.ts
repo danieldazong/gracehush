@@ -185,7 +185,12 @@ export function readVoiceCall(body: unknown): VoiceCall {
 function storedBlocks(blocks: readonly ScholarBlock[]): StoredBlock[] {
   return blocks.map((block): StoredBlock =>
     block.type === "passage"
-      ? { type: "passage", reference: block.scripture.reference, text: block.scripture.text ?? "" }
+      ? {
+        type: "passage",
+        reference: block.scripture.reference,
+        text: block.scripture.text ?? "",
+        translation: block.scripture.translation,
+      }
       : block
   );
 }

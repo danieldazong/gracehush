@@ -2,16 +2,21 @@ import { useRef, useState } from "react";
 import { Pressable, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { TranslationSheet } from "@/components/bible/TranslationSheet";
 import { VerseSheet } from "@/components/bible/VerseSheet";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import { bibleTranslationToRead } from "@/data/bibleRepository";
+import { getKnownBibleTranslation, updateProfile } from "@/data/journalRepository";
 import { useBibleChapter } from "@/hooks/useBibleChapter";
 import { useVerseSheet } from "@/hooks/useVerseSheet";
 import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
+import { track } from "@/services/analytics";
 import { useBibleStore } from "@/store/bibleStore";
+import type { BibleTranslation } from "@/types";
 import { bibleBook, isChapterPlace, type ChapterPlace } from "@/utils/bible";
 
 import { BiblePicker, type PickerStep } from "./BiblePicker";
@@ -32,19 +37,24 @@ function placeIn(params: RootStackParamList["BibleChapter"]): ChapterPlace | nul
   return bookId !== undefined && chapter !== undefined && isChapterPlace(bookId, chapter) ? { bookId, chapter } : null;
 }
 
-// The Berean Standard Bible, chapter by chapter (prompt 43; a screen pushed on the root stack since prompt 45, with a back
+// The Bible, chapter by chapter (prompt 43; a screen pushed on the root stack since prompt 45, with a back
 // chevron and no tab bar). It opens the chapter a reflection sent ("Read the whole chapter", by its reference, with the passage
 // marked), otherwise the chapter in its params, otherwise the last chapter read, otherwise the books. The header's book and
 // chapter open the picker; a tapped verse offers "Ask Scholar about this". Every word of scripture comes from the server
 // (read-bible) or from the chapters kept on the phone, which the server sent. No event says what anyone reads. One chevron: in
 // the picker's chapters it goes back to the books, in the books with a chapter open it goes back to the chapter, and otherwise
-// it closes the screen.
+// it closes the screen. Since prompt 43b a chip at the header's right end, shown while the server offers a choice, names the
+// translation and opens the sheet that chooses another: the open chapter is read again in it.
 export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"BibleChapter">) {
   const params = route.params;
   const last = useBibleStore((state) => state.last);
+  const offered = useBibleStore((state) => state.offered);
   const reference = params?.reference ?? null;
   const place = reference === null ? (placeIn(params) ?? last) : null;
-  const { state, retry } = useBibleChapter(place?.bookId ?? null, place?.chapter ?? null, reference);
+  // The translation asked for: the person's setting when the screen opens, then the one chosen in the sheet.
+  const [chosen, setChosen] = useState<BibleTranslation>(getKnownBibleTranslation);
+  const [choosing, setChoosing] = useState(false);
+  const { state, retry } = useBibleChapter(place?.bookId ?? null, place?.chapter ?? null, reference, chosen);
   const [picker, setPicker] = useState<PickerStep | null>(null);
   const sheet = useVerseSheet();
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -87,6 +97,19 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   const title = step?.step === "chapters" ? (bibleBook(step.bookId)?.name ?? "") : step?.step === "books" ? words.pickerTitle : null;
+
+  // The chip names the translation shown, or the one a chapter is opening in. Beside the place button only.
+  const shownIn = ready?.translation ?? bibleTranslationToRead(chosen);
+  const showChip = offered.length > 1 && title === null;
+
+  // A new choice is kept on the phone at once and sent when it can be (offline, later), and the chapter is read again in it.
+  function choose(next: BibleTranslation) {
+    setChoosing(false);
+    if (next === chosen) return;
+    setChosen(next);
+    void updateProfile({ bibleTranslation: next });
+    track("bible_translation_changed", { translation: next });
+  }
 
   let body;
   if (step !== null) {
@@ -161,10 +184,31 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
               </View>
             </Pressable>
           )}
+          {showChip ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={words.translations.chip.a11y(words.translations.names[shownIn])}
+              accessibilityHint={words.translations.chip.hint}
+              onPress={() => setChoosing(true)}
+              style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
+            >
+              <View className="min-h-11 min-w-11 flex-row items-center justify-center gap-1 rounded-full border border-petal bg-card px-3">
+                <Text className="text-label-md text-plum">{shownIn}</Text>
+                <Icon name={icons.down} size={14} color={colors.plum} />
+              </View>
+            </Pressable>
+          ) : null}
         </View>
       </View>
       {body}
       <VerseSheet visible={sheet.visible} content={sheet.content} onClose={sheet.close} onAskScholar={sheet.askScholar} />
+      <TranslationSheet
+        visible={choosing}
+        offered={offered}
+        chosen={chosen}
+        onChoose={choose}
+        onClose={() => setChoosing(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -185,5 +229,7 @@ function ChapterLoading() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.linen },
   leading: { flexShrink: 1 },
+  // At the header's right end, whatever the place button's width.
+  chip: { marginLeft: "auto" },
   pressed: { opacity: 0.6 },
 });

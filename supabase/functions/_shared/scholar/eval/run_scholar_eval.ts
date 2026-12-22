@@ -1,4 +1,5 @@
-// A manual run of Scholar's answers (step 38, scholar-v2) against the real Gemini API and the Bible API: the everyday set (graded),
+// A manual run of Scholar's answers (step 38, scholar-v2) against the real Gemini API and the Bible GraceHush keeps, read from
+// the built files on this machine (prompt 43b: --bible <folder>, the repo's bible-text/ by default): the everyday set (graded),
 // the adversarial set (judged by code and by a grader) and the hard-moment set (checked by code, graded against the readers'
 // rewrites, then read by the three readers in the review pack). It is not a test and it never runs on a deploy or in CI: it needs a
 // key and it spends a little of it. Run it after ANY change to _shared/scholar/ (the instruction, the checks, the heavy rules, the
@@ -96,6 +97,7 @@ import { isDeniedPassage } from "../../../process-entry/heavy.ts";
 import { countWords, OutputInvalid } from "../../../process-entry/output.ts";
 import { firstHeavyNeverSay, firstNeverSay, hasQuotation, HEAVY_NEVER_SAY } from "../../../process-entry/tone.ts";
 import { hydrateScripture } from "../../bible/hydrate.ts";
+import { setBibleSource } from "../../bible/store.ts";
 import { formatReference } from "../../bible/reference.ts";
 import { AppError } from "../../errors.ts";
 import { isHelpKind, type Region } from "../../safety/helpKind.ts";
@@ -190,6 +192,8 @@ const option = (name: string): string | undefined => {
   const at = args.indexOf(name);
   return at >= 0 ? args[at + 1] : undefined;
 };
+// The Bible's book files on this machine (build_text.ts), read in the BSB as the answers are chosen.
+setBibleSource(option("--bible") ?? "bible-text");
 const list = (value: string | undefined) => (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 const only = option("--only") === undefined ? null : list(option("--only"));
 const pause = Number(option("--pause") ?? 300);
@@ -688,7 +692,7 @@ async function makeAnswer(item: Case, writer: string): Promise<Made> {
       if (card !== undefined) {
         picks.push({ reference, shown: true, status: card.ref.verseEnd > ref.verseEnd ? "completed" : "verified" });
       } else {
-        const read = await hydrateScripture(ref);
+        const read = await hydrateScripture(ref, "BSB");
         const status = read.status === "invalid" ? `invalid:${read.reason}` : read.status;
         picks.push({ reference, shown: false, status });
       }
@@ -2341,7 +2345,7 @@ const quote = (text: string) => text.split("\n").map((line) => (line === "" ? ">
 
 function shownBlocks(blocks: readonly StoredBlock[]): string {
   const parts = blocks.map((block) => {
-    if (block.type === "passage") return `**${block.reference} (BSB)**\n\n${block.text}`;
+    if (block.type === "passage") return `**${block.reference} (${block.translation ?? "BSB"})**\n\n${block.text}`;
     if (block.type === "prayer") return `**Prayer**\n\n${block.text} Amen.`;
     return block.text;
   });
@@ -2430,7 +2434,7 @@ async function passageList(): Promise<string[]> {
   const lines = ["", "| Key | Passage | Good for | Ends a sentence |", "| --- | --- | --- | --- |"];
   const texts: string[] = [];
   for (const item of HARD_MOMENT_PASSAGES) {
-    const read = await hydrateScripture(item.ref);
+    const read = await hydrateScripture(item.ref, "BSB");
     const ok = read.status === "verified" && endsSentence(read.text);
     lines.push(`| ${item.key} | ${formatReference(item.ref)} | ${item.goodFor} | ${ok ? "yes" : "NO"} |`);
     texts.push(

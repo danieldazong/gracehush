@@ -75,3 +75,8 @@ example
 # bucket of each Supabase project, never from the public repository. Tests read them from here; the folder is filled from the
 # lead's zip.
 /reading-plans/
+
+# GraceHush's own Bible (prompt 43b): the 264 book files, {code}-{book}.json, built by
+# supabase/functions/_shared/bible/build_text.ts from the Bible service's public downloads and uploaded by the owner to the
+# private bible-text bucket of each Supabase project. The text is public domain, but the repository does not need 24 MB of it.
+/bible-text/

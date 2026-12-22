@@ -28,7 +28,7 @@ const locate = (name: string) => {
 };
 const chapter = (name: string): BibleBlock[] => {
   const [book, number] = locate(name);
-  const blocks = parseChapterBlocks(fixtureJson(name), book, number);
+  const blocks = parseChapterBlocks(fixtureJson(name), "BSB", book, number);
   assert(blocks !== null, name);
   return blocks;
 };
@@ -46,6 +46,7 @@ function madeUp(book: string, number: number, verses: [number, string][], headin
   ];
   const blocks = parseChapterBlocks(
     { translation: { id: "BSB" }, book: { id: book }, numberOfVerses: verses.length, chapter: { number, content } },
+    "BSB",
     book as UsfmBookId,
     number,
   );
@@ -77,7 +78,7 @@ Deno.test("a whole chapter: its name, a short pause, then every verse in order a
 Deno.test("a psalm's title is read, because it is part of verse 1, and the book of Psalms is named without 'chapter'", () => {
   const json = fixtureJson("PSA_23");
   json.chapter.content[0].text = `A Psalm of David.\n${json.chapter.content[0].text}`;
-  const blocks = parseChapterBlocks(json, "PSA", 23);
+  const blocks = parseChapterBlocks(json, "BSB", "PSA", 23);
   assert(blocks !== null);
   const parts = buildReadingScript(blocks, whole("PSA", 23));
   assert(parts !== null);

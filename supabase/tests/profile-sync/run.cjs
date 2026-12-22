@@ -37,6 +37,7 @@ const row = ({
   volume = 0.5,
   affirm = true,
   zone = ZONE,
+  translation = "BSB",
 } = {}) => ({
   id,
   created_at: created,
@@ -48,6 +49,7 @@ const row = ({
   affirmations_enabled: affirm,
   ambient_sound: ambient,
   ambient_volume: volume,
+  bible_translation: translation,
   timezone: zone,
   updated_at: created,
 });
@@ -428,7 +430,11 @@ const row = ({
     const card = fs.readFileSync(path.join(root, "src", "components", "ScriptureCard.tsx"), "utf8");
     assert.match(card, /verified && text \? flowVerse\(text\) : null/, "the card flows the verse, and only a verified one");
     assert.match(card, /quoteVerse\(flowed\)/, "and then quotes it");
-    assert.match(card, /a11y\(reference, flowed \?\? scriptureCopy\.confirming\)/, "the spoken label reads the flowed text");
+    assert.match(
+      card,
+      /a11y\(\s*reference,\s*copy\.bible\.translations\.names\[translation\],\s*flowed \?\? scriptureCopy\.confirming,?\s*\)/,
+      "the spoken label reads the flowed text, and names the verse's own translation",
+    );
     assert.match(card, /textBreakStrategy="balanced"/, "Android balances the lines");
     assert.match(card, /lineBreakStrategyIOS="push-out"/, "and iOS keeps a word from standing alone on the last line");
     // The share message is a text message: it keeps the Bible's own lines, which read well there.
@@ -457,6 +463,7 @@ const row = ({
     affirmationsEnabled: false,
     ambientSound: "gentle-piano",
     ambientVolume: 0.2,
+    bibleTranslation: "KJV",
   };
   await test("prefs: save, merge, isolate users, forget", async () => {
     const { store } = await prefsStore(undefined);
@@ -491,11 +498,11 @@ const row = ({
     const { store } = await prefsStore({
       state: {
         byUser: {
-          u1: { unsent: { ambientVolume: 9, ambientSound: "rain", affirmationsEnabled: "yes" }, snapshot: { createdAt: "nope", subscriptionTier: "gold", syncedAt: "x" } },
+          u1: { unsent: { ambientVolume: 9, ambientSound: "rain", affirmationsEnabled: "yes", bibleTranslation: "NIV" }, snapshot: { createdAt: "nope", subscriptionTier: "gold", syncedAt: "x" } },
           u2: 5,
-          u3: { unsent: { ambientVolume: 0.3, ambientSound: "soft-rain", affirmationsEnabled: false }, snapshot: snap },
+          u3: { unsent: { ambientVolume: 0.3, ambientSound: "soft-rain", affirmationsEnabled: false, bibleTranslation: "WEB" }, snapshot: snap },
           u4: { unsent: null, snapshot: { createdAt: snap.createdAt, subscriptionTier: "free" } },
-          u5: { unsent: {}, snapshot: { createdAt: snap.createdAt, subscriptionTier: "free", syncedAt: snap.syncedAt, ambientSound: "rain", ambientVolume: "loud", affirmationsEnabled: 1 } },
+          u5: { unsent: {}, snapshot: { createdAt: snap.createdAt, subscriptionTier: "free", syncedAt: snap.syncedAt, ambientSound: "rain", ambientVolume: "loud", affirmationsEnabled: 1, bibleTranslation: "kjv" } },
         },
       },
       version: 2,
@@ -504,9 +511,9 @@ const row = ({
     assert.deepEqual(by.u1.unsent, { ambientVolume: 1 });
     assert.equal(by.u1.snapshot, null);
     assert.equal(by.u2, undefined);
-    assert.deepEqual(by.u3, { unsent: { ambientVolume: 0.3, ambientSound: "soft-rain", affirmationsEnabled: false }, snapshot: snap, aiPermissionAt: null });
+    assert.deepEqual(by.u3, { unsent: { ambientVolume: 0.3, ambientSound: "soft-rain", affirmationsEnabled: false, bibleTranslation: "WEB" }, snapshot: snap, aiPermissionAt: null });
     assert.deepEqual(by.u4, { unsent: {}, snapshot: null, aiPermissionAt: null });
-    assert.deepEqual(by.u5.snapshot, { createdAt: snap.createdAt, subscriptionTier: "free", syncedAt: snap.syncedAt, affirmationsEnabled: true, ambientSound: "off", ambientVolume: 0.5 });
+    assert.deepEqual(by.u5.snapshot, { createdAt: snap.createdAt, subscriptionTier: "free", syncedAt: snap.syncedAt, affirmationsEnabled: true, ambientSound: "off", ambientVolume: 0.5, bibleTranslation: "BSB" });
   });
   await test("prefs: version 1 data migrates: the settings become unsent edits, an old snapshot gets the defaults", async () => {
     const { store } = await prefsStore({
@@ -521,7 +528,7 @@ const row = ({
     });
     const by = store.getState().byUser;
     assert.deepEqual(by.u1.unsent, { ambientSound: "soft-rain", affirmationsEnabled: false });
-    assert.deepEqual(by.u1.snapshot, { createdAt: snap.createdAt, subscriptionTier: "pro", syncedAt: snap.syncedAt, affirmationsEnabled: true, ambientSound: "off", ambientVolume: 0.5 });
+    assert.deepEqual(by.u1.snapshot, { createdAt: snap.createdAt, subscriptionTier: "pro", syncedAt: snap.syncedAt, affirmationsEnabled: true, ambientSound: "off", ambientVolume: 0.5, bibleTranslation: "BSB" });
     assert.deepEqual(by.u2, { unsent: {}, snapshot: null, aiPermissionAt: null });
     assert.equal(by.u3, undefined);
   });
@@ -696,6 +703,10 @@ const row = ({
       affirmationsEnabled: false,
     });
     assert.deepEqual(settingsToPush({ ...server, ambientVolume: 0.7 }, { ambientVolume: 0.2 }), { ambientVolume: 0.2 });
+    // Prompt 43b: the Bible translation is a setting like the others.
+    const withBible = { ...server, bibleTranslation: "BSB" };
+    assert.deepEqual(settingsToPush(withBible, { bibleTranslation: "BSB" }), {});
+    assert.deepEqual(settingsToPush(withBible, { bibleTranslation: "KJV" }), { bibleTranslation: "KJV" });
   });
   await test("sync: a new account keeps this phone's times, and nothing is pushed", async () => {
     const mine = { morning: "07:30", afternoon: "12:00", evening: "21:00" };
@@ -1057,6 +1068,29 @@ const row = ({
     ctx.session.userId = "user_a";
     assert.equal((await ctx.repo.getProfile()).ambientSound, "soft-rain");
   });
+  await test("repo (prompt 43b): the translation a person chooses is shown at once, sent with the next sync, and another phone's choice is taken", async () => {
+    const ctx = await repoEnv();
+    assert.equal((await ctx.repo.getProfile()).bibleTranslation, "BSB", "the BSB until a person chooses");
+    const result = await ctx.repo.updateProfile({ bibleTranslation: "KJV" });
+    assert.equal(result.ok, true);
+    assert.equal(result.data.bibleTranslation, "KJV");
+    assert.equal(ctx.repo.getKnownBibleTranslation(), "KJV", "the Bible reads the choice before it is sent");
+    assert.deepEqual(unsentOf(ctx), { bibleTranslation: "KJV" });
+    await sleep(1300);
+    assert.deepEqual(ctx.calls.push, [{ bible_translation: "KJV" }]);
+    assert.deepEqual(unsentOf(ctx), {});
+    assert.equal(ctx.remote.server.bible_translation, "KJV");
+    // The same account chose the WEB on another phone: the next sync takes it, and nothing is pushed back.
+    ctx.remote.server.bible_translation = "WEB";
+    await syncOf(ctx).syncProfile();
+    assert.equal((await ctx.repo.getProfile()).bibleTranslation, "WEB");
+    assert.equal(ctx.repo.getKnownBibleTranslation(), "WEB");
+    assert.equal(ctx.calls.push.length, 1, "nothing is sent back");
+    // A row the server answers with a value the app does not know reads as the BSB.
+    ctx.remote.server.bible_translation = "NIV";
+    await syncOf(ctx).syncProfile();
+    assert.equal((await ctx.repo.getProfile()).bibleTranslation, "BSB");
+  });
   await test("repo: updateProfile offline keeps the edit and shows it, and the next sync sends it", async () => {
     const ctx = await repoEnv();
     await ctx.repo.getProfile();
@@ -1078,6 +1112,8 @@ const row = ({
     assert.equal((await ctx.repo.updateProfile({ ambientSound: "rain" })).code, "INVALID");
     assert.equal((await ctx.repo.updateProfile({ ambientVolume: Number.NaN })).code, "INVALID");
     assert.equal((await ctx.repo.updateProfile({ affirmationsEnabled: "no" })).code, "INVALID");
+    assert.equal((await ctx.repo.updateProfile({ bibleTranslation: "NIV" })).code, "INVALID", "a translation GraceHush does not hold");
+    assert.equal((await ctx.repo.updateProfile({ bibleTranslation: "kjv" })).code, "INVALID", "the codes are exact");
     assert.equal((await ctx.repo.updateProfile({})).ok, true);
     assert.deepEqual(unsentOf(ctx), {}, "a bad or empty change is never kept");
     ctx.env.use("@/store/devStore").useDevStore.getState().setNextPrayerMutationFails(true);
@@ -1398,6 +1434,8 @@ const row = ({
       ambient_volume: 0,
       ambient_sound: "soft-rain",
     });
+    // Prompt 43b: the translation is the granted column bible_translation.
+    assert.deepEqual(remote.settingColumns({ bibleTranslation: "WEB" }), { bible_translation: "WEB" });
   });
   await test("client: an update that changes no row is NOT_FOUND", async () => {
     const { remote, restore } = await clientEnv();

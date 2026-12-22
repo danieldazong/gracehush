@@ -1,0 +1,147 @@
+{
+  "translation": {
+    "id": "ENGWEBP"
+  },
+  "book": {
+    "id": "PSA"
+  },
+  "numberOfVerses": 6,
+  "chapter": {
+    "number": 23,
+    "content": [
+      {
+        "type": "hebrew_subtitle",
+        "text": "A Psalm by David.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 1,
+        "text": "The LORD is my shepherd;\nI shall lack nothing.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 24,
+            "level": 1
+          },
+          {
+            "start": 25,
+            "end": 46,
+            "level": 2
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 2,
+        "text": "He makes me lie down in green pastures.\nHe leads me beside still waters.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 39,
+            "level": 1
+          },
+          {
+            "start": 40,
+            "end": 72,
+            "level": 2
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 3,
+        "text": "He restores my soul.\nHe guides me in the paths of righteousness for his name’s sake.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 20,
+            "level": 1
+          },
+          {
+            "start": 21,
+            "end": 84,
+            "level": 2
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 4,
+        "text": "Even though I walk through the valley of the shadow of death,\nI will fear no evil, for you are with me.\nYour rod and your staff,\nthey comfort me.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 61,
+            "level": 1
+          },
+          {
+            "start": 62,
+            "end": 103,
+            "level": 2
+          },
+          {
+            "start": 104,
+            "end": 128,
+            "level": 1
+          },
+          {
+            "start": 129,
+            "end": 145,
+            "level": 2
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 5,
+        "text": "You prepare a table before me\nin the presence of my enemies.\nYou anoint my head with oil.\nMy cup runs over.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 29,
+            "level": 1
+          },
+          {
+            "start": 30,
+            "end": 60,
+            "level": 2
+          },
+          {
+            "start": 61,
+            "end": 89,
+            "level": 1
+          },
+          {
+            "start": 90,
+            "end": 107,
+            "level": 2
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 6,
+        "text": "Surely goodness and loving kindness shall follow me all the days of my life,\nand I will dwell in the LORD’s house forever.",
+        "footnotes": [],
+        "poem": [
+          {
+            "start": 0,
+            "end": 76,
+            "level": 1
+          },
+          {
+            "start": 77,
+            "end": 122,
+            "level": 2
+          }
+        ]
+      }
+    ]
+  }
+}

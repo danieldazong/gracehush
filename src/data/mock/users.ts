@@ -26,6 +26,7 @@ export function buildProfile(now: Date): UserProfileRow {
     timezone: getDeviceTimezone(),
     ambient_sound: "soft-rain",
     ambient_volume: 0.5,
+    bible_translation: "BSB",
     affirmations_enabled: true,
     updated_at: CREATED_AT,
   };

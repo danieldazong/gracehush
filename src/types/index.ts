@@ -50,16 +50,27 @@ export interface UserProfile {
   ambientSound: AmbientSound;
   ambientVolume: number; // 0–1
   affirmationsEnabled: boolean;
+  // The Bible translation the person reads in (prompt 43b), chosen in the Bible tab: the BSB by default.
+  bibleTranslation: BibleTranslation;
 }
 
 // What updateProfile can change (step 15). The reminder times are not here: they live in the onboarding store,
 // and the profile sync (step 17) keeps them in step with users_profile.
-export type ProfilePatch = Partial<Pick<UserProfile, "affirmationsEnabled" | "ambientSound" | "ambientVolume">>;
+export type ProfilePatch = Partial<
+  Pick<UserProfile, "affirmationsEnabled" | "ambientSound" | "ambientVolume" | "bibleTranslation">
+>;
 
+// The four public-domain translations GraceHush keeps in its own storage (prompt 43b): the Berean Standard Bible (the default,
+// and always in a heavy moment), the King James Version, the World English Bible and the American Standard Version of 1901.
+// The codes in order are BIBLE_TRANSLATIONS (src/constants/app.ts). Same as the server's copy (contractParity.ts).
+export type BibleTranslation = "BSB" | "KJV" | "WEB" | "ASV";
+
+// A passage, in the translation it was made in (prompt 43b: chosen in the BSB, shown in the person's translation, and kept as
+// made; every reflection before 1.6 is the BSB).
 export interface Scripture {
   reference: string; // e.g. "Philippians 4:6–7"
   text: string | null; // null unless verified
-  translation: "BSB";
+  translation: BibleTranslation;
   verified: boolean;
 }
 
@@ -72,11 +83,12 @@ export interface Devotional {
   durationMs: number | null;
 }
 
-// Step 37: the verse an affirmation carries, its reference and its exact Berean Standard Bible text, read from the Bible by the
-// server. A notification shows it under the headline.
+// Step 37: the verse an affirmation carries, its reference and its exact text, read from the Bible by the server, in the
+// translation it was made in (prompt 43b; the BSB before 1.6). A notification shows it under the headline.
 export interface AffirmationVerse {
   reference: string;
   text: string;
+  translation: BibleTranslation;
 }
 
 export interface Affirmation {
@@ -408,7 +420,7 @@ export type ScholarTurnRequest = {
 // An answer's blocks, in the order they are drawn: the lead passage, the text, the supporting passage, the prayer.
 export type ScholarBlock =
   | { type: "text"; text: string } // paragraphs separated by a blank line
-  | { type: "passage"; scripture: Scripture } // always verified, translation "BSB"
+  | { type: "passage"; scripture: Scripture } // always verified; its translation as saved (a card before 1.6 is the BSB)
   | { type: "prayer"; text: string }; // without "Amen": the app adds it
 
 export type ScholarRole = "user" | "scholar";
@@ -583,12 +595,16 @@ export interface ScholarVoiceEndError {
   error: { code: ScholarVoiceEndErrorCode; message: string; requestId: string };
 }
 
-// read-bible (prompt 43): one chapter of the Berean Standard Bible for the Bible tab, as the server read it from the Bible
-// API: the headings, the paragraph breaks and the verses, in order (a poetic verse's lines are split by "\n"). Asked by
-// book and chapter, or by a reflection's stored reference ("Philippians 4:6–7"), which the server parses; then `highlight`
-// holds the passage's verses (null for a whole chapter). NOT_FOUND: no such book or chapter. BIBLE_UNAVAILABLE: the Bible
-// API could not be read.
-export type ReadBibleRequest = { bookId: string; chapter: number } | { reference: string };
+// read-bible (prompt 43): one chapter for the Bible tab, as the server read it from GraceHush's own copy of the translation
+// (prompt 43b, the private bible-text bucket): the headings, the paragraph breaks and the verses, in order (a poetic verse's
+// lines are split by "\n"). Asked by book and chapter, or by a reflection's stored reference ("Philippians 4:6–7"), which the
+// server parses; then `highlight` holds the passage's verses (null for a whole chapter). `translation` asks for one of the
+// four (absent: the BSB, as every build before 1.6 asks); the answer says which it served, the BSB while the server's switch is
+// off, and `translations` lists the ones the server offers (the four, or the BSB alone). INVALID_REQUEST: an unknown
+// translation among others. NOT_FOUND: no such book or chapter. BIBLE_UNAVAILABLE: the book could not be read.
+export type ReadBibleRequest =
+  & ({ bookId: string; chapter: number } | { reference: string })
+  & { translation?: BibleTranslation };
 export type BibleBlock =
   | { type: "heading"; text: string }
   | { type: "paragraph" }
@@ -600,6 +616,8 @@ export interface ReadBibleResponse {
   chapters: number; // in this book
   blocks: BibleBlock[];
   highlight: { start: number; end: number } | null; // the verses of a reference, when one was asked for
+  translation: BibleTranslation; // the translation served
+  translations: BibleTranslation[]; // the translations the server offers now
 }
 export type ReadBibleErrorCode =
   "INVALID_REQUEST" | "UNAUTHORIZED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "BIBLE_UNAVAILABLE" | "INTERNAL";
@@ -656,23 +674,25 @@ export interface ReadPlanError {
 // read-bible-audio (prompt 46): one part of the speech of one reading of a plan's day, for "Listen". The reading is named by
 // its place in the plan (the plan, the day as the plan file counts it, the position as the ticks count it), never by a verse
 // range, so only the plans' own readings are ever spoken. The answer is a signed link to the part in the private bible-audio
-// bucket, with the part's length and the whole reading's estimated length (both null for a narrator's recording, which the
-// player measures itself and which is always one part). AUDIO_OFF: the server's switch is off. PLAN_UNAVAILABLE: as read-plan.
-// BIBLE_UNAVAILABLE: the Bible API could not be read. SPEECH_UNAVAILABLE: the voice could not read the part. NOT_FOUND: a plan,
-// a day, a position or a part the plan does not have.
+// bucket, with the part's length and the whole reading's estimated length. `translation` asks for one of the four (absent: the
+// BSB, prompt 43b); the answer says which it served. AUDIO_OFF: the server's switch is off. PLAN_UNAVAILABLE: as read-plan.
+// BIBLE_UNAVAILABLE: the book could not be read. SPEECH_UNAVAILABLE: the voice could not read the part. NOT_FOUND: a plan, a
+// day, a position or a part the plan does not have. INVALID_REQUEST: an unknown translation among others.
 export interface ReadBibleAudioRequest {
   planId: string;
   day: number; // 1-based, as the plan file counts
   position: number; // 0-based, as the ticks count
   part: number; // 1-based
+  translation?: BibleTranslation;
 }
 export interface ReadBibleAudioResponse {
   part: number;
   parts: number;
   url: string; // a signed link to the part in bible-audio, valid for 300 seconds
-  durationMs: number | null; // the part's length; null for a recording (the player reads it)
-  readingMs: number | null; // the whole reading's length, estimated from this part's speed; null for a recording
-  voice: "google" | "recorded";
+  durationMs: number; // the part's length
+  readingMs: number; // the whole reading's length, estimated from this part's speed
+  voice: "google"; // the devotional's voice (the narrators' recordings were removed in prompt 43b)
+  translation: BibleTranslation; // the translation served
 }
 export type ReadBibleAudioErrorCode =
   | "INVALID_REQUEST"

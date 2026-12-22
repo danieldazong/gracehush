@@ -59,6 +59,7 @@ import { haptics } from "@/services/haptics";
 import { requestNotificationPermission } from "@/services/notifications";
 import { restorePurchases } from "@/services/purchases";
 import { voiceSupported } from "@/services/voiceSupport";
+import { useBibleStore } from "@/store/bibleStore";
 import { useOnboardingStore } from "@/store/onboardingStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { PermissionResult, ProfilePatch, TimeSlot } from "@/types";
@@ -329,11 +330,13 @@ function DeleteFirstExtras({
 
 function Footer() {
   const version = Constants.expoConfig?.version ?? null;
+  // The credit names the four while the server offers a choice of translation (prompt 43b).
+  const translations = useBibleStore((state) => state.offered.length > 1);
 
   return (
     <View className="items-center gap-1 py-2">
       <Text className="text-center font-dm text-[11px] leading-[16px] text-mauve">
-        {text.footer.line(version)}
+        {text.footer.line(version, translations)}
       </Text>
       <View className="mt-1 flex-row items-center gap-1.5">
         <Icon name={icons.blessing} size={15} color={colors.rosewood} />

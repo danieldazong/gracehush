@@ -14,14 +14,16 @@ import type {
 // Left out on purpose: audio_path (where the raw recording is stored: the app wrote it and never shows it) and user_id (the
 // filter uses it, nothing displays it). The lists are literal types, so supabase-js gives each query the exact row type,
 // and the two types below make the compiler check that a list still holds every column the mappers read. Prompt 42: prayed_at,
-// the day a prayer of the person's own was saved (null on every other entry).
+// the day a prayer of the person's own was saved (null on every other entry). Prompt 43b: scripture_translation, the translation
+// the passage was made in (the BSB before 1.6).
 export const ENTRY_COLUMNS =
-  "id, client_entry_id, input_type, transcript, dominant_emotion, processing_status, error_code, is_crisis, help_line, scripture_reference, scripture_text, scripture_verified, devotional_title, validation_line, devotional_script, closing_prayer, devotional_audio_path, devotional_duration_ms, is_active_prayer, is_answered, answered_at, answered_notes, prayer_title, prayer_category, prayer_summary, created_at, updated_at, prayed_at" as const;
+  "id, client_entry_id, input_type, transcript, dominant_emotion, processing_status, error_code, is_crisis, help_line, scripture_reference, scripture_text, scripture_translation, scripture_verified, devotional_title, validation_line, devotional_script, closing_prayer, devotional_audio_path, devotional_duration_ms, is_active_prayer, is_answered, answered_at, answered_notes, prayer_title, prayer_category, prayer_summary, created_at, updated_at, prayed_at" as const;
 
 // Step 37: verse_reference and verse_text, the Bible verse under the affirmation (both or neither; null before step 37).
 // 2026-11-09: position, its place among the reflection's affirmations (1 to 10), and time_slot is null for an added one.
+// Prompt 43b: verse_translation, the translation the verse was made in (the BSB before 1.6).
 export const AFFIRMATION_COLUMNS =
-  "id, entry_id, time_slot, position, headline, affirmation_text, is_favorite, verse_reference, verse_text" as const;
+  "id, entry_id, time_slot, position, headline, affirmation_text, is_favorite, verse_reference, verse_text, verse_translation" as const;
 
 // What toJournalEntry and toAffirmation (src/data/mappers.ts) read. A full row of either table is one of these too.
 export type EntryRow = Omit<JournalEntryRow, "audio_path" | "user_id">;
@@ -36,6 +38,7 @@ export type AffirmationRow = Pick<
   | "is_favorite"
   | "verse_reference"
   | "verse_text"
+  | "verse_translation"
 >;
 
 // The prayer columns the app changes (step 29), and a change to them keyed by column. prayer_category is granted to the app

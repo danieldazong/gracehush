@@ -1,5 +1,11 @@
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
-import { installWorld, post, unscopedRequests, type World } from "../process-entry/testing/fakes.ts";
+import {
+  bibleTranslationsOn,
+  installWorld,
+  post,
+  unscopedRequests,
+  type World,
+} from "../process-entry/testing/fakes.ts";
 import type { ConfirmScriptureError, ConfirmScriptureResponse } from "../process-entry/contracts.ts";
 import { confirmTiming, forgetChecks, handle } from "./handler.ts";
 
@@ -374,5 +380,83 @@ Deno.test(
     const json = await failure(response);
     assertEquals(json.error.code, "INTERNAL");
     assert(!JSON.stringify(json).includes("ECONNREFUSED"));
+  }),
+);
+
+// -- Prompt 43b: the entry's translation, never the profile's ---------------------------------------------------------------
+
+const KJV_PSA_23_1_3 =
+  "The LORD is my shepherd; I shall not want.\nHe maketh me to lie down in green pastures: he leadeth me beside the still waters.\nHe restoreth my soul: he leadeth me in the paths of righteousness for his name’s sake.";
+const bibleFiles = (world: World) => world.bibleCalls.map((call) => call.url.pathname.split("/").pop() ?? "");
+
+Deno.test(
+  "a passage is read again in the translation the entry was made in, never the profile's: chosen in the BSB, kept in the KJV",
+  flow(async (world) => {
+    bibleTranslationsOn();
+    world.seedUser(USER);
+    world.users.find((user) => user.id === USER)!.bible_translation = "WEB";
+    const entry = seed(world, { scripture_reference: "Psalm 23:1–3", scripture_translation: "KJV" });
+    const response = await ask(world, entry.id);
+    assertEquals(await answer(response), {
+      scripture: { reference: "Psalm 23:1–3", text: KJV_PSA_23_1_3, translation: "KJV", verified: true },
+    });
+    const [row] = world.entries;
+    assertEquals([row.scripture_text, row.scripture_verified, row.scripture_translation], [
+      KJV_PSA_23_1_3,
+      true,
+      "KJV",
+    ]);
+    assertEquals(bibleFiles(world), ["BSB-PSA.json", "KJV-PSA.json"]);
+    assertEquals(lastLog(world).scripture, "verified");
+  }),
+);
+
+Deno.test(
+  "an entry made before 1.6 names no other translation and is read in the BSB, whatever the profile says",
+  flow(async (world) => {
+    bibleTranslationsOn();
+    world.seedUser(USER);
+    world.users.find((user) => user.id === USER)!.bible_translation = "KJV";
+    const entry = seed(world);
+    const response = await ask(world, entry.id);
+    assertEquals(await answer(response), {
+      scripture: { reference: "Philippians 4:6–7", text: PHP_4_6_7, translation: "BSB", verified: true },
+    });
+    assertEquals(bibleFiles(world), ["BSB-PHP.json"]);
+  }),
+);
+
+Deno.test(
+  "a passage the entry's translation does not have is removed, like one that does not exist (WEB, Romans 16:25)",
+  flow(async (world) => {
+    // The BSB's Romans 16 with its verse 25 (the fixtures hold the WEB's, which leaves 16:25 empty).
+    world.bible.set("ROM/16", {
+      kind: "json",
+      body: {
+        translation: { id: "BSB" },
+        book: { id: "ROM" },
+        chapter: { number: 16, content: [{ type: "verse", number: 25, text: "The LORD is able to strengthen you." }] },
+      },
+    });
+    const entry = seed(world, { scripture_reference: "Romans 16:25", scripture_translation: "WEB" });
+    const response = await ask(world, entry.id);
+    assertEquals(await answer(response), { scripture: null });
+    const [row] = world.entries;
+    assertEquals([row.scripture_reference, row.scripture_text, row.scripture_verified], [null, null, false]);
+    assertEquals(lastLog(world).scripture, "dropped");
+  }),
+);
+
+Deno.test(
+  "a passage whose text in the entry's translation cannot be read right now stays as it was, to be confirmed later",
+  flow(async (world) => {
+    world.bible.set("KJV:PSA/23", { kind: "status", status: 503 });
+    const entry = seed(world, { scripture_reference: "Psalm 23:1–3", scripture_translation: "KJV" });
+    const response = await ask(world, entry.id);
+    assertEquals(await answer(response), {
+      scripture: { reference: "Psalm 23:1–3", text: null, translation: "KJV", verified: false },
+    });
+    const [row] = world.entries;
+    assertEquals([row.scripture_reference, row.scripture_verified], ["Psalm 23:1–3", false]);
   }),
 );

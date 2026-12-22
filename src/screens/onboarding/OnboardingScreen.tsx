@@ -22,6 +22,7 @@ import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/Reminder
 import { ONBOARDING_STEPS, StepProgress, TOTAL_STEPS } from "@/components/StepProgress";
 import { WelcomeScenes } from "@/components/WelcomeScenes";
 import { Wordmark } from "@/components/Wordmark";
+import { DEFAULT_BIBLE_TRANSLATION } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { images, onboardingScenes } from "@/constants/images";
 import { colors, shadows } from "@/constants/theme";
@@ -289,10 +290,11 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
     afternoon: formatTime12(reminders.afternoon),
     evening: formatTime12(reminders.evening),
   };
-  // Step 37: the sample's verse line, exactly as a notification writes it.
+  // Step 37: the sample's verse line, exactly as a notification writes it (the sample is the BSB's Psalm 23:1).
   const sampleVerse = copy.notifications.affirmationVerse(
     quoteVerse(flowVerse(rhythm.sample.verse.text)),
     rhythm.sample.verse.reference,
+    DEFAULT_BIBLE_TRANSLATION,
   );
   // The Welcome step is the cover (2026-11-01): its scene runs edge to edge and under the status bar, the progress row
   // sits over the scene's top fade, and its text is centred like Sign In's. The form steps keep the header in flow,

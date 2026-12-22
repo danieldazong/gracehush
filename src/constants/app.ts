@@ -1,4 +1,4 @@
-import type { AcquisitionSource, AmbientSound, PlaybackRate, TimeSlot } from "@/types";
+import type { AcquisitionSource, AmbientSound, BibleTranslation, PlaybackRate, TimeSlot } from "@/types";
 
 // Keep in sync with supabase/functions/_shared/limits/constants.ts (step 22).
 export const FREE_DEVOTIONALS_PER_WEEK = 3;
@@ -110,8 +110,14 @@ export const PROCESS_ENTRY_TIMEOUT_MS = 155_000;
 export const CONFIRM_SCRIPTURE_TIMEOUT_MS = 15_000;
 // read-bible (prompt 43) reads one chapter: a try of up to 5 seconds and one more after half a second, then the answer.
 export const READ_BIBLE_TIMEOUT_MS = 15_000;
-// The Bible chapters kept on the phone (prompt 43): past this many, the one read longest ago goes.
+// The Bible chapters kept on the phone (prompt 43): past this many, the one read longest ago goes, across every translation
+// (prompt 43b).
 export const BIBLE_CHAPTERS_KEPT = 300;
+// The four public-domain translations GraceHush keeps on its own server (prompt 43b), in the order the Bible tab's sheet lists
+// them: the Berean Standard Bible (the default), the King James Version, the World English Bible and the American Standard
+// Version of 1901. Which of them the server offers now comes with every chapter (bibleStore's `offered`).
+export const BIBLE_TRANSLATIONS: readonly BibleTranslation[] = ["BSB", "KJV", "WEB", "ASV"];
+export const DEFAULT_BIBLE_TRANSLATION: BibleTranslation = "BSB";
 // delete-entry (step 29b) makes a few Storage and database calls from a region far from the database: up to about 10 seconds. A
 // request that times out may still have succeeded, and sending it again answers NOT_FOUND, which counts as deleted.
 export const DELETE_ENTRY_TIMEOUT_MS = 30_000;

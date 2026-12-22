@@ -3,7 +3,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError } from "../_shared/errors.ts";
 import type { LimitProfile } from "../_shared/limits/weekly.ts";
 import { CLAIM_LEASE_MS } from "./constants.ts";
-import type { AffirmationVerse, HelpKind, InputType, ProcessEntryRequest, TimeSlot } from "./contracts.ts";
+import { isBibleTranslation } from "../_shared/bible/translations.ts";
+import type {
+  AffirmationVerse,
+  BibleTranslation,
+  HelpKind,
+  InputType,
+  ProcessEntryRequest,
+  TimeSlot,
+} from "./contracts.ts";
 
 // Every database call of the function lives here. The service-role client bypasses row level security, so each query
 // on a user's table filters by the verified user id, with no exceptions.
@@ -29,6 +37,9 @@ export type EntryRow = {
   scripture_reference: string | null;
   scripture_text: string | null;
   scripture_verified: boolean;
+  // Prompt 43b: the translation the passage is in (the BSB for every reflection before 1.6, and for every heavy moment). The
+  // server alone writes it. Optional: a row made by a test may not name it, and reads as the BSB.
+  scripture_translation?: string | null;
   devotional_title: string | null;
   // Step 36: one sentence the model wrote from the entry, the Reflection screen's first line. Null for a reflection made before
   // the column existed, and for a heavy moment saved before 2026-11-08.
@@ -67,6 +78,8 @@ export type AffirmationRow = {
   // made by a test, may not name them.
   verse_reference?: string | null;
   verse_text?: string | null;
+  // Prompt 43b: the translation the verse is in (the BSB before 1.6). Optional, and read as the BSB, like the entry's.
+  verse_translation?: string | null;
 };
 
 // An affirmation as it is saved: the reply's, with the verse verses.ts read from the Bible, or none.
@@ -91,11 +104,13 @@ export async function ensureProfile(admin: SupabaseClient, userId: string): Prom
 // check constraint keeps it to three values, so this only guards against a future one), and the time zone is passed on as
 // it is: weekWindow reads one that Intl does not know as UTC, and says so.
 // The plan and the time zone for the free tier's check, and (step 30) when a paid plan ends, which the expiry guard reads.
-export type StoredProfile = LimitProfile & { expiresAt: string | null };
+// Prompt 43b: the person's Bible translation, the truth for what the server makes for them (a reflection's passage and verses,
+// Scholar's cards), read in the same query; one the table does not know reads as the BSB.
+export type StoredProfile = LimitProfile & { expiresAt: string | null; bibleTranslation: BibleTranslation };
 
 export async function readProfile(admin: SupabaseClient, userId: string): Promise<StoredProfile> {
   const { data, error } = await admin.from("users_profile").select(
-    "subscription_tier, timezone, subscription_expires_at",
+    "subscription_tier, timezone, subscription_expires_at, bible_translation",
   )
     .eq("id", userId).maybeSingle();
   if (error || data === null) throw dbFailure("profile_read", error);
@@ -103,9 +118,15 @@ export async function readProfile(admin: SupabaseClient, userId: string): Promis
     subscription_tier: string | null;
     timezone: string | null;
     subscription_expires_at?: string | null;
+    bible_translation?: string | null;
   };
   const tier = row.subscription_tier === "trial" || row.subscription_tier === "pro" ? row.subscription_tier : "free";
-  return { tier, timezone: row.timezone ?? "UTC", expiresAt: row.subscription_expires_at ?? null };
+  return {
+    tier,
+    timezone: row.timezone ?? "UTC",
+    expiresAt: row.subscription_expires_at ?? null,
+    bibleTranslation: isBibleTranslation(row.bible_translation) ? row.bible_translation : "BSB",
+  };
 }
 
 export async function findEntry(
@@ -505,6 +526,8 @@ async function replaceAffirmations(
     affirmation_text: item.text,
     verse_reference: item.verse?.reference ?? null,
     verse_text: item.verse?.text ?? null,
+    // Prompt 43b: an affirmation with no verse keeps the column's default.
+    verse_translation: item.verse?.translation ?? "BSB",
   })));
   if (inserted.error) throw dbFailure("affirmations_insert", inserted.error);
 }
@@ -522,6 +545,9 @@ export type ReadyFields = {
   scripture_reference: string | null;
   scripture_text: string | null;
   scripture_verified: boolean;
+  // Prompt 43b: the translation the passage is shown in, the person's or the BSB for a heavy moment (also with no passage: the
+  // affirmations added later read their verses in it).
+  scripture_translation: BibleTranslation;
   // The prayer columns the save writes. One left out keeps the row's own (prompt 42: a reflection made from a prayer keeps its
   // tracking and its name).
   is_active_prayer?: boolean;

@@ -1,0 +1,207 @@
+{
+  "translation": {
+    "id": "ENGWEBP"
+  },
+  "book": {
+    "id": "ROM"
+  },
+  "numberOfVerses": 25,
+  "chapter": {
+    "number": 16,
+    "content": [
+      {
+        "type": "line_break",
+        "paragraph": "p"
+      },
+      {
+        "type": "verse",
+        "number": 1,
+        "text": "I commend to you Phoebe, our sister, who is a servant of the assembly that is at Cenchreae,",
+        "footnotes": [
+          {
+            "noteId": 16,
+            "offset": 53,
+            "text": "or, deacon",
+            "caller": "+"
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 2,
+        "text": "that you receive her in the Lord in a way worthy of the saints, and that you assist her in whatever matter she may need from you, for she herself also has been a helper of many, and of my own self.",
+        "footnotes": []
+      },
+      {
+        "type": "line_break",
+        "paragraph": "p"
+      },
+      {
+        "type": "verse",
+        "number": 3,
+        "text": "Greet Prisca and Aquila, my fellow workers in Christ Jesus,",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 4,
+        "text": "who risked their own necks for my life, to whom not only I give thanks, but also all the assemblies of the Gentiles.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 5,
+        "text": "Greet the assembly that is in their house. Greet Epaenetus, my beloved, who is the first fruits of Achaia to Christ.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 6,
+        "text": "Greet Mary, who labored much for us.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 7,
+        "text": "Greet Andronicus and Junia, my relatives and my fellow prisoners, who are notable among the apostles, who were also in Christ before me.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 8,
+        "text": "Greet Amplias, my beloved in the Lord.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 9,
+        "text": "Greet Urbanus, our fellow worker in Christ, and Stachys, my beloved.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 10,
+        "text": "Greet Apelles, the approved in Christ. Greet those who are of the household of Aristobulus.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 11,
+        "text": "Greet Herodion, my kinsman. Greet them of the household of Narcissus, who are in the Lord.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 12,
+        "text": "Greet Tryphaena and Tryphosa, who labor in the Lord. Greet Persis, the beloved, who labored much in the Lord.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 13,
+        "text": "Greet Rufus, the chosen in the Lord, and his mother and mine.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 14,
+        "text": "Greet Asyncritus, Phlegon, Hermes, Patrobas, Hermas, and the brothers who are with them.",
+        "footnotes": [
+          {
+            "noteId": 17,
+            "offset": 69,
+            "text": "The word for “brothers” here and where context allows may also be correctly translated “brothers and sisters” or “siblings.”",
+            "caller": "+"
+          }
+        ]
+      },
+      {
+        "type": "verse",
+        "number": 15,
+        "text": "Greet Philologus and Julia, Nereus and his sister, and Olympas, and all the saints who are with them.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 16,
+        "text": "Greet one another with a holy kiss. The assemblies of Christ greet you.",
+        "footnotes": []
+      },
+      {
+        "type": "line_break",
+        "paragraph": "p"
+      },
+      {
+        "type": "verse",
+        "number": 17,
+        "text": "Now I beg you, brothers, look out for those who are causing the divisions and occasions of stumbling, contrary to the doctrine which you learned, and turn away from them.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 18,
+        "text": "For those who are such don’t serve our Lord Jesus Christ, but their own belly; and by their smooth and flattering speech they deceive the hearts of the innocent.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 19,
+        "text": "For your obedience has become known to all. I rejoice therefore over you. But I desire to have you wise in that which is good, but innocent in that which is evil.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 20,
+        "text": "And the God of peace will quickly crush Satan under your feet.\nThe grace of our Lord Jesus Christ be with you.",
+        "footnotes": [],
+        "paragraphs": [
+          {
+            "offset": 63,
+            "style": "p"
+          }
+        ]
+      },
+      {
+        "type": "line_break",
+        "paragraph": "p"
+      },
+      {
+        "type": "verse",
+        "number": 21,
+        "text": "Timothy, my fellow worker, greets you, as do Lucius, Jason, and Sosipater, my relatives.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 22,
+        "text": "I, Tertius, who write the letter, greet you in the Lord.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 23,
+        "text": "Gaius, my host and host of the whole assembly, greets you. Erastus, the treasurer of the city, greets you, as does Quartus, the brother.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 24,
+        "text": "The grace of our Lord Jesus Christ be with you all! Amen.",
+        "footnotes": []
+      },
+      {
+        "type": "verse",
+        "number": 25,
+        "text": "",
+        "footnotes": [
+          {
+            "noteId": 18,
+            "offset": 0,
+            "text": "TR places Romans 14:24-26 at the end of Romans instead of at the end of chapter 14, and numbers these verses 16:25-27.",
+            "caller": "+"
+          }
+        ]
+      }
+    ]
+  }
+}

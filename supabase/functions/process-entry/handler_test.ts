@@ -8,6 +8,7 @@ import { buildSpeechScript } from "../_shared/tts/script.ts";
 import { assert, assertEquals } from "./testing/assert.ts";
 import {
   affirmationSet,
+  bibleTranslationsOn,
   devotionalStartingWith,
   ENTRY_ID,
   FIXTURE_WAV,
@@ -1252,7 +1253,8 @@ Deno.test(
       "Philippians",
       "PHP",
       "Be anxious for nothing",
-      "bible.helloao.org",
+      // The book's file in the bible-text bucket (prompt 43b): a path is never logged.
+      "BSB-PHP.json",
       "Paragraph 1",
       "Lord, I bring",
       VALIDATION_LINE,
@@ -2718,11 +2720,16 @@ Deno.test(
   flow([geminiOk(withVerses(verse("PSA", 46, 1), verse("PSA", 23, 1), verse("PHP", 4, 19)))], async (world) => {
     const json = await ok(await post(world, handle, textBody()));
     assertEquals(json.affirmations.map((item) => item.verse), [
-      { reference: "Psalm 46:1", text: "God is our refuge and strength,\nan ever-present help in times of trouble." },
-      { reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want." },
+      {
+        reference: "Psalm 46:1",
+        text: "God is our refuge and strength,\nan ever-present help in times of trouble.",
+        translation: "BSB",
+      },
+      { reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want.", translation: "BSB" },
       {
         reference: "Philippians 4:19",
         text: "And my God will supply all your needs according to His glorious riches in Christ Jesus.",
+        translation: "BSB",
       },
     ]);
     assertEquals(world.affirmations.map((row) => row.verse_reference), [
@@ -2844,5 +2851,87 @@ Deno.test(
     const response = await post(world, handle, textBody());
     assertEquals(response.status, 503);
     assertEquals(lastLog(world).affirmationVerses, null);
+  }),
+);
+
+// ---- Prompt 43b: the person's Bible translation ---------------------------------------------------------------------------
+
+// The fixtures' KJV texts (John 3:16–17 is prose, so its verses are joined by a space; the KJV's "¶" is gone).
+const KJV_JHN_3_16_17 =
+  "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life. For God sent not his Son into the world to condemn the world; but that the world through him might be saved.";
+const KJV_PSA_23_1 = "The LORD is my shepherd; I shall not want.";
+const KJV_PSA_23_2 = "He maketh me to lie down in green pastures: he leadeth me beside the still waters.";
+const KJV_PSA_23_6 =
+  "Surely goodness and mercy shall follow me all the days of my life: and I will dwell in the house of the LORD for ever.";
+
+// The person's setting, on their profile row.
+function chooses(world: World, translation: string) {
+  world.seedUser(USER);
+  world.users.find((user) => user.id === USER)!.bible_translation = translation;
+}
+// A reflection whose passage and verses are all in the KJV's fixtures.
+const inFixtures = () =>
+  withVerses(verse("PSA", 23, 1), verse("PSA", 23, 6), verse("PSA", 23, 2), {
+    scripture: { book_id: "JHN", chapter: 3, verse_start: 16, verse_end: 17 },
+  });
+const bibleFiles = (world: World) => world.bibleCalls.map((call) => call.url.pathname.split("/").pop() ?? "");
+
+Deno.test(
+  "translation: a reflection's passage and verses are chosen in the BSB, shown in the person's translation, and kept as made",
+  flow([geminiOk(inFixtures())], async (world) => {
+    bibleTranslationsOn();
+    chooses(world, "KJV");
+    const json = await ok(await post(world, handle, textBody()));
+    assertEquals(json.entry.scripture, {
+      reference: "John 3:16–17",
+      text: KJV_JHN_3_16_17,
+      translation: "KJV",
+      verified: true,
+    });
+    assertEquals(json.affirmations.map((item) => item.verse), [
+      { reference: "Psalm 23:1", text: KJV_PSA_23_1, translation: "KJV" },
+      { reference: "Psalm 23:6", text: KJV_PSA_23_6, translation: "KJV" },
+      { reference: "Psalm 23:2", text: KJV_PSA_23_2, translation: "KJV" },
+    ]);
+    assertEquals(world.entries.length, 1);
+    assertEquals([world.entries[0].scripture_translation, world.entries[0].scripture_text], ["KJV", KJV_JHN_3_16_17]);
+    assertEquals(world.affirmations.map((row) => row.verse_translation), ["KJV", "KJV", "KJV"]);
+    assert(bibleFiles(world).includes("BSB-JHN.json") && bibleFiles(world).includes("KJV-JHN.json"));
+    assertEquals(world.geminiCalls.length, 1, "no follow-up");
+    assert(!JSON.stringify(lastLog(world)).includes("Psalm"), "the log never names a verse");
+    // A setting changed later changes nothing already made: the same request answers the same words.
+    world.users.find((user) => user.id === USER)!.bible_translation = "WEB";
+    const again = await ok(await post(world, handle, textBody()));
+    assertEquals([again.entry.scripture?.translation, again.entry.scripture?.text], ["KJV", KJV_JHN_3_16_17]);
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "translation: with the server's switch off a reflection is the BSB's whatever the setting says, and no other is read",
+  flow([geminiOk(inFixtures())], async (world) => {
+    chooses(world, "KJV");
+    const json = await ok(await post(world, handle, textBody()));
+    assertEquals([json.entry.scripture?.reference, json.entry.scripture?.translation], ["John 3:16–17", "BSB"]);
+    assertEquals(json.affirmations.map((item) => item.verse?.translation ?? null), ["BSB", "BSB", "BSB"]);
+    assertEquals(world.entries[0].scripture_translation, "BSB");
+    assertEquals(world.affirmations.map((row) => row.verse_translation), ["BSB", "BSB", "BSB"]);
+    assert(bibleFiles(world).every((name) => name.startsWith("BSB-")), "only the BSB is read");
+  }),
+);
+
+Deno.test(
+  "translation: a heavy moment is the BSB's, its passage and its verses, whatever the person chose",
+  flow([geminiOk(heavyOutput())], async (world) => {
+    bibleTranslationsOn();
+    chooses(world, "KJV");
+    const response = await post(world, handle, textBody());
+    assertEquals(response.status, 200);
+    const json = await ok(response);
+    assertEquals(json.entry.isCrisis, true);
+    assertEquals(json.entry.scripture?.translation, "BSB");
+    assertEquals(world.entries[0].scripture_translation, "BSB");
+    assert(world.affirmations.every((row) => row.verse_translation === "BSB"));
+    assert(bibleFiles(world).every((name) => name.startsWith("BSB-")), "the KJV is never read");
   }),
 );

@@ -1,8 +1,8 @@
-// Generated from https://bible.helloao.org/api/BSB/books.json on 2026-10-23 (66 books, 1,189 chapters). Do not fetch it at
-// runtime: the Berean Standard Bible has these books and these chapter counts. `id` is the USFM id exactly as books.json
-// has it, `order` its position, `name` its commonName (books.json calls the Song of Solomon "Song" and gives that name as
-// its commonName), `chapters` its numberOfChapters. `aliases` are the other spellings resolveBook() accepts, already
-// normalized (lowercase, no dots, a numbered book written like "1 sam").
+// Generated from the Bible service's list of the BSB's books (its books.json) on 2026-10-23 (66 books, 1,189
+// chapters). Never read at runtime: the Berean Standard Bible has these books and these chapter counts. `id` is the
+// USFM id exactly as books.json has it, `order` its position, `name` its commonName (books.json calls the Song of
+// Solomon "Song" and gives that name as its commonName), `chapters` its numberOfChapters. `aliases` are the other
+// spellings resolveBook() accepts, already normalized (lowercase, no dots, a numbered book written like "1 sam").
 
 export type UsfmBookId =
   | "GEN"

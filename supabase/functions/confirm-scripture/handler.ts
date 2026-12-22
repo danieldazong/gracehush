@@ -1,11 +1,12 @@
 import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
-import { hydrateScripture } from "../_shared/bible/hydrate.ts";
-import { parseReference } from "../_shared/bible/reference.ts";
+import { type HydrateResult, hydrateScripture, readShown } from "../_shared/bible/hydrate.ts";
+import { parseReference, type ScriptureRef } from "../_shared/bible/reference.ts";
+import { isBibleTranslation } from "../_shared/bible/translations.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 import { AppError, errorResponse, jsonResponse } from "../_shared/errors.ts";
 import { type LogLine, type ScriptureOutcome, shortHash, writeLog } from "../_shared/log.ts";
-import type { ConfirmScriptureResponse, Scripture } from "../process-entry/contracts.ts";
+import type { BibleTranslation, ConfirmScriptureResponse, Scripture } from "../process-entry/contracts.ts";
 import type { EntryRow } from "../process-entry/lifecycle.ts";
 import { toScripture } from "../process-entry/response.ts";
 import { readJsonBody } from "../process-entry/validate.ts";
@@ -78,6 +79,15 @@ async function readEntryId(req: Request): Promise<string> {
   return entryId;
 }
 
+// The passage in the translation the entry was made in (prompt 43b), never the profile's: a setting changed later changes nothing
+// already made. As process-entry read it: chosen in the BSB, then read in the entry's translation, where it must exist and fit a
+// card. A passage that fails either is removed, like one that does not exist.
+async function readPassage(ref: ScriptureRef, translation: BibleTranslation): Promise<HydrateResult> {
+  const chosen = await hydrateScripture(ref, "BSB");
+  if (chosen.status !== "verified" || translation === "BSB") return chosen;
+  return await readShown(chosen.ref, translation);
+}
+
 // What the passage of this entry is after this request.
 async function confirm(
   context: Context,
@@ -120,7 +130,8 @@ async function confirm(
 
   remember(row.id, now);
   const started = Date.now();
-  const result = await hydrateScripture(ref);
+  const translation = isBibleTranslation(row.scripture_translation) ? row.scripture_translation : "BSB";
+  const result = await readPassage(ref, translation);
   context.bibleMs += Date.now() - started;
 
   if (result.status === "invalid") return await remove();

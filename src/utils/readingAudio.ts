@@ -1,5 +1,5 @@
 import { PLAYBACK_RATES } from "@/constants/app";
-import type { PlaybackRate, ReadingTick } from "@/types";
+import type { BibleTranslation, PlaybackRate, ReadingTick } from "@/types";
 
 // The pure parts of listening to a plan's day (prompt 46; services/readingPlayer.ts drives the sound). What is played is the
 // day's checklist: its readings in order, from the first not yet read, each in the parts the server cut it into. Nothing here
@@ -22,7 +22,7 @@ export type DayToPlay = {
 };
 
 // What is known of a reading's sound: how many parts (once the first part's answer came), each known part's length (the
-// server's for the voice, the player's for a recording) and the server's estimate of the whole reading.
+// server's, or the player's for a part played with no answer, offline) and the server's estimate of the whole reading.
 export type ReadingAudio = { parts: number | null; durations: Map<number, number>; estimateMs: number | null };
 
 // A part in the playlist: which reading and which of its parts.
@@ -114,8 +114,15 @@ export function nextRate(rate: PlaybackRate): PlaybackRate {
   return PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length] ?? 1;
 }
 
-// The file a part is kept in on the phone: the plan, the day, the reading, the part and the kind of sound. The plan's id is
-// one of the catalog's (letters, digits and dashes), so the name is safe.
-export function partFileName(planId: string, day: number, position: number, part: number, recorded: boolean): string {
-  return `${planId}-${day}-${position}-${part}.${recorded ? "mp3" : "wav"}`;
+// The file a part is kept in on the phone: the translation it is read in (prompt 43b: the one the server served), the plan, the
+// day, the reading and the part. The plan's id is one of the catalog's (letters, digits and dashes) and the translation one of
+// the four codes, so the name is safe. Every part is the voice's WAV (the narrators' MP3 recordings went in prompt 43b).
+export function partFileName(
+  translation: BibleTranslation,
+  planId: string,
+  day: number,
+  position: number,
+  part: number,
+): string {
+  return `${translation}-${planId}-${day}-${position}-${part}.wav`;
 }

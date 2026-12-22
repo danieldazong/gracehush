@@ -1,4 +1,4 @@
-import type { AmbientSound, OutboxStatus, PlaybackError, PlaybackRate, TimeSlot } from "@/types";
+import type { AmbientSound, BibleTranslation, OutboxStatus, PlaybackError, PlaybackRate, TimeSlot } from "@/types";
 
 // "1 day", "7 days". The paywall's trial lines and disclosures share it.
 const daysLabel = (days: number) => (days === 1 ? "1 day" : `${days} days`);
@@ -230,7 +230,7 @@ export const copy = {
     today: "Today",
     scholar: "Scholar",
     prayers: "Prayers",
-    // The third tab (prompt 43): the Berean Standard Bible, chapter by chapter.
+    // The second tab (prompt 43): the Bible, chapter by chapter (in four public-domain translations since prompt 43b).
     bible: "Bible",
     // Profile's title: since prompt 43 a screen opened from the profile picture, no longer a tab.
     profile: "Profile",
@@ -317,8 +317,10 @@ export const copy = {
     // the affirmation's headline (step 28): the lock screen shows nothing else.
     affirmationTitle: (slotName: string) => `${slotName} affirmation`,
     // Step 37: an affirmation with a verse is its headline in bold (the title) over the verse, in curly quotes as one line,
-    // and its reference: “God is our refuge and strength, an ever-present help in times of trouble.” — Psalm 46:1 BSB
-    affirmationVerse: (quotedVerse: string, reference: string) => `${quotedVerse} — ${reference} BSB`,
+    // and its reference: “God is our refuge and strength, an ever-present help in times of trouble.” — Psalm 46:1 BSB. Since
+    // prompt 43b the code is the verse's own translation (“— Psalm 46:1 KJV”).
+    affirmationVerse: (quotedVerse: string, reference: string, translation: BibleTranslation) =>
+      `${quotedVerse} — ${reference} ${translation}`,
     // The trial-end reminder (2026-11-18, reworded the same day): one notification, about two days before a free trial ends. It leads
     // with what the person keeps (unlimited devotionals) and what opens when the plan begins (Scholar, which the trial does not
     // include), says plainly what happens after the trial (the plan continues at the price the store showed: the store's own string
@@ -336,10 +338,12 @@ export const copy = {
     readingReminder: { title: "Today’s reading" },
   },
   // Step 37: the verse under an affirmation in the app (the Journal card, Reflection's Affirmations tab).
+  // Prompt 43b: the verse's own translation, its code here and its name to a screen reader.
   affirmationVerse: {
-    reference: (reference: string) => `${reference} · BSB`,
+    reference: (reference: string, translation: BibleTranslation) => `${reference} · ${translation}`,
     // For a row that is one element to a screen reader.
-    spoken: (quotedVerse: string, reference: string) => `${quotedVerse} ${reference}, Berean Standard Bible.`,
+    spoken: (quotedVerse: string, reference: string, translationName: string) =>
+      `${quotedVerse} ${reference}, ${translationName}.`,
   },
   // The Today tab (2026-11-16; the first tab, route "Journal"): the hero card, the row that plays the latest devotional, and
   // the heading over the day's affirmation.
@@ -801,12 +805,11 @@ export const copy = {
       errors: playbackErrors,
     },
     scripture: {
-      // The pill beside the reference: the abbreviation, as the verse blocks, the notification and the share text say it
-      // (2026-11-08; it read "Berean Standard Bible" until then and dropped under the reference when they did not fit). The
-      // full name stays in the spoken label below and on Profile's footer.
-      translation: "BSB",
+      // The pill beside the reference is the passage's own translation code ("BSB", "KJV"), as the verse blocks, the
+      // notification and the share text say it (2026-11-08; prompt 43b: the code it was made in). The full name is in the
+      // spoken label below.
       confirming: "We’re confirming this passage.",
-      a11y: (reference: string, body: string) => `${reference}, Berean Standard Bible. ${body}`,
+      a11y: (reference: string, translationName: string, body: string) => `${reference}, ${translationName}. ${body}`,
       // Under a verified passage (prompt 43): opens the Bible tab at its chapter, with the passage marked.
       readChapter: "Read the whole chapter",
       readChapterHint: "Opens the chapter in the Bible tab",
@@ -916,8 +919,8 @@ export const copy = {
     // Only the verse and its reference: never the transcript, the emotion or the devotional. The verse
     // arrives already in quotes (quoteVerse).
     share: {
-      message: (quotedVerse: string, reference: string) =>
-        `${quotedVerse}\n— ${reference} (BSB)\n\nShared from GraceHush`,
+      message: (quotedVerse: string, reference: string, translation: BibleTranslation) =>
+        `${quotedVerse}\n— ${reference} (${translation})\n\nShared from GraceHush`,
     },
     states: {
       loading: "Loading your reflection",
@@ -1191,10 +1194,34 @@ export const copy = {
     linkLabel: "Delete this reflection",
     linkHint: "Asks before deleting",
   },
-  // The Bible tab (prompt 43): the Berean Standard Bible, chapter by chapter, free on every plan. Every word of scripture on it
-  // comes from the server; these are the screen's own words.
+  // The Bible tab (prompt 43): the Bible, chapter by chapter, free on every plan, in four public-domain translations since
+  // prompt 43b. Every word of scripture on it comes from the server; these are the screen's own words.
   bible: {
-    translation: "Berean Standard Bible",
+    // The translations (prompt 43b): each one's name (the reader's eyebrow, the reading day's, a verse's spoken label) and short
+    // line, the sheet the chapter screen's chip opens, and the chip's own words. The chip shows the code itself.
+    translations: {
+      title: "Bible translation",
+      names: {
+        BSB: "Berean Standard Bible",
+        KJV: "King James Version",
+        WEB: "World English Bible",
+        ASV: "American Standard Version",
+      } satisfies Record<BibleTranslation, string>,
+      lines: {
+        BSB: "Clear and modern",
+        KJV: "The classic of 1611",
+        WEB: "Modern and plain",
+        ASV: "The classic of 1901",
+      } satisfies Record<BibleTranslation, string>,
+      note: "New reflections, verses and Scholar’s cards use it too.",
+      chip: {
+        a11y: (name: string) => `Bible translation, ${name}`,
+        hint: "Opens the list of translations",
+      },
+      row: {
+        a11y: (name: string, chosen: boolean) => (chosen ? `${name}, chosen` : name),
+      },
+    },
     oldTestament: "Old Testament",
     newTestament: "New Testament",
     pickerTitle: "Choose a book",
@@ -1338,7 +1365,6 @@ export const copy = {
       complete: "Day complete",
       writeAbout: "Write about this reading",
       wholeChapter: "Read the whole chapter",
-      translation: "Berean Standard Bible",
     },
     // Today's card, between the deck of words and the capture bar, for the plan opened last.
     today: {
@@ -1878,11 +1904,14 @@ export const copy = {
       },
     },
     footer: {
-      // With no version (a build that does not report one) the line is only the scripture credit.
-      line: (version: string | null) =>
-        version
-          ? `GraceHush v${version} • Scripture quotes from Berean Standard Bible (BSB).`
-          : "Scripture quotes from Berean Standard Bible (BSB).",
+      // With no version (a build that does not report one) the line is only the scripture credit. While the server offers more
+      // than one translation (prompt 43b) the credit names the four.
+      line: (version: string | null, translations: boolean) => {
+        const credit = translations
+          ? "Scripture quotes from public-domain Bibles: BSB, KJV, WEB and ASV."
+          : "Scripture quotes from Berean Standard Bible (BSB).";
+        return version ? `GraceHush v${version} • ${credit}` : credit;
+      },
       blessing: "Peace be with your spirit.",
     },
     errors: {
@@ -2051,7 +2080,7 @@ export const copy = {
     // "ask" three times): the small name label, the pitch in the person's own terms, what Scholar is and does (and that it is AI),
     // and one button that leads to the live talk, the one thing the ask bar under it cannot do. A free account sees "Pro" on the
     // button, because talking is a Pro gate and says so before the Paywall does. The line under the card says what is true of
-    // every passage card (the server reads the Berean Standard Bible itself).
+    // every passage card (the server reads the Bible itself, in any translation and in a heavy moment).
     hero: {
       eyebrow: "Scholar",
       // One line: the text column is about 189 wide on a 375-wide phone and 198 on a 390-wide one, and this is 180 at 24pt
@@ -2063,7 +2092,7 @@ export const copy = {
       ctaFreeLabel: "Talk it through, Pro",
       // Said to a free account (the tap shows the plans) and a trial (the tap opens a conversation that says when Scholar opens).
       ctaFreeHint: "Part of GraceHush Pro.",
-      proof: "Word for word from the Berean Standard Bible.",
+      proof: "Every passage word for word from the Bible.",
     },
     // As cards on the tab and as chips in a new conversation; each is sent as it is written.
     starters: {

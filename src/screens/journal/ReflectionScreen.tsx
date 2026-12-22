@@ -209,7 +209,7 @@ function PrayerRequestRow({ entryId, heavy, prayer, onSetTracked }: PrayerReques
 // GraceHush's share panel (2026-11-16, as Scholar's answers do). Null for a verse that is not verified.
 function scriptureShareMessage(scripture: Scripture): string | null {
   if (!scripture.verified || scripture.text === null) return null;
-  return copy.reflection.share.message(quoteVerse(scripture.text), scripture.reference);
+  return copy.reflection.share.message(quoteVerse(scripture.text), scripture.reference, scripture.translation);
 }
 
 type ReadyViewProps = {

@@ -23,7 +23,7 @@ import {
   prayerVoice,
   privateWords,
 } from "../../process-entry/tone.ts";
-import type { HelpKind } from "../../process-entry/contracts.ts";
+import type { BibleTranslation, HelpKind } from "../../process-entry/contracts.ts";
 import { ANSWER_WORDS, HEAVY_ANSWER_WORDS, PRAYER_WORDS, REPEAT_RUN, TITLE_LIMITS } from "./constants.ts";
 import {
   type HardPassageKey,
@@ -234,11 +234,12 @@ export function splitOpening(reply: string): [opening: string, rest: string] {
   return sentences.length > 1 ? [sentences[0], sentences.slice(1).join(" ")] : [only, ""];
 }
 
-type Card = { reference: string; text: string };
+type Card = { reference: string; text: string; translation: BibleTranslation };
 const passageBlock = (card: Card): StoredBlock => ({
   type: "passage",
   reference: card.reference,
   text: card.text,
+  translation: card.translation,
 });
 
 // An answer as it is saved, shown, read aloud by Listen and spoken in a talk, in this order: the reply's opening, the lead

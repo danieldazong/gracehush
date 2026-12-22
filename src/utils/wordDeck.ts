@@ -117,7 +117,7 @@ export function deckWordsOf(affirmations: readonly Affirmation[]): DeckWord[] {
         entryId: affirmation.entryId,
         slot: affirmation.slot,
         headline,
-        verse: hasVerse ? { reference, text: verse.text } : null,
+        verse: hasVerse ? { reference, text: verse.text, translation: verse.translation } : null,
       },
     });
   }

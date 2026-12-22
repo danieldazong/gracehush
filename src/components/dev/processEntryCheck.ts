@@ -1,9 +1,12 @@
 import { FunctionsHttpError } from "@supabase/supabase-js";
 import { randomUUID } from "expo-crypto";
 
+import { readBible } from "@/api/journalApi";
 import { SUPABASE_URL } from "@/constants/env";
 import { getSupabase, getSupabaseUserId } from "@/services/supabaseClient";
 import type {
+  BibleBlock,
+  BibleTranslation,
   ConfirmScriptureError,
   ConfirmScriptureResponse,
   DeleteEntryError,
@@ -13,7 +16,7 @@ import type {
 } from "@/types";
 
 // Developer check (shown by DevToolsPanel, never to users, so its strings stay inline). It calls the deployed
-// process-entry, confirm-scripture and delete-entry functions from this phone, through supabase.functions.invoke (the path the app itself
+// process-entry, confirm-scripture and delete-entry functions (and read-bible, to read a passage back) from this phone, through supabase.functions.invoke (the path the app itself
 // uses since step 25), with made-up text, and prints one line per case: a verdict, a status, a code, counts and a time. It never
 // shows or logs a token, an id, a link or the text of a reflection. Each case that reaches the model takes 5 to 30 seconds,
 // and up to about 90 while the model is busy (the function tries again for that long before it answers AI_UNAVAILABLE).
@@ -33,7 +36,6 @@ const TIMEOUT_MS = 130_000;
 // How long the audio cases wait for the spoken devotional that is made behind the answer, and how often they look.
 const AUDIO_WAIT_MS = 60_000;
 const AUDIO_POLL_MS = 3_000;
-const BIBLE_API = "https://bible.helloao.org/api/BSB";
 // A fixed id, so a recording uploaded by hand to {userId}/raw/<this>.m4a can be tried again and again.
 const RECORDING_ID = "00000000-0000-4000-8000-000000000019";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -87,25 +89,19 @@ const words = (text: string | undefined) => (text ? text.trim().split(/\s+/).len
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const letters = (text: string) => text.replace(/\s+/g, "");
 
-// The same passage read straight from the public Bible API, as the verses joined by a space. Null when the reference
-// cannot be read back or the API does not have those verses. (This is the check's own copy of the lookup: the function
-// is not trusted to grade itself.)
-async function publicPassage(reference: string): Promise<string | null> {
-  const match = /^(.+) (\d+):(\d+)(?:–(\d+))?$/.exec(reference);
-  if (!match) return null;
-  const list = (await (await fetch(`${BIBLE_API}/books.json`)).json()) as { books: { id: string; commonName: string }[] };
-  const name = match[1] === "Psalm" ? "Psalms" : match[1];
-  const book = list.books.find((item) => item.commonName === name);
-  if (!book) return null;
-  const reply = (await (await fetch(`${BIBLE_API}/${book.id}/${match[2]}.simple.json`)).json()) as {
-    chapter: { content: { type: string; number?: number; text?: string }[] };
-  };
-  const from = Number(match[3]);
-  const to = match[4] === undefined ? from : Number(match[4]);
-  const verses = reply.chapter.content.filter(
-    (item) => item.type === "verse" && item.number !== undefined && item.number >= from && item.number <= to,
+// The same passage read back through read-bible in the entry's translation (prompt 43b: the Bible is on GraceHush's own server
+// and no outside service is read), as the verses read-bible marks, joined by a space. Null when the reference cannot be read back
+// in that translation. (read-bible reads the chapter's blocks, not the verses process-entry stored: the function is not trusted
+// to grade itself.)
+async function readBack(reference: string, translation: BibleTranslation): Promise<string | null> {
+  const result = await readBible({ reference, translation });
+  if (!result.ok || result.data.translation !== translation || result.data.highlight === null) return null;
+  const { start, end } = result.data.highlight;
+  const verses = result.data.blocks.filter(
+    (block): block is Extract<BibleBlock, { type: "verse" }> =>
+      block.type === "verse" && block.number >= start && block.number <= end,
   );
-  return verses.length === to - from + 1 ? verses.map((item) => item.text ?? "").join(" ") : null;
+  return verses.length === end - start + 1 ? verses.map((verse) => verse.text).join(" ") : null;
 }
 
 // The newest finished reflection of this account whose passage is a reference with no text (made while the Bible could
@@ -270,27 +266,28 @@ export async function runProcessEntryCheck(report: (line: string) => void): Prom
     };
   });
 
-  // 1b. The stored passage is the Bible's: the same verses, read from the public Bible API by this phone, have the same
-  // letters and marks (spaces and line breaks aside). Nothing from the function is trusted to say so.
-  async function matchesPublicBible(
+  // 1b. The stored passage is the Bible's: the same verses, read back through read-bible in the entry's translation, have the
+  // same letters and marks (spaces and line breaks aside). Nothing from process-entry is trusted to say so.
+  async function matchesBible(
     label: string,
-    scripture: { reference: string; text: string | null; verified: boolean } | null | undefined,
+    scripture: { reference: string; text: string | null; verified: boolean; translation: BibleTranslation } | null | undefined,
   ) {
     if (!scripture?.verified || !scripture.text) return;
+    const { reference, translation } = scripture;
     try {
-      const publicText = await publicPassage(scripture.reference);
-      if (publicText === null) {
-        skip(label, `could not read ${scripture.reference} from the Bible API`);
-      } else if (letters(publicText) === letters(scripture.text)) {
-        pass(label, `${scripture.reference}, ${scripture.text.length} characters, same letters and marks`);
+      const readText = await readBack(reference, translation);
+      if (readText === null) {
+        skip(label, `could not read ${reference} back in the ${translation}`);
+      } else if (letters(readText) === letters(scripture.text)) {
+        pass(label, `${reference} (${translation}), ${scripture.text.length} characters, same letters and marks`);
       } else {
-        fail(label, `${scripture.reference} differs from bible.helloao.org`);
+        fail(label, `${reference} differs from read-bible's ${translation}`);
       }
     } catch {
-      skip(label, "this phone could not reach the Bible API");
+      skip(label, "this phone could not reach read-bible");
     }
   }
-  await matchesPublicBible("passage matches the public Bible", asSuccess(first)?.entry.scripture);
+  await matchesBible("passage matches the Bible", asSuccess(first)?.entry.scripture);
 
   // 1c. The spoken devotional (step 22; made behind the answer since 2026-11-09). With speech on, the row gets an audio path
   // and a measured length a few seconds after the answer: this waits for them, then the app's own signed link reaches the
@@ -404,7 +401,7 @@ export async function runProcessEntryCheck(report: (line: string) => void): Prom
         note: ok ? `${retried?.reference} is now verified` : `expected a verified passage, got ${reply.status} ${codeOf(reply)}`,
       };
     });
-    await matchesPublicBible("that passage matches the public Bible", retried);
+    await matchesBible("that passage matches the Bible", retried);
   } else {
     skip("confirm-scripture on a reflection waiting for its passage", "none is waiting");
   }

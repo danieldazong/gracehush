@@ -1,11 +1,11 @@
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
-import { BIBLE_HOST, installWorld, post, type World } from "../process-entry/testing/fakes.ts";
+import { bibleTranslationsOn, installWorld, post, type World } from "../process-entry/testing/fakes.ts";
 import type { BibleBlock, ReadBibleError, ReadBibleResponse } from "../process-entry/contracts.ts";
 import { tidyVerse } from "../_shared/bible/helloao.ts";
 import { handle } from "./handler.ts";
 
-// read-bible (prompt 43): one chapter of the Berean Standard Bible for the Bible tab, read by the server from the Bible API
-// (the fake world serves the real chapters in _shared/bible/fixtures).
+// read-bible (prompt 43): one chapter for the Bible tab, read by the server from the Bible GraceHush keeps (prompt 43b: the
+// bible-text bucket, which the fake world builds from the real chapters in _shared/bible/fixtures), in the translation asked.
 
 const USER = "user_reader";
 const fixtureJson = (name: string) =>
@@ -27,6 +27,7 @@ const read = (world: World, body: unknown, options: Parameters<typeof post>[3] =
 const answer = async (response: Response) => (await response.json()) as ReadBibleResponse;
 const failure = async (response: Response) => (await response.json()) as ReadBibleError;
 const lastLog = (world: World) => JSON.parse(world.logs.at(-1)!);
+const downloads = (world: World) => world.bibleCalls.map((call) => call.url.pathname);
 
 type Verse = Extract<BibleBlock, { type: "verse" }>;
 const versesOf = (blocks: BibleBlock[]) => blocks.filter((block): block is Verse => block.type === "verse");
@@ -49,7 +50,8 @@ Deno.test(
       30,
     ]);
     assertEquals(body.blocks[0], { type: "heading", text: "Joshua to Succeed Moses" });
-    assertEquals(world.bibleCalls.map((call) => call.url.href), [`https://${BIBLE_HOST}/api/BSB/DEU/31.simple.json`]);
+    assertEquals(downloads(world), ["/storage/v1/object/bible-text/BSB-DEU.json"]);
+    assertEquals([body.translation, body.translations], ["BSB", ["BSB"]]);
     assertEquals(world.geminiCalls.length, 0, "no model is asked");
     assertEquals(world.requests.length, 0, "the database is not touched");
   }),
@@ -73,7 +75,7 @@ Deno.test(
 );
 
 Deno.test(
-  "each verse is the API's text after tidyVerse, character for character",
+  "each verse is the service's text after tidyVerse, character for character, as the build made the book",
   flow(async (world) => {
     for (const [name, bookId, chapter] of [["PSA_9", "PSA", 9], ["DEU_31", "DEU", 31], ["PHP_4", "PHP", 4]] as const) {
       const body = await answer(await read(world, { bookId, chapter }));
@@ -87,7 +89,7 @@ Deno.test(
         name,
       );
     }
-    // Two verses of Psalm 9 come from the API with Selah glued on; the answer gives them their space.
+    // Two verses of Psalm 9 came from the service with Selah glued on; the answer gives them their space.
     const psalm = await answer(await read(world, { bookId: "PSA", chapter: 9 }));
     const verse20 = versesOf(psalm.blocks).find((verse) => verse.number === 20);
     assertEquals(verse20?.text, "Lay terror upon them, O LORD;\nlet the nations know they are but men. Selah");
@@ -147,13 +149,13 @@ Deno.test(
 );
 
 Deno.test(
-  "a chapter the API says it does not have is NOT_FOUND too",
+  "a book's file missing from the bucket is BIBLE_UNAVAILABLE at once, with no second try",
   flow(async (world) => {
     world.bible.set("JHN/3", { kind: "status", status: 404 });
     const response = await read(world, { bookId: "JHN", chapter: 3 });
-    assertEquals(response.status, 404);
-    assertEquals((await failure(response)).error.code, "NOT_FOUND");
-    assertEquals(world.bibleCalls.length, 1, "a 404 is not tried again");
+    assertEquals(response.status, 503);
+    assertEquals((await failure(response)).error.code, "BIBLE_UNAVAILABLE");
+    assertEquals(world.bibleCalls.length, 1, "a missing file is not tried again");
   }),
 );
 
@@ -176,6 +178,10 @@ Deno.test(
       ["a list", () => read(world, [{ bookId: "JHN", chapter: 3 }])],
       ["a body that is not JSON", () => read(world, null, { raw: "{ broken" })],
       ["a body that is far too big", () => read(world, { bookId: "JHN", chapter: 3, pad: "x".repeat(70_000) })],
+      ["a translation GraceHush does not keep", () => read(world, { bookId: "JHN", chapter: 3, translation: "NIV" })],
+      ["a translation in lowercase", () => read(world, { bookId: "JHN", chapter: 3, translation: "kjv" })],
+      ["a translation that is a number", () => read(world, { reference: "John 3:16", translation: 1 })],
+      ["a translation that is null", () => read(world, { bookId: "JHN", chapter: 3, translation: null })],
     ];
     for (const [what, send] of bad) {
       const response = await send();
@@ -209,7 +215,7 @@ Deno.test(
 );
 
 Deno.test(
-  "an API failure is BIBLE_UNAVAILABLE after one more try, and is asked for again next time",
+  "a failed download is BIBLE_UNAVAILABLE after one more try, and the book is read again next time",
   flow(async (world) => {
     for (const reply of [{ kind: "status", status: 503 }, { kind: "network" }] as const) {
       world.bible.set("JHN/3", reply);
@@ -221,8 +227,8 @@ Deno.test(
       assertEquals(json.error.message, "We couldn’t open this chapter. Please try again.");
       assertEquals(world.bibleCalls.length - before, 2, `${reply.kind}: one try and one more`);
     }
-    // A reply that is not the chapter (another translation) is not tried again.
-    world.bible.set("JHN/3", { kind: "json", body: { ...fixtureJson("JHN_3"), translation: { id: "KJV" } } });
+    // A broken file (here, a chapter of another translation in the BSB's book) came whole: it is not tried again.
+    world.bible.set("JHN/3", { kind: "json", body: { ...fixtureJson("JHN_3"), translation: { id: "eng_kjv" } } });
     const before = world.bibleCalls.length;
     assertEquals((await read(world, { bookId: "JHN", chapter: 3 })).status, 503);
     assertEquals(world.bibleCalls.length - before, 1);
@@ -235,11 +241,13 @@ Deno.test(
 );
 
 Deno.test(
-  "a chapter read once is answered from the instance's cache, and the log says which",
+  "a book read once is answered from the instance's copy, every chapter of it, and the log says which",
   flow(async (world) => {
     assertEquals((await read(world, { bookId: "JHN", chapter: 3 })).status, 200);
     assertEquals(lastLog(world).reason, "fetched");
     assertEquals((await read(world, { reference: "John 3:16" })).status, 200);
+    assertEquals(lastLog(world).reason, "cached");
+    assertEquals((await read(world, { bookId: "JHN", chapter: 1 })).status, 200);
     assertEquals(lastLog(world).reason, "cached");
     assertEquals(world.bibleCalls.length, 1);
   }),
@@ -273,7 +281,7 @@ Deno.test(
       [200, null, "fetched"],
       [200, null, "fetched"],
       [404, "NOT_FOUND", "no_chapter"],
-      [503, "BIBLE_UNAVAILABLE", "bible_transient"],
+      [503, "BIBLE_UNAVAILABLE", "bible_unavailable"],
     ]);
     const text = world.logs.join("\n");
     for (
@@ -290,9 +298,50 @@ Deno.test(
         "Be anxious",
         "shepherd",
         "LORD",
+        "bible-text",
+        ".json",
       ]
     ) {
       assert(!text.includes(word), `the log must not contain: ${word}`);
     }
+  }),
+);
+
+Deno.test(
+  "the switch off: a chapter is read in the BSB whatever is asked, and the answer offers the BSB alone",
+  flow(async (world) => {
+    for (const translation of ["KJV", "WEB", "ASV", undefined]) {
+      const body = await answer(await read(world, { bookId: "PSA", chapter: 23, translation }));
+      assertEquals([body.translation, body.translations], ["BSB", ["BSB"]], String(translation));
+    }
+    assertEquals(downloads(world), ["/storage/v1/object/bible-text/BSB-PSA.json"]);
+  }),
+);
+
+Deno.test(
+  "the switch on: a chapter is read in the translation asked, the answer says which and offers the four",
+  flow(async (world) => {
+    bibleTranslationsOn();
+    const kjv = await answer(await read(world, { bookId: "JHN", chapter: 3, translation: "KJV" }));
+    assertEquals([kjv.translation, kjv.translations], ["KJV", ["BSB", "KJV", "WEB", "ASV"]]);
+    const sixteen = versesOf(kjv.blocks).find((verse) => verse.number === 16);
+    assert(sixteen?.text.startsWith("For God so loved the world, that he gave his only begotten Son"), sixteen?.text);
+    assertEquals(versesOf(kjv.blocks).length, 36);
+    assert(!JSON.stringify(kjv.blocks).includes("¶"), "the KJV's paragraph sign is gone");
+    const web = await answer(await read(world, { reference: "John 3:16", translation: "WEB" }));
+    assertEquals([web.translation, web.highlight], ["WEB", { start: 16, end: 16 }]);
+    const asv = await answer(await read(world, { bookId: "PSA", chapter: 3, translation: "ASV" }));
+    assertEquals(asv.translation, "ASV");
+    assert(versesOf(asv.blocks).some((verse) => verse.text.includes("O Jehovah")));
+    // A build before 1.6 asks for none: it is answered in the BSB.
+    const older = await answer(await read(world, { bookId: "JHN", chapter: 3 }));
+    assertEquals(older.translation, "BSB");
+    assertEquals(versesOf(older.blocks).length, 4);
+    assertEquals(downloads(world).map((path) => path.split("/").at(-1)), [
+      "KJV-JHN.json",
+      "WEB-JHN.json",
+      "ASV-PSA.json",
+      "BSB-JHN.json",
+    ]);
   }),
 );

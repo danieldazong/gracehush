@@ -1,17 +1,20 @@
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { type BibleBook, bookById, resolveBook } from "../_shared/bible/books.ts";
-import { fetchChapterBlocks } from "../_shared/bible/helloao.ts";
 import { parseReference } from "../_shared/bible/reference.ts";
+import { readBlocks } from "../_shared/bible/store.ts";
+import { isBibleTranslation, offeredTranslations, servedTranslation } from "../_shared/bible/translations.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 import { AppError, errorResponse, jsonResponse } from "../_shared/errors.ts";
 import { blankLogLine, shortHash, writeLog } from "../_shared/log.ts";
-import type { ReadBibleResponse } from "../process-entry/contracts.ts";
+import type { BibleTranslation, ReadBibleResponse } from "../process-entry/contracts.ts";
 import { readJsonBody } from "../process-entry/validate.ts";
 
-// The Bible tab (prompt 43): one chapter of the Berean Standard Bible, read from the Bible API through _shared/bible/, for a
-// signed-in account. Every word of scripture the app shows comes from here or from a reflection: the app never calls the
-// API and never ships a verse. It calls no model and touches no table, and it has no count or limit (the API is free).
-// What a person reads is theirs: the log never names a book, a chapter, a reference or a word of the text.
+// The Bible tab (prompt 43): one chapter, read from the Bible GraceHush keeps in its private bible-text bucket (prompt 43b,
+// _shared/bible/store.ts), for a signed-in account, in the translation asked for: one of the four, the BSB when none is asked
+// (every build before 1.6), and the BSB whatever is asked while the server's switch is off. The answer says which translation
+// it served and which the server offers. Every word of scripture the app shows comes from here or from a reflection: the app
+// never ships a verse, and nothing reads an outside Bible service. It calls no model and touches no table, and it has no count
+// or limit. What a person reads is theirs: the log never names a book, a chapter, a reference or a word of the text.
 
 // The largest body this function reads. A request is a book id and a number, or one short reference.
 const MAX_BODY_BYTES = 1_024;
@@ -28,7 +31,8 @@ type Context = {
   userHash: string | null;
   authMs: number;
   bibleMs: number;
-  // "cached" or "fetched": whether this instance already held the chapter. Never which chapter it was.
+  // "cached" or "fetched": whether this instance already held the chapter's book, or read it from the bucket now. Never which
+  // chapter it was.
   source: "cached" | "fetched" | null;
 };
 
@@ -55,8 +59,16 @@ function inBook(book: BibleBook | null, chapter: number): book is BibleBook {
   return book !== null && chapter >= 1 && chapter <= book.chapters;
 }
 
+// The translation a request asks for: absent is the BSB (a build before 1.6), and a code that is not one of the four is
+// INVALID_REQUEST.
+function askedTranslation(body: Record<string, unknown>): BibleTranslation {
+  if (body.translation === undefined) return "BSB";
+  if (!isBibleTranslation(body.translation)) throw new AppError("INVALID_REQUEST", "translation");
+  return body.translation;
+}
+
 // The chapter a request names. A request that is not a book and a chapter, or one short reference, is INVALID_REQUEST; one
-// that names a book or a chapter the Bible does not have is NOT_FOUND, before the API is asked.
+// that names a book or a chapter the Bible does not have is NOT_FOUND, before the store is read.
 function locate(body: Record<string, unknown>): Wanted {
   const { bookId, chapter, reference } = body;
   if (bookId !== undefined && reference !== undefined) throw new AppError("INVALID_REQUEST", "body_shape");
@@ -94,26 +106,31 @@ async function run(req: Request, context: Context): Promise<Response> {
     context.authMs = Date.now() - authStarted;
   });
   context.userHash = await shortHash(user.userId);
-  const wanted = locate(await readBody(req));
+  const body = await readBody(req);
+  const asked = askedTranslation(body);
+  const wanted = locate(body);
+  const translation = servedTranslation(asked);
 
   const bibleStarted = Date.now();
-  const result = await fetchChapterBlocks(wanted.book.id, wanted.chapter);
+  const result = await readBlocks(translation, wanted.book.id, wanted.chapter);
   context.bibleMs = Date.now() - bibleStarted;
   if (!result.ok) {
     if (result.kind === "NOT_FOUND") throw new AppError("NOT_FOUND", "no_chapter");
-    throw new AppError("BIBLE_UNAVAILABLE", result.kind === "TRANSIENT" ? "bible_transient" : "bible_invalid");
+    throw new AppError("BIBLE_UNAVAILABLE", "bible_unavailable");
   }
   context.source = result.cached ? "cached" : "fetched";
 
-  const body: ReadBibleResponse = {
+  const answer: ReadBibleResponse = {
     bookId: wanted.book.id,
     bookName: wanted.book.name,
     chapter: wanted.chapter,
     chapters: wanted.book.chapters,
     blocks: result.blocks,
     highlight: wanted.highlight,
+    translation,
+    translations: offeredTranslations(),
   };
-  return jsonResponse(200, body, corsHeaders);
+  return jsonResponse(200, answer, corsHeaders);
 }
 
 export async function handle(req: Request): Promise<Response> {

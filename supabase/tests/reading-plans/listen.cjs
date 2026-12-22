@@ -393,8 +393,20 @@ const kept = (w) =>
   [...w.rig.files.files.keys()].filter((uri) => uri.startsWith(FOLDER)).map((uri) => uri.slice(FOLDER.length)).sort();
 const ticks = async (w, journeyId) =>
   (await repo(w).readTicks(journeyId)).filter((tick) => tick.day === DAY_N).map((tick) => tick.position).sort();
-const partUri = (position, part, recorded = false) => `${FOLDER}${PLAN}-${DAY_N}-${position}-${part}.${recorded ? "mp3" : "wav"}`;
-const partBody = (position, part) => ({ planId: PLAN, day: DAY_N, position, part });
+// Prompt 43b: a part is asked for in the person's translation and kept under the one the server served (the BSB by default).
+const partUri = (position, part, translation = "BSB") => `${FOLDER}${translation}-${PLAN}-${DAY_N}-${position}-${part}.wav`;
+const partBody = (position, part, translation = "BSB") => ({ planId: PLAN, day: DAY_N, position, part, translation });
+// The person's setting as the last profile sync read it.
+const chooseTranslation = (w, bibleTranslation) =>
+  w.use("@/store/profilePrefsStore").useProfilePrefsStore.getState().saveSnapshot("user_a", {
+    createdAt: "2026-10-01T12:00:00.000Z",
+    subscriptionTier: "free",
+    syncedAt: "2026-10-01T12:00:00.000Z",
+    affirmationsEnabled: true,
+    ambientSound: "off",
+    ambientVolume: 0.5,
+    bibleTranslation,
+  });
 const dayOf = (journeyId, extra = {}) => ({
   journeyId,
   planId: PLAN,
@@ -430,7 +442,7 @@ async function started(w, extra = {}) {
 
 // ================================================================== the pure rules
 async function pureChecks() {
-  await test("pure: the day is heard from the first reading not yet read, a later one already ticked passed over (the whole day when all are read); the next part follows the reading's count and then the next reading; the last part and the reading after; a part's file is the plan, the day, the position and the part", async (w) => {
+  await test("pure: the day is heard from the first reading not yet read, a later one already ticked passed over (the whole day when all are read); the next part follows the reading's count and then the next reading; the last part and the reading after; a part's file is the translation, the plan, the day, the position and the part", async (w) => {
     const u = utils(w);
     const readings = [
       { position: 0, label: "A", read: true },
@@ -458,8 +470,8 @@ async function pureChecks() {
     assert.equal(u.isLastPart({ position: 1, part: 2 }, audio), true);
     assert.equal(u.isLastPart({ position: 1, part: 1 }, audio), false);
     assert.equal(u.isLastPart({ position: 2, part: 1 }, audio), false, "not known is not last");
-    assert.equal(u.partFileName("balanced-1-year", 298, 1, 2, false), "balanced-1-year-298-1-2.wav");
-    assert.equal(u.partFileName("balanced-1-year", 298, 0, 1, true), "balanced-1-year-298-0-1.mp3");
+    assert.equal(u.partFileName("BSB", "balanced-1-year", 298, 1, 2), "BSB-balanced-1-year-298-1-2.wav");
+    assert.equal(u.partFileName("KJV", "balanced-1-year", 298, 0, 1), "KJV-balanced-1-year-298-0-1.wav");
   });
 
   await test("pure: the time heard counts the parts before; a reading's length is the sum once every part is known, else the estimate and never under what is known; a moment falls in a part on the phone or at the end of the last; the speed cycles 0.8, 1, 1.2", async (w) => {
@@ -492,7 +504,7 @@ async function playerChecks() {
     assert.deepEqual(calls(w), [partBody(0, 1), partBody(0, 2), partBody(1, 1)]);
     assert.deepEqual(live(w).sources.map((s) => s.uri), [partUri(0, 1), partUri(0, 2)]);
     await until(() => kept(w).length === 3, "three files kept");
-    assert.deepEqual(kept(w), [`${PLAN}-${DAY_N}-0-1.wav`, `${PLAN}-${DAY_N}-0-2.wav`, `${PLAN}-${DAY_N}-1-1.wav`]);
+    assert.deepEqual(kept(w), [`BSB-${PLAN}-${DAY_N}-0-1.wav`, `BSB-${PLAN}-${DAY_N}-0-2.wav`, `BSB-${PLAN}-${DAY_N}-1-1.wav`]);
     assert.ok(w.rig.fsCalls.downloads.every((d) => d.to.endsWith(".part") && d.options.idempotent === true), "downloaded to a .part file first");
     assert.deepEqual([w.rig.player.pauses, w.rig.bed.ambientStops, w.rig.bed.previewStops, w.scholarAudio.stops, w.rig.sample.stops], [1, 1, 1, 1, 1], "the other sounds quieted once");
     assert.equal(w.rig.audio.modes.length, 1);
@@ -797,7 +809,7 @@ async function playerChecks() {
     await until(() => live(w).sources.length === 2, "the next part queued");
     svc(w).stopReadings();
     // Another day whose first part the phone holds: a call that gets no answer is not made again, the kept part plays at once.
-    w.rig.files.put(`${FOLDER}${PLAN}-299-0-1.wav`, 50_000);
+    w.rig.files.put(`${FOLDER}BSB-${PLAN}-299-0-1.wav`, 50_000);
     w.server.state.functions["read-bible-audio"].push(dropped);
     await svc(w).startReadings(dayOf(journey.id, { day: 299 }));
     await playing(w);
@@ -841,7 +853,7 @@ async function playerChecks() {
     await until(() => kept(w).length === 3, "the files kept");
     await svc(w).startReadings({ ...day, day: 299 });
     await playing(w);
-    assert.ok(kept(w).length >= 1 && kept(w).every((name) => name.startsWith(`${PLAN}-299-`)), `only the new day's files: ${kept(w).join(", ")}`);
+    assert.ok(kept(w).length >= 1 && kept(w).every((name) => name.startsWith(`BSB-${PLAN}-299-`)), `only the new day's files: ${kept(w).join(", ")}`);
     svc(w).stopReadings();
     await svc(w).clearReadingAudio();
     assert.deepEqual(kept(w), []);
@@ -919,29 +931,42 @@ async function playerChecks() {
     assert.equal(w.analyticsCalls.length, 3, "once");
   });
 
-  await test("a narrator's recording: one part whose length the player measures, kept as an mp3, with the event saying recorded", async (w) => {
+  // Prompt 43b: the narrators' recordings are gone, and a listen is read in the person's translation.
+  await test("prompt 43b: a listen asks every part in the person's translation and keeps each under the one served; the day's parts in another translation stay, a part named before 1.6 goes", async (w) => {
+    chooseTranslation(w, "KJV");
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV", "WEB", "ASV"]);
+    w.rig.files.dirs.add(FOLDER.slice(0, -1));
+    w.rig.files.put(`${FOLDER}${PLAN}-${DAY_N}-0-1.wav`, 50_000);
+    w.rig.files.put(partUri(1, 1), 50_000);
     const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
-    w.server.state.functions["read-bible-audio"].push(() =>
-      W.json(200, {
-        part: 1,
-        parts: 1,
-        url: "https://project.example/storage/v1/object/sign/bible-audio/recorded/x.mp3?token=t",
-        durationMs: null,
-        readingMs: null,
-        voice: "recorded",
-      }),
-    );
-    w.rig.durations.set(partUri(0, 1, true), 45_000);
     await svc(w).startReadings(dayOf(journey.id));
     await playing(w);
-    assert.deepEqual([state(w).parts, state(w).durationMs], [1, 45_000]);
-    await until(() => calls(w).length === 2, "the next reading fetched ahead at once");
-    assert.deepEqual(calls(w), [partBody(0, 1), partBody(1, 1)]);
-    assert.ok(kept(w).includes(`${PLAN}-${DAY_N}-0-1.mp3`));
-    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "recorded" }]]);
-    await W.advance(45_000);
-    await until(async () => (await ticks(w, journey.id)).length === 1, "the recording's reading ticked");
-    assert.equal(state(w).position, 1);
+    await until(() => live(w).sources.length === 2, "one part queued ahead");
+    assert.deepEqual(calls(w).slice(0, 2), [partBody(0, 1, "KJV"), partBody(0, 2, "KJV")]);
+    assert.deepEqual(live(w).sources.map((s) => s.uri), [partUri(0, 1, "KJV"), partUri(0, 2, "KJV")]);
+    assert.ok(!kept(w).includes(`${PLAN}-${DAY_N}-0-1.wav`), "a part named before 1.6 went");
+    assert.ok(kept(w).includes(`BSB-${PLAN}-${DAY_N}-1-1.wav`), "the day's BSB part stays");
+    await until(() => calls(w).length === 3, "the next reading fetched ahead");
+    assert.deepEqual(calls(w)[2], partBody(1, 1, "KJV"), "the BSB's part is not this listen's");
+    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]]);
+  });
+
+  await test("prompt 43b: with the server's switch off a listen in another translation is read in the BSB, kept as the BSB's, and a kept BSB part plays offline", async (w) => {
+    chooseTranslation(w, "KJV");
+    w.server.state.bibleTranslations = ["BSB"];
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    await until(() => live(w).sources.length === 2, "one part queued ahead");
+    assert.deepEqual(calls(w).slice(0, 2), [partBody(0, 1, "KJV"), partBody(0, 2, "KJV")], "the setting is sent; the server decides");
+    assert.deepEqual(live(w).sources.map((s) => s.uri), [partUri(0, 1), partUri(0, 2)], "kept under the BSB, the one served");
+    svc(w).stopReadings();
+    setOnline(w, false);
+    const asked = calls(w).length;
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    assert.equal(live(w).sources[0].uri, partUri(0, 1), "the BSB part kept plays offline");
+    assert.equal(calls(w).length, asked, "offline, nothing is asked");
   });
 }
 
@@ -980,7 +1005,7 @@ async function sourceChecks() {
     assert.ok(!/create policy/i.test(migration), "no storage policy on the bucket");
     assert.ok(read("supabase/tests/rls_selftest.sql").includes("insert into rls_results values (116,"));
     const policy = read("src/services/analyticsPolicy.ts");
-    assert.ok(policy.includes('reading_listen_started: { voice: oneOf(["google", "recorded"]) }'));
+    assert.ok(policy.includes('reading_listen_started: { voice: oneOf(["google"]) }'));
     assert.ok(!read("src/services/readingPlayer.ts").includes("identify("), "never identify");
   });
 

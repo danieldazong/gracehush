@@ -1,10 +1,11 @@
-import { ACQUISITION_SOURCES, AMBIENT_SOUNDS, PLAYBACK_RATES } from "@/constants/app";
+import { ACQUISITION_SOURCES, AMBIENT_SOUNDS, BIBLE_TRANSLATIONS, PLAYBACK_RATES } from "@/constants/app";
 import { PLAN_ARRANGEMENTS, PLAN_SPANS, type PlanArrangement, type PlanSpan } from "@/constants/readingPlans";
 import { SCHOLAR_VOICE_KEYS, type ScholarVoiceKey } from "@/constants/scholarVoices";
 import type { MainTabParamList, RootStackParamList } from "@/navigation/types";
 import type {
   AcquisitionSource,
   AmbientSound,
+  BibleTranslation,
   EntryOrigin,
   PackageKind,
   PlaybackRate,
@@ -89,8 +90,8 @@ export type AnalyticsEvent =
     }
   | { name: "reading_day_completed"; props: Record<string, never> }
   // Prompt 46: a day's readings read aloud, once when the voice first starts (not on a resume), with the kind of voice alone:
-  // never the plan, the day or the reading.
-  | { name: "reading_listen_started"; props: { voice: "google" | "recorded" } }
+  // never the plan, the day or the reading. Since prompt 43b the voice is always Google's (the narrators' recordings are gone).
+  | { name: "reading_listen_started"; props: { voice: "google" } }
   // Prompt 49: a plan finished, sent once by the phone where its last day became complete (a tick, "Mark as complete" or a
   // reading heard to its end), never by a refresh or another phone of the account. Its order and pace alone.
   | { name: "reading_plan_finished"; props: { arrangement: PlanArrangement; span: PlanSpan } }
@@ -104,7 +105,9 @@ export type AnalyticsEvent =
   | { name: "encouragement_sent"; props: Record<string, never> }
   // Prompt 50: a request to join a discoverable group, once the server took it, with nothing of its own: never the group, a
   // search, a filter or the answer. Nothing for a heavy or refused name, a listing, a welcome, a decline or a report.
-  | { name: "group_join_requested"; props: Record<string, never> };
+  | { name: "group_join_requested"; props: Record<string, never> }
+  // Prompt 43b: the Bible translation chosen in the Bible tab, one of the four codes. Never what is read.
+  | { name: "bible_translation_changed"; props: { translation: BibleTranslation } };
 
 export type AnalyticsEventName = AnalyticsEvent["name"];
 export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEvent, { name: N }>["props"];
@@ -224,13 +227,14 @@ const EVENT_PROPS: {
     start: oneOf(["today", "beginning"]),
   },
   reading_day_completed: {},
-  reading_listen_started: { voice: oneOf(["google", "recorded"]) },
+  reading_listen_started: { voice: oneOf(["google"]) },
   reading_plan_finished: { arrangement: oneOf(PLAN_ARRANGEMENTS), span: oneOf(PLAN_SPANS) },
   reading_group_created: {},
   reading_group_joined: {},
   group_post_sent: {},
   encouragement_sent: {},
   group_join_requested: {},
+  bible_translation_changed: { translation: oneOf(BIBLE_TRANSLATIONS) },
 };
 
 const SYSTEM_PROPS: Record<(typeof SYSTEM_EVENTS)[number], Record<string, Check>> = {

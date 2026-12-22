@@ -8,6 +8,7 @@ import type {
   UserJourney,
   UserRow,
 } from "../_shared/account/userData.ts";
+import { isBibleTranslation } from "../_shared/bible/translations.ts";
 import { DAY_MS, LISTING } from "../_shared/groups/constants.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
 import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.ts";
@@ -42,12 +43,16 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // `groupRequests` holds the requests to join they sent, oldest first: the group's name, when they asked and the answer
 // ("waiting", "welcomed", "declined" or "lapsed"; a request still waiting 30 days after it was sent lapsed). The requests are in
 // the JSON alone. Schema version 7.
+//
+// Prompt 43b: each entry carries `scripture_translation` and each affirmation `verse_translation` (and the profile
+// `bible_translation`), the translation its passage and verse are in; the Markdown names it beside each passage, verse and
+// Scholar card where "BSB" stood (a row or a card from before 1.6 is the BSB). Schema version 8.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -168,6 +173,12 @@ export function audioCandidates(entries: UserEntry[], userId: string, zone: stri
     ...pick("recording", "audio_path", "recordings", ".m4a"),
     ...pick("devotional", "devotional_audio_path", "devotionals", ".wav"),
   ];
+}
+
+// The translation a passage, a verse or a card is in, as stored (prompt 43b): one from before 1.6, or one the app does not know,
+// is the BSB.
+function translationOf(value: unknown): string {
+  return isBibleTranslation(value) ? value : "BSB";
 }
 
 // ---- journal.json ---------------------------------------------------------------------------------------------------
@@ -297,7 +308,7 @@ function entrySection(entry: UserEntry, zone: string): string[] {
   if (shared !== null) out.push("", "**What you shared**", "", shared);
   const reference = words(entry.scripture_reference);
   if (reference !== null) {
-    out.push("", `**${reference} (BSB)**`);
+    out.push("", `**${reference} (${translationOf(entry.scripture_translation)})**`);
     const verse = words(entry.scripture_text);
     if (entry.scripture_verified === true && verse !== null) out.push("", verse);
   }
@@ -316,7 +327,7 @@ function entrySection(entry: UserEntry, zone: string): string[] {
     const verseText = words(row.verse_text);
     const verseReference = words(row.verse_reference);
     const verse = verseText !== null && verseReference !== null
-      ? `“${verseText.replace(/\s*\n\s*/g, " ")}” (${verseReference}, BSB)`
+      ? `“${verseText.replace(/\s*\n\s*/g, " ")}” (${verseReference}, ${translationOf(row.verse_translation)})`
       : null;
     return [`- ${slot}: ${[headline === null ? null : sentence(headline), text, verse].filter(Boolean).join(" ")}`];
   });
@@ -336,12 +347,17 @@ function blockLines(content: unknown): string[] {
   const out: string[] = [];
   for (const block of blocks) {
     if (typeof block !== "object" || block === null) continue;
-    const { type, text, reference } = block as { type?: unknown; text?: unknown; reference?: unknown };
+    const { type, text, reference, translation } = block as {
+      type?: unknown;
+      text?: unknown;
+      reference?: unknown;
+      translation?: unknown;
+    };
     const body = words(text);
     if (body === null) continue;
     if (type === "passage") {
       const where = words(reference);
-      if (where !== null) out.push("", `**${where} (BSB)**`, "", body);
+      if (where !== null) out.push("", `**${where} (${translationOf(translation)})**`, "", body);
     } else if (type === "text") {
       out.push("", body);
     } else if (type === "prayer") {

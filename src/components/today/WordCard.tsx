@@ -115,7 +115,7 @@ export function WordCard({
       </Pressable>
       <View className="flex-row items-center pb-2 pl-5 pr-2">
         <Text className="flex-1 font-dm-semibold text-[13px] leading-[18px] text-white/85">
-          {verse ? copy.affirmationVerse.reference(verse.reference) : footer}
+          {verse ? copy.affirmationVerse.reference(verse.reference, verse.translation) : footer}
         </Text>
         {onShare ? (
           <Pressable

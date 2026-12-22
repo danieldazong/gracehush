@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { servedTranslation } from "../_shared/bible/translations.ts";
 import { confirmPaidPlan } from "../_shared/billing/expiry.ts";
 import { optionalEnv, requireEnv } from "../_shared/env.ts";
 import { AppError } from "../_shared/errors.ts";
@@ -811,15 +812,18 @@ async function answerMessage(turn: Turn, context: TurnContext): Promise<ScholarT
         // the answer's last sentence is the last thing heard. A reading comes right after the answer's first sentence
         // (spoken-v5, blocksFor): the person hears that they were heard before they hear the verse.
         const noReading = talk?.resumed === true;
+        // Prompt 43b: the cards are chosen in the BSB and shown in the person's translation (the BSB while the switch is off),
+        // and the typed-verse guard compares the reply with both.
+        const translation = servedTranslation(turn.profile.bibleTranslation);
         const cards = await resolvePassages(
           {
             lead: noReading ? null : settled.value.leadPassage,
             support: noReading || talk !== null ? null : settled.value.passage,
           },
-          { heavy: false },
+          { heavy: false, translation },
         );
         context.bibleMs += cards.bibleMs;
-        const typed = await findTypedVerse(spokenTexts(settled.value), cardsOf(cards));
+        const typed = await findTypedVerse(spokenTexts(settled.value), cardsOf(cards), translation);
         // talk: asking again needs time for a whole attempt before the answer's last moment. Without it the reply is kept.
         const noTimeToAsk = talk !== null && talk.answerDeadlineAt - Date.now() < transportTiming.minAttemptMs;
         if (!typed || round === 1 || noTimeToAsk) {

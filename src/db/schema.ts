@@ -5,9 +5,9 @@
 // What is encrypted is the words. The columns outbox.text, outbox.name (version 5), entries_cache.row_json,
 // affirmations_cache.row_json, mutations.patch_json and reading_groups.name (version 9) hold a token made by fieldCrypto.ts,
 // never plain text. Everything else is bookkeeping: ids, statuses,
-// counts, flags and times (word_calendar holds ids, a slot and times, and no words). bible_chapters (version 6) holds the
-// Berean Standard Bible as the server read it: public text, so it is not sealed; nor are the reading plans' tables (version 8),
-// which hold plan ids, days, positions and dates.
+// counts, flags and times (word_calendar holds ids, a slot and times, and no words). bible_chapters (version 6, kept per
+// translation since version 10) holds the Bible as the server read it: public text, so it is not sealed; nor are the reading
+// plans' tables (version 8), which hold plan ids, days, positions and dates.
 export const MIGRATIONS: readonly (readonly string[])[] = [
   // Version 1.
   [
@@ -165,5 +165,20 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       starts_on TEXT NOT NULL,
       is_leader INTEGER NOT NULL CHECK (is_leader IN (0, 1))
     )`,
+  ],
+  // Version 10 (prompt 43b, four translations). bible_chapters is made again, empty, keyed by the translation too, so a chapter
+  // read in the KJV and the same chapter in the BSB are kept side by side. The BSB chapters it held are read again once, which
+  // also brings the server's repaired words (a space the BSB's text left out). BIBLE_CHAPTERS_KEPT counts across translations.
+  [
+    "DROP TABLE IF EXISTS bible_chapters",
+    `CREATE TABLE bible_chapters (
+      translation TEXT NOT NULL,
+      book_id TEXT NOT NULL,
+      chapter INTEGER NOT NULL,
+      blocks_json TEXT NOT NULL,
+      read_at INTEGER NOT NULL,
+      PRIMARY KEY (translation, book_id, chapter)
+    )`,
+    "CREATE INDEX bible_chapters_read ON bible_chapters (read_at)",
   ],
 ];

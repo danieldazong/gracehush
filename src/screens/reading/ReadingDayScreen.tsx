@@ -29,11 +29,12 @@ const icons = {
 const BOTTOM_AIR = 36;
 
 // One day of a reading plan (prompt 45): the date, the day's title, and each reading with its tick and its passage from the
-// Berean Standard Bible as the server read it (the chapter, or the verses of a range with "Read the whole chapter" under it). A
-// verse opens "Ask Scholar about this", as in the Bible. "Mark as complete" ticks every reading; a finished plan's days are read
-// only. Opening a day of a running plan makes it the plan opened last (a finished plan's never does, prompt 49). Nothing here
-// is sent anywhere but the ticks, which say a day and a position, never a word. The player card (prompt 46) reads the day
-// aloud from the first reading not yet read; a reading heard to its end is ticked as a tap would tick it.
+// Bible as the server read it (the chapter, or the verses of a range with "Read the whole chapter" under it), in the person's
+// translation since prompt 43b, named under the title. A verse opens "Ask Scholar about this", as in the Bible. "Mark as
+// complete" ticks every reading; a finished plan's days are read only. Opening a day of a running plan makes it the plan opened
+// last (a finished plan's never does, prompt 49). Nothing here is sent anywhere but the ticks, which say a day and a position,
+// never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard to its end
+// is ticked as a tap would tick it.
 export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"ReadingDay">) {
   const { journeyId, day } = route.params;
   const state = useReadingDay(journeyId, day);
@@ -103,7 +104,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
             {shown.title}
           </Text>
           <Text className="mb-2 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-mauve">
-            {words.day.translation}
+            {copy.bible.translations.names[shown.translation]}
           </Text>
           <View className="mt-3">
             <ReadingPlayerCard day={dayToPlay} onTouchingChange={setTouching} />

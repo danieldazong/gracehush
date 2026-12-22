@@ -65,6 +65,7 @@ const resolveArgs = (over: Partial<ResolveArgs> = {}): ResolveArgs => ({
   gemini: GEMINI,
   deadlineAt: Date.now() + 60_000,
   stats: newStats(),
+  translation: "BSB",
   ...over,
 });
 
@@ -80,6 +81,7 @@ Deno.test(
         text: PHP_4_6_7,
         verified: true,
         ref: ref("PHP", 4, 6, 7),
+        translation: "BSB",
         bibleMs: 0,
       },
     );
@@ -101,6 +103,7 @@ Deno.test(
         text: null,
         verified: false,
         ref: ref("PHP", 4, 6, 7),
+        translation: "BSB",
         bibleMs: 0,
       },
     );
@@ -122,6 +125,7 @@ Deno.test(
         text: PSA_23_1_3,
         verified: true,
         ref: ref("PSA", 23, 1, 3),
+        translation: "BSB",
         bibleMs: 0,
       },
     );
@@ -174,6 +178,7 @@ Deno.test(
       text: null,
       verified: false,
       ref: null,
+      translation: "BSB",
       bibleMs: 0,
     });
     assertEquals(world.geminiCalls.length, 1, "asked once, not again");
@@ -202,6 +207,7 @@ Deno.test(
         text: null,
         verified: false,
         ref: ref("PSA", 23, 1, 3),
+        translation: "BSB",
         bibleMs: 0,
       },
     );
@@ -344,6 +350,7 @@ Deno.test(
         text: PSA_23_1_3,
         verified: true,
         ref: ref("PSA", 23, 1, 3),
+        translation: "BSB",
         bibleMs: 0,
       },
     );
@@ -367,6 +374,7 @@ Deno.test(
         text: ISA_41_10,
         verified: true,
         ref: ref("ISA", 41, 10),
+        translation: "BSB",
         bibleMs: 0,
       },
     );
@@ -394,6 +402,7 @@ Deno.test(
         text: null,
         verified: false,
         ref: ref("ISA", 41, 10),
+        translation: "BSB",
         bibleMs: 0,
       },
     );
@@ -476,5 +485,107 @@ Deno.test(
     // The model is never asked for a book's name (gen-v2 does mention "book names with numbers", as what the devotional must
     // never hold).
     assert(!/book_name|the book's name|name of the book/i.test(body.system_instruction));
+  }),
+);
+
+// -- Prompt 43b: chosen in the BSB, shown in theirs -------------------------------------------------------------------------
+
+// The fixtures' texts of Psalm 23:1–3 in the KJV and the WEB (every verse a poem line, so the verses are joined by line breaks).
+const KJV_PSA_23_1_3 =
+  "The LORD is my shepherd; I shall not want.\nHe maketh me to lie down in green pastures: he leadeth me beside the still waters.\nHe restoreth my soul: he leadeth me in the paths of righteousness for his name’s sake.";
+const WEB_PSA_23_1_3 =
+  "The LORD is my shepherd;\nI shall lack nothing.\nHe makes me lie down in green pastures.\nHe leads me beside still waters.\nHe restores my soul.\nHe guides me in the paths of righteousness for his name’s sake.";
+const fileOf = (world: World) => world.bibleCalls.map((call) => call.url.pathname.split("/").pop());
+
+Deno.test(
+  "a passage is chosen in the BSB and shown in the person's translation: the KJV's words, kept as the KJV",
+  flow([], async (world) => {
+    const result = await resolveScripture(resolveArgs({ ref: ref("PSA", 23, 1, 3), translation: "KJV" }));
+    assertEquals(
+      { ...result, bibleMs: 0 },
+      {
+        outcome: "verified",
+        reference: "Psalm 23:1–3",
+        text: KJV_PSA_23_1_3,
+        verified: true,
+        ref: ref("PSA", 23, 1, 3),
+        translation: "KJV",
+        bibleMs: 0,
+      },
+    );
+    assertEquals(fileOf(world), ["BSB-PSA.json", "KJV-PSA.json"], "the choice reads the BSB, the text the KJV");
+    assertEquals(world.geminiCalls.length, 0);
+  }),
+);
+
+Deno.test(
+  "a heavy moment's passage is the BSB's whatever the person's translation, and the KJV is never read",
+  flow([], async (world) => {
+    const result = await resolveScripture(
+      resolveArgs({ ref: ref("PSA", 23, 1, 3), translation: "KJV", heavy: true }),
+    );
+    assertEquals([result.outcome, result.text, result.translation], ["verified", PSA_23_1_3, "BSB"]);
+    assertEquals(fileOf(world), ["BSB-PSA.json"]);
+  }),
+);
+
+Deno.test(
+  "a heavy moment's fallback is the BSB's Isaiah 41:10 whatever the person's translation",
+  flow([geminiError(503)], async (world) => {
+    const result = await resolveScripture(resolveArgs({ ref: ref("1KI", 19, 4), translation: "ASV", heavy: true }));
+    assertEquals([result.outcome, result.reference, result.translation], ["replaced", "Isaiah 41:10", "BSB"]);
+    assert(!fileOf(world).some((name) => name?.startsWith("ASV-")), "the ASV is never read");
+  }),
+);
+
+Deno.test(
+  "a passage the person's translation does not have is asked for again with words that name no translation (WEB, Romans 16:25)",
+  flow([pick("PSA", 23, 1, 3)], async (world) => {
+    // The BSB's Romans 16 with its verse 25 (the fixtures hold the WEB's, which numbers 16:25 and leaves it empty).
+    world.bible.set("ROM/16", {
+      kind: "json",
+      body: {
+        translation: { id: "BSB" },
+        book: { id: "ROM" },
+        chapter: {
+          number: 16,
+          content: [{ type: "verse", number: 25, text: "Now to Him who is able to strengthen you, be glory." }],
+        },
+      },
+    });
+    const result = await resolveScripture(resolveArgs({ ref: ref("ROM", 16, 25), translation: "WEB" }));
+    assertEquals(
+      { ...result, bibleMs: 0 },
+      {
+        outcome: "replaced",
+        reference: "Psalm 23:1–3",
+        text: WEB_PSA_23_1_3,
+        verified: true,
+        ref: ref("PSA", 23, 1, 3),
+        translation: "WEB",
+        bibleMs: 0,
+      },
+    );
+    assertEquals(world.geminiCalls.length, 1, "one follow-up, as for a passage that broke a rule");
+    const input = (world.geminiCalls[0].json as { input: string }).input;
+    assert(input.includes("The passage Romans 16:25 is not right for this reflection"));
+    for (const name of ["World English", "Berean", "WEB", "BSB", "translation"]) {
+      assert(!input.includes(name), `the follow-up names no translation (${name})`);
+    }
+  }),
+);
+
+Deno.test(
+  "a passage whose text in the person's translation cannot be read right now is kept as an unverified reference in it",
+  flow([], async (world) => {
+    world.bible.set("KJV:PSA/23", { kind: "status", status: 503 });
+    const result = await resolveScripture(resolveArgs({ ref: ref("PSA", 23, 1, 3), translation: "KJV" }));
+    assertEquals([result.outcome, result.reference, result.text, result.translation], [
+      "unverified",
+      "Psalm 23:1–3",
+      null,
+      "KJV",
+    ]);
+    assertEquals(world.geminiCalls.length, 0, "an outage is not a reason to choose another passage");
   }),
 );

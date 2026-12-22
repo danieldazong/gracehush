@@ -1,3 +1,4 @@
+import { isBibleTranslation } from "../_shared/bible/translations.ts";
 import { isHelpKind } from "../_shared/safety/helpKind.ts";
 import type { StoredBlock } from "../_shared/scholar/prompt.ts";
 import type { ScholarBlock, ScholarConversation, ScholarMessage } from "../process-entry/contracts.ts";
@@ -20,11 +21,13 @@ export function toScholarConversation(row: ConversationRow): ScholarConversation
 // A saved block, or null for one that does not have the shape of one (never shown).
 function toBlock(block: unknown): ScholarBlock | null {
   if (typeof block !== "object" || block === null) return null;
-  const { type, text, reference } = block as Record<string, unknown>;
+  const { type, text, reference, translation } = block as Record<string, unknown>;
   if (typeof text !== "string" || text === "") return null;
   if (type === "text" || type === "prayer") return { type, text };
   if (type === "passage" && typeof reference === "string" && reference !== "") {
-    return { type: "passage", scripture: { reference, text, translation: "BSB", verified: true } };
+    // Prompt 43b: the translation it was saved in; a card saved before 1.6 has none and is the BSB.
+    const saved = isBibleTranslation(translation) ? translation : "BSB";
+    return { type: "passage", scripture: { reference, text, translation: saved, verified: true } };
   }
   return null;
 }

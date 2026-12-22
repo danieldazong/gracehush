@@ -52,7 +52,7 @@ export type WordPicture = {
   headline: string;
   // The verse as the card shows it: in curly quotes, as one flowing paragraph.
   detail: string;
-  // The line at the foot: "Psalm 4:8 · BSB".
+  // The line at the foot: "Psalm 4:8 · BSB", with the verse's own translation (prompt 43b: "Psalm 4:8 · KJV").
   reference: string;
   // An index into images.playerScenes: the scene the card shows.
   scene: number;
@@ -162,7 +162,8 @@ export function hexToRgba(hex: string, alpha = 1): [number, number, number, numb
   return [channel(match[1]), channel(match[2]), channel(match[3]), own * alpha];
 }
 
-// The picture's file name, which the share sheet shows and Files and Mail keep: "GraceHush-Psalm-4-8-BSB.jpg".
+// The picture's file name, which the share sheet shows and Files and Mail keep: "GraceHush-Psalm-4-8-BSB.jpg" (from the foot, so
+// "GraceHush-Psalm-4-8-KJV.jpg" for a verse in the KJV).
 export function wordPictureFileName(reference: string): string {
   const slug = reference
     .replace(/[^A-Za-z0-9]+/g, "-")

@@ -751,12 +751,14 @@ async function hookChecks() {
     w.server.state.gate = null;
     await until(() => h.result.current.view.readings.every((x) => x.passage.status === "ready"), "every passage");
     assert.equal(fnRequests(w, "read-bible").length, 3);
+    // Prompt 43b: each passage is asked for in the person's translation (the BSB before any setting) and the day names it.
     assert.deepEqual(fnRequests(w, "read-bible").map((x) => x.body), [
-      { bookId: "GEN", chapter: 48 },
-      { bookId: "MAT", chapter: 18 },
-      { bookId: "PSA", chapter: 1 },
+      { bookId: "GEN", chapter: 48, translation: "BSB" },
+      { bookId: "MAT", chapter: 18, translation: "BSB" },
+      { bookId: "PSA", chapter: 1, translation: "BSB" },
     ]);
     const view = h.result.current.view;
+    assert.equal(view.translation, "BSB");
     assert.equal(view.title, "Genesis 48 · Matthew 18");
     assert.equal(view.name, "Balanced reading · 1 year");
     assert.deepEqual(view.date, DAY(2026, 10, 25));
@@ -799,6 +801,34 @@ async function hookChecks() {
     assert.equal(fnRequests(w, "read-bible").length, 3, "kept chapters open with no call");
     assert.deepEqual(h2.result.current.view.readings.map((x) => x.read), [true, true, true]);
     h2.unmount();
+  });
+
+  await test("hooks (prompt 43b): a day's passages are read in the person's translation, the day names the one served, and the chapters kept in it open with no call", async (w) => {
+    const r = repo(w);
+    const hooks = hooksOf(w);
+    await hydrated(w);
+    w.use("@/store/profilePrefsStore").useProfilePrefsStore.getState().saveSnapshot("user_a", {
+      createdAt: "2026-10-01T12:00:00.000Z",
+      subscriptionTier: "free",
+      syncedAt: "2026-10-01T12:00:00.000Z",
+      affirmationsEnabled: true,
+      ambientSound: "off",
+      ambientVolume: 0.5,
+      bibleTranslation: "KJV",
+    });
+    const { data: j } = await r.startReadingJourney("balanced-1-year", DAY(2026, 1, 1));
+    const h = w.renderHook(() => hooks.useReadingDay(j.id, 298));
+    await until(() => h.result.current.status === "ready" && h.result.current.view.readings.every((x) => x.passage.status === "ready"), "every passage");
+    assert.deepEqual(fnRequests(w, "read-bible").map((x) => x.body.translation), ["KJV", "KJV"]);
+    assert.equal(h.result.current.view.translation, "KJV");
+    assert.ok(h.result.current.view.readings.every((x) => x.passage.translation === "KJV"));
+    assert.ok(h.result.current.view.readings[0].passage.blocks.some((block) => block.type === "verse" && block.text.includes("the KJV")));
+    h.unmount();
+    const again = w.renderHook(() => hooks.useReadingDay(j.id, 298));
+    await until(() => again.result.current.status === "ready" && again.result.current.view.readings.every((x) => x.passage.status === "ready"), "ready again");
+    assert.equal(fnRequests(w, "read-bible").length, 2, "the KJV chapters kept open with no call");
+    assert.equal(again.result.current.view.translation, "KJV");
+    again.unmount();
   });
 
   await test("hooks: useReadingDay is missing for a plan not on this phone or a day the plan does not have, offline until the connection returns, and a passage that fails can be tried again", async (w) => {

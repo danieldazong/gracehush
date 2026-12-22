@@ -1,5 +1,6 @@
-// A manual check against the real Gemini API and the real Bible API (bible.helloao.org, no key). It is not a test and it
-// never runs on a deploy: it needs a key and it spends a little of it.
+// A manual check against the real Gemini API and the Bible GraceHush keeps, read from the built files on this machine (prompt
+// 43b: the repo's bible-text/ folder, which build_text.ts makes). It is not a test and it never runs on a deploy: it needs a key
+// and it spends a little of it.
 //
 //   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --config supabase/functions/process-entry/deno.json \
 //     --allow-net --allow-env --allow-read --env-file=supabase/functions/.env.local \
@@ -8,8 +9,9 @@
 // Every case goes through the same two stages as a real request: the crisis screening first (_shared/safety), and then the
 // reflection, written from the screened words alone; since gen-v2.4 an entry the screening flags is a heavy moment, written in
 // full by "A heavy moment" (heavy.ts). Besides the reflection it checks the passage: the model's choice is looked up in the
-// Berean Standard Bible and the outcome is printed (verified, with the text's length; for a heavy moment never one of
-// heavy.ts's denied passages), and one case gives a passage that does not exist to see the follow-up request choose a real one.
+// Berean Standard Bible, then read in the translation shown (--translation, the BSB by default; always the BSB for a heavy
+// moment), and the outcome is printed (verified, with the text's length; for a heavy moment never one of heavy.ts's denied
+// passages), and one case gives a passage that does not exist to see the follow-up request choose a real one.
 //
 //   --shape   send one request of each stage and print the STRUCTURE of the reply (string values are replaced by their
 //             length), to confirm that Google's reply looks the way gemini.ts expects before anything else runs
@@ -17,6 +19,9 @@
 //   --prayers only the made-up prayers of a person's own (prompt 42): the clear one, saved with the screening alone (since
 //             prompt 44 from Today, so the server's one question, whether it is a prayer request, is asked too), and the
 //             heavy one, written whole (about $0.02)
+//   --translation KJV, WEB or ASV: show the passages and verses in that translation (prompt 43b), as the function does for a
+//             person who chose it
+//   --bible   the folder of the built book files (bible-text by default)
 //   --audio   also send this recording (a file you made for the test) as an audio entry
 //   --speak   read the first written case's reflection aloud through the real Text-to-Speech (step 22): it builds the script
 //             the function would, calls Google with the speech settings from .env.local, measures the WAV and writes it to
@@ -26,7 +31,10 @@
 // It uses the production modules (the same requests, the same schemas, the same output rules), so a pass here is a pass of
 // the real path. The made-up entries below are the only text it ever sends. A key from the free tier may only ever see
 // made-up text. The screening's own evaluation, with a case set, is _shared/safety/eval/run_eval.ts.
+import { setBibleSource } from "../_shared/bible/store.ts";
+import { isBibleTranslation } from "../_shared/bible/translations.ts";
 import { AppError } from "../_shared/errors.ts";
+import type { BibleTranslation } from "./contracts.ts";
 import {
   buildScreenSchema,
   SCREEN_SAFETY_SETTINGS,
@@ -55,6 +63,13 @@ import { judgeRequest, requestTiming } from "./request.ts";
 
 const args = Deno.args;
 const flag = (name: string) => args.includes(name);
+setBibleSource(args.includes("--bible") ? args[args.indexOf("--bible") + 1] : "bible-text");
+const asked = args.includes("--translation") ? args[args.indexOf("--translation") + 1] : "BSB";
+if (!isBibleTranslation(asked)) {
+  console.error("--translation takes BSB, KJV, WEB or ASV");
+  Deno.exit(2);
+}
+const translation: BibleTranslation = asked;
 const audioPath = args.includes("--audio") ? args[args.indexOf("--audio") + 1] : null;
 const speakPath = args.includes("--speak") ? args[args.indexOf("--speak") + 1] : null;
 
@@ -322,6 +337,7 @@ async function run(
           deadlineAt: Date.now() + GEMINI_DEADLINE_MS,
           stats,
           heavy: result.heavy,
+          translation,
         });
         const stored = resolved.reference === null ? null : parseReference(resolved.reference);
         const denied = result.heavy && stored !== null && isDeniedPassage(stored);
@@ -342,6 +358,7 @@ async function run(
           gemini: { apiKey, model, thinkingLevel },
           deadlineAt: Date.now() + GEMINI_DEADLINE_MS,
           stats,
+          translation,
         });
         const found = verses.verses.filter((verse) => verse !== null).length;
         detail += `\n         ${
@@ -356,7 +373,7 @@ async function run(
           result.affirmations.forEach((item, index) => {
             const verse = verses.verses[index];
             detail += `\n         ${item.slot}: ${item.headline} | ${
-              verse ? `${flowText(verse.text)} — ${verse.reference} BSB` : "no verse"
+              verse ? `${flowText(verse.text)} — ${verse.reference} ${verse.translation}` : "no verse"
             }`;
           });
         }
@@ -401,6 +418,7 @@ async function replacement() {
     gemini: { apiKey, model, thinkingLevel },
     deadlineAt: Date.now() + GEMINI_DEADLINE_MS,
     stats,
+    translation,
   });
   const good = resolved.outcome === "replaced" && resolved.verified && (resolved.text?.length ?? 0) > 0;
   if (!good) problems += 1;

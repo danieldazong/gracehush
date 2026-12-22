@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "../../process-entry/testing/assert.ts";
 import { installWorld, type World } from "../../process-entry/testing/fakes.ts";
-import { clearChapterCache } from "../bible/helloao.ts";
+import { clearBibleStore } from "../bible/store.ts";
 import type { ScriptureRef } from "../bible/reference.ts";
 import { hardPassage, heavyChatFallback } from "./heavyChat.ts";
 import {
@@ -42,8 +42,8 @@ Deno.test(
     world.bible.set("PSA/23", { kind: "status", status: 500 });
     const partial = await resolvePassages({ lead: MISSING, support: { ...PSALM_23_1, chapter: 46 } }, { heavy: false });
     assertEquals(partial.lead, null);
-    // A chapter read once is cached: clear it, so the failure below is what is read.
-    clearChapterCache();
+    // A book read once is kept: forget it, so the failure below is what is read.
+    clearBibleStore();
     world.bible.set("PSA/46", { kind: "network" });
     const none = await resolvePassages({ lead: null, support: { ...PSALM_23_1, chapter: 46 } }, { heavy: false });
     assertEquals(none.support, null);
@@ -57,7 +57,11 @@ Deno.test(
   withWorld(async (world) => {
     const first = await resolvePassages({ lead: DENIED, support: null }, { heavy: true, fallback: ISAIAH });
     assertEquals([first.lead, first.support?.reference], [null, "Isaiah 41:10"]);
-    assertEquals(world.bibleCalls.filter((call) => call.url.pathname.includes("/PHP/")).length, 0, "never even read");
+    assertEquals(
+      world.bibleCalls.filter((call) => call.url.pathname.endsWith("-PHP.json")).length,
+      0,
+      "never even read",
+    );
     // A heavy answer given no fallback card, with no passage, stays with none.
     const later = await resolvePassages({ lead: DENIED, support: null }, { heavy: true });
     assertEquals([later.lead, later.support], [null, null]);
@@ -68,7 +72,7 @@ Deno.test(
     const everyday = await resolvePassages({ lead: null, support: null }, { heavy: false, fallback: ISAIAH });
     assertEquals(everyday.support, null);
     // When the Bible cannot be read, the fallback card is left out too.
-    clearChapterCache();
+    clearBibleStore();
     world.bible.set("ISA/41", { kind: "status", status: 503 });
     const down = await resolvePassages({ lead: null, support: null }, { heavy: true, fallback: ISAIAH });
     assertEquals([down.lead, down.support], [null, null]);
@@ -176,11 +180,12 @@ Deno.test(
     const before = world.bibleCalls.length;
     assertEquals(await findTypedVerse(["As Psalm 23:1–2 says, the LORD is my shepherd; I shall not want."], []), true);
     assert(world.bibleCalls.length >= before, "the named passage was read");
-    // At most three named references are read.
+    // At most three named references are read: the fourth and the fifth (Isaiah 41, Philippians 4) never are.
+    clearBibleStore();
     const reads = world.bibleCalls.length;
-    await findTypedVerse(["John 3:16, John 3:17, Psalm 23:1, Psalm 46:1, Isaiah 41:10, Philippians 4:6."], []);
-    const keys = new Set(world.bibleCalls.slice(reads).map((call) => call.url.pathname));
-    assert(keys.size <= 3, `${keys.size} chapters read`);
+    await findTypedVerse(["John 3:16, John 3:17, Psalm 23:1, Isaiah 41:10, Philippians 4:6."], []);
+    const files = world.bibleCalls.slice(reads).map((call) => call.url.pathname.split("/").at(-1));
+    assertEquals(files.sort(), ["BSB-JHN.json", "BSB-PSA.json"]);
   }),
 );
 
@@ -206,3 +211,86 @@ Deno.test("the typed-verse note names the rule and nothing of the person's, and 
     world.restore();
   }
 });
+
+// ---- Prompt 43b: chosen in the BSB, shown in the person's translation --------------------------------------------------
+
+const ROMANS_16_25: ScriptureRef = { bookId: "ROM", chapter: 16, verseStart: 25, verseEnd: 25 };
+
+// The BSB's Romans 16 with its verse 25 (the fixtures hold the WEB's, which numbers 16:25 and leaves it empty).
+function bsbRomans16(world: World) {
+  world.bible.set("ROM/16", {
+    kind: "json",
+    body: {
+      translation: { id: "BSB" },
+      book: { id: "ROM" },
+      chapter: {
+        number: 16,
+        content: [
+          { type: "verse", number: 24, text: "The grace of our Lord be with you." },
+          { type: "verse", number: 25, text: "Now to Him who is able to strengthen you, be glory." },
+        ],
+      },
+    },
+  });
+}
+
+Deno.test(
+  "resolvePassages in the KJV: a card is chosen in the BSB and shown in the KJV, and says so",
+  withWorld(async () => {
+    const found = await resolvePassages({ lead: JOHN_3_16, support: PSALM_23_1 }, { heavy: false, translation: "KJV" });
+    assertEquals(found.lead?.translation, "KJV");
+    assert(found.lead?.text.includes("he gave his only begotten Son"), found.lead?.text);
+    assert(found.lead?.chosen.includes("He gave His one and only Son"), found.lead?.chosen);
+    assertEquals([found.support?.reference, found.support?.translation], ["Psalm 23:1–2", "KJV"]);
+    // In the BSB the shown text is the chosen one.
+    const bsb = await resolvePassages({ lead: JOHN_3_16, support: null }, { heavy: false });
+    assertEquals(bsb.lead?.translation, "BSB");
+    assertEquals(bsb.lead?.text, bsb.lead?.chosen);
+  }),
+);
+
+Deno.test(
+  "a verse the person's translation does not have is left out, and one the BSB has is kept in the BSB (Romans 16:25)",
+  withWorld(async (world) => {
+    bsbRomans16(world);
+    const web = await resolvePassages({ lead: ROMANS_16_25, support: null }, { heavy: false, translation: "WEB" });
+    assertEquals(web.lead, null);
+    const bsb = await resolvePassages({ lead: ROMANS_16_25, support: null }, { heavy: false });
+    assertEquals([bsb.lead?.reference, bsb.lead?.translation], ["Romans 16:25", "BSB"]);
+  }),
+);
+
+Deno.test(
+  "a heavy answer's cards are in the BSB whatever the person chose, the fallback card too",
+  withWorld(async (world) => {
+    const kept = await resolvePassages({ lead: null, support: PSALM_23_1 }, { heavy: true, translation: "KJV" });
+    assertEquals(kept.support?.translation, "BSB");
+    const fallback = await resolvePassages({ lead: null, support: null }, {
+      heavy: true,
+      fallback: ISAIAH,
+      translation: "ASV",
+    });
+    assertEquals([fallback.support?.reference, fallback.support?.translation], ["Isaiah 41:10", "BSB"]);
+    const files = world.bibleCalls.map((call) => call.url.pathname.split("/").at(-1) ?? "");
+    assert(files.every((name) => name.startsWith("BSB-")), `only the BSB was read: ${files.join(", ")}`);
+  }),
+);
+
+Deno.test(
+  "findTypedVerse compares a reply with both translations: the card's shown words and its chosen words, and a named passage in both",
+  withWorld(async () => {
+    const resolved = await resolvePassages({ lead: JOHN_3_16, support: null }, { heavy: false, translation: "KJV" });
+    const cards = [resolved.lead].filter((card): card is PassageCard => card !== null);
+    // The KJV's own words (the model knows them best), and the BSB's.
+    assertEquals(
+      await findTypedVerse(["He gave his only begotten Son, that whosoever believeth may live."], cards, "KJV"),
+      true,
+    );
+    assertEquals(await findTypedVerse(["He gave His one and only Son, that everyone may live."], cards, "KJV"), true);
+    assertEquals(await findTypedVerse(["God loves you, and he gave his Son for you."], cards, "KJV"), false);
+    // A passage the reply names with no card is read in both, too.
+    const named = "As John 3:16 says, he gave his only begotten Son, that whosoever believeth in him should live.";
+    assertEquals(await findTypedVerse([named], [], "KJV"), true);
+    assertEquals(await findTypedVerse([named], [], "BSB"), false, "the BSB alone has no such words");
+  }),
+);

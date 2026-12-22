@@ -66,7 +66,11 @@ function AffirmationsPane({ affirmations, add }: { affirmations: Affirmation[]; 
             affirmation.headline,
             affirmation.text,
             affirmation.verse
-              ? copy.affirmationVerse.spoken(quoteVerse(flowVerse(affirmation.verse.text)), affirmation.verse.reference)
+              ? copy.affirmationVerse.spoken(
+                  quoteVerse(flowVerse(affirmation.verse.text)),
+                  affirmation.verse.reference,
+                  copy.bible.translations.names[affirmation.verse.translation],
+                )
               : null,
           )}
           className="flex-row items-start gap-3 rounded-xl border border-petal bg-linen/80 p-3"
