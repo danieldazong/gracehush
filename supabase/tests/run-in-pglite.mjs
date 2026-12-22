@@ -56,6 +56,7 @@ const GROUPS = migrations.find((name) => name.includes("reading_groups"));
 const SHARING = migrations.find((name) => name.includes("group_sharing"));
 const DISCOVER = migrations.find((name) => name.includes("discoverable_groups"));
 const REPORTS = migrations.find((name) => name.includes("report_actions"));
+const BIBLE = migrations.find((name) => name.includes("bible_translations"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 const lf = (text) => text.replace(/\r\n/g, "\n");
@@ -929,6 +930,16 @@ if (process.argv.includes("--negative")) {
     ["a report overturned before it is answered", "off", (sql) => sql.replace("  check (overturned_at is null or resolved_at is not null);", "  check (true);"), [173], REPORTS],
     ["report_in_group keeps its default grant to everyone", "off", dropLine("revoke all on function public.report_in_group(text, uuid, uuid, text, text) from public, anon, authenticated;\n"), [172], REPORTS],
     ["ON: report_in_group keeps the API roles' default grants", "on", dropLine("revoke all on function public.report_in_group(text, uuid, uuid, text, text) from public, anon, authenticated;\n"), [172], REPORTS],
+    // Prompt 43b: the Bible in four translations, checks 174 to 178.
+    ["no check on the profile's Bible translation", "off", (sql) => sql.replace("    check (bible_translation in ('BSB', 'KJV', 'WEB', 'ASV'));", "    check (true);"), [175], BIBLE],
+    ["no check on an entry's scripture translation", "off", (sql) => sql.replace("    check (scripture_translation in ('BSB', 'KJV', 'WEB', 'ASV'));", "    check (true);"), [175], BIBLE],
+    ["no check on an affirmation's verse translation", "off", (sql) => sql.replace("    check (verse_translation in ('BSB', 'KJV', 'WEB', 'ASV'));", "    check (true);"), [175], BIBLE],
+    ["a profile starts in the KJV", "off", (sql) => sql.replace("bible_translation text not null default 'BSB';", "bible_translation text not null default 'KJV';"), [176], BIBLE],
+    ["the app's grants leave out the Bible translation", "off", (sql) => sql.replace(/, bible_translation\)/g, ")"), [174], BIBLE],
+    ["the app may write an entry's scripture translation", "off", (sql) => sql + "\ngrant update (scripture_translation) on public.journal_entries to authenticated;", [177], BIBLE],
+    ["the app may write an affirmation's verse translation", "off", (sql) => sql + "\ngrant update (verse_translation) on public.daily_affirmations to authenticated;", [177], BIBLE],
+    ["the Bible's text bucket is public", "off", (sql) => sql.replace("values ('bible-text', 'bible-text', false,", "values ('bible-text', 'bible-text', true,").replace("      public = false,", "      public = true,"), [178], BIBLE],
+    ["a storage policy lets the app read the Bible's text", "off", (sql) => sql + "\ncreate policy bible_text_read_any on storage.objects for select to authenticated using (bucket_id = 'bible-text');", [178], BIBLE],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],

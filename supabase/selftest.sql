@@ -3,6 +3,8 @@
 -- must be refused, and leaves nothing behind. Every row of the result must say passed = true.
 -- It is safe to run again, also when the table already holds real accounts: it touches only ids that start
 -- with "selftest_", and all the checks look at a single user's view of the table.
+-- Prompt 43b: checks 12 to 14 prove the Bible translation the person chooses (supabase/migrations/
+-- 20261221120000_bible_translations.sql). Run it after that migration.
 
 drop table if exists pg_temp.selftest_results;
 create temp table selftest_results (position integer, check_name text, passed boolean);
@@ -10,6 +12,7 @@ create temp table selftest_results (position integer, check_name text, passed bo
 do $$
 declare
   n integer;
+  n_other integer;
   refused boolean;
   claims_a constant text := '{"sub":"selftest_a","role":"authenticated"}';
   claims_b constant text := '{"sub":"selftest_b","role":"authenticated"}';
@@ -119,6 +122,36 @@ begin
   end;
   reset role;
   insert into selftest_results values (11, 'a signed-out visitor cannot read the table', refused);
+
+  -- prompt 43b: a profile starts in the Berean Standard Bible
+  select count(*) into n from public.users_profile where id = 'selftest_a' and bible_translation = 'BSB';
+  insert into selftest_results values (12, 'a profile starts in the Berean Standard Bible', n = 1);
+
+  -- user A chooses their own translation, and user B cannot choose it for them
+  set local role authenticated;
+  perform set_config('request.jwt.claims', claims_a, true);
+  update public.users_profile set bible_translation = 'KJV' where id = 'selftest_a';
+  get diagnostics n = row_count;
+  reset role;
+  set local role authenticated;
+  perform set_config('request.jwt.claims', claims_b, true);
+  update public.users_profile set bible_translation = 'WEB' where id = 'selftest_a';
+  get diagnostics n_other = row_count;
+  reset role;
+  insert into selftest_results values (13, 'a user chooses their own Bible translation and nobody else''s',
+    n = 1 and n_other = 0 and (select bible_translation from public.users_profile where id = 'selftest_a') = 'KJV');
+
+  -- a translation outside the four is refused (23514 is a check constraint)
+  refused := false;
+  begin
+    set local role authenticated;
+    perform set_config('request.jwt.claims', claims_a, true);
+    update public.users_profile set bible_translation = 'NIV' where id = 'selftest_a';
+  exception when others then
+    refused := (sqlstate = '23514');
+  end;
+  reset role;
+  insert into selftest_results values (14, 'a Bible translation outside the four is refused', refused);
 
   -- leave nothing behind
   delete from public.users_profile where id like 'selftest\_%';

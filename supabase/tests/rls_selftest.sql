@@ -89,6 +89,12 @@
 -- good, the cascades, and that only the server runs it; check 173 that a report overturned on appeal (supabase/moderation.sql)
 -- stays on record and counts no more. Checks 121, 156, 158, 160 and 162 changed with it: the door and Find leave out a delisted
 -- group and a group the person reported themselves, and no open report closes anything any more. Run it after that migration.
+--
+-- 2026-12-21 (prompt 43b, supabase/migrations/20261221120000_bible_translations.sql): checks 174 to 178 prove the Bible in four
+-- translations: the person writes their own translation and no other row's, a code outside the four is refused on all three
+-- columns, all three start in the BSB, only the server writes the translation a passage and a verse were made in, and the text's
+-- bucket is private, JSON up to 1 MiB, with no storage policy and nothing an app role may read or write. Run it after that
+-- migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -3840,6 +3846,84 @@ begin
     and pg_temp.try_as('service_role', no_claims, groups_setup,
       $q$insert into public.reading_group_reports (reporter_id, group_id, reason, resolution, resolved_at, overturned_at)
          values ('selftest_c', '9a000000-0000-4000-8000-000000000001', 'spam', 'group_delisted', now(), now())$q$) = 'ok:1');
+
+  -- ===== The Bible in four translations (prompt 43b) =====
+
+  insert into rls_results values (174, 'a user writes their own Bible translation, on a new profile and later, reads it back, and writes no other row''s',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.users_profile set bible_translation = 'KJV' where id = 'selftest_a'$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.users_profile set bible_translation = 'KJV' where id = 'selftest_b'$q$) = 'ok:0'
+    and pg_temp.try_as('authenticated', claims_n, null,
+      $q$insert into public.users_profile (id, timezone, ambient_sound, bible_translation)
+         values ('selftest_new', 'Africa/Lagos', 'off', 'WEB')$q$) = 'ok:1'
+    and pg_temp.value_as('authenticated', claims_a,
+      array[$q$update public.users_profile set bible_translation = 'ASV' where id = 'selftest_a'$q$],
+      $q$select string_agg(bible_translation, ',') from public.users_profile$q$) = 'ok:ASV');
+
+  insert into rls_results values (175, 'a code outside the four translations is refused on the profile, the entry and the affirmation',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.users_profile set bible_translation = 'NIV' where id = 'selftest_a'$q$) = '23514'
+    and pg_temp.try_as('authenticated', claims_n, null,
+      $q$insert into public.users_profile (id, bible_translation) values ('selftest_new', 'kjv')$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$update public.journal_entries set scripture_translation = 'NIV'
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$update public.daily_affirmations set verse_translation = 'BBE'
+         where id = 'a0000000-0000-4000-8000-0000000000f1'$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$update public.journal_entries set scripture_translation = null
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = '23502');
+
+  insert into rls_results values (176, 'a profile, an entry and an affirmation are in the BSB until something says otherwise',
+    pg_temp.value_as('service_role', no_claims, null,
+      $q$select (select bible_translation from public.users_profile where id = 'selftest_a')
+             || ',' || (select scripture_translation from public.journal_entries
+                         where id = 'a0000000-0000-4000-8000-000000000001')
+             || ',' || (select verse_translation from public.daily_affirmations
+                         where id = 'a0000000-0000-4000-8000-0000000000f1')$q$) = 'ok:BSB,BSB,BSB'
+    and (select count(*) from information_schema.columns
+          where table_schema = 'public'
+            and (table_name, column_name) in (('users_profile', 'bible_translation'),
+                                              ('journal_entries', 'scripture_translation'),
+                                              ('daily_affirmations', 'verse_translation'))
+            and is_nullable = 'NO' and column_default like '''BSB''%') = 3);
+
+  insert into rls_results values (177, 'only the server writes the translation a passage and a verse were made in',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.journal_entries set scripture_translation = 'KJV'
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.daily_affirmations set verse_translation = 'KJV'
+         where id = 'a0000000-0000-4000-8000-0000000000f1'$q$) = '42501'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$update public.journal_entries set scripture_translation = 'KJV'
+         where id = 'a0000000-0000-4000-8000-000000000001'$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$update public.daily_affirmations set verse_translation = 'WEB'
+         where id = 'a0000000-0000-4000-8000-0000000000f1'$q$) = 'ok:1'
+    and not has_column_privilege('authenticated', 'public.journal_entries', 'scripture_translation', 'insert, update')
+    and not has_column_privilege('authenticated', 'public.daily_affirmations', 'verse_translation', 'insert, update')
+    and not has_column_privilege('anon', 'public.users_profile', 'bible_translation', 'select, insert, update'));
+
+  insert into rls_results values (178, 'the Bible''s text lives in a private bucket of JSON up to 1 MiB that no app role may read or write',
+    exists (select 1 from storage.buckets
+            where id = 'bible-text' and not public and file_size_limit = 1048576
+              and allowed_mime_types = array['application/json'])
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'storage' and tablename = 'objects'
+                      and (coalesce(qual, '') like '%bible-text%' or coalesce(with_check, '') like '%bible-text%'))
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'KJV-JHN.json')$q$,
+      $q$select * from storage.objects where bucket_id = 'bible-text'$q$) in ('ok:0', '42501')
+    and pg_temp.try_as('anon', no_claims,
+      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'KJV-JHN.json')$q$,
+      $q$select * from storage.objects where bucket_id = 'bible-text'$q$) in ('ok:0', '42501')
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'selftest-KJV-JHN.json')$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, null,
+      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'selftest-KJV-JHN.json')$q$) = '42501');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.
