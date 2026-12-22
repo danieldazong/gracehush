@@ -1197,8 +1197,9 @@ export const copy = {
   // The Bible tab (prompt 43): the Bible, chapter by chapter, free on every plan, in four public-domain translations since
   // prompt 43b. Every word of scripture on it comes from the server; these are the screen's own words.
   bible: {
-    // The translations (prompt 43b): each one's name (the reader's eyebrow, the reading day's, a verse's spoken label) and short
-    // line, the sheet the chapter screen's chip opens, and the chip's own words. The chip shows the code itself.
+    // The translations (prompt 43b): each one's name (the reader's eyebrow, the reading day's, a verse's spoken label, a row of
+    // the sheet the chapter screen's chip opens, beside its code), the sheet's words, and the chip's own. The chip and the sheet's
+    // rows show the code itself.
     translations: {
       title: "Bible translation",
       names: {
@@ -1206,12 +1207,6 @@ export const copy = {
         KJV: "King James Version",
         WEB: "World English Bible",
         ASV: "American Standard Version",
-      } satisfies Record<BibleTranslation, string>,
-      lines: {
-        BSB: "Clear and modern",
-        KJV: "The classic of 1611",
-        WEB: "Modern and plain",
-        ASV: "The classic of 1901",
       } satisfies Record<BibleTranslation, string>,
       note: "New reflections, verses and Scholar’s cards use it too.",
       chip: {
