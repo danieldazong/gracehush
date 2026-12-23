@@ -2,192 +2,251 @@
 
 Read AGENTS.md first and follow it strictly.
 
-The fourth of the nine prompts from the Bible.com comparison, in the owner's order 51, 54, 52, 53 (the frame of the Bible tab is in prompt 51, item 2). On Bible.com a person types a word or a reference and finds it at once, and can download a version to read offline. GraceHush reads a chapter from the server and keeps the 300 read last, so it cannot search, and a chapter never opened cannot be read offline. This prompt keeps the whole Berean Standard Bible on the phone, built once by our server from the same parser as every chapter. It also adds a search that runs on the phone: nothing typed is sent, kept or counted.
+The fourth of the nine prompts from the Bible.com comparison, in the owner's order 51, 54, 52, 53 (the frame of the Bible tab is in prompt 51, "The Bible tab through 1.8", item 2). On Bible.com a person types a word or a reference and finds it at once, and can keep a version to read offline. GraceHush reads a chapter from its server and keeps the 300 read last, so it cannot search, and a chapter never opened does not open offline. This prompt keeps the whole Bible on the phone, in the person's translation, from the same book files the server reads, and adds a search that runs on the phone.
 
-Status: draft, written 2026-12-21 on the owner's instruction (prompt 51). It has not been reviewed; the owner asks for the review pass before "Implement it". After that it waits on:
-- the owner's yes to the new private bucket (step 1);
-- the owner's upload of the Bible file and the deploy (What you do yourself);
-- the copy (step 6) and the privacy policy's words (step 7).
-
-## Changed by the lead's decision of 2026-12-21 (applied in the review pass)
-
-Prompt 43b, implemented before this one, keeps one file per book per translation (264) in the private `bible-text` bucket (built by the agent with `_shared/bible/build_text.ts` through the app's own parser, uploaded by the owner) and reads no outside Bible service at run time. In this prompt: there is no new bucket and no new parser: `build_text.ts` gains a second output, one compact whole-translation file per translation (about 6 MB each), uploaded beside the book files, and this prompt's migration raises the bucket's limit from 1 MiB to 8 MiB (step 1 and step 2 shrink to that); `read-bible`'s `{ whole: true }` takes the translation and signs that translation's file; the phone keeps the whole Bible per translation (`bible_text` and `bible_search` keyed by it; the chosen translation downloaded first, another when it is chosen); the search runs in the kept translation; local schema version 13 (after 43b's 10, 54's 11 and 52's 12).
+Status: drafted 2026-12-21; reviewed 2026-12-23 against the app as prompts 43b and 51 and the text repairs left it. It builds on 54 (the plan catalog, `useOpenPlan`) and 52 (`BibleMarks`): implement both first. Where the rest stands:
+- the quiet help line in the search (Decision 9): the owner's yes, 2026-12-23;
+- the copy (step 7) and the privacy policy's words (step 8): the owner's yes, before the 1.6 build;
+- the deploy of `read-bible` on development, and the walk-through: the owner's, after the implementation.
 
 ## What is there today
 
 | What | Where |
 | --- | --- |
-| `read-bible`: one chapter, from the Bible service through `_shared/bible/` (`fetchChapterBlocks`: the blocks, verses tidied, headings, paragraph breaks), or one short reference. The app never calls the Bible service and never ships a verse | `supabase/functions/read-bible/handler.ts`, `_shared/bible/helloao.ts`, `hydrate.ts` |
-| The chapters kept on the phone: `bible_chapters` (schema version 6, the 300 read last, not sealed: public text), read before the server | `db/bibleChapters.ts`, `data/bibleRepository.ts` (`readChapter`) |
-| The whole-BSB sweep: every chapter of `complete.simple.json` through both parsers, matched (prompt 43) | `_shared/bible/sweep_check.ts` |
-| "Find a book": the 66 names filtered on the phone as the person types; nothing sent | `utils/bible.ts` (`findBooks`), `BiblePicker.tsx` |
-| The reference parser of the server (book names and abbreviations, "Psalm 23", "John 3:16–18") | `_shared/bible/reference.ts` (`parseReference`), `books.ts` (`resolveBook`) |
-| SQLite on the phone, with FTS5 compiled in: `expo-sqlite` builds with `SQLITE_ENABLE_FTS5` unless `expo.sqlite.enableFTS` is `false`, and the app does not set it | `node_modules/expo-sqlite/ios/ExpoSQLite.podspec`, `android/build.gradle` |
-| The private buckets and the deploy tool's pattern (`reading-plans`, `bible-audio`) | prompts 45 and 46's migrations, the deploy tools in the `GraceHush-tools` folder of the owner's Downloads |
-| The plan catalog on the phone (prompt 54 adds the short plans' titles) | `constants/readingPlans.ts` |
+| The Bible's text: 264 files, one per book per translation (`{code}-{book}.json`: `{ translation, book, chapters: [{ chapter, blocks }] }`), in the private `bible-text` bucket. A repaired book is uploaded over the old one | `_shared/bible/bookFile.ts`, `store.ts` (`readBlocks`, `readVerses`), `books.ts` |
+| `read-bible`: a chapter by `{ bookId, chapter }` or by `{ reference }`, with `translation`. It answers the translation served and the ones offered (the BSB alone while `BIBLE_TRANSLATIONS_ENABLED` is off) | `supabase/functions/read-bible/handler.ts`, `ReadBibleRequest` and `ReadBibleResponse` in `process-entry/contracts.ts` and `src/types/index.ts` |
+| The server's reference parser: book names and their short forms, a chapter and verses, at most six verses (`MAX_VERSE_SPAN`). `read-bible` refuses a longer passage for that reason | `_shared/bible/reference.ts` (`parseReference`), `books.ts` (`resolveBook`, `normalizeBookName`, `aliases`) |
+| A chapter on the phone: the kept copy at once, else the server's. A reference always goes to the server: the app has no parser of its own | `data/bibleRepository.ts` (`readChapter`, `readReference`, `bibleTranslationToRead`), `db/bibleChapters.ts`, `hooks/useBibleChapter.ts` |
+| The 66 books on the phone, without their short forms, written from the server's list by a script | `constants/bibleBooks.ts`, `supabase/tests/bible-books/run.cjs` |
+| "Find a book": the names filtered as the person types. "jn" finds nothing today | `utils/bible.ts` (`findBooks`), `screens/bible/BiblePicker.tsx` |
+| Search fields that send nothing: Your Entries and Conversations | `screens/journal/EntriesScreen.tsx`, `screens/scholar/ScholarHistoryScreen.tsx` |
+| The person's database: one connection, and no transaction outside its migrations, on purpose | `db/database.ts` |
+| Signed links to files in a private bucket, and a bucket's list with each file's size | `read-bible-audio/handler.ts` |
+| FTS5, SQLite's word index, compiled in on both platforms (`expo-sqlite` 58.0.15; the app turns nothing off). Closing a database that uses it was mended in 58.0.9 | `node_modules/expo-sqlite/ios/ExpoSQLite.podspec`, `node_modules/expo-sqlite/android/build.gradle` |
+| The verse of the day's calendar: 370 passages the lead approved | `constants/verseOfDay.ts` |
+| The quiet help line: it takes a `HelpKind`, and reads the phone's region and the numbers itself | `components/HelpLine.tsx`, `utils/helpLine.ts`, `constants/crisisResources.ts` |
+| The list of plain statements that make a heavy moment, on the server alone | `_shared/safety/phrases.ts` (`matchCrisisGroup`), `helpKind.ts` |
 
 ## Goal
 
-From the Bible home, a person types "peace", "jn 3 16" or "Psalm 23" and finds the verses, the passage or the plan at once, offline too. Once the Bible is on the phone, every chapter opens with no connection.
+From the Bible home a person types "peace", "jn 3 16" or "Psalm 23" and finds the verses, the passage, the book or the plan at once, offline too. Once the Bible is on the phone, every chapter opens with no connection. What they type stays with them.
 
 ## Decisions
 
-1. **The whole Bible, built once by our server's code.** A script runs `fetchChapterBlocks`' parser over the Bible service's whole file (`complete.json`) and writes one file: `{ version, chapters: [{ book, chapter, blocks }] }`, in the blocks of `read-bible`'s answer, compacted (one array per block).
-   - It is built on this machine and checked against `read-bible`'s own answers by the sweep: every chapter equal.
-   - It is kept in a new private bucket, `bible-text`, uploaded by the owner, as `bsb-{version}.json`, where the version is the first 16 hex characters of its SHA-256.
-   - No Scripture enters the repository: the file is built into the scratchpad and uploaded. The app still never calls the Bible service.
-2. **`read-bible` hands out the file.** A third request, `{ whole: true }`, answers `{ url, version, bytes }`: a signed link of 300 seconds to the newest `bsb-*.json`. It is `BIBLE_UNAVAILABLE` when there is none. The log says only that the whole file was asked for.
-3. **The phone fetches it once, when it is first needed.** That is the first time "Search the Bible" opens, or "Keep the whole Bible on this phone" in the books, whichever comes first.
-   - **The download.** It runs in the background with an honest line ("Getting the Bible ready… 40%"), on any connection: it is a few megabytes once. While it runs, the books and chapters work as today and search says "Search will be ready in a moment.".
-   - **The store.** The chapters go into a new local table, `bible_text`, with the same row shape as `bible_chapters`, and the verses into an FTS5 table (`bible_search`: book, chapter, verse, text, with the `unicode61` tokenizer and diacritics removed), both in one transaction. That is schema version 13, after 52's 12.
-   - **What it replaces.** `readChapter` reads `bible_text` first, then `bible_chapters`, then the server.
-   - **Kept until sign-out.** It goes with the user's database, like every kept chapter.
-   - **Refresh.** It is checked again at most every 30 days (`read-bible` `{ whole: true }`'s version), and replaced in one transaction only when the version changed.
-4. **Search runs on the phone** (`BibleSearch`, pushed from the frame's search pill). The field holds what the person types and nothing leaves the phone.
-   - **A reference first.** When the text reads as a reference ("john 3:16", "jn 3 16", "ps 23", "1 cor 13"), the first row is "Go to John 3:16" or "Go to Psalm 23", which opens the chapter with the verse marked. It uses the app's own copy of the reference parser (`utils/bibleReference.ts`), kept equal to the server's on a shared list of cases by a test.
-   - **Then the books** whose names match (`findBooks`).
-   - **Then the plans** whose titles match (prompt 54's catalog, on the phone).
-   - **Then the verses.** FTS5 with each word as a prefix ("forgiv" finds forgive, forgiven, forgiveness), ranked by bm25, at most 100 shown. Each row is the verse's text with the matched words in semibold, and its reference; a tap opens the chapter at that verse, marked.
-   - **Filters.** "Old Testament" and "New Testament" chips.
-   - **No suggestions from the server** and no "people also searched": nothing typed is sent, kept or counted.
-5. **Until the Bible is on the phone**, search finds references, books and plans. The verse search says "Search will be ready in a moment." while the download runs, and "Connect to the internet to search the Bible’s words." offline.
-6. **Accessibility.** The field reads as "Search the Bible". Each result reads as "John 3:16, For God so loved the world…". The bold matches are a style only. Typing waits 150 ms before searching, and a drag puts the keyboard away.
-7. **No event.** Analytics sees the screen's name alone (`BibleSearch`). Nothing typed is ever an event.
-8. **Free on every plan.**
+1. **The book files that are there already.** The phone takes the 66 files of one translation from the `bible-text` bucket, by links the server signs. There is no new file, bucket, upload or migration.
+   - Measured on the built files: 66 files are 5.8 MB, and 1.4 MB compressed. One file for the whole translation would be no smaller on the way (1.3 MB) and would be a second copy to build, check and upload after every repair.
+   - The phone and the server therefore always hold the same words.
+2. **`read-bible` signs the links.** A third request, `{ whole: true, translation? }`, answers `{ translation, translations, books: [{ bookId, version, url }] }`, one row for each of the 66 books. `version` is the file's ETag in Storage, which changes when its words change. A link is good for an hour: the text is public, and a slow phone needs the time. A bucket without all 66 is `BIBLE_UNAVAILABLE`.
+3. **The Bible has files of its own on the phone**, one SQLite file for each translation, in `Paths.cache/bible/` (`KJV.db`), never in the person's database.
+   - That database has one connection and no exclusive transaction. A long write in a transaction there would take in whatever else is saved meanwhile, and a failure would undo an entry the person had just saved.
+   - It is public text that can be fetched again, which Apple asks apps to keep in the caches folder, out of the iCloud backup.
+   - One translation takes about 8 MB, all four about 32.
+4. **When it is fetched.** When Search opens and the translation being read is not all there, or when the person taps "Keep the whole Bible on this phone" in the books. Never by itself.
+   - Six books at a time, each stored as it arrives, with "Getting the Bible ready… 40%" (the books stored, of 66). It holds nobody: references, books and plans are found at once, and reading goes on.
+   - What is stored stays. When a link has expired or the connection drops, the run asks once more for the books that are missing, then stops. The next opening of Search or of the books goes on from there. So does an app that was in the background.
+   - Another translation is fetched the same way, the first time Search opens in it. The first one stays.
+   - With the server's switch off, the BSB is what is served, searched and kept.
+5. **Repaired words reach the phone.** Once in each run of the app, when Search or the books open online, the phone asks for the versions again and replaces only the books whose version changed, each in one transaction. Until then the old words serve.
+6. **Reading.** `readChapter` looks in the kept Bible first, then in `bible_chapters`, then asks the server. Its name, parameters and answer do not change, and neither do `readReference`'s.
+   - A chapter read from the kept Bible is also written to `bible_chapters`, so the 300 read last stay on the phone, in their newest words, if iOS empties the caches folder.
+   - `readReference` reads the reference on the phone and goes through `readChapter`, so a reflection's passage, the verse of the day's and a saved verse's open offline. Only a reference the phone cannot read goes to the server.
+   - Any range inside a chapter opens: `read-bible` and the phone lose the six-verse limit. Passages that a model chooses keep it.
+7. **The caches folder can be emptied by iOS** when the phone is almost full. Nothing of the person's is in it. Any error from these files means "not kept": the file is closed and deleted, and reading goes on to `bible_chapters` and the server. Whether the Bible is kept is read from the file, never from a saved flag. Sign-out and account deletion delete the folder, because a file's name says which translation the person chose. There is no "Remove" button: 8 MB is a few photos.
+8. **Search** (`BibleSearch`, opened by the pill at the top of the Bible home). Sections, in this order, each only when it has something:
+   - **The passage**, when the text reads as a reference ("jn 3 16", "ps 23", "1cor13", "song 2", "psalm 23 verse 4", "john 3:16-18"; "jude 5" is a verse, because Jude has one chapter): "Go to John 3:16". A chapter the book does not have says "John has 21 chapters." above the book.
+   - **Books**, at most four: `findBooks`, which also learns the short forms. A book opens its chapter numbers.
+   - **Plans**, at most three (54's `READING_PLANS` and `SHORT_PLANS`), by `planName(plan)` and a short plan's sentence. `useOpenPlan()` opens one.
+   - **Verses**, at most 100, in the translation being read, which the heading names. Each is its text with the matched words in semibold, and its reference. A tap opens the chapter with the verse marked.
+
+   How verses are found:
+   - Capitals, accents and apostrophes make no difference ("dont" finds "don’t"), nor does "Beth-lehem" for "bethlehem" or "Cæsar" for "caesar": the older translations print them so.
+   - A word is found by its beginning ("forgiv"); one of one or two letters only whole, unless it is the last. One letter alone searches no verses.
+   - First the verses with the exact phrase, then those with every word whole, then the rest. Within each, a verse of the calendar comes first, then SQLite's own ranking. So the first five for "rest" in the BSB hold Psalm 62:5 and Matthew 11:28, not the verses that repeat the word most.
+   - When no verse has every word, "Verses with some of these words" lists those with the most of them. People remember a verse in another translation's words: of 45 such lines, the verse meant is among the first five for 38 in the BSB, 36 in the KJV, 35 in the WEB and 32 in the ASV.
+9. **The quiet help line** (the owner's yes, 2026-12-23). When what is typed holds a plain statement about ending one's life or hurting oneself, the app's own `HelpLine` (`kind="crisis"`) stands above the results.
+   - The statements are the server's list, `_shared/safety/phrases.ts`, copied to the phone by a script and held equal by a test. Only its group about the person themselves counts here.
+   - It is compared on the phone alone. Nothing is sent, kept, logged or counted, there is no haptic and no announcement, and the results do not change.
+   - Because of it `BibleSearch` is not added to `TRACKED_SCREENS`, like Reflection and a Scholar conversation.
+10. **Nothing typed leaves the phone.** The text lives in the screen's own state: never a route param, a log line, an event or a request. A result's param is the place that opens, never what was typed. Free on every plan.
 
 ## Out of scope
 
-- A search on the server, and semantic search ("verses about fear" by meaning): Scholar answers questions like that.
-- Search inside the journal: Your Entries has its own.
-- Other translations: the lead engineer's decision, pending. The Bible's audio for every chapter (prompt 46's cost rule).
+- Search on the server, and by meaning ("verses about fear"): that is a question for Scholar. Your Entries has its own search.
+- Filters by testament or book, recent searches and suggestions: another word makes the list shorter.
+- A file the person can open or share, and the audio of every chapter (prompt 46's cost rule).
 
 ## What you do yourself (step by step)
 
-**Before the implementation: nothing.**
+**Before the implementation: nothing.** No new key, account or service is needed. Both `.env.local` files were checked by name on 2026-12-23: the app reads no new name. `BIBLE_TRANSLATIONS_ENABLED`, which decides the translations offered, is set on the development project (the deploys of 43b and 51 confirmed it by name). It is not in the local functions file, and nothing here needs it there. This step adds no switch.
 
-**A. After the implementation, before the walk-through (about 15 minutes).**
-1. **The bucket.** Supabase, the development project, SQL Editor, a new tab: paste the new migration file (it makes the private `bible-text` bucket and nothing else) and Run. Expect "Success. No rows returned".
-2. **The file and the deploy.** Run `node $HOME/Downloads/GraceHush-tools/owner-deploy-53.cjs`. It uploads `bsb-{version}.json` from the scratchpad, deploys `read-bible` and sends the probes. Reply with a screenshot of "ALL STEPS OK".
-3. Keep GraceHush open on the iPhone, in front and connected to the dev server.
+**A. After the implementation, before the walk-through (about 5 minutes).** The agent tells you when.
+1. **The deploy.** Open PowerShell, go to the project's folder (`cd $HOME/Desktop/gracehush`) and paste `node $HOME/Downloads/GraceHush-tools/owner-deploy-53.cjs`, then Enter. It takes about a minute. It counts the 264 Bible files in the bucket, puts the new `read-bible` on the development project and checks that it answers. When it worked, the last line says "ALL STEPS OK". Reply "done": the agent reads the tool's own summary. If it says "STOPPED", send that line.
+2. **The app.** In the window where your dev server runs, press Ctrl and C, then paste `npx expo start -c --dev-client` and Enter. On the iPhone, swipe GraceHush away and open it again.
+3. Leave GraceHush open, in front, for the walk-through.
 
-**B. Production (on the owner's word).** The same three: the bucket, the file, the deploy. Then the site's upload, and the build only on the owner's own words.
+**B. Two yeses, any time before the 1.6 build:** the words of step 7 and step 8.
+
+**C. Production (on your word),** after prompt 43b's store is on production, because the links point to its 264 files. The agent gives you the same kind of command for `read-bible`; no other function is deployed. The website goes up with the 1.6 release, and the build only on your own words.
 
 ## Steps
 
 ### 0. Baseline
 
-Before changing anything, run Part A (lint, typecheck, the Deno suites for `read-bible` and `_shared/bible`, the Node suites `offline`, `journal-data`, `bible-books`, `reading-plans`, PGlite) and write the counts down.
+Before changing anything, run Part A and write the counts down: lint, typecheck, the Deno suites for `read-bible` and `_shared`, and the Node suites `bible-books`, `verse-of-day`, `journal-data`, `offline`, `profile-sync`, `reading-plans`, `analytics` and 52's.
 
-### 1. The bucket (after the owner's yes)
+### 1. The server: `read-bible`
 
-- A migration that makes the private `bible-text` bucket, as `bible-audio`'s: no public access, `service_role` only, JSON only, 20 MiB a file.
-- `rls_selftest.sql` and PGlite: no other role can list or read it.
+- **`_shared/bible/store.ts`** gains `signBooks(translation)`: the bucket's list with `{ limit: 100, search: "KJV-" }`, the 66 names of `books.ts` checked against it, each file's `metadata.eTag` without its quotes, then `createSignedUrls(names, 3600)`. Null when a file, an ETag or a link is missing. The file's first lines say the app has no way into the bucket: they now name these links.
+- **`handler.ts`:** `{ whole: true, translation? }`, refused as `INVALID_REQUEST` with a book, a chapter or a reference beside it, or with any other value of `whole`. The log line is today's, with `whole` as its reason: never which translation.
+- **`_shared/bible/reference.ts`** gains `parseChapterRange(text)`: what `parseReference` reads, for any range inside the chapter. `parseReference` becomes that plus `validateRefShape`, so it answers exactly as today for `add-affirmation`, `confirm-scripture`, `_shared/scholar/passages.ts` and `script.ts`, `_shared/tts/script.ts` and `live_check.ts`. `read-bible`'s `locate()` alone calls the new one.
+- **The types:** `WholeBibleRequest` and `WholeBibleResponse` in `process-entry/contracts.ts` and `src/types/index.ts`, two lines in `contractParity.ts`. The functions and the app go in one commit.
+- **The fakes** (`process-entry/testing/fakes.ts`): the bucket's list with an ETag for each file, and the signing of several paths in one request.
+- **Deno tests:** 66 books with links and versions; the version changes with the bytes; the KJV is served, and the BSB with the switch off; a missing book, a failed list and a failed signing are `BIBLE_UNAVAILABLE`; mixed bodies are refused; the log holds no translation, book or link; "John 3:1–21" now opens with its verses marked (the test that expects a refusal changes); every existing case of `parseReference` stands.
 
-### 2. The file
+Only `read-bible` is deployed. No other function behaves differently.
 
-- **`_shared/bible/whole_build.ts`.** A Deno script, run by the agent, that reads `complete.json` (downloaded into the scratchpad from `https://bible.helloao.org/api/BSB/complete.json`) and writes `bsb-{version}.json` there through the same parser `read-bible` uses. It prints the counts: 66 books, 1,189 chapters, 31,086 verses (the BSB without its 16 footnote-only verses: measure and write the real number), and the bytes.
-- **The sweep** (`whole_sweep_check.ts`) checks:
-  - every chapter of the file equals `parseChapterBlocks` over the same chapter;
-  - the chapter count;
-  - no empty verse;
-  - the file parses with the app's own reader (`readBlocks`).
+### 2. The books and the reference parser on the phone
 
-  It prints counts only.
-- **Measure** the file's size and the time to parse it and write it into SQLite in the Node suite's SQLite (a few seconds is the target), and write them in the build log.
+- `supabase/tests/bible-books/run.cjs` writes each book's `aliases` into `constants/bibleBooks.ts` and holds them equal.
+- `utils/bible.ts`:
+  - `findBooks` also takes an exact short form ("jn", "ps", "1 cor").
+  - `typedPlace(text)` answers `{ bookId, chapter, first, last }` (`first` null for a whole chapter), `{ bookId, noChapter: true }`, or null. It takes a space, a colon or a dot between the numbers, a hyphen or a dash in a range, and drops the words for chapter and verse. The trap: "1 ch" and "2 ch" are Chronicles, so "ch" is dropped only after letters.
+- One list of cases, read by a Deno test and by the new suite: every reference the server writes (each book, its first and last chapter, one verse and a range) reads the same on both sides, a passage of more than six verses among them.
 
-### 3. The server: `read-bible`
+### 3. The Bible's own files (`db/bibleText.ts`, new)
 
-`{ whole: true }`, exclusive of the other shapes. It lists the bucket and signs the newest file. Deno tests:
-- the link and its version;
-- an empty bucket gives `BIBLE_UNAVAILABLE`;
-- a mixed body gives `INVALID_REQUEST`;
-- the log holds only the outcome and the times;
-- the chapter and reference shapes are unchanged.
+- `openDatabaseAsync("KJV.db", {}, new Directory(Paths.cache, "bible").uri)`, opened when first needed and never made by a question. Keep SQLite's default journal, not WAL: a second file left behind by an emptied folder could bring half a Bible back.
+- The tables and the two inserts below are proven on the real files: all 1,189 chapters of each translation read back exactly as their book file has them.
 
-### 4. The app
+```sql
+CREATE TABLE bible_books (book_id TEXT PRIMARY KEY NOT NULL, version TEXT NOT NULL) WITHOUT ROWID;
+-- One row a block. id = book order * 1000000 + chapter * 1000 + its place in the chapter.
+-- A verse has its number; a heading has text alone; a paragraph break has neither.
+CREATE TABLE bible_text (id INTEGER PRIMARY KEY NOT NULL, verse INTEGER, poetic INTEGER, text TEXT);
+CREATE VIRTUAL TABLE bible_search USING fts5(words, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
 
-- **`db/schema.ts` version 13.** `bible_text` (book, chapter, blocks JSON) and `bible_search`, an FTS5 virtual table (book unindexed, chapter unindexed, verse unindexed, text). `db/bibleText.ts`: `hasWholeBible()`, `keepWholeBible(file)` in one transaction, `searchVerses(query, testament)`, and `getWholeChapter`.
-- **`services/bibleDownload.ts`.** The one download at a time: the link, the file to `Paths.cache/bible/`, the parse, the write, the file deleted. Its progress lives in a small store (`useBibleDownloadStore`: idle, downloading with a share, ready, failed with a code). It retries on the next opening of search or of the books. A failure never blocks reading.
-- **`readChapter`** reads `bible_text` first.
-- **`utils/bibleReference.ts`.** The app's reference parser (book names and their common abbreviations, chapter, verse, a range), with a shared list of cases kept in step with `_shared/bible/reference.ts` by a test.
-- **`screens/bible/BibleSearchScreen.tsx`** (`BibleSearch: undefined` in the Navigation Map), with the order of Decision 4: the field focused on open, the chips, the sections, and the states (typing, nothing found: "Nothing matches “xyz”.", downloading, offline).
-- **The Bible home**: the search pill (the frame, item 2), a white pill 46 high with a petal border, like "Find a book", which opens the screen. **The books** gain the row "Keep the whole Bible on this phone" while it is not kept, with its progress while it runs, and "The whole Bible is on this phone" once it is.
+INSERT INTO bible_text (id, verse, poetic, text)
+  SELECT ? + json_extract(c.value, '$.chapter') * 1000 + b.key, json_extract(b.value, '$.number'), json_extract(b.value, '$.poetic'), json_extract(b.value, '$.text')
+  FROM json_each(?, '$.chapters') c, json_each(c.value, '$.blocks') b;
+```
 
-### 5. Tests
+- The index takes each verse's words without apostrophes, with "æ" as "ae", and, where a verse has a hyphen, the same words once more with the hyphens gone.
+- `keepBook(translation, bookId, version, json)`: in one transaction, the book's version row, index rows and text rows go, the new ones come, the version last. The book's JSON is a bound value, so SQLite reads it on its own thread and JavaScript never parses it. On this PC a book takes about 20 ms, the slowest 270.
+- `keptBooks(translation)`, `readBookChapter(translation, bookId, chapter)`, `searchVerses(translation, text)` and `clearBibleText()`. Each one that fails closes and deletes that translation's file and answers "not kept".
 
-`supabase/tests/bible-search/app.cjs`, a new suite, using Node's SQLite with FTS5 against the real schema. It checks:
-- the reference parser on its list of cases, equal to the server's;
-- the prefix search;
-- the testament filter;
-- the ranking keeping the verse with every word first;
-- the 100 cap;
-- the order of the sections;
-- the download's one transaction (a failure halfway leaves nothing);
-- the replacement on a new version only;
-- `readChapter` reading the whole Bible first;
-- nothing typed in any log or event.
+### 4. Getting it (`services/wholeBible.ts` and `store/wholeBibleStore.ts`, both new)
 
-The breakages, each caught:
-- the search sends the query to the server;
-- a failed download leaves half the Bible;
-- `readChapter` asks the server while the whole Bible is kept;
-- a reference row for text that is not a reference;
-- the parsers' cases drifting apart;
-- the file built by a different parser than `read-bible`'s.
+- `getWholeBible(translation)`: one run at a time; the links through a new `readWholeBible` in `api/journalApi.ts`; the books that are missing or changed, six at a time, by `fetch(url)` with a 20-second limit; two rounds at most.
+- The store, not persisted, says for each translation: not kept, getting (with the books stored), kept, or failed. The answer's `translations` go to `setOffered`, and the books are kept under the translation served.
+- `signOutCleanup()` stops the run and calls `clearBibleText()`, beside `clearVerseAudio()`. A book that arrives afterwards is dropped.
 
-### 6. Copy (for the owner's approval)
+### 5. Reading
+
+- `data/bibleRepository.ts`: Decision 6. `useBibleChapter` and the screens that call it do not change.
+- `BibleChapterScreen`: `{ bookId }` with no chapter opens that book's chapter numbers, and its chevron goes back to Search. A book of one chapter opens at once.
+- `BibleMarksScreen` (52) opens a passage of more than six verses by its whole reference, in place of its first verse.
+
+### 6. The screens
+
+- **The pill** on `BibleScreen`, under the header and above everything else: `BiblePicker`'s field drawn as a button, 46 high, white with a petal border, "Search the Bible".
+- **`screens/bible/BibleSearchScreen.tsx`** (new; `BibleSearch: undefined` in the Navigation Map): a back chevron and the title, the field (focused on open, no autocorrect, a clear button, as Your Entries') and one `FlatList`. `hooks/useBibleSearch.ts` (new) finds references, books and plans at once, and the verses 150 ms after the last letter; only the newest search's answer is shown, and the old list stays until it comes. Coming back to the screen reads the translation again.
+- **`utils/bibleSearch.ts`** (new, pure): the words of a text (letters and numbers, by the index's own rule), the two queries, and the pieces of a verse with its matched words marked.
+  - The first query joins the words with AND: a word of one or two letters before the last is whole, any other is a beginning, and a last word of one letter is left out while others stand. Its order: the exact phrase, every word whole, a verse of the calendar, `rank`.
+  - The second runs only when the first finds nothing. It takes the words of three letters or more, without a short fixed list of the commonest ("the", "and", "for"…), eight at most, joined with OR. Its order: how many of them a verse has, a verse of the calendar, `rank`.
+  - Every word goes into the query inside double quotes, so nothing typed is read as the index's own language.
+  - Tried on the real text: in 48,518 verses found by 28 searches in the four translations, every typed word was marked and the pieces were the verse, letter for letter. While typing 45 lines letter by letter on this PC, half the searches took under 14 ms, 99 in 100 under 120 ms and the slowest 0.4 s, on SQLite's own thread.
+- **Nothing typed:** "Try “peace”, “John 3:16” or “Psalms”."
+- **Under "Verses":** the progress while the Bible comes; "Connect to the internet to search the Bible’s words." offline and not kept; "We couldn’t get the Bible ready." with "Try again". After 100 verses, "These are the first 100 verses. Add a word to find fewer."
+- **Nothing at all:** "Nothing matches “anxiety” in the King James Version." It names the translation, because that word is in the BSB and not in the KJV.
+- **In the books,** one row under "Find a book": "Keep the whole Bible on this phone", then its progress, then "The whole Bible is on this phone".
+- **VoiceOver:** a result is one button, "John 3:16. {its text}", with no word of the semibold. When the list settles, "12 verses" is said once, and nothing while the help line shows. Every target is at least 44; at 320 wide and font scale 1.3 the rows wrap and nothing is cut.
+
+**The help line.** `supabase/tests/bible-search/phrases.cjs --write` writes `constants/heavyPhrases.ts` (new) from the server's file, which imports nothing. The screen shows `<HelpLine kind="crisis" />` first in the list while `matchCrisisGroup(text) === "self"`, also when nothing else is found, offline, and before the Bible is kept. The first lines of `phrases.ts` say the list never reaches the client: they change to name this one copy. That is a comment, so the paid evaluation is not run.
+
+### 7. Copy (for the owner's approval)
 
 `copy.bible.search`:
-- `pill` "Search the Bible"
-- `placeholder` "A word, a verse or a book"
-- `goTo(reference)` "Go to John 3:16"
-- the section heads "Books", "Plans", "Verses"
-- the chips "Old Testament" and "New Testament"
-- `none(q)` "Nothing matches “xyz”."
-- `preparing` "Search will be ready in a moment."
-- `progress(n)` "Getting the Bible ready… 40%"
-- `offline` "Connect to the internet to search the Bible’s words."
-- `keep` "Keep the whole Bible on this phone"
-- `kept` "The whole Bible is on this phone"
-- `failed` "We couldn’t get the Bible ready. Try again."
+- `pill` and `title` "Search the Bible"; `placeholder` "A word, a verse or a book"; `hint` "Try “peace”, “John 3:16” or “Psalms”."
+- `goTo(reference)` "Go to John 3:16"; `chapters(book, n)` "John has 21 chapters."
+- the headings "Books", "Plans", "Verses", and `some` "Verses with some of these words"
+- `none(text, translation)` "Nothing matches “anxiety” in the King James Version."; `first(n)` "These are the first 100 verses. Add a word to find fewer."
+- `progress(n)` "Getting the Bible ready… 40%"; `offline` "Connect to the internet to search the Bible’s words."; `failed` "We couldn’t get the Bible ready." with `retry` "Try again"
+- `keep` "Keep the whole Bible on this phone"; `kept` "The whole Bible is on this phone"
+- `a11y.count(n)` "12 verses"
 
-### 7. The privacy policy and the site
+The help line's words are the app's own (`copy.reflection.help`) and do not change.
 
-Under what is kept on the phone: the whole Berean Standard Bible, once you search or choose to keep it, removed at sign-out. What you search for stays on your phone and is never sent. Rebuild the site.
+### 8. The privacy policy and the site
+
+In `docs/privacy-policy.md`, after "The Bible chapters you read are kept on your phone…":
+- "When you search the Bible, or choose to keep it, the whole Bible in your translation is downloaded to your phone, so search and every chapter work offline; signing out removes it."
+- "What you type in the Bible’s search is never sent to us and never kept. Your phone compares it with the words of the Bible and, so that it can show a help line to someone who may be in danger, with a short fixed list of plain statements. Nobody is told."
+
+The list of screens in the analytics paragraph does not change. Rebuild the site with `node docs/site/build.cjs "<the date>"`; it goes up with the 1.6 release.
+
+### 9. Tests
+
+`supabase/tests/bible-search/app.cjs`, a new suite on the journal-data world, over Node's own SQLite. The world's `openDatabaseAsync` and `deleteDatabaseAsync` learn the folder, and its server signs links and serves small book files. `db/bibleText.ts` needs `expo-file-system`, which Node cannot load: the worlds that load the repository or `services/account.ts` (`journal-data`, `offline`, `profile-sync`) get a stand-in that keeps nothing, and this suite the real one. It checks:
+- the 66 books stored, the progress, and six at a time at most;
+- a link refused halfway: what is stored stays, one more round, then a stop, and the next run asks only for the rest;
+- a changed version replaces its book alone; a failure in the middle leaves the old book whole;
+- `readChapter`'s order, the row written to `bible_chapters`, and the server never asked while the Bible is kept;
+- a file that is gone, is not a database, or cannot be written: "not kept", and the chapter still opens;
+- `readReference` offline, for one verse, for a range of more than six and for a whole chapter; `typedPlace` on the shared cases;
+- every rule of Decision 8, among them "bethlehem" in the ASV and "caesar" in the KJV, one letter, the 100, "some of these words", and the pieces of a verse put together being the verse, letter for letter;
+- the switch off, a change of translation, sign-out in the middle of a run;
+- the help line for every statement of the list's group about the person, for none of the other group's and for none of the sample searches, with the results the same as without it (the suite reads the statements from the file and prints none);
+- no request, log line or param holds what was typed, and `BibleSearch` is not in `TRACKED_SCREENS`.
+
+`phrases.cjs` checks that the phone's copy is exactly what the script writes. The local version and the export version do not change, so no suite that pins them does.
+
+The breakages, each caught by a named check:
+- the typed text is sent, logged or put in a param;
+- the Bible is written in the person's database;
+- a failed book leaves half of itself;
+- a repaired book is never replaced;
+- `readChapter` prefers `bible_chapters`;
+- an error in the Bible's file reaches the reader;
+- the text outlives a sign-out;
+- a search in the KJV shows the BSB;
+- a reference row for text that is not one, and "1 ch 3" read as something else;
+- the two parsers drift apart;
+- `parseReference` loses its six verses;
+- the help line is missing for a statement, shows for the other group, or changes the results;
+- the phone's copy of the list differs by one line.
 
 ## Verification
 
-- Part A in full:
-  - lint and typecheck with 0 warnings;
-  - the Deno suites, lint and fmt (at 120);
-  - `bible-search`, `offline`, `journal-data`, `bible-books`, `reading-plans`;
-  - PGlite with its variants;
-  - the whole sweep with 0 failures;
-  - the breakages all caught;
-  - the bundle export.
-- On development: the download, then a search for "peace" and for "jn 3 16", then the phone in airplane mode opening a chapter never read before.
+- Part A in full: lint and typecheck with 0 warnings; the Deno suite, lint and fmt (at 120); every Node suite of step 0 with `bible-search`; the breakages; the bundle export, alone, with `NODE_OPTIONS=--max-old-space-size=3072`.
+- Over the built files in the git-ignored `bible-text/` folder, by a script that prints counts only: the four translations stored, all 4,756 chapters equal to their files, and the 45 remembered lines found as Decision 8 says.
 
 ## Phone walk-through
 
 Before B0:
-- `npx expo start -c --dev-client` and a force-quit.
-- The owner's development account.
-- It costs one download of a few megabytes.
-- GraceHush stays open and in front.
+- the deploy and the restarted dev server ("What you do yourself" A), GraceHush open and in front;
+- the owner's development account, on the BSB;
+- it costs nothing but two downloads of up to 6 MB.
 
-- **B0.** **Do:** open the Bible tab. **Expect:** signed in; schema version 13; the whole Bible not yet kept. **Read:** a probe of `hasWholeBible()` and the version.
-- **B1.** **Do:** tap "Search the Bible". **Expect:** the download starts and finishes. The bytes and the time from the download store, then `bible_text` has 1,189 rows and `bible_search` has as many rows as the file's verses. **Read:** the store's states with times, and the two counts.
-- **B2.** **Do:** type "jn 3 16". **Expect:** the first row "Go to John 3:16". **Read:** the rendered rows.
-- **B3.** **Do:** clear the field and type "peace". **Expect:** verses with "peace" in semibold, at most 100. No request left the phone while typing. **Read:** the result count, and a fetch recorder installed before B2 showing 0 calls.
-- **B4.** **Do:** tap the first verse. **Expect:** its chapter opens with the verse marked. **Read:** the route params and the marked verse.
-- **B5.** **Do:** turn on Airplane mode, then open Obadiah 1 (a chapter not read before) from the books. **Expect:** it opens with no connection. **Read:** the chapter's source (`bible_text`). Then turn Airplane mode off.
+The agent does every check itself through the app's own handlers, except where it says the owner.
 
-Not verified on this phone: the replacement on a new version (the suite covers it), a download that fails halfway (the suite covers it).
+- **B0.** **Do:** nothing. **Expect:** signed in, this step's code, local version 12, no `bible` folder, and `ENABLE_FTS5` among SQLite's compile options. **Read:** an inspector probe.
+- **B1.** **Do (the owner):** tap "Search the Bible". **Expect:** the keyboard is up, the line counts to the end and goes; 66 books and 31,086 verses are stored; scrolling was never stuck. **Read:** the store with times, the two counts, and the longest gap of a 16 ms timer during the run. Also one link's `content-encoding`: Supabase does not document compression, a public file of the same kind came back compressed on 2026-12-23, and without it the download is 5.8 MB in place of 1.4.
+- **B2.** **Do:** type "jn 3 16", then "john 30". **Expect:** "Go to John 3:16"; then "John has 21 chapters." with the book under it. **Read:** the rendered rows.
+- **B3.** **Do:** type "peace". **Expect:** at most 100 verses, the word in semibold, each text equal to the kept chapter's; no request left the phone. **Read:** the rows, the time each search took, and a recorder on `fetch`, put in before the first letter. The owner sends one screenshot of the list.
+- **B4.** **Do:** press the first verse. **Expect:** its chapter, the verse marked and in view. **Read:** the params and the marked verse.
+- **B5.** **Do (the owner):** turn on Airplane Mode; tell the agent; turn it off again when asked. **Expect:** with no connection, Obadiah opens from a search for "obadiah", and a reflection's "Read the whole chapter" opens with its verses marked. **Read:** the two chapters and that no request was made.
+- **B6.** **Do:** choose the King James Version with the chapter's chip, then search "charity". **Expect:** the KJV is fetched once and its verses come; back on the BSB, nothing is fetched. **Read:** the store, the rows, the setting back to `BSB`.
+- **B7.** **Do:** clear the kept Bible with `clearBibleText()`, then open the last chapter. **Expect:** the row in the books offers to keep it again, and the chapter still opens. **Read:** the row and where the chapter came from. This leaves the phone as it was.
+
+Not verified on this phone: the help line in the search (the suite covers it; nobody types such a statement to test it, and the line itself was checked on the phone in earlier steps); iOS emptying the folder by itself; a repaired book replacing the old one; Android.
 
 ## AGENTS.md updates
 
-- `docs/rules/data-and-sync.md`, Local Cache & Offline Rules: the whole Bible on the phone (when it is fetched, `bible_text` first, the refresh, gone at sign-out), search on the phone only.
-- `docs/rules/backend.md`: `read-bible`'s third request, the `bible-text` bucket, the file built by the same parser.
-- `docs/rules/database.md`: the bucket.
-- `docs/rules/screens.md`, 12: the search pill, `BibleSearch` and the row in the books.
-- `docs/architecture-tree.md`: the new files. The history goes to `docs/build-log.md`.
+- `docs/rules/crisis-safety.md`, Crisis Screening Rules: "**The phrase list is server-only:** never sent to the client, shown or logged, and it holds no method or means." becomes "**The phrase list is the server's, with one copy on the phone for the Bible search** (the owner's yes, 2026-12-23, prompt 53): `src/constants/heavyPhrases.ts`, written from `phrases.ts` by `supabase/tests/bible-search/phrases.cjs --write` and held equal by it. In that search alone, what is typed is compared with the list's group about the person themselves, on the phone, and a match shows the app's own `HelpLine` above results that do not change. Nothing typed is sent, kept, logged or counted, and neither is a match. Every entry, message, post and name is still screened by the server. The list is never shown or logged, and it holds no method or means." The rest of the bullet stays.
+- `docs/rules/data-and-sync.md`, Local Cache & Offline Rules: the kept Bible (its own files in the caches folder, when it is fetched, the versions, what an error means, sign-out), `readChapter`'s order, and the reference read on the phone, in place of "A reflection's reference always goes to the server".
+- `docs/rules/backend.md`: `read-bible`'s third request, `signBooks`, `parseChapterRange`; "A phone never asks again for a chapter it keeps" gains the whole Bible's versions.
+- `docs/rules/screens.md`, 12: the pill, `BibleSearch`, the row in the books. `docs/rules/navigation.md`: `BibleSearch`, and `BibleChapter` with a book alone.
+- `docs/rules/privacy-and-analytics.md`: `BibleSearch` is not tracked, and why.
+- `docs/rules/testing-and-release.md`: the new suite and `phrases.cjs`.
+- `AGENTS.md`, "Project in brief": the 1.6 sentence gains the search and the whole Bible on the phone. Copy it to `prompts/AGENTS.md`, check the two are identical and under 40,000 characters.
+- `docs/architecture-tree.md`: the new files. The history goes to the end of `docs/build-log.md`.

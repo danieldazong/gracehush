@@ -17,21 +17,21 @@ This frame lets nine prompts add to one tab without it turning into a second app
 1. The header "Bible" with the avatar (`ScreenHeader`), as today. Since prompt 55, while friends are on, two chips sit under it: "For you" and "Friends" (`SegmentedControl`).
 2. "Search the Bible", a search pill (53): verses by their words or a reference, and the books; since 54, the plans too.
 3. The plan hero (45 to 49), as today: the one painted hero of the screen.
-4. The verse of the day (51), with the guided prayer of the day under it (58).
-5. "Your reading plans" and "Join a group" (45, 47), as today.
-6. "Find a plan" (54): the shelves This season, Short plans, Topics, By book and Whole-Bible journeys, then Saved for later and Finished.
-7. "Highlights and saved verses" (52): one row.
+4. The verse of the day (51), with the guided prayer of the day under it (58), on the days that have one: a row of its own under the card.
+5. "Your reading plans" and "Join a group" (45, 47), as today. Since 54, "Find a plan" right below it takes the place of "Start a reading plan".
+6. "Find a plan" (54): one shelf of at most 12 cards: the plans saved for later, then the season's, then the plans on what people carry, then the whole Bible as the last card; each plan once, and never one that is running. "See all" opens Find, which holds every plan by group.
+7. "Highlights and saved verses" (52): one row, there while something is marked.
 8. "Browse the Bible" (43), as today.
-9. A gentle count of the year (59).
+9. The year's count (59): one last row, "41 days with the Bible this year", there from a person's seventh day of the year on. For a week after a milestone the same row says so. Nothing else on the home changes.
 
-**"Friends" (55 to 57):** what friends share (57), their prayer requests (56), the friends themselves and People you may know (55), and the bell for the inbox in its header (57).
+**"Friends" (55 to 57), from the top:** the person, the bell (57) and their options; the people waiting for an answer (55); what friends asked prayer for, "Ask friends to pray" and one's own requests (56); what friends shared (57); the friends, the people from one's groups and the invitation (55). Each list shows five, then "Show all".
 
 **Rules every one of these prompts keeps:**
 - **One app.** Use the components and tokens already built: `ReadingHeroFrame` and `HeroPill` (`components/reading/ReadingHeroFrame.tsx`), the white `card`, `SettingsGroup`, `BottomSheet`, `SegmentedControl`, `Skeleton` and the play disc. One painted hero per screen, and no new tab.
 - **Scripture.** It is always text the server read from GraceHush's own store (prompt 43b), in the person's translation (the BSB by default; a heavy moment's passage stays in the BSB). Only references may live in code.
 - **Hearable.** Scripture can be heard in the devotional's voice. The audio is made once on the server and shared by everyone, per translation, and is only ever for passages the server knows, never a free range (prompt 46's cost rule).
 - **Private until shared.** Every word a person writes for others is screened before anyone sees it, by the group machinery of prompts 47 and 50b.
-- **Free and gentle.** Free on every plan. No count of what anyone reads, no guilt, and no fake social proof (no like counts, ratings or "1.2M people").
+- **Free and gentle.** Free on every plan. No count of what anyone reads: the one number is a person's own days with the Bible this year (59), which nobody else sees. No guilt, and no fake social proof (no like counts, ratings or "1.2M people").
 - **Tied to the journal.** "Write about this" opens New Entry, and "Ask Scholar about this" opens Scholar.
 
 ## What is there today
@@ -88,7 +88,7 @@ Every day the Bible tab offers one verse, the same reference for everyone on tha
    - "Write about this verse": New Entry, `{ mode: "write", origin: "today", title: <the reference>, returnTo: "back" }`, as "Write about this reading".
 
    "Write about this verse" also joins the chapter's own verse sheet, so every verse in the Bible tab can start an entry. The chapter's sheet has no "Read the whole chapter".
-9. **Save comes with prompt 52.** Its saved verses add a heart to this card and "Save" to the sheet. This prompt ships no heart.
+9. **Save comes with prompt 52:** a bookmark on this card, before Share. This prompt ships none. (A heart stays what it is in GraceHush: a kept affirmation, or a heart on a group post.)
 10. **Nothing counted.** No event, no count and no server record of who read or heard the verse. Analytics still sees the screen's name alone (`Bible`). Free on every plan.
 11. **The look.** A white `card` under the hero, 24 padding, in this order:
     - "Verse of the day" (`eyebrow`, rosewood);
