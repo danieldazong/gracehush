@@ -120,6 +120,13 @@ Built in prompt 45. The code: `src/constants/readingPlans.ts` (the catalog), `sr
 - **Never** log a plan id, a journey id, a day, a date or a title (a title is a place in the Bible, and which plan a person follows is theirs): the engine and the repository log a state and a code; `read-plan`'s log never names the plan.
 
 
+### The verse of the day (prompt 51, 1.6)
+
+- **The calendar is in the code and holds references alone.** `supabase/functions/_shared/bible/verseOfDay.ts` is the source: one passage for each of the 366 days and one for each of the four days that move with Easter (Palm Sunday, Good Friday, Easter, Pentecost), which take the fixed day's place in their year. The app's copy (`src/constants/verseOfDay.ts`) is written from it by `node supabase/tests/verse-of-day/run.cjs --write`, never by hand, and the same script keeps the two equal. A passage is one to three verses of one chapter, at most 320 characters in each of the four translations, never verse 1 of a psalm a translation gives a title, never used twice, and never one that reads as a threat or a curse out of its setting. The lead approves the list; after a change run the suite and the Scripture sweep (`_shared/bible/verse_of_day_sweep.ts`, Linting and Validation).
+- **The day is the phone's own calendar date** (`todayCalendar`, `utils/verseOfDay.ts`), so everyone has the same reference on the same date. It is read again when the Bible home takes focus, when the app returns to the front and when the connection returns; nothing turns over by a timer.
+- **The words are always the server's** (`hooks/useVerseOfDay.ts`, through `readChapter`): in the person's translation while the server offers it, else the BSB, from the kept chapter at once, offline too. While online the phone also reads tomorrow's chapter in the same translation. A passage is shown whole or not at all (`passageText` in `utils/bible.ts`): with nothing kept and no connection the card shows the reference, never a word of Scripture.
+- Nothing is recorded, counted or sent about who read, heard or shared it, and it is free on every plan.
+
 ## Reading Group Data Rules (prompt 47, 1.5)
 
 The code: `src/data/groupRepository.ts` (everything a screen asks of groups), `data/groupRemote.ts` (the reads under row level security, with explicit column lists), `db/groupDb.ts` (the kept groups), `store/groupStore.ts` (the switch's answer and a waiting invitation code), `hooks/useReadingGroups.ts`, `utils/groupCode.ts` and `services/groupLinks.ts`; `readingGroup(action)` and `groupPost(action)` in `src/api/journalApi.ts`. The tables are in Database Rules and the two functions in Backend Rules.
