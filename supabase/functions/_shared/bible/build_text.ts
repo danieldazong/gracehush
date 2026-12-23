@@ -5,18 +5,28 @@
 //
 //   curl -A "bible-source-check/1.0" -o KJV.json https://bible.helloao.org/api/eng_kjv/complete.simple.json
 //   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --config supabase/functions/process-entry/deno.json \
-//     --allow-read --allow-write supabase/functions/_shared/bible/build_text.ts KJV KJV.json bible-text [fixtures]
+//     --allow-read --allow-write supabase/functions/_shared/bible/build_text.ts KJV KJV.json bible-text [fixtures] \
+//     --published=published/KJV
+//
+// It also needs the translation's own text from its publisher, for the small faults the service leaves in it (published.ts):
+// the plain text and the tagged edition, unzipped into one folder for each translation, given as --published=<folder>:
+//
+//   BSB   https://bereanbible.com/bsb.txt and https://bereanbible.com/bsb_usfm.zip (its 66 files)
+//   KJV   https://ebible.org/Scriptures/eng-kjv2006_vpl.zip and eng-kjv2006_usfm.zip beside it
+//   WEB   https://ebible.org/Scriptures/engwebp_vpl.zip and engwebp_usfm.zip
+//   ASV   https://ebible.org/Scriptures/eng-asv_vpl.zip and eng-asv_usfm.zip
 //
 // The service's ids are BSB, eng_kjv, ENGWEBP and eng_asv (translations.ts SERVICE_IDS). The build reads every chapter through
-// the service's parser with the two repairs (build.ts), checks the 66 books and their chapter counts against books.ts, proves
-// for every chapter that the verses taken from its blocks equal the service parser's, and writes the book files, compact, into
-// the folder (the repository ignores it: /bible-text/). With a fixtures folder it also writes, in the service's own format, the
-// chapters the tests read in that translation (FIXTURE_CHAPTERS) into its {code}/ folder. It prints counts only, and stops with
-// nothing written when any check fails.
+// the service's parser with the repairs (build.ts), checks the 66 books and their chapter counts against books.ts, proves
+// for every chapter that the verses taken from its blocks equal the service parser's, and that the translation has every verse
+// its publisher has, and writes the book files, compact, into the folder (the repository ignores it: /bible-text/). With a
+// fixtures folder it also writes, in the service's own format, the chapters the tests read in that translation
+// (FIXTURE_CHAPTERS) into its {code}/ folder. It prints counts only, and stops with nothing written when any check fails.
 import type { BibleBlock } from "../../process-entry/contracts.ts";
 import { bookFileName, buildBookFile } from "./bookFile.ts";
 import { BSB_BOOKS, type UsfmBookId } from "./books.ts";
 import { buildChapter, serviceChapter } from "./build.ts";
+import { readPublished } from "./published.ts";
 import { isBibleTranslation, SERVICE_IDS } from "./translations.ts";
 
 // The chapters the tests read in each translation (the BSB's are in fixtures/ already): John 3 and Psalm 23 in each, Romans 16
@@ -28,11 +38,16 @@ const FIXTURE_CHAPTERS: Readonly<Record<string, readonly [UsfmBookId, number][]>
   ASV: [["JHN", 3], ["PSA", 23], ["PSA", 3]],
 };
 
-const [code, downloadPath, outDir, fixturesDir] = Deno.args;
-if (!isBibleTranslation(code) || !downloadPath || !outDir) {
-  console.error("usage: build_text.ts <BSB|KJV|WEB|ASV> <complete.simple.json> <out folder> [fixtures folder]");
+const PUBLISHED = "--published=";
+const publishedDir = Deno.args.find((arg) => arg.startsWith(PUBLISHED))?.slice(PUBLISHED.length);
+const [code, downloadPath, outDir, fixturesDir] = Deno.args.filter((arg) => !arg.startsWith(PUBLISHED));
+if (!isBibleTranslation(code) || !downloadPath || !outDir || !publishedDir) {
+  console.error(
+    "usage: build_text.ts <BSB|KJV|WEB|ASV> <complete.simple.json> <out folder> [fixtures folder] --published=<folder>",
+  );
   Deno.exit(2);
 }
+const published = await readPublished(code, publishedDir);
 
 type Json = Record<string, unknown>;
 const whole = JSON.parse(await Deno.readTextFile(downloadPath)) as { translation: Json; books: Json[] };
@@ -52,6 +67,8 @@ let chapters = 0;
 let verses = 0;
 let glued = 0;
 let signs = 0;
+let repaired = 0;
+let names = 0;
 let paragraphsAdded = 0;
 
 for (const [index, known] of BSB_BOOKS.entries()) {
@@ -70,7 +87,7 @@ for (const [index, known] of BSB_BOOKS.entries()) {
       continue;
     }
     const json = serviceChapter(code, known.id, chapter);
-    const result = buildChapter(code, known.id, position + 1, json);
+    const result = buildChapter(code, known.id, position + 1, json, published);
     if (!result.ok) {
       fail(`${known.id} ${position + 1}: ${result.why}`);
       continue;
@@ -80,6 +97,8 @@ for (const [index, known] of BSB_BOOKS.entries()) {
     verses += verseBlocks;
     glued += result.glued;
     signs += result.signs;
+    repaired += result.repaired;
+    names += result.names;
     // Paragraphs the sign added: the blocks' paragraphs past the service's own line breaks.
     const breaks = (chapter.content as Json[]).filter((item) => item.type === "line_break").length;
     paragraphsAdded += result.blocks.filter((block) => block.type === "paragraph").length - breaks;
@@ -97,6 +116,8 @@ for (const [index, known] of BSB_BOOKS.entries()) {
   }
   files.push({ name: bookFileName(code, known.id), text: JSON.stringify(buildBookFile(code, known.id, built)) });
 }
+
+if (published.size !== verses) fail(`${verses} verses, the publisher has ${published.size}`);
 
 if (problems > 0) {
   console.log(`${problems} problem(s): nothing written`);
@@ -118,7 +139,10 @@ if (fixturesDir) {
 }
 
 console.log(`${code}: ${files.length} books, ${chapters} chapters, ${verses} verses with text`);
-console.log(`repairs: ${glued} glued words, ${signs} paragraph signs dropped, ${paragraphsAdded} paragraphs added`);
+console.log(
+  `repairs: ${glued} glued words, ${signs} paragraph signs dropped, ${paragraphsAdded} paragraphs added, ` +
+    `${repaired} verses made their publisher's own, ${names} names taken out of them`,
+);
 console.log(
   `${files.length} files, ${bytes} bytes in all, the largest ${largest} bytes; ${fixtures.length} fixture chapters`,
 );

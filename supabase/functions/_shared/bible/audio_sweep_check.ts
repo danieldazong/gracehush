@@ -1,12 +1,12 @@
 // A manual check of every reading of the lead's fifteen plans through the script that Listen reads aloud (prompt 46), in each
-// of the four translations (prompt 43b). It is not a test and never runs on a deploy. Download the translation once
-// (build_text.ts names the command), and point this at it, with its code, and at the plan files:
+// of the four translations (prompt 43b). It is not a test and never runs on a deploy. It reads the built book files on this
+// machine (build_text.ts makes them, in the git-ignored bible-text/ folder) through the server's own store, and the plan files:
 //
 //   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --config supabase/functions/process-entry/deno.json \
-//     --allow-read supabase/functions/_shared/bible/audio_sweep_check.ts KJV KJV.json reading-plans
+//     --allow-read --allow-env supabase/functions/_shared/bible/audio_sweep_check.ts KJV bible-text reading-plans
 //
-// It feeds every reading of every day of every plan through the build's own chapter (build.ts) and the real script
-// (buildReadingScript) and checks: the reading has verses to read; part 1 starts with the reading's spoken name and the pause,
+// It feeds every reading of every day of every plan through the real script (buildReadingScript) and checks: the reading has
+// verses to read; part 1 starts with the reading's spoken name and the pause,
 // and holds whole verses within FIRST_PART_CHARS unless its first verse alone takes it past that; every later part holds whole
 // verses within PART_GROWTH times the part before and within MAX_PART_CHARS, unless it is one long verse on its own; the parts
 // together are exactly the reading's verses in order (no verse cut, dropped or repeated), so no verse number is spoken (the
@@ -25,20 +25,18 @@ import {
 } from "./audioScript.ts";
 import type { BibleBlock, BibleTranslation } from "../../process-entry/contracts.ts";
 import { bookById, type UsfmBookId } from "./books.ts";
-import { buildChapter, serviceChapter } from "./build.ts";
+import { readBlocks, setBibleSource } from "./store.ts";
 import { isBibleTranslation } from "./translations.ts";
 import { PLAN_CATALOG } from "../plans/catalog.ts";
 import { parsePlanFile } from "../plans/validate.ts";
 
-const [code, biblePath, plansDir] = Deno.args;
-if (!isBibleTranslation(code) || !biblePath || !plansDir) {
-  console.error("usage: audio_sweep_check.ts <BSB|KJV|WEB|ASV> <complete.simple.json> <reading-plans folder>");
+const [code, folder, plansDir] = Deno.args;
+if (!isBibleTranslation(code) || !folder || !plansDir) {
+  console.error("usage: audio_sweep_check.ts <BSB|KJV|WEB|ASV> <bible-text folder> <reading-plans folder>");
   Deno.exit(2);
 }
+setBibleSource(folder);
 
-type Json = Record<string, unknown>;
-type WholeBible = { books: { id: string; chapters: { chapter: Json }[] }[] };
-const whole = JSON.parse(await Deno.readTextFile(biblePath)) as WholeBible;
 // The pause the script puts after the name (audioScript.ts), the one bracketed thing a part may hold.
 const NAME_PAUSE = "[pause short]";
 
@@ -50,18 +48,12 @@ const fail = (message: string) => {
 
 // A chapter's blocks once: several plans read the same chapter.
 const blocksCache = new Map<string, BibleBlock[] | null>();
-function blocksOf(bookId: UsfmBookId, chapter: number): BibleBlock[] | null {
+async function blocksOf(bookId: UsfmBookId, chapter: number): Promise<BibleBlock[] | null> {
   const key = `${bookId} ${chapter}`;
   const known = blocksCache.get(key);
   if (known !== undefined) return known;
-  const entry = whole.books.find((book) => book.id === bookId)?.chapters[chapter - 1];
-  const built = entry === undefined ? null : buildChapter(
-    code as BibleTranslation,
-    bookId,
-    chapter,
-    serviceChapter(code as BibleTranslation, bookId, entry.chapter),
-  );
-  const blocks = built?.ok ? built.blocks : null;
+  const read = await readBlocks(code as BibleTranslation, bookId, chapter);
+  const blocks = read.ok ? read.blocks : null;
   blocksCache.set(key, blocks);
   return blocks;
 }
@@ -97,9 +89,9 @@ for (const info of PLAN_CATALOG) {
       const range = reading.verses === null ? "" : `:${reading.verses[0]}-${reading.verses[1]}`;
       const where = `${info.id} day ${day.day} reading ${position} (${book.id} ${reading.chapter}${range})`;
       const place = { book: book.id, chapter: reading.chapter, verses: reading.verses };
-      const blocks = blocksOf(book.id, reading.chapter);
+      const blocks = await blocksOf(book.id, reading.chapter);
       if (blocks === null) {
-        fail(`${where}: the chapter did not parse`);
+        fail(`${where}: the chapter could not be read`);
         continue;
       }
       readings += 1;

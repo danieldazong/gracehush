@@ -15,8 +15,9 @@ const MAX_VERSE_NUMBER = 200;
 
 // The simplified text is the standard text with the spaces worked out, and for about 1 verse in 90 it worked them out
 // wrongly: a word is glued onto the sentence before it ("mountain.Selah", "poor?”declares the LORD", "good.His loving
-// devotion"), or a closing mark sits on its own line ("heel.\n”") or after a space ("offspring. ”"). In 62 BSB verses a word
-// runs into the next with no space at all, always a lowercase letter right before a capital ("gaveHis", John 3:16; prompt 43b).
+// devotion"), or a closing mark sits on its own line ("heel.\n”") or after a space ("offspring. ”"), or a word runs into a
+// capital ("gaveHis", John 3:16; prompt 43b). Two small words run together ("vineand", John 15:5) no rule can see: the build
+// makes every verse its publisher's own first (published.ts).
 // This repairs only whitespace: not one letter or mark is added, removed or changed. Proven on every verse of the four
 // translations by sweep_check.ts.
 export function tidyVerse(raw: string): string {
