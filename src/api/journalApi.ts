@@ -475,6 +475,7 @@ async function callFunction<T>(
     | ScholarVoiceEndRequest
     | ReadBibleRequest
     | ReadPlanRequest
+    | ReadBibleAudioRequest
     | ReadingGroupRequest
     | GroupPostRequest
     | RegisterPushRequest
@@ -575,7 +576,8 @@ function isReadBibleAudioResponse(value: unknown): value is ReadBibleAudioAnswer
 
 // read-bible-audio (prompt 46): one part of one reading of a plan's day read aloud, as a signed link the reading player
 // downloads at once (services/readingPlayer.ts). The reading is named by its place in the plan, never by a range, and read in
-// the translation asked for (prompt 43b); the answer says which the server served.
+// the translation asked for (prompt 43b); the answer says which the server served. Or the verse of the day (prompt 51,
+// services/verseAudio.ts), named by its place: the server speaks only its calendar's own.
 export async function readBibleAudio(request: ReadBibleAudioRequest): Promise<FunctionResult<ReadBibleAudioResponse>> {
   const result = await callFunction("read-bible-audio", request, READ_BIBLE_AUDIO_TIMEOUT_MS, isReadBibleAudioResponse);
   if (!result.ok) return result;

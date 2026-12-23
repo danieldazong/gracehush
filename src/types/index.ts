@@ -678,13 +678,21 @@ export interface ReadPlanError {
 // BSB, prompt 43b); the answer says which it served. AUDIO_OFF: the server's switch is off. PLAN_UNAVAILABLE: as read-plan.
 // BIBLE_UNAVAILABLE: the book could not be read. SPEECH_UNAVAILABLE: the voice could not read the part. NOT_FOUND: a plan, a
 // day, a position or a part the plan does not have. INVALID_REQUEST: an unknown translation among others.
-export interface ReadBibleAudioRequest {
-  planId: string;
-  day: number; // 1-based, as the plan file counts
-  position: number; // 0-based, as the ticks count
-  part: number; // 1-based
-  translation?: BibleTranslation;
-}
+//
+// Since prompt 51 it also reads the verse of the day aloud, asked for by its place and never by a date. Only the calendar's own
+// 370 passages are spoken (anything else is NOT_FOUND), and one is always a single part, so it is answered as part 1 of 1.
+export type ReadBibleAudioRequest =
+  | {
+      planId: string;
+      day: number; // 1-based, as the plan file counts
+      position: number; // 0-based, as the ticks count
+      part: number; // 1-based
+      translation?: BibleTranslation;
+    }
+  | {
+      verseOfDay: { book: string; chapter: number; first: number; last: number };
+      translation?: BibleTranslation;
+    };
 export interface ReadBibleAudioResponse {
   part: number;
   parts: number;

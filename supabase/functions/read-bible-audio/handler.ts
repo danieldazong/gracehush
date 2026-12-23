@@ -6,6 +6,7 @@ import { buildReadingScript, type ReadingPlace } from "../_shared/bible/audioScr
 import { bookById } from "../_shared/bible/books.ts";
 import { readBlocks } from "../_shared/bible/store.ts";
 import { isBibleTranslation, servedTranslation } from "../_shared/bible/translations.ts";
+import { isVerseOfDay } from "../_shared/bible/verseOfDay.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 import { optionalEnv } from "../_shared/env.ts";
 import { AppError, errorResponse, jsonResponse } from "../_shared/errors.ts";
@@ -30,6 +31,10 @@ import { readJsonBody } from "../process-entry/validate.ts";
 // from the Bible service's links, were removed in prompt 43b (their licence was never confirmed); any recorded/ file already in
 // the bucket stays unused. No model is called, no table is touched, nothing is counted: listening is free on every plan. What a
 // person listens to is theirs: the log never names the plan, the book, the chapter, the range, a path, a link or a word.
+//
+// Since prompt 51 it also reads the verse of the day, asked for by its place instead of a plan's. Only the calendar's own 370
+// passages are spoken (_shared/bible/verseOfDay.ts), so its cost has a ceiling too; everything after the place is the same: the
+// script, the voice, the file's path, the link and the switch. One is always a single part.
 
 export const AUDIO_BUCKET = "bible-audio";
 // How long a part's link lasts: the phone downloads the part at once, as it does the devotional.
@@ -37,17 +42,20 @@ export const LINK_SECONDS = 300;
 // Google's time for one part: the longest part is about two minutes of speech, which took the devotional's voice up to about
 // 20 seconds; within this a busy answer is tried once more (ttsTiming).
 export const SPEECH_DEADLINE_MS = 45_000;
-// The largest body this function reads: a plan id, three numbers and a translation's code.
+// The largest body this function reads: a plan id, three numbers and a translation's code (or a passage's place and the code).
 const MAX_BODY_BYTES = 1_024;
 const MAX_PLAN_ID_LENGTH = 64;
-const REQUEST_KEYS = new Set(["planId", "day", "position", "part", "translation"]);
+const PLAN_KEYS = new Set(["planId", "day", "position", "part", "translation"]);
+const VERSE_KEYS = new Set(["verseOfDay", "translation"]);
+const PLACE_KEYS = new Set(["book", "chapter", "first", "last"]);
 // A part's WAV, as Cloud Text-to-Speech writes it (LINEAR16, 24 kHz, mono, 16-bit): a header of about 44 bytes, then 48 bytes a
 // millisecond. A part made in this request is measured from its bytes (wavDurationMs); one already in the bucket from the size
 // Storage's listing gives, which agrees within a millisecond (handler_test.ts proves it on the fixture WAV).
 const WAV_HEADER_BYTES = 44;
 const WAV_BYTES_PER_MS = 48;
 
-type AudioRequest = { planId: string; day: number; position: number; part: number; translation: BibleTranslation };
+type PlanRequest = { planId: string; day: number; position: number; part: number; translation: BibleTranslation };
+type VerseRequest = { place: ReadingPlace; part: 1; translation: BibleTranslation };
 type Outcome = "found" | "made";
 type Stored = { size: number };
 type Located = { day: PlanDay; reading: PlanReading; place: ReadingPlace };
@@ -84,10 +92,35 @@ async function timed<T>(context: Context, bucket: "authMs" | "dbMs" | "bibleMs",
   }
 }
 
-// The request: a plan id and three whole numbers, with the translation's code when one is asked for (absent: the BSB, as every
-// build before 1.6 asks; a code that is not one of the four is refused), and nothing else. A verse range, or any other key, is
-// refused: the server speaks only what a plan's day lists.
-async function readRequest(req: Request): Promise<AudioRequest> {
+function requireKeys(value: Record<string, unknown>, keys: ReadonlySet<string>): void {
+  for (const key of Object.keys(value)) {
+    if (!keys.has(key)) throw new AppError("INVALID_REQUEST", "body_keys");
+  }
+}
+
+function isCount(value: unknown, least: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= least;
+}
+
+// The verse of the day's place: four values of the right shape, and one of the calendar's passages. Anything else is NOT_FOUND
+// before a chapter is read or a word is spoken.
+function readVersePlace(value: unknown): ReadingPlace {
+  if (!isRecord(value)) throw new AppError("INVALID_REQUEST", "verse");
+  requireKeys(value, PLACE_KEYS);
+  const { book, chapter, first, last } = value;
+  if (typeof book !== "string" || !isCount(chapter, 1) || !isCount(first, 1) || !isCount(last, first)) {
+    throw new AppError("INVALID_REQUEST", "verse");
+  }
+  const place = { book, chapter, first, last };
+  if (!isVerseOfDay(place)) throw new AppError("NOT_FOUND", "no_verse_of_day");
+  return { book: place.book, chapter, verses: [first, last] };
+}
+
+// The request, one of two shapes and nothing else, with the translation's code when one is asked for (absent: the BSB, as every
+// build before 1.6 asks; a code that is not one of the four is refused): a plan id and three whole numbers, or the verse of the
+// day's place. A key of the other shape, a verse range of its own or any other key is refused: the server speaks only what a
+// plan's day lists and what the calendar holds.
+async function readRequest(req: Request): Promise<PlanRequest | VerseRequest> {
   let body: unknown;
   try {
     body = await readJsonBody(req, MAX_BODY_BYTES);
@@ -99,27 +132,25 @@ async function readRequest(req: Request): Promise<AudioRequest> {
     throw error;
   }
   if (!isRecord(body)) throw new AppError("INVALID_REQUEST", "body_shape");
-  for (const key of Object.keys(body)) {
-    if (!REQUEST_KEYS.has(key)) throw new AppError("INVALID_REQUEST", "body_keys");
-  }
-  const { planId, day, position, part } = body;
-  if (typeof planId !== "string" || planId.length === 0 || planId.length > MAX_PLAN_ID_LENGTH) {
-    throw new AppError("INVALID_REQUEST", "plan_id");
-  }
-  const count = (value: unknown, least: number): value is number =>
-    typeof value === "number" && Number.isInteger(value) && value >= least;
-  if (!count(day, 1)) throw new AppError("INVALID_REQUEST", "day");
-  if (!count(position, 0)) throw new AppError("INVALID_REQUEST", "position");
-  if (!count(part, 1)) throw new AppError("INVALID_REQUEST", "part");
+  const asksVerse = Object.hasOwn(body, "verseOfDay");
+  requireKeys(body, asksVerse ? VERSE_KEYS : PLAN_KEYS);
   const { translation } = body;
   if (translation !== undefined && !isBibleTranslation(translation)) {
     throw new AppError("INVALID_REQUEST", "translation");
   }
+  if (asksVerse) return { place: readVersePlace(body.verseOfDay), part: 1, translation: translation ?? "BSB" };
+  const { planId, day, position, part } = body;
+  if (typeof planId !== "string" || planId.length === 0 || planId.length > MAX_PLAN_ID_LENGTH) {
+    throw new AppError("INVALID_REQUEST", "plan_id");
+  }
+  if (!isCount(day, 1)) throw new AppError("INVALID_REQUEST", "day");
+  if (!isCount(position, 0)) throw new AppError("INVALID_REQUEST", "position");
+  if (!isCount(part, 1)) throw new AppError("INVALID_REQUEST", "part");
   return { planId, day, position, part, translation: translation ?? "BSB" };
 }
 
 // What was asked for, in the plan: the day, the reading and its place in the Bible, or NOT_FOUND.
-function locate(days: readonly PlanDay[], request: AudioRequest): Located {
+function locate(days: readonly PlanDay[], request: PlanRequest): Located {
   const day = days[request.day - 1];
   if (day === undefined || day.day !== request.day) throw new AppError("NOT_FOUND", "no_day");
   const reading = day.readings[request.position];
@@ -227,12 +258,12 @@ async function voicePart(
   inFlight: Map<string, Promise<number>>,
   place: ReadingPlace,
   parts: readonly string[],
-  request: AudioRequest,
+  part: number,
   config: TtsConfig,
   translation: BibleTranslation,
 ): Promise<ReadBibleAudioResponse> {
-  const text = parts[request.part - 1];
-  const path = partPath(place, request.part, await partKey(config, text));
+  const text = parts[part - 1];
+  const path = partPath(place, part, await partKey(config, text));
   const found = await timed(context, "dbMs", () => findStored(admin, path));
   let durationMs: number;
   if (found !== null) {
@@ -251,9 +282,9 @@ async function voicePart(
     }
   }
   const url = await timed(context, "dbMs", () => signStored(admin, path));
-  const readingChars = parts.reduce((sum, part) => sum + part.length, 0);
+  const readingChars = parts.reduce((sum, one) => sum + one.length, 0);
   return {
-    part: request.part,
+    part,
     parts: parts.length,
     url,
     durationMs,
@@ -269,17 +300,21 @@ export function makeHandler(catalog: readonly PlanInfo[] = PLAN_CATALOG): (req: 
   const cache = makePlanCache();
   const inFlight = new Map<string, Promise<number>>();
 
+  // A plan reading's place, from the plan's file.
+  async function planPlace(request: PlanRequest, context: Context): Promise<ReadingPlace> {
+    const info = planInfo(request.planId, catalog);
+    if (info === null) throw new AppError("NOT_FOUND", "no_plan");
+    const { plan } = await loadPlan(info, cache, context);
+    return locate(plan.days, request).place;
+  }
+
   async function run(req: Request, context: Context): Promise<Response> {
     if (req.method !== "POST") throw new AppError("METHOD_NOT_ALLOWED");
     const user = await timed(context, "authMs", () => verifyClerkRequest(req, readAuthConfig()));
     context.userHash = await shortHash(user.userId);
     if (optionalEnv("BIBLE_AUDIO_ENABLED") !== "true") throw new AppError("AUDIO_OFF", "audio_off");
     const request = await readRequest(req);
-
-    const info = planInfo(request.planId, catalog);
-    if (info === null) throw new AppError("NOT_FOUND", "no_plan");
-    const { plan } = await loadPlan(info, cache, context);
-    const { place } = locate(plan.days, request);
+    const place = "place" in request ? request.place : await planPlace(request, context);
 
     const translation = servedTranslation(request.translation);
     const chapter = await timed(context, "bibleMs", () => readBlocks(translation, place.book, place.chapter));
@@ -292,6 +327,8 @@ export function makeHandler(catalog: readonly PlanInfo[] = PLAN_CATALOG): (req: 
     const parts = buildReadingScript(chapter.blocks, place);
     if (parts === null) throw new AppError("NOT_FOUND", "no_verses");
     if (request.part > parts.length) throw new AppError("NOT_FOUND", "no_part");
+    // The calendar's passages are short enough to be one part (the Scripture sweep checks it): never half a verse of the day.
+    if ("place" in request && parts.length !== 1) throw new AppError("INTERNAL", "verse_parts");
     const setup = readTtsConfig(optionalEnv);
     if (setup.state === "off") {
       context.tts = "off";
@@ -301,7 +338,7 @@ export function makeHandler(catalog: readonly PlanInfo[] = PLAN_CATALOG): (req: 
       context.tts = `bad_config:${setup.name}`;
       throw new AppError("SPEECH_UNAVAILABLE", `bad_config:${setup.name}`);
     }
-    const body = await voicePart(admin, context, inFlight, place, parts, request, setup.config, translation);
+    const body = await voicePart(admin, context, inFlight, place, parts, request.part, setup.config, translation);
     return jsonResponse(200, body, corsHeaders);
   }
 

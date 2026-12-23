@@ -16,12 +16,15 @@ const icons = {
 type ToastProps = {
   message: string;
   visible: boolean;
+  // "done" confirms something, in sage with a check. "note" (prompt 51) says plainly that something could not be done: white,
+  // with no check, which would read as done.
+  tone?: "done" | "note";
 };
 
-// A short confirmation that floats above the input dock. The screen owns the timer that keeps
+// A short line that floats above the input dock, a confirmation most often. The screen owns the timer that keeps
 // `visible` true. It disappears on its own, so it announces itself: a live region on Android and
 // announceForAccessibility on iOS.
-export function Toast({ message, visible }: ToastProps) {
+export function Toast({ message, visible, tone = "done" }: ToastProps) {
   const [opacity] = useState(() => new Animated.Value(0));
   // Mounted from the moment `visible` turns true until the fade-out ends. An Android live region
   // announces content that appears, not an opacity change, so nothing is rendered the rest of the time.
@@ -65,10 +68,16 @@ export function Toast({ message, visible }: ToastProps) {
         accessibilityLiveRegion="polite"
         style={{ opacity }}
       >
-        <View className="flex-row items-center gap-2 rounded-full border border-sage/30 bg-grateful-bg px-4 py-2.5">
-          <Icon name={icons.check} size={14} color={emotionColors.grateful.fg} />
-          <Text className="text-label-md text-grateful-fg">{message}</Text>
-        </View>
+        {tone === "note" ? (
+          <View className="mx-screen rounded-hero border border-petal bg-card px-4 py-2.5">
+            <Text className="text-center text-label-md text-ink">{message}</Text>
+          </View>
+        ) : (
+          <View className="flex-row items-center gap-2 rounded-full border border-sage/30 bg-grateful-bg px-4 py-2.5">
+            <Icon name={icons.check} size={14} color={emotionColors.grateful.fg} />
+            <Text className="text-label-md text-grateful-fg">{message}</Text>
+          </View>
+        )}
       </Animated.View>
     </View>
   );

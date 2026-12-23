@@ -21,8 +21,8 @@ export type RootStackParamList = {
   // Profile and settings (prompt 43): pushed from the profile picture on every tab, with a back button.
   Profile: undefined;
   // The Berean Standard Bible, chapter by chapter (prompt 43; a pushed screen since prompt 45): a chapter (a book's USFM id and a
-  // number, from the picker) or a reflection's stored reference (`reference`, "Read the whole chapter"), whose passage is marked;
-  // with no params it opens the chapter read last.
+  // number, from the picker) or the stored reference of a reflection, or the verse of the day's (`reference`, "Read the whole
+  // chapter"), whose passage is marked; with no params it opens the chapter read last.
   BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;
   // The reading plans (prompt 45): the wizard that starts one, a plan the person follows, and one day of it. `planId` (prompt
   // 49, "Begin the next journey") opens the wizard on its last step with that plan chosen, when it is known and does not run.
@@ -45,9 +45,9 @@ export type RootStackParamList = {
   // "Edit and resend") and sends them again under the same id. `origin` (prompt 44, in place of prompt 42's `purpose: "prayer"`)
   // is New Entry for an entry of the person's own, saved with nothing made from it, from the tab it names (Today or Prayers),
   // where the person lands again; with `editId`, the saved entry it edits (its entry id). Without `origin` it is New Reflection.
-  // `title` (prompt 45, "Write about this reading") fills the name field, and `returnTo: "back"` sends Save back to the screen
-  // that opened New Entry in place of the tab. `words` (prompt 47, a heavy group post's "Keep it in my journal") fills the text
-  // box; New Entry's own path screens them again.
+  // `title` (prompt 45, "Write about this reading"; prompt 51, "Write about this verse") fills the name field, and `returnTo:
+  // "back"` sends Save back to the screen that opened New Entry in place of the tab. `words` (prompt 47, a heavy group post's
+  // "Keep it in my journal") fills the text box; New Entry's own path screens them again.
   NewEntry: {
     mode: "speak" | "write";
     resend?: string;

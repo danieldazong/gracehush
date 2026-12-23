@@ -1236,6 +1236,26 @@ export const copy = {
     askScholar: "Ask Scholar about this",
     askPrefill: (reference: string) => `What does ${reference} mean?`,
     pro: "Pro",
+    // Prompt 51: the sheet's two other actions. "Read the whole chapter" is the verse of the day's alone; "Write about this
+    // verse" opens New Entry with the reference as its name, from any verse.
+    readChapter: "Read the whole chapter",
+    writeAbout: "Write about this verse",
+    // The verse of the day (prompt 51): the card under the Bible home's hero. The verse and its reference are the server's.
+    verseOfDay: {
+      eyebrow: "Verse of the day",
+      // The headline of the picture Share sends.
+      pictureHeadline: "Verse of the day",
+      listen: "Listen to the verse of the day",
+      pause: "Pause the verse of the day",
+      share: "Share the verse of the day",
+      more: "More for this verse",
+      offline: "Connect to the internet to read today’s verse.",
+      unavailable: "We couldn’t open today’s verse.",
+      retry: "Try again",
+      // Toasts, when Listen cannot play.
+      audioUnavailable: "This verse can’t be read aloud right now.",
+      audioOffline: "Connect to the internet to hear this verse.",
+    },
     a11y: {
       pickerHint: "Opens the books and chapters",
       findBook: "Find a book by its name",

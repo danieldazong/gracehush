@@ -741,6 +741,8 @@ const view = (store) => {
         "src/services/recorder.ts",
         // Step 39: a live talk stops the bed (and the preview) before the microphone opens.
         "src/services/talkAudio.ts",
+        // Prompt 51: the verse of the day read aloud stops the bed and the preview before it plays.
+        "src/services/verseAudio.ts",
         "src/store/playerStore.ts",
       ]);
     });

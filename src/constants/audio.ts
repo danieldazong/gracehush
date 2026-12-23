@@ -116,3 +116,9 @@ export const MIN_READING_PART_BYTES = 1_024;
 // A part's download that failed (a dropped connection, most often) is tried once more after this wait, while the phone is
 // still online (services/readingPlayer.ts).
 export const READING_DOWNLOAD_RETRY_MS = 1_500;
+
+// ---- The verse of the day read aloud (prompt 51)
+
+// Today's verse, in the translation it is shown in, is the one file of this cache folder (services/verseAudio.ts); deleted at
+// sign-out.
+export const VERSE_AUDIO_FOLDER = "verse";

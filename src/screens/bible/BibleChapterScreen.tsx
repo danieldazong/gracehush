@@ -40,7 +40,7 @@ function placeIn(params: RootStackParamList["BibleChapter"]): ChapterPlace | nul
 // The Bible, chapter by chapter (prompt 43; a screen pushed on the root stack since prompt 45, with a back
 // chevron and no tab bar). It opens the chapter a reflection sent ("Read the whole chapter", by its reference, with the passage
 // marked), otherwise the chapter in its params, otherwise the last chapter read, otherwise the books. The header's book and
-// chapter open the picker; a tapped verse offers "Ask Scholar about this". Every word of scripture comes from the server
+// chapter open the picker; a tapped verse offers "Ask Scholar about this" and "Write about this verse". Every word of scripture comes from the server
 // (read-bible) or from the chapters kept on the phone, which the server sent. No event says what anyone reads. One chevron: in
 // the picker's chapters it goes back to the books, in the books with a chapter open it goes back to the chapter, and otherwise
 // it closes the screen. Since prompt 43b a chip at the header's right end, shown while the server offers a choice, names the
@@ -201,7 +201,13 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
         </View>
       </View>
       {body}
-      <VerseSheet visible={sheet.visible} content={sheet.content} onClose={sheet.close} onAskScholar={sheet.askScholar} />
+      <VerseSheet
+        visible={sheet.visible}
+        content={sheet.content}
+        onClose={sheet.close}
+        onAskScholar={sheet.askScholar}
+        onWrite={sheet.writeAbout}
+      />
       <TranslationSheet
         visible={choosing}
         offered={offered}

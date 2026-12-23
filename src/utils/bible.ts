@@ -61,6 +61,27 @@ export function verseReference(bookId: string, chapter: number, verse: number): 
   return `${name} ${chapter}:${verse}`;
 }
 
+// A passage's reference as reflections write one: "Psalm 46:10", and a range with an en dash, "Philippians 4:6–7" (the verse of
+// the day, prompt 51). read-bible reads it back and marks its verses.
+export function passageReference(bookId: string, chapter: number, first: number, last: number): string {
+  const start = verseReference(bookId, chapter, first);
+  return last > first ? `${start}–${last}` : start;
+}
+
+// The words of a passage from its chapter's blocks, joined as the server joins a passage's: a line of poetry keeps its own line
+// and prose runs on. Null when a verse of it is not there: a passage is shown whole or not at all.
+export function passageText(blocks: readonly BibleBlock[], first: number, last: number): string | null {
+  let text = "";
+  let previousPoetic = false;
+  for (let number = first; number <= last; number += 1) {
+    const verse = blocks.find((block) => block.type === "verse" && block.number === number);
+    if (verse === undefined || verse.type !== "verse" || verse.text.trim() === "") return null;
+    text += number === first ? verse.text : `${previousPoetic || verse.poetic ? "\n" : " "}${verse.text}`;
+    previousPoetic = verse.poetic;
+  }
+  return text;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

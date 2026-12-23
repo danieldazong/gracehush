@@ -289,12 +289,13 @@ const bibleBlocks = (chapter, translation = "BSB") => {
 };
 const servedTranslation = (state, asked) => (state.bibleTranslations.includes(asked) ? asked : "BSB");
 function readBibleAnswer(state, body) {
+  const { bibleBlocks } = state;
   const translation = servedTranslation(state, body?.translation);
   const served = { translation, translations: [...state.bibleTranslations] };
   if (typeof body?.reference === "string") {
     return { bookId: "PHP", bookName: "Philippians", chapter: 4, chapters: 4, blocks: bibleBlocks(4, translation), highlight: { start: 6, end: 7 }, ...served };
   }
-  return { bookId: body.bookId, bookName: `Book ${body.bookId}`, chapter: body.chapter, chapters: 50, blocks: bibleBlocks(body.chapter, translation), highlight: null, ...served };
+  return { bookId: body.bookId, bookName: `Book ${body.bookId}`, chapter: body.chapter, chapters: 50, blocks: bibleBlocks(body.chapter, translation, body.bookId), highlight: null, ...served };
 }
 
 // Prompt 46: read-bible-audio's answer when a check queues none, shaped as the real function's: every reading is read in two
@@ -305,6 +306,19 @@ const READING_PARTS = 2;
 function readBibleAudioAnswer(state, body) {
   if (body.part > READING_PARTS) return fnError(404, "NOT_FOUND");
   const translation = servedTranslation(state, body.translation);
+  // Prompt 51: the verse of the day is one part, named by its place.
+  if (body.verseOfDay !== undefined) {
+    const { book, chapter, first, last } = body.verseOfDay;
+    return json(200, {
+      part: 1,
+      parts: 1,
+      url: `https://project.example/storage/v1/object/sign/bible-audio/google/${translation}-${book}-${chapter}-${first}-${last}.wav?token=t`,
+      durationMs: 20_000,
+      readingMs: 20_000,
+      voice: "google",
+      translation,
+    });
+  }
   return json(200, {
     part: body.part,
     parts: READING_PARTS,
@@ -408,6 +422,8 @@ function makeServer() {
     violations: [],
     // Prompt 43b: the translations read-bible and read-bible-audio serve: the four while the server's switch is on.
     bibleTranslations: [...BIBLE_TRANSLATIONS],
+    // Prompt 51: a chapter's blocks, (chapter, translation, bookId): a check that needs more than two verses gives its own.
+    bibleBlocks,
     tokens: { tokA: "user_a", tokB: "user_b" },
     offline: false,
     // A promise every request waits for: holds the network until a check releases it.
@@ -1437,9 +1453,12 @@ function makeServer() {
       if (name === "read-bible-audio") {
         // Prompt 46: the app names a part of a reading by its place in the plan (the plan, the day, the position and the part),
         // never by a range, and nothing else.
-        // Since prompt 43b always with the translation to read it in, one of the four.
+        // Since prompt 43b always with the translation to read it in, one of the four. Prompt 51: or the verse of the day by its
+        // place alone, never a date.
         const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
-        if (keys !== "day,part,planId,position,translation") state.violations.push(`read-bible-audio was sent "${keys}"`);
+        const verseKeys = Object.keys(body?.verseOfDay ?? {}).sort().join(",");
+        const asksVerse = keys === "translation,verseOfDay" && verseKeys === "book,chapter,first,last";
+        if (keys !== "day,part,planId,position,translation" && !asksVerse) state.violations.push(`read-bible-audio was sent "${keys}" "${verseKeys}"`);
         if (!BIBLE_TRANSLATIONS.includes(body?.translation)) state.violations.push("read-bible-audio was sent an unknown translation");
         return readBibleAudioAnswer(state, body);
       }
@@ -1524,6 +1543,7 @@ function makeLiveWorld({
   aiPermission = "fake",
   scholarPlayer = "fake",
   readingPlayer = "fake",
+  verseAudio = "fake",
   pushRegistration = "fake",
   groupFacts = "fake",
 } = {}) {
@@ -1637,6 +1657,12 @@ function makeLiveWorld({
       stopReadings: () => void (readingAudio.stops += 1),
       clearReadingAudio: async () => void (readingAudio.clears += 1),
     };
+  }
+  // Prompt 51: the verse of the day's voice needs expo-audio and expo-file-system too. Sign-out clears its file: a stand-in counts
+  // that (supabase/tests/verse-of-day/app.cjs runs the real service with verseAudio: "real" and fakes of its own).
+  const verseAudioCalls = { clears: 0 };
+  if (verseAudio === "fake") {
+    fakes["@/services/verseAudio"] = { __esModule: true, clearVerseAudio: () => void (verseAudioCalls.clears += 1) };
   }
   // Step 39: the live talk's own sound (the players, the keep-awake tag and the playback mode) needs expo-audio and
   // expo-keep-awake. A stand-in records the calls in order; the talk service itself is real.
@@ -1765,6 +1791,7 @@ function makeLiveWorld({
     hapticsCalls,
     scholarAudio,
     readingAudio,
+    verseAudioCalls,
     talkAudio,
     trialReminderCalls,
     readingReminderCalls,

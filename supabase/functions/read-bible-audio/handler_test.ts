@@ -435,3 +435,131 @@ Deno.test(
     assertEquals([world.ttsCalls.length, world.bibleAudioUploads.length], [0, 0]);
   }),
 );
+
+// ---- the verse of the day (prompt 51)
+
+const JOHN_3_16 = { verseOfDay: { book: "JHN", chapter: 3, first: 16, last: 16 } };
+const PHILIPPIANS_4_6 = { verseOfDay: { book: "PHP", chapter: 4, first: 6, last: 7 } };
+const nothingDone = (world: World) => [
+  world.planDownloads.length,
+  world.bibleCalls.length,
+  world.ttsCalls.length,
+  world.bibleAudioUploads.length,
+  world.signs.length,
+];
+
+Deno.test(
+  "the verse of the day is made once and kept: its name, a pause and its verses in one part; the next ask, from another account on another instance, signs the same file without speech",
+  flow(async (world, handle) => {
+    const parts = buildReadingScript(blocksOf("PHP_4", "PHP", 4), { book: "PHP", chapter: 4, verses: [6, 7] });
+    assert(parts !== null && parts.length === 1, "one part");
+    assert(parts[0].startsWith("Philippians chapter 4, verses 6 through 7. [pause short] "), parts[0].slice(0, 60));
+    const body = await answer(await listen(world, handle, PHILIPPIANS_4_6));
+    assertEquals([body.part, body.parts, body.voice, body.translation], [1, 1, "google", "BSB"]);
+    assertEquals([body.durationMs, body.readingMs], [FIXTURE_WAV_MS, FIXTURE_WAV_MS]);
+    assert(body.url.includes(`/object/sign/${AUDIO_BUCKET}/google/PHP/4/6-7/1-`), body.url);
+    assertEquals(world.ttsCalls.map(markupOf), parts);
+    assertEquals(lastLog(world).reason, "made");
+    const again = await answer(await listen(world, newHandle(), PHILIPPIANS_4_6, { sub: "user_other" }));
+    assertEquals(again, body);
+    assertEquals([world.ttsCalls.length, world.bibleAudioUploads.length, lastLog(world).reason], [1, 1, "found"]);
+    assertEquals([world.planDownloads.length, restCalls(world), world.geminiCalls.length], [0, 0, 0]);
+    // A single verse is named as one.
+    await listen(world, handle, JOHN_3_16);
+    assert(markupOf(world.ttsCalls[1]).startsWith("John chapter 3, verse 16. [pause short] "));
+  }),
+);
+
+Deno.test(
+  "the verse of the day in the KJV is read from the KJV into a file of its own, and the answer says KJV; with the translations' switch off the same ask is served in the BSB",
+  flow(async (world, handle) => {
+    const off = await answer(await listen(world, handle, { ...JOHN_3_16, translation: "KJV" }));
+    assertEquals(off.translation, "BSB");
+    bibleTranslationsOn();
+    const kjv = await answer(await listen(world, handle, { ...JOHN_3_16, translation: "KJV" }));
+    assertEquals([kjv.part, kjv.parts, kjv.translation], [1, 1, "KJV"]);
+    const place = { book: "JHN" as const, chapter: 3, verses: [16, 16] as [number, number] };
+    assertEquals(world.ttsCalls.map(markupOf), [
+      ...buildReadingScript(blocksOf("JHN_3", "JHN", 3), place)!,
+      ...buildReadingScript(blocksOf("KJV/JHN_3", "JHN", 3, "eng_kjv"), place)!,
+    ]);
+    const paths = world.bibleAudioUploads.map((upload) => upload.path);
+    assert(paths.every((path) => /^google\/JHN\/3\/16-16\/1-[0-9a-f]{16}\.wav$/.test(path)), paths.join());
+    assertEquals(new Set(paths).size, 2, "each translation is its own file");
+  }),
+);
+
+Deno.test(
+  "a passage outside the calendar is NOT_FOUND, with no read of the store and no word spoken: another verse, a longer range, a book there is not",
+  flow(async (world, handle) => {
+    for (
+      const place of [
+        { book: "JHN", chapter: 3, first: 18, last: 18 },
+        { book: "JHN", chapter: 3, first: 16, last: 18 },
+        { book: "PHP", chapter: 4, first: 6, last: 6 },
+        { book: "PSA", chapter: 23, first: 1, last: 6 },
+        { book: "jhn", chapter: 3, first: 16, last: 16 },
+        { book: "XYZ", chapter: 1, first: 1, last: 1 },
+      ]
+    ) {
+      await refused(await listen(world, handle, { verseOfDay: place }), 404, "NOT_FOUND", JSON.stringify(place));
+      assertEquals(lastLog(world).reason, "no_verse_of_day");
+    }
+    assertEquals(nothingDone(world), [0, 0, 0, 0, 0]);
+  }),
+);
+
+Deno.test(
+  "a body that mixes the two shapes, or a place that is not four plain values, is INVALID_REQUEST, and nothing is read",
+  flow(async (world, handle) => {
+    const { verseOfDay } = JOHN_3_16;
+    for (
+      const body of [
+        { ...PSALM, ...JOHN_3_16 },
+        { ...JOHN_3_16, part: 1 },
+        { ...JOHN_3_16, date: "2027-02-03" },
+        { ...JOHN_3_16, translation: "NIV" },
+        { ...JOHN_3_16, translation: null },
+        { verseOfDay: null },
+        { verseOfDay: "John 3:16" },
+        { verseOfDay: [verseOfDay] },
+        { verseOfDay: { ...verseOfDay, first: "16" } },
+        { verseOfDay: { ...verseOfDay, last: 15 } },
+        { verseOfDay: { ...verseOfDay, chapter: 0 } },
+        { verseOfDay: { ...verseOfDay, month: 2 } },
+        { verseOfDay: { book: "JHN", chapter: 3 } },
+      ]
+    ) {
+      await refused(await listen(world, handle, body), 400, "INVALID_REQUEST", JSON.stringify(body));
+    }
+    assertEquals(nothingDone(world), [0, 0, 0, 0, 0]);
+  }),
+);
+
+Deno.test(
+  "while the audio switch is off the verse of the day is AUDIO_OFF, and nothing is read or made",
+  flow(async (world, handle) => {
+    Deno.env.delete("BIBLE_AUDIO_ENABLED");
+    await refused(await listen(world, handle, JOHN_3_16), 503, "AUDIO_OFF");
+    assertEquals(nothingDone(world), [0, 0, 0, 0, 0]);
+  }),
+);
+
+Deno.test(
+  "the log says how the verse of the day went and never which verse: no book, chapter, verse, translation, path or word",
+  flow(async (world, handle) => {
+    bibleTranslationsOn();
+    await listen(world, handle, { ...JOHN_3_16, translation: "KJV" });
+    await listen(world, handle, { ...JOHN_3_16, translation: "KJV" });
+    await listen(world, handle, { verseOfDay: { book: "JHN", chapter: 3, first: 18, last: 18 } });
+    const lines = world.logs.map((line) => JSON.parse(line));
+    assertEquals(lines.map((line) => line.reason), ["made", "found", "no_verse_of_day"]);
+    for (const line of lines) {
+      assertEquals(Object.keys(line).sort(), Object.keys(blankLogLine({ requestId: "x", status: 200 })).sort());
+      const said = JSON.stringify({ ...line, requestId: "", user: "" });
+      for (const word of ["JHN", "John", "KJV", "google/", ".wav", "loved", "chapter"]) {
+        assert(!said.includes(word), `the log holds "${word}"`);
+      }
+    }
+  }),
+);

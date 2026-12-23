@@ -30,7 +30,7 @@ const BOTTOM_AIR = 36;
 
 // One day of a reading plan (prompt 45): the date, the day's title, and each reading with its tick and its passage from the
 // Bible as the server read it (the chapter, or the verses of a range with "Read the whole chapter" under it), in the person's
-// translation since prompt 43b, named under the title. A verse opens "Ask Scholar about this", as in the Bible. "Mark as
+// translation since prompt 43b, named under the title. A verse opens the verse sheet, as in the Bible. "Mark as
 // complete" ticks every reading; a finished plan's days are read only. Opening a day of a running plan makes it the plan opened
 // last (a finished plan's never does, prompt 49). Nothing here is sent anywhere but the ticks, which say a day and a position,
 // never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard to its end
@@ -186,7 +186,13 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         </View>
       </View>
       {body}
-      <VerseSheet visible={sheet.visible} content={sheet.content} onClose={sheet.close} onAskScholar={sheet.askScholar} />
+      <VerseSheet
+        visible={sheet.visible}
+        content={sheet.content}
+        onClose={sheet.close}
+        onAskScholar={sheet.askScholar}
+        onWrite={sheet.writeAbout}
+      />
     </SafeAreaView>
   );
 }

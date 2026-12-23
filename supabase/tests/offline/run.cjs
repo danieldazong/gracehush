@@ -1007,6 +1007,8 @@ async function accountChecks() {
       "@/services/scholarTalk": { __esModule: true, endLiveTalk: async () => void order.push("talk ended") },
       // Prompt 46: the day's readings stop and the parts downloaded to this phone go (expo-audio's playlist cannot load here).
       "@/services/readingPlayer": { __esModule: true, clearReadingAudio: async () => void order.push("reading audio") },
+      // Prompt 51: the verse of the day's voice stops and its file goes (expo-audio and expo-file-system cannot load here).
+      "@/services/verseAudio": { __esModule: true, clearVerseAudio: () => void order.push("verse audio") },
     };
     const mod = makeWorld2(w, extra);
     const database = mod.use("@/db/database");
@@ -1051,6 +1053,7 @@ async function accountChecks() {
       `the day's readings stop and their parts go after the devotional's files: ${order.join(" > ")}`,
     );
     assert.equal(order.filter((step) => step === "reading audio").length, 1, "the readings' parts go once");
+    assert.equal(order.filter((step) => step === "verse audio").length, 1, "the verse of the day's file goes once");
     assert.equal(order.filter((step) => step === "affirmations").length, 1, "the affirmation notifications are cleared once");
     assert.equal(order.filter((step) => step === "trial reminder").length, 1, "the trial reminder is cleared once");
     assert.equal(order.filter((step) => step === "reading reminder").length, 1, "the reading reminder is cleared once");

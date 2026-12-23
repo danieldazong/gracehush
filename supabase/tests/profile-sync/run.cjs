@@ -663,6 +663,8 @@ const row = ({
     fakes["@/services/scholarTalk"] = { endLiveTalk: async () => void calls.talksEnded++ };
     // Prompt 46: signOutCleanup stops the day's readings and deletes their parts (expo-audio's playlist cannot load in Node).
     fakes["@/services/readingPlayer"] = { stopReadings: () => undefined, clearReadingAudio: async () => undefined };
+    // Prompt 51: the same for the verse of the day's voice.
+    fakes["@/services/verseAudio"] = { clearVerseAudio: () => undefined };
     // Prompt 47: signOutCleanup forgets the reading groups held in memory and a waiting invitation (the repository loads the
     // functions and the reading plans' data, which these checks are not about).
     fakes["@/data/groupRepository"] = { forgetGroupMemory: () => void calls.groupsForgotten++ };
@@ -1320,6 +1322,8 @@ const row = ({
         "@/services/scholarTalk": { endLiveTalk: async () => undefined },
         "@/services/wordCardShare": { deleteWordPictures: () => undefined },
         "@/services/readingPlayer": { stopReadings: () => undefined, clearReadingAudio: async () => undefined },
+        // Prompt 51: the same for the verse of the day's voice.
+        "@/services/verseAudio": { clearVerseAudio: () => undefined },
         "@/data/groupRepository": { forgetGroupMemory: () => undefined },
       },
     });

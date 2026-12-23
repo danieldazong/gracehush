@@ -4,6 +4,8 @@ import { useRef } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
+import { VerseSheet } from "@/components/bible/VerseSheet";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
@@ -12,11 +14,17 @@ import { JourneyRow } from "@/components/reading/JourneyRow";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
 import { HeroPill, ReadingHeroFrame, ReadingHeroLoading } from "@/components/reading/ReadingHeroFrame";
 import { ScreenHeader } from "@/components/ScreenHeader";
+import { ShareSheet } from "@/components/ShareSheet";
+import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { listenToDay, nextJourneys, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
+import { useVerseListen } from "@/hooks/useVerseListen";
+import { useVerseOfDay } from "@/hooks/useVerseOfDay";
+import { useVerseShare } from "@/hooks/useVerseShare";
+import { useVerseSheet } from "@/hooks/useVerseSheet";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { useBibleStore } from "@/store/bibleStore";
 import { useNoticeStore } from "@/store/noticeStore";
@@ -39,7 +47,7 @@ const BOTTOM_AIR = 36;
 // player is. A finished plan that leads is celebrated in the hero's place (prompt 49) until another plan leads; "Your reading
 // plans" lists the running plans, and the finished ones are a row away, on Earlier journeys. While reading groups are open
 // (prompt 47), "Join a group" sits under "Start a reading plan" in both places, even when three plans run, and a plan read with
-// a group says "With {group name}".
+// a group says "With {group name}". Under the hero, whatever it shows, is the verse of the day (prompt 51).
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   const plans = useReadingPlans();
   const { loading, journeys, lead, canStart, retryFile } = plans;
@@ -60,6 +68,13 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   const browseLabel = lastName === undefined || lastName === null || last === null
     ? copy.bible.pickerTitle
     : words.home.continueAt(copy.bible.place(lastName, last.chapter));
+  // The verse of the day: its words from the server, its voice, its picture and its sheet.
+  const { state: verseState, retry: retryVerse } = useVerseOfDay();
+  const verse = verseState.status === "ready" ? verseState.verse : null;
+  const listen = useVerseListen(verse);
+  const share = useVerseShare(verse);
+  const sheet = useVerseSheet();
+
   const startPlan = () => navigation.navigate("ReadingPlanStart");
   const openEarlier = () => navigation.navigate("ReadingHistory");
   const running = journeys.filter((view) => !view.finished);
@@ -129,6 +144,17 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
             />
           ) : null}
           {hero}
+          <VerseOfDayCard
+            state={verseState}
+            onRetry={retryVerse}
+            listening={listen.listening}
+            onListen={listen.toggle}
+            onShare={share.share}
+            sharing={share.preparing}
+            onMore={() => {
+              if (verse !== null) sheet.openPassage(verse.place);
+            }}
+          />
           {journeys.length > 0 ? (
             <View className="gap-3">
               <Text accessibilityRole="header" className="text-section text-plum-deep">
@@ -177,6 +203,16 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
           </View>
         </View>
       </ScrollView>
+      <Toast message={listen.notice.message} visible={listen.notice.visible} tone="note" />
+      <VerseSheet
+        visible={sheet.visible}
+        content={sheet.content}
+        onClose={sheet.close}
+        onReadChapter={sheet.readChapter}
+        onAskScholar={sheet.askScholar}
+        onWrite={sheet.writeAbout}
+      />
+      <ShareSheet text={share.panel.text} whatsApp={share.panel.whatsApp} onClose={share.panel.close} />
     </SafeAreaView>
   );
 }

@@ -22,6 +22,7 @@ import { isSyncEngineStarted, startSyncEngine, stopSyncEngine } from "@/services
 import { clearReadingAudio } from "@/services/readingPlayer";
 import { clearReadingReminder } from "@/services/readingReminder";
 import { clearTrialReminder } from "@/services/trialReminder";
+import { clearVerseAudio } from "@/services/verseAudio";
 import { deleteWordPictures } from "@/services/wordCardShare";
 import { useBibleStore } from "@/store/bibleStore";
 import { useOnboardingStore } from "@/store/onboardingStore";
@@ -142,6 +143,8 @@ export async function signOutCleanup(): Promise<void> {
   // The day's readings (prompt 46): the voice stops, the playlist is released with its lock-screen card, and the parts
   // downloaded to this phone go. Which readings a person listens to is theirs.
   await clearReadingAudio();
+  // The verse of the day's own file (prompt 51), and its voice.
+  clearVerseAudio();
   // Scholar (step 38): its voice stops and the parts it read are deleted, and the turn in flight and the uploads this session
   // remembers go with the session. Conversations themselves live on the server and nothing of them is kept on the phone.
   clearScholarAudio();

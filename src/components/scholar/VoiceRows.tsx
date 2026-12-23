@@ -27,7 +27,7 @@ const icons = {
 } satisfies Record<string, SymbolViewProps["name"]>;
 
 const voiceCopy = copy.scholarVoice;
-const previews = new Set<number>(Object.values(scholarVoicePreviews));
+const previews: ReadonlySet<number | string> = new Set(Object.values(scholarVoicePreviews));
 
 type VoiceRowsProps = {
   selected: ScholarVoiceKey;
