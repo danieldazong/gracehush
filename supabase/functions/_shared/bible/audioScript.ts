@@ -33,13 +33,22 @@ export function spokenReadingName(place: ReadingPlace): string {
   return `${spokenReference({ bookId: place.book, chapter: place.chapter, verseStart, verseEnd })}.`;
 }
 
+// Where a range of verses ends. The World English Bible prints Romans 16:25–27 at the end of Romans 14, as verses 24 to 26, and
+// three Balanced plans read that chapter in parts that end at 23: such a part goes on to the chapter's end, as the checklist shows
+// it (src/utils/planPassage.ts; supabase/tests/reading-plans/short.cjs holds the two equal). In the other three translations the
+// chapter ends at 23.
+export function readingEnd(book: string, chapter: number, last: number): number {
+  return book === "ROM" && chapter === 14 && last === 23 ? Infinity : last;
+}
+
 // The reading's verses, in order and cleaned: the chapter's for a whole chapter, those of the range for a range. A verse with
 // nothing left to read is skipped.
 export function readingVerses(blocks: readonly BibleBlock[], place: ReadingPlace): string[] {
   const verses: string[] = [];
+  const [first, last] = place.verses ?? [0, Infinity];
+  const end = readingEnd(place.book, place.chapter, last);
   for (const block of blocks) {
-    if (block.type !== "verse") continue;
-    if (place.verses !== null && (block.number < place.verses[0] || block.number > place.verses[1])) continue;
+    if (block.type !== "verse" || block.number < first || block.number > end) continue;
     const text = cleanScripture(block.text);
     if (text !== "") verses.push(text);
   }

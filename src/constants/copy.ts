@@ -1,4 +1,6 @@
+import type { ShortPlanId } from "@/constants/readingPlans";
 import type { AmbientSound, BibleTranslation, OutboxStatus, PlaybackError, PlaybackRate, TimeSlot } from "@/types";
+import type { CoverWords } from "@/utils/coverLayout";
 
 // "1 day", "7 days". The paywall's trial lines and disclosures share it.
 const daysLabel = (days: number) => (days === 1 ? "1 day" : `${days} days`);
@@ -1281,13 +1283,14 @@ export const copy = {
       todaysReading: "Today’s reading",
       readToday: "Read today’s Scripture",
       yourPlans: "Your reading plans",
-      startPlan: "Start a reading plan",
+      // Prompt 54: the invitation's button, in place of "Start a reading plan".
+      findPlan: "Find a plan",
       threePlans: "You can follow up to three plans at a time.",
       browse: "Browse the Bible",
       continueAt: (chapter: string) => `Continue at ${chapter}`,
-      inviteTitle: "Read the whole Bible, a little each day",
-      inviteBody: "Choose a pace and an order. GraceHush brings you each day’s passages.",
-      // Prompt 47: under "Start a reading plan", while reading groups are open.
+      inviteTitle: "Begin with a few minutes a day",
+      inviteBody: "Short plans on what you carry, or the whole Bible at your pace.",
+      // Prompt 47: under the invitation's button and at the end of the plans, while reading groups are open.
       joinGroup: "Join a group",
     },
     // The hero's and a day's states.
@@ -1295,6 +1298,8 @@ export const copy = {
       rest: "No new reading today.",
       notYet: (date: string, title: string) => `Your plan begins on ${date} with ${title}.`,
       done: "You’ve read today’s passages.",
+      // A short plan (prompt 54): under the line above, once today's day is finished. The next day never opens by itself.
+      nextReady: (day: number) => `Day ${day} is ready when you are.`,
       openPlan: "Open your plan",
       offlinePlan: "Connect to the internet to load this plan.",
       // Beyond the prompt's list: the server answered, and not with the plan (its file is missing or did not pass its checks).
@@ -1360,6 +1365,8 @@ export const copy = {
       // The first of the readings: today's card, under this eyebrow.
       today: "Today",
       showAll: "Show all earlier readings",
+      // A short plan's page (prompt 54) lists every day in place of the earlier readings.
+      allDays: "All the days",
       about: "About this plan",
       stop: "Stop this plan",
       stopTitle: (name: string) => `Stop ${name}?`,
@@ -1394,8 +1401,12 @@ export const copy = {
       dates: (start: string, finish: string) => `From ${start} to ${finish}.`,
       again: "Begin the next journey",
       againHint: "Opens the start of a new journey on this plan",
+      // A short plan's finish is quiet (prompt 54, Decision 12): what was read, and no numbers.
+      shortTitle: (days: number) => `All ${days} days read.`,
+      shortAgain: "Read it again",
+      shortAgainHint: "Opens the plan",
       another: "Choose another plan",
-      anotherHint: "Opens the reading plans",
+      anotherHint: "Opens Find a plan",
       glance: "Your journey at a glance",
       labels: { days: "days read", books: "books", chapters: "chapters" },
       tile: (number: string, label: string) => `${number} ${label}`,
@@ -1426,6 +1437,84 @@ export const copy = {
       // The reminder's switch when notifications are off for GraceHush: the whole line opens the phone's Settings.
       allowNotifications: "Allow notifications for GraceHush in Settings.",
     },
+    // Find a plan (prompt 54): the shelf on the Bible home, the Find screen and a short plan's page before it starts. The titles and
+    // the sentences are GraceHush's own words, for the lead's approval; a plan without them does not compile. A title never leaves
+    // the app: no notification, lock screen, event or log says what a short plan is about. `cover` is what the plan's cover says
+    // (2026-12-23, PlanCover): its title again, the word the plan leads to in large letters and the rest small above it; a book's
+    // says what the book is, and two seasons' how many days they have.
+    find: {
+      title: "Find a plan",
+      seeAll: "See all",
+      groups: {
+        all: "All",
+        saved: "Saved",
+        feelings: "What you carry",
+        life: "Your life",
+        faith: "Faith",
+        books: "Books of the Bible",
+        seasons: "Seasons",
+      },
+      wholeBible: {
+        title: "The whole Bible",
+        body: "Your pace, from 6 months to 4 years",
+        cover: { above: "The whole", word: "Bible" },
+      },
+      days: (n: number) => `${n} days`,
+      minutes: (n: number) => (n === 1 ? "about a minute a day" : `about ${n} minutes a day`),
+      start: "Start this plan",
+      save: "Save for later",
+      saved: "Saved",
+      theDays: "The days",
+      day: (n: number) => `Day ${n}`,
+      a11y: {
+        loading: "Loading",
+        seeAll: "See all plans",
+        seeGroup: (group: string) => `See all, ${group}`,
+        card: (title: string, line: string, saved: boolean) => `${title}, ${line}${saved ? ", saved" : ""}`,
+        filter: (name: string, chosen: boolean) => `${name}${chosen ? ", chosen" : ""}`,
+        saveHint: "Keeps this plan on the Bible tab until you start it",
+        unsaveHint: "Takes this plan off your saved plans",
+        startHint: "Begins the plan today",
+        day: (day: string, title: string, passages: string, read: boolean) =>
+          `${day}, ${title}, ${passages}${read ? ", read" : ""}`,
+      },
+      plans: {
+        "short-01": { title: "Worry and peace", body: "Seven days for a mind that will not settle.", cover: { above: "Worry and", word: "Peace" } },
+        "short-02": { title: "Grief and comfort", body: "Seven gentle days for a heart that is missing someone.", cover: { above: "Grief and", word: "Comfort" } },
+        "short-03": { title: "Lonely and loved", body: "Five days for when it feels like nobody sees you.", cover: { above: "Lonely and", word: "Loved" } },
+        "short-04": { title: "Fear and courage", body: "Seven days for the thing you are afraid of.", cover: { above: "Fear and", word: "Courage" } },
+        "short-05": { title: "Anger and forgiveness", body: "Seven days for when you are hurt and angry. Forgiving someone never means staying where they hurt you.", cover: { above: "Anger and", word: "Forgiveness" } },
+        "short-06": { title: "Tired and rest", body: "Five days to put something down.", cover: { above: "Tired and", word: "Rest" } },
+        "short-07": { title: "Waiting on God", body: "Seven days for when the answer is slow.", cover: { word: "Waiting\non God" } },
+        "short-08": { title: "Doubt and faith", body: "Seven days for honest questions.", cover: { above: "Doubt and", word: "Faith" } },
+        "short-09": { title: "Shame and grace", body: "Five days for what makes you want to hide.", cover: { above: "Shame and", word: "Grace" } },
+        "short-10": { title: "Thankful", body: "Seven days to notice what is good.", cover: { word: "Thankful" } },
+        "short-11": { title: "Marriage", body: "Seven days for the two of you.", cover: { word: "Marriage" } },
+        "short-12": { title: "Raising children", body: "Seven days for the people who raise them.", cover: { above: "Raising", word: "Children" } },
+        "short-13": { title: "Work and calling", body: "Five days for the work in front of you.", cover: { above: "Work and", word: "Calling" } },
+        "short-14": { title: "Friendship", body: "Five days for the people beside you.", cover: { word: "Friendship" } },
+        "short-15": { title: "Money and enough", body: "Five days for when it does not seem to stretch.", cover: { above: "Money and", word: "Enough" } },
+        "short-16": { title: "Making a decision", body: "Five days for a choice you have to make.", cover: { above: "Making a", word: "Decision" } },
+        "short-17": { title: "New to faith", body: "Your first ten days with Jesus.", cover: { word: "New to\nfaith" } },
+        "short-18": { title: "Who Jesus is", body: "Seven days to meet Him.", cover: { above: "Who", word: "Jesus is" } },
+        "short-19": { title: "Learning to pray", body: "Seven days to start talking with God.", cover: { above: "Learning to", word: "Pray" } },
+        "short-20": { title: "Hearing God", body: "Five quiet days to listen.", cover: { word: "Hearing\nGod" } },
+        "short-21": { title: "The Holy Spirit", body: "Seven days with the Helper Jesus promised.", cover: { above: "The Holy", word: "Spirit" } },
+        "short-22": { title: "John", body: "The life of Jesus, a chapter a day.", cover: { above: "The Gospel of", word: "John" } },
+        "short-23": { title: "Philippians", body: "Paul’s glad letter from prison, to friends he hopes to see again.", cover: { above: "The letter to the", word: "Philippians" } },
+        "short-24": { title: "James", body: "Faith you can see, in five days.", cover: { above: "The letter of", word: "James" } },
+        "short-25": { title: "Ruth", body: "A story of loss and kindness, in four days.", cover: { above: "The book of", word: "Ruth" } },
+        "short-26": { title: "Ephesians", body: "Who God says you are, in six days. Loving someone never means letting them hurt you.", cover: { above: "The letter to the", word: "Ephesians" } },
+        "short-27": { title: "The Sermon on the Mount", body: "Seven short parts of Jesus’ best-known teaching. Loving an enemy never means staying where they hurt you.", cover: { above: "The Sermon on the", word: "Mount" } },
+        "short-28": { title: "Psalms for hard days", body: "Fourteen prayers for when it is all too much.", cover: { word: "Psalms for\nhard days" } },
+        "short-29": { title: "Advent", body: "Twenty-four days of waiting, from an old promise to the manger.", cover: { word: "Advent" } },
+        "short-30": { title: "Christmas", body: "Twelve days with the child who came for us.", cover: { above: "Twelve days of", word: "Christmas" } },
+        "short-31": { title: "New year", body: "Seven days to begin again.", cover: { word: "New year" } },
+        "short-32": { title: "Lent", body: "Forty days on the road with Jesus, most of them in Luke.", cover: { above: "Forty days of", word: "Lent" } },
+        "short-33": { title: "Holy Week", body: "From Palm Sunday to Easter, one day at a time.", cover: { word: "Holy Week" } },
+        "short-34": { title: "Easter", body: "Seven days with the risen Jesus.", cover: { word: "Easter" } },
+      } satisfies Record<ShortPlanId, { title: string; body: string; cover: CoverWords }>,
+    },
     // Listening to the day's readings (prompt 46): the cards' round play button (it says the title), the player on a day's
     // screen and its states.
     listen: {
@@ -1436,7 +1525,7 @@ export const copy = {
       off: "Listening isn’t available right now.",
       ticks: "Listening to a reading to the end ticks it too.",
       speed: (rate: number) => `${rate}×`,
-      // The lock screen's second line: the app's name and the plan's.
+      // The lock screen's second line: the app's name and the plan's, or a short plan's day alone ("Day 3 of 7", prompt 54).
       lockScreen: (plan: string) => `GraceHush • ${plan}`,
     },
     a11y: {

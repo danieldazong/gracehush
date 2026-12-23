@@ -10,7 +10,7 @@ import { ReadingHeroFrame } from "@/components/reading/ReadingHeroFrame";
 import { orderBanner } from "@/components/reading/ReadingPicture";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { planById } from "@/constants/readingPlans";
+import { calendarPlanById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { readSharing, setSharing } from "@/data/groupRepository";
 import { useMyGroups } from "@/hooks/useReadingGroups";
@@ -46,7 +46,7 @@ export function GroupSharingScreen({ navigation, route }: RootStackScreenProps<"
   const insets = useSafeAreaInsets();
   const canSend = useOfflineStore(selectCanSend);
   const group = useMyGroups().get(groupId) ?? null;
-  const plan = group === null ? null : planById(group.planId);
+  const plan = group === null ? null : calendarPlanById(group.planId);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [values, setValues] = useState<ReadingGroupSharingResponse | null>(null);
   // The switches whose write is on its way: one write at a time per switch.

@@ -7,14 +7,16 @@ import { getDb } from "@/db/database";
 // taken back while the tick was being sent goes next, as an untick. A change of a journey waits for the journey's own start, so
 // a tick never reaches the server before the journey it belongs to; a stop takes the journey's other waiting changes with it.
 // Since version 9 (prompt 47) a start can also wait for another journey's finish (after_journey_id): the next journey of a group
-// journey's finish starts behind it, because the server allows one unfinished journey of a plan. Plan ids, days and dates only:
+// journey's finish starts behind it, because the server allows one unfinished journey of a plan. Since version 11 (prompt 54) the
+// table has no list of kinds and a change may have no journey: a plan saved for later, or taken off, is one row per plan
+// ("bookmark:{planId}"), held behind nothing. Plan ids, days and dates only:
 // nothing sealed. The sync engine sends due rows before the prayer changes and the outbox, and
 // never holds them for the AI permission: they go to no AI (services/syncEngine.ts).
 
-export type ReadingChangeKind = "start" | "finish" | "stop" | "tick" | "untick";
+export type ReadingChangeKind = "start" | "finish" | "stop" | "tick" | "untick" | "bookmark";
 
 // What a change carries besides its key: a start's plan and first day (and its group and year one, prompt 47), a finish's time,
-// a tick's time. A stop and an untick carry nothing.
+// a tick's time, a bookmark's plan and whether it is saved. A stop and an untick carry nothing.
 export type ReadingChangeValue = {
   planId?: string;
   startsOn?: string;
@@ -22,11 +24,13 @@ export type ReadingChangeValue = {
   yearOne?: number;
   finishedAt?: string;
   readAt?: string;
+  saved?: boolean;
 };
 
 export type PendingReadingChange = {
   key: string;
-  journeyId: string;
+  // Null for a change that has no journey (a bookmark).
+  journeyId: string | null;
   kind: ReadingChangeKind;
   day: number | null;
   position: number | null;
@@ -43,7 +47,7 @@ const PAUSED = "UNAUTHORIZED";
 
 type Row = {
   key: string;
-  journey_id: string;
+  journey_id: string | null;
   kind: ReadingChangeKind;
   day: number | null;
   position: number | null;
@@ -68,6 +72,7 @@ export const journeyKey = (journeyId: string): string => `journey:${journeyId}`;
 export const finishKey = (journeyId: string): string => `finish:${journeyId}`;
 export const tickKey = (journeyId: string, day: number, position: number): string =>
   `tick:${journeyId}:${day}:${position}`;
+export const bookmarkKey = (planId: string): string => `bookmark:${planId}`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -84,6 +89,7 @@ function readValue(json: string): ReadingChangeValue {
     if (typeof parsed.yearOne === "number" && Number.isInteger(parsed.yearOne)) value.yearOne = parsed.yearOne;
     if (typeof parsed.finishedAt === "string") value.finishedAt = parsed.finishedAt;
     if (typeof parsed.readAt === "string") value.readAt = parsed.readAt;
+    if (typeof parsed.saved === "boolean") value.saved = parsed.saved;
     return value;
   } catch {
     return {};
@@ -113,7 +119,7 @@ function serial<T>(task: () => Promise<T>): Promise<T> {
 
 async function upsert(
   key: string,
-  journeyId: string,
+  journeyId: string | null,
   kind: ReadingChangeKind,
   day: number | null,
   position: number | null,
@@ -184,6 +190,11 @@ export function enqueueTick(
 
 export function enqueueUntick(journeyId: string, day: number, position: number, now: number = Date.now()): Promise<void> {
   return serial(() => upsert(tickKey(journeyId, day, position), journeyId, "untick", day, position, {}, now));
+}
+
+// A plan saved for later, or taken off again (prompt 54): one row per plan, so saved and taken off while offline is one request.
+export function enqueueBookmark(planId: string, saved: boolean, now: number = Date.now()): Promise<void> {
+  return serial(() => upsert(bookmarkKey(planId), null, "bookmark", null, null, { planId, saved }, now));
 }
 
 // The change that has waited longest among the ones that are due: not paused, and not a change of a journey whose start still

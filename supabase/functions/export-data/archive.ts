@@ -47,12 +47,16 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // Prompt 43b: each entry carries `scripture_translation` and each affirmation `verse_translation` (and the profile
 // `bible_translation`), the translation its passage and verse are in; the Markdown names it beside each passage, verse and
 // Scholar card where "BSB" stood (a row or a card from before 1.6 is the BSB). Schema version 8.
+//
+// Prompt 54: each reading plan carries `plan`, its name, because a short plan's id ("short-02") tells the person nothing; and
+// `planBookmarks` holds the plans they saved for later, oldest first, as the name, the id and when (in the Markdown, a list by
+// name). Schema version 9.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -216,8 +220,15 @@ export function buildJson(
   }));
   // Prompt 45: every reading plan, oldest first as read, with its ticks under it as their day, position and time.
   const readingPlans = data.readingPlans.map((row) => ({
+    plan: planName(row.plan_id),
     ...exportRow(row, options.included),
     ticks: row.ticks.map((tick) => ({ day: tick.day, position: tick.position, read_at: tick.read_at })),
+  }));
+  // Prompt 54: the plans saved for later, oldest first as read.
+  const planBookmarks = data.planBookmarks.map((row) => ({
+    plan: planName(row.plan_id),
+    plan_id: row.plan_id,
+    saved_at: row.created_at,
   }));
   // Prompt 47: every reading group the person is or was in, oldest first as read, with their own posts under it.
   const readingGroups = data.readingGroups.map((row) => ({
@@ -247,6 +258,7 @@ export function buildJson(
     entries,
     conversations,
     readingPlans,
+    planBookmarks,
     readingGroups,
     groupRequests,
   };
@@ -403,10 +415,12 @@ const SPAN_NAMES: Record<string, string> = {
   "4_years": "4 years",
 };
 
-// "Traditional order · 1 year", from the plan's place in the catalog; a plan the catalog no longer has keeps its id.
+// "Traditional order · 1 year", from the plan's place in the catalog, or a short plan's title; a plan the catalog no longer has
+// keeps its id.
 function planName(planId: unknown): string {
   const info = planInfo(String(planId));
   if (info === null) return String(planId);
+  if (info.kind === "short") return info.title;
   return `${ARRANGEMENT_NAMES[info.arrangement] ?? info.arrangement} · ${SPAN_NAMES[info.span] ?? info.span}`;
 }
 
@@ -431,6 +445,12 @@ function planSection(row: UserJourney, zone: string): string[] {
   const finished = momentOf(row.finished_at);
   if (finished !== null) out.push("", `Finished on ${longDay(finished, zone)}`);
   return out;
+}
+
+// One plan saved for later: its name, and the day it was saved.
+function bookmarkLine(row: UserRow, zone: string): string {
+  const saved = momentOf(row.created_at);
+  return `- ${planName(row.plan_id)}${saved === null ? "" : `, saved on ${longDay(saved, zone)}`}`;
 }
 
 // ---- reading groups (prompt 47) ----------------------------------------------------------------------------------------
@@ -493,6 +513,14 @@ export function buildMarkdown(data: UserData, options: { exportedAt: string; zon
     );
     for (const row of newest) lines.push("", ...planSection(row, options.zone));
   }
+  if (data.planBookmarks.length > 0) {
+    lines.push(
+      "",
+      "# Plans saved for later",
+      "",
+      ...[...data.planBookmarks].reverse().map((row) => bookmarkLine(row, options.zone)),
+    );
+  }
   if (data.readingGroups.length > 0) {
     lines.push("", "# Reading groups");
     const newest = [...data.readingGroups].sort((a, b) =>
@@ -528,6 +556,7 @@ export function buildReadme(options: {
     "- audio/devotionals: your spoken devotionals.",
     "- Scholar conversations: your conversations with Scholar, at the end of journal.md and in journal.json.",
     "- Reading plans: the Bible reading plans you follow and the readings you marked as read, at the end of journal.md and in journal.json.",
+    "- Plans saved for later: the reading plans you saved, and when, at the end of journal.md and in journal.json.",
     "- Reading groups: the reading groups you are or were in, the description of each group you lead, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
     "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
     "",

@@ -5,13 +5,28 @@ import type { PlanInfo } from "./catalog.ts";
 // A plan file (prompt 45) is checked before it is served, so a phone never receives a day it cannot show: the schema, the
 // plan's id, the day count against the catalog, the guide's calendar (day 1 is January 1, there is no February 29, a year
 // only in a multi-year plan), each reading's slot, label, book, chapter and verse range (within the chapter's last verse as
-// the file's own books table gives it), and that table against the server's list of the Bible's books. A fault is one
+// the file's own books table gives it), and that table against the server's list of the Bible's books. A short plan (prompt 54) is
+// read by its kind: its days in order, a title of our own words for each, one to three readings, and no date at all. A fault is one
 // short reason word for the log, never a label, a book or the plan's id. What passes is returned in the shape the app reads.
 
 export const PLAN_SCHEMA_VERSION = 1;
 export const MAX_READINGS_A_DAY = 31;
 export const MAX_LABEL_LENGTH = 80;
 const MAX_TITLE_LENGTH = 120;
+// A short plan's day.
+export const MAX_SHORT_READINGS = 3;
+export const MAX_DAY_TITLE = 40;
+// What only a calendar plan's day has: a short plan's day that carries one is not what it says it is.
+const CALENDAR_FIELDS = [
+  "year",
+  "month",
+  "day_of_month",
+  "date_label",
+  "era",
+  "second_slot",
+  "old_testament",
+  "second",
+];
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const SLOTS: readonly PlanSlot[] = ["old_testament", "new_testament", "psalms", "proverbs"];
 const SECOND_SLOTS: readonly PlanDay["secondSlot"][] = ["new_testament", "psalms", "proverbs"];
@@ -117,6 +132,29 @@ function readDay(raw: unknown, number: number, multiYear: boolean, verses: Map<s
   };
 }
 
+function readShortDay(raw: unknown, number: number, verses: Map<string, number[]>): PlanDay {
+  if (!isRecord(raw)) throw new Fault("days");
+  if (raw.day !== number) throw new Fault("day_order");
+  if (CALENDAR_FIELDS.some((field) => raw[field] !== undefined)) throw new Fault("date");
+  const summary = readText(raw.summary, "title", MAX_DAY_TITLE);
+  if (summary === null) throw new Fault("title");
+  if (!Array.isArray(raw.readings) || raw.readings.length === 0 || raw.readings.length > MAX_SHORT_READINGS) {
+    throw new Fault("readings");
+  }
+  return {
+    day: number,
+    year: null,
+    month: null,
+    dayOfMonth: null,
+    summary,
+    era: null,
+    secondSlot: null,
+    oldTestament: null,
+    second: null,
+    readings: raw.readings.map((reading) => readReading(reading, verses)),
+  };
+}
+
 // The eras of a chronological plan: names in the order they begin, each on a day of the plan, the first on day 1.
 function readEras(raw: unknown, totalDays: number): PlanEra[] | null {
   if (raw === undefined || raw === null) return null;
@@ -143,6 +181,11 @@ export function parsePlanFile(raw: unknown, expected: PlanInfo): PlanFileCheck {
     if (!Array.isArray(raw.days)) throw new Fault("days");
     if (raw.days.length !== expected.totalDays) throw new Fault("day_count");
     const verses = readBooks(raw.books);
+    if (expected.kind === "short") {
+      if (raw.eras !== undefined) throw new Fault("eras");
+      const days = raw.days.map((day, index) => readShortDay(day, index + 1, verses));
+      return { ok: true, plan: { totalDays: expected.totalDays, eras: null, days } };
+    }
     const multiYear = expected.totalDays > 365;
     const days = raw.days.map((day, index) => readDay(day, index + 1, multiYear, verses));
     const eras = readEras(raw.eras, expected.totalDays);

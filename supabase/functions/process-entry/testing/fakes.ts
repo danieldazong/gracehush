@@ -258,6 +258,8 @@ const COLUMNS: Record<string, string[]> = {
   // Prompt 45 (supabase/migrations/20261217130000_reading_plans.sql): a person's reading plans and their ticks.
   reading_journeys: ["id", "user_id", "plan_id", "starts_on", "created_at", "finished_at", "group_id", "year_one"],
   reading_progress: ["journey_id", "user_id", "day", "position", "read_at"],
+  // Prompt 54 (supabase/migrations/20261223180000_short_plans.sql): the plans saved for later.
+  plan_bookmarks: ["user_id", "plan_id", "created_at"],
   // Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): reading groups, as the migration shapes them.
   reading_groups: [
     "id",
@@ -517,6 +519,8 @@ export type World = {
   // with the account), and the private reading-plans bucket: the files by name, and every file read-plan asked for.
   journeys: Row[];
   readingTicks: Row[];
+  // Prompt 54: the plans a person saved for later (export-data reads them, delete-account deletes them, gone with the account).
+  planBookmarks: Row[];
   // Prompt 47: reading groups, their members, posts, hearts and reports, and the people's blocks. The five functions of the
   // migration (create_reading_group, join_reading_group, leave_reading_group, release_reading_groups and
   // bar_from_reading_groups) are served as PostgREST serves an RPC, with the migration's rules (groupRpc below).
@@ -839,6 +843,10 @@ function checkGroups(
     }
     if (inserting && world.groups.some((other) => other.id === row.id)) fail("23505", "reading_groups_pkey");
     if (!isUser(row.leader_id)) fail("23503", "reading_groups_leader_id_fkey");
+    // The trigger of prompt 54 comes before the foreign key: a group reads one of the fifteen.
+    if (PLAN_CATALOG.some((plan) => plan.id === row.plan_id && plan.kind === "short")) {
+      fail("23514", "reading_groups_plan");
+    }
     if (!PLAN_CATALOG.some((plan) => plan.id === row.plan_id)) fail("23503", "reading_groups_plan_id_fkey");
     // Prompt 50: private exactly when invitation only, and a description only on a discoverable group, 1 to 200 characters.
     if (!GROUP_VISIBILITIES.includes(String(row.visibility))) fail("23514", "reading_groups_visibility_check");
@@ -1036,7 +1044,8 @@ function dropGroups(world: World, groups: Row[]): void {
   for (const journey of world.journeys) if (gone.has(journey.group_id)) journey.group_id = null;
 }
 
-// A plan's calendar years, as the migration and src/utils/planCalendar.ts count them: 1 for the six-month and one-year plans.
+// A plan's calendar years, as the migration and src/utils/planCalendar.ts count them: 1 for the six-month and one-year plans, and
+// for a short plan, which has no year of its own.
 function planYears(planId: unknown): number {
   const plan = PLAN_CATALOG.find((candidate) => candidate.id === planId);
   return Math.max(1, Math.round((plan?.totalDays ?? 365) / 365));
@@ -1388,7 +1397,7 @@ function findGroups(world: World, user: unknown, args: Row): Row[] {
   }
   const listed = world.groups.filter((group) => {
     const plan = PLAN_CATALOG.find((candidate) => candidate.id === group.plan_id);
-    if (group.visibility !== "discoverable" || plan === undefined) return false;
+    if (group.visibility !== "discoverable" || plan?.kind !== "calendar") return false;
     if (arrangement !== null && plan.arrangement !== arrangement) return false;
     if (query !== null && !String(group.name).toLowerCase().includes(String(query).toLowerCase())) return false;
     if ((group.delisted_at ?? null) !== null || !mayListGroups(world, group.leader_id)) return false;
@@ -1929,6 +1938,8 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.journeys
     : table === "reading_progress"
     ? world.readingTicks
+    : table === "plan_bookmarks"
+    ? world.planBookmarks
     : table === "reading_groups"
     ? world.groups
     : table === "reading_group_members"
@@ -2215,6 +2226,7 @@ function rest(world: World, table: string, request: Recorded): Response {
           world.voiceSessions,
           world.journeys,
           world.readingTicks,
+          world.planBookmarks,
         ]
       ) {
         const kept = list.filter((row) => !gone.has(row.user_id));
@@ -2895,6 +2907,7 @@ export function installWorld(): World {
     voiceSessions: [],
     journeys: [],
     readingTicks: [],
+    planBookmarks: [],
     groups: [],
     groupMembers: [],
     groupPosts: [],

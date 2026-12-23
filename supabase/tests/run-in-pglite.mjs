@@ -57,6 +57,7 @@ const SHARING = migrations.find((name) => name.includes("group_sharing"));
 const DISCOVER = migrations.find((name) => name.includes("discoverable_groups"));
 const REPORTS = migrations.find((name) => name.includes("report_actions"));
 const BIBLE = migrations.find((name) => name.includes("bible_translations"));
+const SHORT = migrations.find((name) => name.includes("short_plans"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 const lf = (text) => text.replace(/\r\n/g, "\n");
@@ -245,6 +246,7 @@ for (const model of MODELS) {
             (select count(*) from public.scholar_free_use)::int as scholar_free_use,
             (select count(*) from public.reading_journeys)::int as reading_journeys,
             (select count(*) from public.reading_progress)::int as reading_progress,
+            (select count(*) from public.plan_bookmarks)::int as plan_bookmarks,
             (select count(*) from public.reading_groups)::int as reading_groups,
             (select count(*) from public.reading_group_members)::int as reading_group_members,
             (select count(*) from public.reading_group_posts)::int as reading_group_posts,
@@ -940,6 +942,32 @@ if (process.argv.includes("--negative")) {
     ["the app may write an affirmation's verse translation", "off", (sql) => sql + "\ngrant update (verse_translation) on public.daily_affirmations to authenticated;", [177], BIBLE],
     ["the Bible's text bucket is public", "off", (sql) => sql.replace("values ('bible-text', 'bible-text', false,", "values ('bible-text', 'bible-text', true,").replace("      public = false,", "      public = true,"), [178], BIBLE],
     ["a storage policy lets the app read the Bible's text", "off", (sql) => sql + "\ncreate policy bible_text_read_any on storage.objects for select to authenticated using (bucket_id = 'bible-text');", [178], BIBLE],
+    // Short plans and the plans saved for later (prompt 54, its own migration).
+    ["the catalog lacks one short plan", "off", (sql) => sql.replace("  ('short-33', 'short', 'days', 8),\n", ""), [106], SHORT],
+    ["a short plan may be any length", "off", (sql) => sql.replace("span = 'days' and total_days between 3 and 40", "span = 'days'"), [179], SHORT],
+    ["a short plan may have a year's span", "off", (sql) => sql.replace("then span = 'days' and total_days between 3 and 40", "then total_days between 3 and 40"), [179], SHORT],
+    ["a calendar plan may be any length", "off", (sql) => sql.replace("else span <> 'days' and total_days in (181, 365, 730, 1095, 1460) end", "else span <> 'days' end"), [179], SHORT],
+    ["a calendar plan may have the span of days", "off", (sql) => sql.replace("else span <> 'days' and total_days in", "else total_days in"), [179], SHORT],
+    ["a plan may have any arrangement", "off", (sql) => sql.replace("check (arrangement in ('traditional', 'chronological', 'balanced', 'short'));", "check (true);"), [179], SHORT],
+    ["a plan may have any span", "off", (sql) => sql.replace("check (span in ('6_months', '1_year', '2_years', '3_years', '4_years', 'days'));", "check (true);"), [179], SHORT],
+    ["a group may read a short plan (no trigger)", "off", dropLine(/create trigger reading_groups_plan_check\s+before insert or update of plan_id on public\.reading_groups\s+for each row execute function public\.reading_groups_plan_check\(\);/), [180], SHORT],
+    ["a group may be moved to a short plan (the trigger asks at the insert alone)", "off", (sql) => sql.replace("before insert or update of plan_id on public.reading_groups", "before insert on public.reading_groups"), [180], SHORT],
+    ["the trigger refuses an unknown plan as a short one", "off", (sql) => sql.replace("if exists (select 1 from public.reading_plans p where p.id = new.plan_id and p.arrangement = 'short') then", "if not exists (select 1 from public.reading_plans p where p.id = new.plan_id and p.arrangement <> 'short') then"), [180], SHORT],
+    ["the trigger refuses every plan", "off", (sql) => sql.replace(" and p.arrangement = 'short') then", ") then"), [180], SHORT],
+    ["a plan may be saved twice (no primary key)", "off", (sql) => sql.replace("  created_at timestamptz not null default now(),\n  primary key (user_id, plan_id)\n);\n\n-- 4.", "  created_at timestamptz not null default now()\n);\n\n-- 4."), [181], SHORT],
+    ["one person saves a plan and nobody else can (the key is the plan alone)", "off", (sql) => sql.replace("  primary key (user_id, plan_id)\n);\n\n-- 4.", "  primary key (plan_id)\n);\n\n-- 4."), [181], SHORT],
+    ["a plan the catalog lacks may be saved", "off", (sql) => sql.replace("  plan_id    text        not null references public.reading_plans (id),\n  created_at", "  plan_id    text        not null,\n  created_at"), [181], SHORT],
+    ["a person sees everyone's saved plans", "off", (sql) => sql.replace("create policy plan_bookmarks_select_own on public.plan_bookmarks\n  for select to authenticated\n  using (user_id = (select public.requesting_user_id()));", "create policy plan_bookmarks_select_own on public.plan_bookmarks\n  for select to authenticated\n  using (true);"), [181, 183], SHORT],
+    ["the delete policy on saved plans does not name the person", "off", (sql) => sql.replace("create policy plan_bookmarks_delete_own on public.plan_bookmarks\n  for delete to authenticated\n  using (user_id = (select public.requesting_user_id()));", "create policy plan_bookmarks_delete_own on public.plan_bookmarks\n  for delete to authenticated\n  using (true);"), [183], SHORT],
+    ["the insert policy on saved plans does not name the person", "off", (sql) => sql.replace("create policy plan_bookmarks_insert_own on public.plan_bookmarks\n  for insert to authenticated\n  with check (user_id = (select public.requesting_user_id()));", "create policy plan_bookmarks_insert_own on public.plan_bookmarks\n  for insert to authenticated\n  with check (true);"), [183], SHORT],
+    ["row level security off on the saved plans", "off", (sql) => sql.replace("alter table public.plan_bookmarks enable row level security;", "alter table public.plan_bookmarks disable row level security;"), [181, 183], SHORT],
+    ["the app may name the person of a saved plan", "off", (sql) => sql.replace("grant insert (plan_id) on public.plan_bookmarks to authenticated;", "grant insert (user_id, plan_id) on public.plan_bookmarks to authenticated;"), [182], SHORT],
+    ["the app may set the time of a saved plan", "off", (sql) => sql.replace("grant insert (plan_id) on public.plan_bookmarks to authenticated;", "grant insert (plan_id, created_at) on public.plan_bookmarks to authenticated;"), [182], SHORT],
+    ["the app may change a saved plan", "off", (sql) => sql + "\ngrant update on public.plan_bookmarks to authenticated;", [182], SHORT],
+    ["a visitor may read the saved plans", "off", (sql) => sql + "\ngrant select on public.plan_bookmarks to anon;", [182], SHORT],
+    ["ON: the saved plans keep the API roles' default grants", "on", dropLine("revoke all on public.plan_bookmarks from public, anon, authenticated;"), [182], SHORT],
+    ["the server may not read the saved plans", "off", dropLine("grant select, insert, update, delete on public.plan_bookmarks to service_role;"), [183], SHORT],
+    ["saved plans do not go with the account (no cascade)", "off", (sql) => sql.replace("references public.users_profile (id) on delete cascade,", "references public.users_profile (id),"), [183], SHORT],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],

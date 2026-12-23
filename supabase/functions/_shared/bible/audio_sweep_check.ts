@@ -1,5 +1,5 @@
-// A manual check of every reading of the lead's fifteen plans through the script that Listen reads aloud (prompt 46), in each
-// of the four translations (prompt 43b). It is not a test and never runs on a deploy. It reads the built book files on this
+// A manual check of every reading of every plan of the catalog (the lead's fifteen, and since prompt 54 the short ones) through
+// the script that Listen reads aloud (prompt 46), in each of the four translations (prompt 43b). It is not a test and never runs on a deploy. It reads the built book files on this
 // machine (build_text.ts makes them, in the git-ignored bible-text/ folder) through the server's own store, and the plan files:
 //
 //   npx --yes deno@2.9.6 run --no-lock --node-modules-dir=none --config supabase/functions/process-entry/deno.json \

@@ -38,6 +38,8 @@ type ReadingHeroCardProps = {
 type Face = {
   eyebrow: string | null;
   title: string;
+  // A line under the title: the day of a short plan that is ready next (prompt 54).
+  line?: string;
   // The plan's name, "Day 73 of 365" and what has been read: shown while the plan runs.
   meta: boolean;
   action: { label: string; onPress: () => void; hint: string } | null;
@@ -45,7 +47,8 @@ type Face = {
 
 // The plan opened last, as the hero of the Bible tab, the card on Today and the first of a plan's readings (prompt 45; redrawn
 // 2026-12-18). One state at a time: today's reading with its title and "Read today’s Scripture"; "You’ve read today’s
-// passages." with "Open your plan"; "No new reading today." (February 29, a six-month plan's last days of December); "Your plan
+// passages." with "Open your plan" (and, for a short plan, "Day 2 is ready when you are.": the next day never opens by itself,
+// prompt 54); "No new reading today." (February 29, a six-month plan's last days of December); "Your plan
 // begins on {date} with {title}." before the start; and the plan's file offline or unavailable with "Try again". What has been
 // read shows once a day is ("2 of 3 days read"), never before. A finished plan shows the finish card instead (prompt 49), so
 // this card draws nothing for one.
@@ -61,13 +64,17 @@ export function ReadingHeroCard({ view, variant, onOpenDay, onOpenPlan, onRetry,
   const dayOf = view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
   const read = face.meta ? planReadLine(view) : null;
   const meta = dayOf === null ? view.name : `${view.name} · ${dayOf}`;
-  const spoken = joinSpoken([face.eyebrow, face.title, face.meta ? [view.name, dayOf].filter(Boolean).join(", ") : view.name, read]);
+  const about = face.meta ? [view.name, dayOf].filter(Boolean).join(", ") : view.name;
+  const spoken = joinSpoken([face.eyebrow, face.title, face.line ?? null, about, read]);
 
   const inside = (
     <>
       <View accessible={listen !== null} accessibilityLabel={listen !== null ? spoken : undefined}>
         {face.eyebrow !== null ? <Text className={dark ? DARK_EYEBROW : "eyebrow"}>{face.eyebrow}</Text> : null}
         <Text className={dark ? "mt-1 text-headline text-white" : "mt-1 text-headline text-plum-deep"}>{face.title}</Text>
+        {face.line !== undefined ? (
+          <Text className={dark ? "mt-1.5 text-body text-white" : "mt-1.5 text-body text-ink"}>{face.line}</Text>
+        ) : null}
         {face.meta ? (
           <Text className={dark ? "mt-1.5 text-body-sm text-white/80" : "mt-1.5 text-body-sm text-mauve"}>{meta}</Text>
         ) : null}
@@ -111,11 +118,12 @@ function PlanToday({ view, state, face, listen }: { view: JourneyView; state: He
   const ticked = day === null ? 0 : new Set(view.ticks.filter((tick) => tick.day === day).map((tick) => tick.position)).size;
   const part = ticked > 0 && ticked < total ? words.numbers.partRead(ticked, total) : null;
   const opensDay = state.kind === "reading" || state.kind === "done";
-  const spoken = joinSpoken([face.eyebrow, face.title, part]);
+  const spoken = joinSpoken([face.eyebrow, face.title, face.line ?? null, part]);
   const text = (
     <View className="gap-1">
       {face.eyebrow !== null ? <Text className="eyebrow">{face.eyebrow}</Text> : null}
       <Text className="text-section text-plum-deep">{face.title}</Text>
+      {face.line !== undefined ? <Text className="text-body-sm text-ink">{face.line}</Text> : null}
       {part !== null ? (
         <View className="mt-1 flex-row items-center gap-2">
           <View className="w-16">
@@ -206,7 +214,10 @@ function wholeCard(card: ReactNode, spoken: string, face: Face) {
 }
 
 function joinSpoken(parts: readonly (string | null)[]): string {
-  return parts.filter((part): part is string => part !== null && part !== "").join(". ");
+  return parts
+    .filter((part): part is string => part !== null && part !== "")
+    .map((part) => part.replace(/\.$/, ""))
+    .join(". ");
 }
 
 function HeroLoading({ variant }: { variant: ReadingHeroCardProps["variant"] }) {
@@ -255,6 +266,7 @@ function faceOf(
       return {
         eyebrow,
         title: words.state.done,
+        ...(state.next === null ? {} : { line: words.state.nextReady(state.next) }),
         meta: true,
         action: openPlan ?? { label: words.home.todaysReading, onPress: () => on.onOpenDay(state.day), hint: words.a11y.heroHint },
       };

@@ -14,6 +14,7 @@ export type DayToPlay = {
   journeyId: string;
   planId: string;
   // "Traditional order · 1 year": the lock screen's second line.
+  // What the lock screen says of the plan: its name, or a short plan's day alone (planOnLockScreen).
   planName: string;
   day: number;
   // A finished plan takes no tick and no completion.

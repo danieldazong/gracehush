@@ -7,9 +7,10 @@ import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
+import { PlanDayRow } from "@/components/reading/PlanDayRow";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
-import { orderBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
+import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { ReminderRow } from "@/components/reading/ReminderRow";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
 import { Skeleton } from "@/components/Skeleton";
@@ -18,7 +19,7 @@ import { colors } from "@/constants/theme";
 import { leaveGroup } from "@/data/groupRepository";
 import { stopReadingJourney } from "@/data/readingRepository";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
-import { listenToDay, nextJourneys, useReadingPlans } from "@/hooks/useReadingPlans";
+import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { haptics } from "@/services/haptics";
 import { enableReadingReminder } from "@/services/readingReminder";
@@ -26,7 +27,7 @@ import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayShort } from "@/utils/format";
 import { cameRound, dayTitle, parseIsoDate } from "@/utils/planCalendar";
 import { planAbout, planReadLine } from "@/utils/planName";
-import { ticksByDay } from "@/utils/planProgress";
+import { completedDays, ticksByDay } from "@/utils/planProgress";
 
 const words = copy.reading;
 const icons = {
@@ -45,11 +46,13 @@ const BOTTOM_AIR = 36;
 // (prompt 49) shows the finish card in place of its readings, has no reminder, and is removed, not stopped, the same way.
 // While reading groups are open (prompt 47), a plan read with a group says "With {group name}" and has "Open the group"; a
 // running plan read alone has "Read this plan with others". Stopping a plan read with a group leaves the group too, so it needs
-// the internet and says so.
+// the internet and says so. A short plan (prompt 54) has no dates and no group: after today's card come "All the days", each with
+// its title, its passages and a check once it is read, and every one opens; they stay under a finished one's card too.
 export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"ReadingPlan">) {
   const { journeyId } = route.params;
   const plans = useReadingPlans();
   const { loading, journeys, today, setLead, retryFile } = plans;
+  const openPlan = useOpenPlan(journeys);
   const view = journeys.find((item) => item.journey.id === journeyId) ?? null;
   const groupsOpen = useGroupsOpen();
   const myGroups = useMyGroups();
@@ -165,8 +168,9 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
   } else {
     const startsOn = parseIsoDate(view.journey.startsOn);
     const byDay = ticksByDay(view.ticks);
-    // Earlier readings: the days that came round and are not fully read, the newest first.
-    const earlier = view.file === null
+    const short = view.plan.kind === "short";
+    // Earlier readings: the days that came round and are not fully read, the newest first. A short plan has none: its days wait.
+    const earlier = view.file === null || view.plan.kind === "short"
       ? []
       : cameRound(view.plan, startsOn, today, view.journey.yearOne).filter((item) => {
           const planDay = view.file?.days[item.day - 1];
@@ -176,10 +180,27 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
     const dayLine = !view.finished && view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
     const read = planReadLine(view);
     const standing = [dayLine, read].filter((part): part is string => part !== null);
+    const complete = short && view.file !== null ? completedDays(view.file, view.ticks) : new Set<number>();
+    const allDays =
+      short && view.file !== null ? (
+        <View className="gap-3">
+          <Text accessibilityRole="header" className="text-section text-plum-deep">
+            {words.plan.allDays}
+          </Text>
+          {view.file.days.map((planDay) => (
+            <PlanDayRow
+              key={planDay.day}
+              day={planDay}
+              read={complete.has(planDay.day)}
+              onOpen={() => navigation.navigate("ReadingDay", { journeyId, day: planDay.day })}
+            />
+          ))}
+        </View>
+      ) : null;
     body = (
       <>
         <View className="gap-4">
-          <ReadingPicture picture={orderBanner(view.plan.arrangement)} height={160} shape="banner" />
+          <ReadingPicture picture={planBanner(view.plan)} height={160} shape="banner" />
           {groupName !== null ? <Text className="text-label-lg text-plum">{words.plan.withGroup(groupName)}</Text> : null}
           {standing.length > 0 ? (
             <View className="gap-2">
@@ -193,15 +214,17 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
             view={view}
             variant="plan"
             {...nextJourneys(view, plans)}
-            onAgain={() => navigation.navigate("ReadingPlanStart", { planId: view.plan.id })}
-            onAnother={() => navigation.navigate("ReadingPlanStart")}
+            onAgain={() => openPlan(view.plan.id)}
+            onAnother={() => navigation.navigate("ReadingPlanFind")}
             onOpenGroup={(id) => navigation.navigate("ReadingGroup", { groupId: id })}
           />
         ) : (
           <View className="gap-3">
-            <Text accessibilityRole="header" className="text-section text-plum-deep">
-              {words.plan.readings}
-            </Text>
+            {short ? null : (
+              <Text accessibilityRole="header" className="text-section text-plum-deep">
+                {words.plan.readings}
+              </Text>
+            )}
             <ReadingHeroCard
               view={view}
               variant="plan"
@@ -254,6 +277,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
             ) : null}
           </View>
         )}
+        {allDays}
         {groupId !== null ? (
           <EarlierJourneysRow
             label={words.plan.openGroup}
@@ -261,7 +285,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
             hint={copy.reading.finish.openGroupHint}
             onPress={() => navigation.navigate("ReadingGroup", { groupId })}
           />
-        ) : groupsOpen && !view.finished ? (
+        ) : groupsOpen && !view.finished && !short ? (
           <EarlierJourneysRow
             label={words.plan.withOthers}
             icon={icons.people}

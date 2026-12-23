@@ -237,6 +237,9 @@ export const READ_BIBLE_AUDIO_TIMEOUT_MS = 60_000;
 export const READING_PLAN_REFRESH_MS = 60_000;
 export const READING_PLAN_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const READING_PLANS_MAX_OPEN = 3;
+// "Find a plan" on the Bible home (prompt 54): how many cards its one shelf holds, and how many of them can be saved plans.
+export const PLAN_SHELF_MAX = 12;
+export const PLAN_SHELF_SAVED_MAX = 4;
 export const READING_REMINDER_DEFAULT = "07:00";
 export const READING_REMINDER_DAYS = 7;
 // How many passages of a day's readings are opened at a time (a day of the balanced plans has up to four).

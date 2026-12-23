@@ -8,9 +8,10 @@ import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
 import { VerseSheet } from "@/components/bible/VerseSheet";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
-import { PrimaryButton } from "@/components/PrimaryButton";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
 import { JourneyRow } from "@/components/reading/JourneyRow";
+import { PlanCard, SHELF_CARD_WIDTH } from "@/components/reading/PlanCard";
+import { PlanShelf } from "@/components/reading/PlanShelf";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
 import { HeroPill, ReadingHeroFrame, ReadingHeroLoading } from "@/components/reading/ReadingHeroFrame";
 import { ScreenHeader } from "@/components/ScreenHeader";
@@ -19,7 +20,7 @@ import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
-import { listenToDay, nextJourneys, useReadingPlans } from "@/hooks/useReadingPlans";
+import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
 import { useVerseListen } from "@/hooks/useVerseListen";
 import { useVerseOfDay } from "@/hooks/useVerseOfDay";
@@ -29,6 +30,8 @@ import type { MainTabScreenProps } from "@/navigation/types";
 import { useBibleStore } from "@/store/bibleStore";
 import { useNoticeStore } from "@/store/noticeStore";
 import { bibleBook } from "@/utils/bible";
+import { planName } from "@/utils/planName";
+import { planShelf } from "@/utils/planShelf";
 
 const words = copy.reading;
 const icons = {
@@ -39,18 +42,20 @@ const icons = {
 const BOTTOM_AIR = 36;
 
 // The Bible tab's home (prompt 45; prompt 43's chapter reader moved to BibleChapter, a screen pushed over the tabs; redrawn
-// 2026-12-18, art first). The plan opened last as the hero, every plan the person follows, the way to start one (up to three at
-// a time), and the Bible itself, which continues at the last chapter read. The header names the tab, so the hero comes first,
+// 2026-12-18, art first). The plan opened last as the hero, every plan the person follows (up to three at a time), "Find a plan"
+// (prompt 54: one shelf of at most twelve cards, and Find behind "See all"), and the Bible itself, which continues at the last
+// chapter read. The header names the tab, so the hero comes first,
 // with no second title. Without a plan the hero gives way to an invitation in the same card; a start the server refused for good
 // is said here (the notice store) until it is dismissed. No floating pen or mic here, and no event says what anyone reads. The
 // hero's play button (prompt 46) starts the day's readings aloud from the first not yet read and opens the day, where the
 // player is. A finished plan that leads is celebrated in the hero's place (prompt 49) until another plan leads; "Your reading
 // plans" lists the running plans, and the finished ones are a row away, on Earlier journeys. While reading groups are open
-// (prompt 47), "Join a group" sits under "Start a reading plan" in both places, even when three plans run, and a plan read with
-// a group says "With {group name}". Under the hero, whatever it shows, is the verse of the day (prompt 51).
+// (prompt 47), "Join a group" sits under the invitation's button and at the end of the plans, even when three plans run, and a
+// plan read with a group says "With {group name}". Under the hero, whatever it shows, is the verse of the day (prompt 51).
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   const plans = useReadingPlans();
-  const { loading, journeys, lead, canStart, retryFile } = plans;
+  const { loading, journeys, lead, canStart, retryFile, saved, today } = plans;
+  const openPlan = useOpenPlan(journeys);
   const groupsOpen = useGroupsOpen();
   const myGroups = useMyGroups();
   const joinGroup = () => navigation.navigate("ReadingGroupJoin");
@@ -75,10 +80,11 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   const share = useVerseShare(verse);
   const sheet = useVerseSheet();
 
-  const startPlan = () => navigation.navigate("ReadingPlanStart");
+  const findPlan = () => navigation.navigate("ReadingPlanFind");
   const openEarlier = () => navigation.navigate("ReadingHistory");
   const running = journeys.filter((view) => !view.finished);
   const anyFinished = running.length < journeys.length;
+  const shelf = loading ? null : planShelf({ saved, running: new Set(running.map((view) => view.plan.id)), today });
 
   let hero;
   if (loading) {
@@ -89,8 +95,8 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         view={lead}
         variant="home"
         {...nextJourneys(lead, plans)}
-        onAgain={() => navigation.navigate("ReadingPlanStart", { planId: lead.plan.id })}
-        onAnother={startPlan}
+        onAgain={() => openPlan(lead.plan.id)}
+        onAnother={findPlan}
         onEarlier={openEarlier}
         onOpenGroup={(groupId) => navigation.navigate("ReadingGroup", { groupId })}
       />
@@ -117,7 +123,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         </Text>
         <Text className="mt-1.5 text-body text-white/80">{words.home.inviteBody}</Text>
         <View className="mt-4 self-start">
-          <HeroPill label={words.home.startPlan} tone="dark" onPress={startPlan} />
+          <HeroPill label={words.home.findPlan} tone="dark" onPress={findPlan} />
         </View>
         {groupsOpen ? (
           <View className="mt-1 self-start">
@@ -169,9 +175,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
                 />
               ))}
               {anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}
-              {canStart ? (
-                <PrimaryButton label={words.home.startPlan} tone="ghost" onPress={startPlan} />
-              ) : (
+              {canStart ? null : (
                 <Text className="text-center text-body-sm text-mauve">{words.home.threePlans}</Text>
               )}
               {groupsOpen ? (
@@ -181,6 +185,33 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
               ) : null}
             </View>
           ) : null}
+          {/* "Find a plan" (prompt 54, Decision 6). Which cards it holds today is utils/planShelf.ts's. */}
+          <PlanShelf title={words.find.title} seeAllLabel={words.find.a11y.seeAll} onSeeAll={findPlan}>
+            {shelf === null
+              ? null
+              : shelf.map((card) =>
+                  card.kind === "whole" ? (
+                    <PlanCard
+                      key="whole"
+                      plan="whole"
+                      title={words.find.wholeBible.title}
+                      line={words.find.wholeBible.body}
+                      width={SHELF_CARD_WIDTH}
+                      onPress={() => navigation.navigate("ReadingPlanStart")}
+                    />
+                  ) : (
+                    <PlanCard
+                      key={card.plan.id}
+                      plan={card.plan}
+                      title={planName(card.plan)}
+                      line={words.find.days(card.plan.totalDays)}
+                      saved={card.saved}
+                      width={SHELF_CARD_WIDTH}
+                      onPress={() => openPlan(card.plan.id)}
+                    />
+                  ),
+                )}
+          </PlanShelf>
           <View className="gap-3">
             <Text accessibilityRole="header" className="text-section text-plum-deep">
               {words.home.browse}
@@ -217,7 +248,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   );
 }
 
-// "Join a group" (prompt 47): a text button, white under the invitation's pill on the plum hero, plum under the ghost button.
+// "Join a group" (prompt 47): a text button, white under the invitation's pill on the plum hero, plum at the end of the plans.
 function JoinGroupLink({ tone, onPress }: { tone: "white" | "plum"; onPress: () => void }) {
   return (
     <Pressable

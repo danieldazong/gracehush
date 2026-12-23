@@ -931,6 +931,33 @@ async function playerChecks() {
     assert.equal(w.analyticsCalls.length, 3, "once");
   });
 
+  // Prompt 54: from the card's own play button to the lock screen, on the last day of a plan of five.
+  await test("a short plan: the lock screen, which anyone can see, says the passage and the day of the plan, never what the plan is about; its readings are ticked as they are heard, and the finish says only that it was a short one", async (w) => {
+    const hooks = w.use("@/hooks/useReadingPlans");
+    const { copy } = w.use("@/constants/copy");
+    const file = await repo(w).loadPlanFile("short-06");
+    const { data: journey } = await repo(w).startReadingJourney("short-06", DAY(2026, 10, 20));
+    const readingDb = w.use("@/db/readingDb");
+    for (const day of file.data.days.slice(0, 4)) {
+      for (const position of day.readings.keys()) await readingDb.putTick({ journeyId: journey.id, day: day.day, position, readAt: "2026-10-24T12:00:00.000Z" });
+    }
+    const view = hooks.viewOf(journey, await repo(w).readTicks(journey.id), { status: "ready", file: file.data }, DAY(2026, 10, 25));
+    hooks.listenToDay(view, 5);
+    await playing(w);
+    assert.deepEqual(live(w).lockScreen.metadata, { title: "Psalm 5", artist: "GraceHush • Day 5 of 5" });
+    assert.deepEqual(calls(w)[0], { planId: "short-06", day: 5, position: 0, part: 1, translation: "BSB" });
+    await W.advance(60_000);
+    await until(() => state(w).position === 1, "the second reading");
+    assert.deepEqual([live(w).lockScreen.updates.at(-1).title, live(w).lockScreen.updates.at(-1).artist], ["Matthew 5:1–2", "GraceHush • Day 5 of 5"]);
+    await W.advance(60_000);
+    await until(() => state(w).status === "done", "done");
+    await until(() => w.analyticsCalls.length === 3, "the day, then the plan");
+    assert.deepEqual(w.analyticsCalls.slice(1), [["reading_day_completed", {}], ["reading_plan_finished", { arrangement: "short", span: "days" }]]);
+    assert.notEqual((await repo(w).readJourney(journey.id)).finishedAt, null);
+    const shown = JSON.stringify([live(w)?.lockScreen, w.rig.audio, w.analyticsCalls, calls(w)]);
+    for (const word of [copy.reading.find.plans["short-06"].title, "made-up title"]) assert.ok(!shown.includes(word), word);
+  });
+
   // Prompt 43b: the narrators' recordings are gone, and a listen is read in the person's translation.
   await test("prompt 43b: a listen asks every part in the person's translation and keeps each under the one served; the day's parts in another translation stay, a part named before 1.6 goes", async (w) => {
     chooseTranslation(w, "KJV");

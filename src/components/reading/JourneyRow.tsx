@@ -2,8 +2,8 @@ import type { SymbolViewProps } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
+import { PlanCover } from "@/components/reading/PlanCover";
 import { ProgressBar } from "@/components/reading/ProgressBar";
-import { orderPicture, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import type { JourneyView } from "@/hooks/useReadingPlans";
@@ -19,7 +19,7 @@ type JourneyRowProps = {
   groupName?: string | null;
 };
 
-// One plan the person follows, in "Your reading plans" (prompt 45; 2026-12-18): the order's picture, the plan's name, today's
+// One plan the person follows, in "Your reading plans" (prompt 45; 2026-12-18): the plan's cover, 80 square, its name, today's
 // day and, once a day is read, the days read of those that have come round with the bar ("Day 73 of 365 · 2 of 3 days read").
 // One button to the plan's screen. A finished journey's row (prompt 49, on Earlier journeys) says when it ran, then its days
 // read ("181 days read"), with no bar. A plan read with a group says so under its name.
@@ -41,9 +41,7 @@ export function JourneyRow({ view, onOpen, groupName = null }: JourneyRowProps) 
       style={({ pressed }) => pressed && styles.pressed}
     >
       <View className="card flex-row items-center gap-3 p-3">
-        <View style={styles.picture}>
-          <ReadingPicture picture={orderPicture(view.plan.arrangement)} height={64} shape="square" />
-        </View>
+        <PlanCover plan={view.plan} size={80} />
         <View className="flex-1 gap-1.5">
           <Text numberOfLines={2} className="text-label-lg text-ink">
             {view.name}
@@ -65,6 +63,5 @@ export function JourneyRow({ view, onOpen, groupName = null }: JourneyRowProps) 
 }
 
 const styles = StyleSheet.create({
-  picture: { width: 64 },
   pressed: { opacity: 0.7 },
 });

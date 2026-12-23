@@ -625,11 +625,11 @@ export interface ReadBibleError {
   error: { code: ReadBibleErrorCode; message: string; requestId: string };
 }
 
-// read-plan (prompt 45): one of the fifteen reading plans, as the server read and checked its file. Every day with its
-// calendar place (the guide's: day 1 is January 1, no February 29, a year only in a multi-year plan), its title parts and
-// its readings in order; a reading is a whole chapter (verses null) or a verse range. `version` is the first 16 hex
-// characters of the file's SHA-256: the app asks again when it changes. NOT_FOUND: a plan the catalog does not have.
-// PLAN_UNAVAILABLE: the file is missing or did not pass its checks.
+// read-plan (prompt 45): one reading plan of the catalog, as the server read and checked its file. Every day with its
+// calendar place (the guide's: day 1 is January 1, no February 29, a year only in a multi-year plan; a short plan's day has
+// none, prompt 54), its title parts and its readings in order; a reading is a whole chapter (verses null) or a verse range.
+// `version` is the first 16 hex characters of the file's SHA-256: the app asks again when it changes. NOT_FOUND: a plan the
+// catalog does not have. PLAN_UNAVAILABLE: the file is missing or did not pass its checks.
 export interface ReadPlanRequest {
   planId: string;
 }
@@ -644,8 +644,9 @@ export interface PlanReading {
 export interface PlanDay {
   day: number;
   year: number | null;
-  month: number;
-  dayOfMonth: number;
+  // Null for a short plan (prompt 54), whose days have no date.
+  month: number | null;
+  dayOfMonth: number | null;
   summary: string | null;
   era: string | null;
   secondSlot: "new_testament" | "psalms" | "proverbs" | null;
@@ -1031,6 +1032,11 @@ export interface UserBlock {
   blockedId: string;
   name: string;
   createdAt: string;
+}
+// A plan saved for later (prompt 54): which one, and when it was saved.
+export interface PlanBookmark {
+  planId: string;
+  savedAt: string;
 }
 export interface ReadingTick {
   journeyId: string;

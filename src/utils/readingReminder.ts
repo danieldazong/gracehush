@@ -2,16 +2,18 @@ import { READING_REMINDER_DAYS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import type { ReadingPlanInfo } from "@/constants/readingPlans";
 import type { ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
-import { dayOn, dayTitle, parseIsoDate } from "@/utils/planCalendar";
-import { completedDays } from "@/utils/planProgress";
-import { addDays, calendarDayIn, instantAt, isTimeZone } from "@/utils/zonedTime";
+import { dayOn, dayPassages, dayTitle, parseIsoDate } from "@/utils/planCalendar";
+import { completedDays, shortPlanDay } from "@/utils/planProgress";
+import { addDays, type CalendarDay, calendarDayIn, instantAt, isTimeZone } from "@/utils/zonedTime";
 
 // The reading plans' daily reminder, worked out (prompt 45, Decision 15). Pure: no phone, no clock of its own, and the hash is
 // handed in. One local notification a day at the person's time, about the plan opened last, for today and the next
 // READING_REMINDER_DAYS - 1 days: only on a day that has a reading (never February 29 or a six-month plan's rest days), never
 // before the plan begins, not for a day whose readings are all marked as read, and none at all once the plan is complete or
 // while the switch is off. The title is "Today’s reading" and the body the day's title, a place in the Bible ("Genesis 1–3"):
-// never a word of scripture, and nothing about the person. services/readingReminder.ts schedules what this plans.
+// never a word of scripture, and nothing about the person. A short plan (prompt 54) waits for the person: every reminder ahead is
+// about the first day not fully read, by its passages ("1 Peter 5:6–7 · Psalm 62:5–8"), because the day's title can tell what the
+// plan is about; on a date on which a day was finished there is none. services/readingReminder.ts schedules what this plans.
 
 // Everything of ours starts with the prefix, so a clean-up never touches an affirmation ("aff-…") or a trial reminder ("trial-…").
 export const READING_REMINDER_PREFIX = "read-";
@@ -55,20 +57,25 @@ export async function planReadingReminders(input: ReadingReminderInput): Promise
   const { journey, plan, file, nowMs, time } = input;
   if (journey.finishedAt !== null || !TIME.test(time) || !Number.isFinite(nowMs)) return [];
   const zone = isTimeZone(input.timeZone) ? input.timeZone : "UTC";
-  const startsOn = parseIsoDate(journey.startsOn);
-  const complete = completedDays(file, input.ticks);
   const today = calendarDayIn(new Date(nowMs), zone);
+  const complete = completedDays(file, input.ticks);
+  const short = plan.kind === "short" ? shortPlanDay(file, input.ticks, today, zone) : null;
+  // The day a date's reminder is about, or null for none.
+  const dayFor = (date: CalendarDay, ahead: number): number | null => {
+    if (plan.kind === "short") return short === null || (ahead === 0 && short.done) ? null : short.next;
+    const state = dayOn(plan, parseIsoDate(journey.startsOn), date, journey.yearOne);
+    return state.kind === "day" && !complete.has(state.day) ? state.day : null;
+  };
   const items: ReadingReminderItem[] = [];
   for (let ahead = 0; ahead < READING_REMINDER_DAYS; ahead += 1) {
     const date = addDays(today, ahead);
-    const state = dayOn(plan, startsOn, date, journey.yearOne);
-    if (state.kind !== "day" || complete.has(state.day)) continue;
-    const planDay = file.days[state.day - 1];
-    if (planDay === undefined) continue;
+    const day = dayFor(date, ahead);
+    const planDay = day === null ? undefined : file.days[day - 1];
+    if (day === null || planDay === undefined) continue;
     const fireAt = instantAt(date, time, zone);
     if (fireAt.getTime() < nowMs + MIN_LEAD_MS) continue;
     const title = copy.notifications.readingReminder.title;
-    const body = dayTitle(planDay);
+    const body = plan.kind === "short" ? dayPassages(planDay) : dayTitle(planDay);
     const digest = await input.hash(`${input.accountId}|${journey.id}|${time}|${title}|${body}`);
     items.push({
       identifier: `${READING_REMINDER_PREFIX}${date.year}${two(date.month)}${two(date.day)}-${time.replace(":", "")}-${
@@ -77,7 +84,7 @@ export async function planReadingReminders(input: ReadingReminderInput): Promise
       fireAt,
       title,
       body,
-      data: { kind: READING_REMINDER_KIND, journeyId: journey.id, day: state.day },
+      data: { kind: READING_REMINDER_KIND, journeyId: journey.id, day },
     });
   }
   return items;

@@ -1,5 +1,6 @@
 import { StyleSheet } from "react-native";
 
+import type { PlanGroup, PlanSeason } from "@/constants/readingPlans";
 import type { EmotionKey } from "@/types";
 
 export const colors = {
@@ -40,6 +41,25 @@ export function getEmotionColors(emotion: string): EmotionColors {
   const key = emotion.toLowerCase();
   return isEmotionKey(key) ? emotionColors[key] : emotionColors.weary;
 }
+
+// A plan's cover (2026-12-23, PlanCover): the deep colour its painting melts into under its words, one for each group Find lists
+// and one for each season, after the colours the seasons have in church (violet for Advent, green for Christmas, ash for Lent, red
+// for Holy Week, gold for Easter), and the two inks of the words. A plan through the whole Bible has plum-deep. The words read at
+// 4.5:1 or better on any painting, even a white one (supabase/tests/reading-plans/covers.cjs).
+export const coverTints: Readonly<Record<PlanGroup | PlanSeason, string>> = {
+  feelings: colors.plumDeep,
+  life: "#4E2530",
+  faith: "#2A372C",
+  books: "#472A20",
+  seasons: colors.plumDeep,
+  advent: "#402551",
+  christmas: "#22382E",
+  new_year: "#5A3145",
+  lent: "#3B3145",
+  holy_week: "#571E2B",
+  easter: "#5E3B15",
+};
+export const coverInk = { word: colors.linen, line: "#F6DFC9" } as const;
 
 export const fonts = {
   fraunces: "Fraunces_400Regular",

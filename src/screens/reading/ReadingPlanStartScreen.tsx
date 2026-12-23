@@ -21,6 +21,7 @@ import { useGroupsOpen } from "@/hooks/useReadingGroups";
 import { usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
+import { planEventProps } from "@/services/analyticsPolicy";
 import { haptics } from "@/services/haptics";
 import { enableReadingReminder } from "@/services/readingReminder";
 import { useReadingStore } from "@/store/readingStore";
@@ -78,13 +79,13 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   const leaving = useRef(false);
 
   // A plan named by "Begin the next journey": once the plans are read, a plan none of whose journeys runs opens the last step
-  // with its pace and order chosen, reading alone; a running or unknown one opens the first step, as with none. Back still goes a
-  // step back.
+  // with its pace and order chosen, reading alone; a running or unknown one, and a short plan (prompt 54: it has no wizard), opens
+  // the first step, as with none. Back still goes a step back.
   const [presetting, setPresetting] = useState(route.params?.planId !== undefined);
   if (presetting && !loading) {
     setPresetting(false);
     const preset = startablePlan(route.params?.planId, journeys.map((view) => view.journey));
-    if (preset !== null) {
+    if (preset !== null && preset.kind === "calendar") {
       setSpan(preset.span);
       setArrangement(preset.arrangement);
       setHow("alone");
@@ -173,7 +174,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
       return;
     }
     setLead(result.data.id);
-    track("reading_plan_started", { arrangement: plan.arrangement, span: plan.span, start: sameDay(startsOn, beginning) ? "beginning" : "today" });
+    track("reading_plan_started", { ...planEventProps(plan), start: sameDay(startsOn, beginning) ? "beginning" : "today" });
     leaving.current = true;
     navigation.replace("ReadingPlan", { journeyId: result.data.id });
   }

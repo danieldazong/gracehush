@@ -1,21 +1,24 @@
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import { READING_PASSAGES_AT_ONCE, READING_PLANS_MAX_OPEN } from "@/constants/app";
-import { planById, type ReadingPlanInfo } from "@/constants/readingPlans";
+import { type CalendarPlan, planById, type ReadingPlanInfo, type ShortPlan } from "@/constants/readingPlans";
 import { bibleTranslationToRead, readChapter } from "@/data/bibleRepository";
 import { getDeviceTimezone } from "@/data/mappers";
 import {
   completeReadingDay,
   loadPlanFile,
+  readBookmarks,
   readJourneys,
   readTicks,
   refreshReading,
   setReadingRead,
   subscribeReading,
 } from "@/data/readingRepository";
+import type { RootStackScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
+import { planEventProps } from "@/services/analyticsPolicy";
 import { haptics } from "@/services/haptics";
 import { startReadings } from "@/services/readingPlayer";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
@@ -23,6 +26,7 @@ import { useReadingStore } from "@/store/readingStore";
 import type {
   BibleBlock,
   BibleTranslation,
+  PlanBookmark,
   PlanDay,
   PlanReading,
   ReadingJourney,
@@ -30,9 +34,16 @@ import type {
   ReadPlanResponse,
 } from "@/types";
 import { cameRound, dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
-import { planName } from "@/utils/planName";
+import { planName, planOnLockScreen } from "@/utils/planName";
 import { passageBlocks } from "@/utils/planPassage";
-import { completedDays, daysRead, runningLead, startablePlan, ticksByDay } from "@/utils/planProgress";
+import {
+  completedDays,
+  daysRead,
+  runningLead,
+  shortPlanDay,
+  startablePlan,
+  ticksByDay,
+} from "@/utils/planProgress";
 import { readingsWithTicks } from "@/utils/readingAudio";
 import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 
@@ -125,17 +136,21 @@ export function usePlanFile(planId: string | null): { state: PlanFileState; retr
 export type JourneyView = {
   journey: ReadingJourney;
   plan: ReadingPlanInfo;
-  // "Traditional order · 1 year".
+  // "Traditional order · 1 year", or a short plan's title.
   name: string;
   file: ReadPlanResponse | null;
   fileStatus: PlanFileState["status"];
-  // What today is on this plan's calendar.
-  today: PlanDayState;
+  // What today is on this plan's calendar. A short plan has none (prompt 54): its day for today is the one finished today, else
+  // the first not fully read, and unknown until its file is here.
+  today: PlanDayState | { kind: "unknown" };
+  // A short plan whose day was finished today: the day that is ready next. Null for every other plan and moment.
+  nextDay: number | null;
   // Today's day's title, when today has a reading and the file is here.
   todayTitle: string | null;
   daysComplete: number;
   // The days read of those that have come round since the start, today included when it has a reading (2026-12-18): "2 of 3
-  // days read". `percent` is that share for the bar, rounded down, and full once the plan is finished.
+  // days read"; of a short plan's, of all its days. `percent` is that share for the bar, rounded down, and full once the plan is
+  // finished.
   daysRead: number;
   daysDue: number;
   percent: number;
@@ -146,7 +161,7 @@ export type JourneyView = {
   ticks: ReadingTick[];
 };
 
-type Loaded = { journeys: ReadingJourney[]; ticks: Map<string, ReadingTick[]> };
+type Loaded = { journeys: ReadingJourney[]; ticks: Map<string, ReadingTick[]>; bookmarks: PlanBookmark[] };
 
 // One journey's view. Exported for the group facts (prompt 48: services/groupFacts.ts shares today's completion and the days
 // read as the plan's page shows them).
@@ -158,13 +173,11 @@ export function viewOf(
 ): JourneyView | null {
   const plan = planById(journey.planId);
   if (plan === null) return null;
-  const startsOn = parseIsoDate(journey.startsOn);
-  const todayState = dayOn(plan, startsOn, today, journey.yearOne);
   const file = fileState?.status === "ready" ? fileState.file : null;
   const complete = file === null ? new Set<number>() : completedDays(file, ticks);
+  const { todayState, due, todayComplete, nextDay } =
+    plan.kind === "short" ? shortStanding(plan, file, ticks, today) : calendarStanding(plan, journey, today, complete);
   const todayDay = todayState.kind === "day" ? (file?.days[todayState.day - 1] ?? null) : null;
-  const due = new Set(cameRound(plan, startsOn, today, journey.yearOne).map((item) => item.day));
-  if (todayState.kind === "day") due.add(todayState.day);
   const read = daysRead(due, complete);
   const finished = journey.finishedAt !== null;
   return {
@@ -179,17 +192,48 @@ export function viewOf(
     daysRead: read.read,
     daysDue: read.due,
     percent: finished ? 100 : read.percent,
-    todayComplete: todayState.kind === "day" && complete.has(todayState.day),
+    todayComplete,
+    nextDay,
     finished,
     finishedOn: journey.finishedAt === null ? null : calendarDayIn(new Date(journey.finishedAt), getDeviceTimezone()),
     ticks,
   };
 }
 
+type Standing = {
+  todayState: JourneyView["today"];
+  due: ReadonlySet<number>;
+  todayComplete: boolean;
+  nextDay: number | null;
+};
+
+// Where a plan of the lead's stands today: its day by the calendar, and the days that have come round.
+function calendarStanding(
+  plan: CalendarPlan,
+  journey: ReadingJourney,
+  today: CalendarDay,
+  complete: ReadonlySet<number>,
+): Standing {
+  const startsOn = parseIsoDate(journey.startsOn);
+  const todayState = dayOn(plan, startsOn, today, journey.yearOne);
+  const due = new Set(cameRound(plan, startsOn, today, journey.yearOne).map((item) => item.day));
+  if (todayState.kind === "day") due.add(todayState.day);
+  return { todayState, due, todayComplete: todayState.kind === "day" && complete.has(todayState.day), nextDay: null };
+}
+
+// Where a short plan stands (prompt 54, Decisions 2 and 3): its day waits for the person, and the days read are of all its days.
+function shortStanding(plan: ShortPlan, file: ReadPlanResponse | null, ticks: ReadingTick[], today: CalendarDay): Standing {
+  const due = new Set(Array.from({ length: plan.totalDays }, (_, index) => index + 1));
+  if (file === null) return { todayState: { kind: "unknown" }, due, todayComplete: false, nextDay: null };
+  const { day, done, next } = shortPlanDay(file, ticks, today, getDeviceTimezone());
+  return { todayState: { kind: "day", day }, due, todayComplete: done, nextDay: done ? next : null };
+}
+
 // The hero's state, from a plan's view: what the Bible tab's hero, Today's card and the plan screen's card say.
 export type HeroState =
   | { kind: "reading"; day: number; title: string }
-  | { kind: "done"; day: number }
+  // `next`: a short plan's day that is ready next ("Day 2 is ready when you are.").
+  | { kind: "done"; day: number; next: number | null }
   | { kind: "rest" }
   | { kind: "notYet"; title: string }
   | { kind: "finished" }
@@ -204,13 +248,15 @@ export function heroStateOf(view: JourneyView): HeroState {
     if (view.fileStatus === "offline") return { kind: "offline" };
     return view.fileStatus === "unavailable" ? { kind: "unavailable" } : { kind: "loading" };
   }
-  if (view.today.kind === "notYet") {
+  if (view.today.kind === "notYet" && view.plan.kind === "calendar") {
     const startsOn = parseIsoDate(view.journey.startsOn);
     const first = dayOn(view.plan, startsOn, startsOn, view.journey.yearOne);
     const day = view.file.days[(first.kind === "day" ? first.day : 1) - 1];
     return { kind: "notYet", title: day === undefined ? "" : dayTitle(day) };
   }
-  if (view.todayComplete) return { kind: "done", day: view.today.day };
+  // With its file here a plan's day is known; nothing else is left.
+  if (view.today.kind !== "day") return { kind: "loading" };
+  if (view.todayComplete) return { kind: "done", day: view.today.day, next: view.nextDay };
   return { kind: "reading", day: view.today.day, title: view.todayTitle ?? "" };
 }
 
@@ -223,7 +269,7 @@ export function listenToDay(view: JourneyView, day: number): void {
   void startReadings({
     journeyId: view.journey.id,
     planId: view.plan.id,
-    planName: view.name,
+    planName: planOnLockScreen(view.plan, day),
     day,
     finished: view.finished,
     readings: readingsWithTicks(planDay.readings, view.ticks, day),
@@ -242,6 +288,8 @@ export type ReadingPlansState = {
   todayPlan: { view: JourneyView; finish: boolean } | null;
   // Whether one more plan may be started: at most READING_PLANS_MAX_OPEN unfinished at a time.
   canStart: boolean;
+  // The plans saved for later, the newest first, by catalog id (prompt 54).
+  saved: readonly string[];
   today: CalendarDay;
   setLead: (journeyId: string) => void;
   retryFile: (planId: string) => void;
@@ -267,12 +315,12 @@ export function useReadingPlans(): ReadingPlansState {
 
   const load = useCallback(async () => {
     if (!dbReady) return;
-    const journeys = await readJourneys();
+    const [journeys, bookmarks] = await Promise.all([readJourneys(), readBookmarks()]);
     const ticks = new Map(
       await Promise.all(journeys.map(async (journey) => [journey.id, await readTicks(journey.id)] as const)),
     );
     if (!mounted.current) return;
-    setLoaded({ journeys, ticks });
+    setLoaded({ journeys, ticks, bookmarks });
     setToday(todayCalendar());
   }, [dbReady]);
 
@@ -328,6 +376,7 @@ export function useReadingPlans(): ReadingPlansState {
     if (loaded !== null && lead !== null && lead.journey.id !== leadId) setLead(lead.journey.id);
   }, [loaded, lead, leadId, setLead]);
 
+  const saved = useMemo(() => (loaded?.bookmarks ?? []).map((bookmark) => bookmark.planId), [loaded]);
   const open = journeys.filter((view) => !view.finished).length;
   return {
     loading: loaded === null && !dbFailed,
@@ -335,6 +384,7 @@ export function useReadingPlans(): ReadingPlansState {
     lead,
     todayPlan,
     canStart: open < READING_PLANS_MAX_OPEN,
+    saved,
     today,
     setLead,
     retryFile: retry,
@@ -349,6 +399,18 @@ export function nextJourneys(
 ): { again: boolean; another: boolean } {
   const free = startablePlan(view.plan.id, plans.journeys.map((item) => item.journey)) !== null;
   return { again: plans.canStart && free, another: plans.canStart };
+}
+
+// Opens the right screen for any plan of the catalog (prompt 54): its own page while it runs, a short plan's page before it
+// starts, and the wizard with the plan chosen for one of the fifteen. The shelf, Find and the finish cards open a plan with it.
+export function useOpenPlan(journeys: readonly Pick<JourneyView, "journey">[]): (planId: string) => void {
+  const navigation = useNavigation<RootStackScreenProps<"ReadingPlanFind">["navigation"]>();
+  return (planId) => {
+    const running = journeys.find((view) => view.journey.planId === planId && view.journey.finishedAt === null);
+    if (running !== undefined) navigation.navigate("ReadingPlan", { journeyId: running.journey.id });
+    else if (planById(planId)?.kind === "short") navigation.navigate("ReadingPlanPreview", { planId });
+    else navigation.navigate("ReadingPlanStart", { planId });
+  };
 }
 
 // The finished journeys, the latest finish first: Earlier journeys (Decision 5).
@@ -374,8 +436,8 @@ export type ReadingDayView = {
   name: string;
   planDay: PlanDay;
   title: string;
-  // The calendar date this day falls on for the journey.
-  date: CalendarDay;
+  // The calendar date this day falls on for the journey; a short plan's day has none.
+  date: CalendarDay | null;
   readings: ReadingView[];
   // The translation the passages are shown in (prompt 43b): the one the first passage came in, else the one they are asked in.
   translation: BibleTranslation;
@@ -407,7 +469,7 @@ const NO_TICKS: ReadonlySet<number> = new Set();
 // shows at once and is saved on the phone; the day is complete when every reading is ticked, and "Mark as complete" ticks the
 // rest. A changed tick is one selection haptic; a day that becomes complete here is one `reading_day_completed` event, with
 // nothing about the plan or the day, and a plan finished by it one `reading_plan_finished` after it, with the plan's order and
-// pace alone (prompt 49).
+// pace alone (prompt 49), or that it was a short one and never which (prompt 54).
 export function useReadingDay(journeyId: string, day: number): ReadingDayState {
   const plans = useReadingPlans();
   const view = plans.journeys.find((item) => item.journey.id === journeyId) ?? null;
@@ -465,7 +527,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
             status: "ready",
             bookName: result.data.bookName,
             chapters: result.data.chapters,
-            blocks: passageBlocks(result.data.blocks, item.reading.verses),
+            blocks: passageBlocks(result.data.blocks, item.reading),
             translation: result.data.translation,
           }
         : result.code === "NETWORK"
@@ -512,9 +574,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
       });
       void write()
         .then((finishedPlan) => {
-          if (finishedPlan && plan !== null) {
-            track("reading_plan_finished", { arrangement: plan.arrangement, span: plan.span });
-          }
+          if (finishedPlan && plan !== null) track("reading_plan_finished", planEventProps(plan));
           return reloadTicks();
         })
         .then(() => {
@@ -572,7 +632,10 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
       name: view.name,
       planDay,
       title: dayTitle(planDay),
-      date: dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day, view.journey.yearOne),
+      date:
+        view.plan.kind === "short"
+          ? null
+          : dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day, view.journey.yearOne),
       readings,
       translation: shownIn?.status === "ready" ? shownIn.translation : bibleTranslationToRead(),
       complete: completeWith(isRead),

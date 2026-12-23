@@ -1,8 +1,9 @@
-import type { ReadingPlanInfo } from "@/constants/readingPlans";
+import type { CalendarPlan } from "@/constants/readingPlans";
 import type { PlanDay } from "@/types";
 import { addDays, type CalendarDay } from "@/utils/zonedTime";
 
-// The reading plans' calendar (prompt 45, Decisions 1, 2, 4 and 5). The guide fixes every plan to the calendar: day 1 is
+// The reading plans' calendar (prompt 45, Decisions 1, 2, 4 and 5), for the lead's fifteen alone: a short plan (prompt 54) has
+// no date, and its day for today is planProgress.ts's shortPlanDay. The guide fixes every plan to the calendar: day 1 is
 // January 1, day 365 is December 31, and February 29 has no reading (a rest). A six-month plan runs twice a year: the second
 // run begins July 1, its day 181 is December 28, and December 29 to 31 rest. A multi-year plan's year one is the calendar year
 // the journey started in, or, for a journey read with a group (prompt 47), the journey's `yearOne`: the calendar year of the
@@ -48,16 +49,16 @@ function dayOfYear(date: CalendarDay): number | null {
   return ordinal;
 }
 
-const isSixMonths = (plan: ReadingPlanInfo) => plan.totalDays === HALF_YEAR_DAYS;
-const yearsOf = (plan: ReadingPlanInfo) => Math.max(1, Math.round(plan.totalDays / YEAR_DAYS));
+const isSixMonths = (plan: CalendarPlan) => plan.totalDays === HALF_YEAR_DAYS;
+const yearsOf = (plan: CalendarPlan) => Math.max(1, Math.round(plan.totalDays / YEAR_DAYS));
 
 // A day a plan can begin on from day 1: January 1, and July 1 for a six-month plan.
-export function isStartDate(plan: ReadingPlanInfo, day: CalendarDay): boolean {
+export function isStartDate(plan: CalendarPlan, day: CalendarDay): boolean {
   return (day.month === 1 && day.day === 1) || (isSixMonths(plan) && day.month === 7 && day.day === 1);
 }
 
 // "Start at the beginning": today when today is a start date, else the next one.
-export function nextStartDate(plan: ReadingPlanInfo, today: CalendarDay): CalendarDay {
+export function nextStartDate(plan: CalendarPlan, today: CalendarDay): CalendarDay {
   if (isStartDate(plan, today)) return today;
   if (isSixMonths(plan) && today.month <= 6) return { year: today.year, month: 7, day: 1 };
   return { year: today.year + 1, month: 1, day: 1 };
@@ -66,7 +67,7 @@ export function nextStartDate(plan: ReadingPlanInfo, today: CalendarDay): Calend
 // Which day of the plan a calendar date is, for a journey that started on `startsOn`, whose year one is `yearOne` when it has one
 // (a group journey's) and else its start's year.
 export function dayOn(
-  plan: ReadingPlanInfo,
+  plan: CalendarPlan,
   startsOn: CalendarDay,
   date: CalendarDay,
   yearOne: number | null = null,
@@ -86,7 +87,7 @@ export function dayOn(
 // The days that have come round since the start, today excluded, the newest first, each with the latest date it came round
 // on. The caller leaves out the ones that are fully read ("Earlier readings", Decision 3). A rest day never comes round.
 export function cameRound(
-  plan: ReadingPlanInfo,
+  plan: CalendarPlan,
   startsOn: CalendarDay,
   today: CalendarDay,
   yearOne: number | null = null,
@@ -103,7 +104,7 @@ export function cameRound(
 // next date it will. A six-month plan's second run and a multi-year plan's later years are `dayOn`'s business, so this asks it
 // day by day; a plan is at most 1460 days, so the look ahead stops there.
 export function dateOfDay(
-  plan: ReadingPlanInfo,
+  plan: CalendarPlan,
   startsOn: CalendarDay,
   today: CalendarDay,
   day: number,
@@ -126,7 +127,7 @@ export function dateOfDay(
 // The first day with a reading on or after a date: today's day, or on a rest day the next day that has one (the wizard's
 // "Start today" names it). Null only when the plan never reaches one from there, which no plan does.
 export function firstReadingDayFrom(
-  plan: ReadingPlanInfo,
+  plan: CalendarPlan,
   startsOn: CalendarDay,
   date: CalendarDay,
   yearOne: number | null = null,
@@ -139,8 +140,15 @@ export function firstReadingDayFrom(
   return null;
 }
 
-// A day's title: the file's summary ("Genesis 1–3"), or a Balanced day's two titles joined with a middle dot.
+// A day's title: the file's summary ("Genesis 1–3"; a short plan's day has a title of ours), or a Balanced day's two titles
+// joined with a middle dot.
 export function dayTitle(day: Pick<PlanDay, "summary" | "oldTestament" | "second">): string {
   if (day.summary !== null) return day.summary;
   return [day.oldTestament, day.second].filter((part): part is string => part !== null).join(" · ");
+}
+
+// A day's passages by their places in the Bible ("1 Peter 5:6–7 · Psalm 62:5–8"): what a short plan's reminder says in place of
+// the day's title, because the title can tell what the plan is about (prompt 54, Decision 4).
+export function dayPassages(day: Pick<PlanDay, "readings">): string {
+  return day.readings.map((reading) => reading.label).join(" · ");
 }

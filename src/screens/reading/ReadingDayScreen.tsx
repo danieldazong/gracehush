@@ -17,7 +17,7 @@ import { useVerseSheet } from "@/hooks/useVerseSheet";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayLong } from "@/utils/format";
-import { planReadLine } from "@/utils/planName";
+import { planOnLockScreen, planReadLine } from "@/utils/planName";
 
 const words = copy.reading;
 const icons = {
@@ -81,13 +81,14 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
     );
   } else {
     const { view: shown, setRead, completeDay, retryPassage } = state;
-    const eyebrow = shown.planDay.era === null
-      ? formatCalendarDayLong(shown.date)
-      : `${formatCalendarDayLong(shown.date)} · ${shown.planDay.era}`;
+    // The day's date, and the era of a chronological plan. A short plan's day has neither (prompt 54).
+    const eyebrow = [shown.date === null ? null : formatCalendarDayLong(shown.date), shown.planDay.era]
+      .filter((part): part is string => part !== null)
+      .join(" · ");
     const dayToPlay = {
       journeyId,
       planId: shown.plan.id,
-      planName: shown.name,
+      planName: planOnLockScreen(shown.plan, day),
       day,
       finished: shown.finished,
       readings: shown.readings.map((reading) => ({ position: reading.position, label: reading.reading.label, read: reading.read })),
@@ -99,8 +100,8 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         contentContainerStyle={{ paddingBottom: insets.bottom + BOTTOM_AIR }}
       >
         <View className="screen__content pt-5">
-          <Text className="eyebrow">{eyebrow}</Text>
-          <Text accessibilityRole="header" className="mt-2 text-headline text-plum-deep">
+          {eyebrow !== "" ? <Text className="eyebrow">{eyebrow}</Text> : null}
+          <Text accessibilityRole="header" className={eyebrow === "" ? "text-headline text-plum-deep" : "mt-2 text-headline text-plum-deep"}>
             {shown.title}
           </Text>
           <Text className="mb-2 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-mauve">

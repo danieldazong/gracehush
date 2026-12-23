@@ -1502,7 +1502,8 @@ async function engineChecks() {
     // What version 1 did not have yet: version 2's column, version 3's table and column (step 29), version 4's table (the
     // Word Deck's calendar, 2026-11-17), version 5's two columns (prompt 42), version 6's table (the Bible's kept chapters,
     // prompt 43), version 7's column (where an entry was saved from, prompt 44), version 8's four tables (the reading plans,
-    // prompt 45) and version 9's table (the person's reading groups, prompt 47; its three columns are on version 8's tables).
+    // prompt 45), version 9's table (the person's reading groups, prompt 47; its three columns are on version 8's tables) and
+    // version 11's table (the plans saved for later, prompt 54).
     await db.execAsync("ALTER TABLE outbox DROP COLUMN origin");
     await db.execAsync("ALTER TABLE outbox DROP COLUMN uploaded");
     await db.execAsync("ALTER TABLE outbox DROP COLUMN kind");
@@ -1511,11 +1512,11 @@ async function engineChecks() {
     await db.execAsync("ALTER TABLE entries_cache DROP COLUMN is_prayer");
     await db.execAsync("DROP TABLE word_calendar");
     await db.execAsync("DROP TABLE bible_chapters");
-    for (const table of ["reading_groups", "reading_changes", "reading_progress", "reading_journeys", "reading_plans"]) await db.execAsync(`DROP TABLE ${table}`);
+    for (const table of ["plan_bookmarks", "reading_groups", "reading_changes", "reading_progress", "reading_journeys", "reading_plans"]) await db.execAsync(`DROP TABLE ${table}`);
     await db.execAsync("PRAGMA user_version = 1");
     await database.closeUserDatabase();
     await database.openUserDatabase("user_a");
-    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 10);
+    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 11);
     const names = (await database.getDb().getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
     assert.ok(names.includes("word_calendar"), "version 4's table is made");
     assert.ok(names.includes("bible_chapters"), "version 6's table is made");
@@ -1524,6 +1525,7 @@ async function engineChecks() {
     assert.deepEqual(keys.sort((a, b) => a.pk - b.pk).map((column) => column.name), ["translation", "book_id", "chapter"]);
     for (const table of ["reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) assert.ok(names.includes(table), `version 8's ${table} is made`);
     assert.ok(names.includes("reading_groups"), "version 9's table is made");
+    assert.ok(names.includes("plan_bookmarks"), "version 11's table is made");
     const columnsOf = async (table) => (await database.getDb().getAllAsync(`PRAGMA table_info(${table})`)).map((row) => row.name);
     assert.ok((await columnsOf("reading_journeys")).includes("group_id"), "version 9's group_id");
     assert.ok((await columnsOf("reading_journeys")).includes("year_one"), "version 9's year_one");

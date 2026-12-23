@@ -732,17 +732,20 @@ async function sourceChecks() {
     const home = read("src/screens/bible/BibleScreen.tsx");
     has(home, "} else if (lead !== null && lead.finished) {", "the finished lead");
     assert.match(home, /<FinishCard\s+view=\{lead\}\s+variant="home"/, "the home look");
-    has(home, 'navigation.navigate("ReadingPlanStart", { planId: lead.plan.id })', "the same plan, through the wizard");
+    has(home, "onAgain={() => openPlan(lead.plan.id)}", "the same plan: the wizard with it chosen, or a short plan's own page (prompt 54)");
+    has(home, "onAnother={findPlan}", "another plan: Find a plan");
+    has(home, 'const findPlan = () => navigation.navigate("ReadingPlanFind");', "Find");
     has(home, "{...nextJourneys(lead, plans)}", "only the ways on that are open");
     has(home, "{running.map((view) => (", "the running plans alone");
     assert.ok(!home.includes("{journeys.map((view) => ("), "never every journey");
     has(home, "{anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}", "the row while any journey is finished");
     assert.ok(home.indexOf("{anyFinished ?") > home.indexOf("{running.map((view) => ("), "it ends the list");
-    assert.ok(home.indexOf("{anyFinished ?") < home.indexOf("{canStart ? ("), "before the start button or the three-plans line");
+    assert.ok(home.indexOf("{anyFinished ?") < home.indexOf("{canStart ? null : ("), "before the three-plans line");
+    assert.ok(home.indexOf("<PlanShelf") > home.indexOf("{canStart ? null : ("), "Find a plan comes under the person's own plans");
     has(home, 'navigation.navigate("ReadingHistory")', "to Earlier journeys");
     has(home, "{words.home.inviteTitle}", "the invitation when nothing leads");
     for (const file of SCREENS) {
-      assert.ok(!read(file).includes("startReadingJourney"), `${file}: no journey starts without the wizard`);
+      assert.ok(!read(file).includes("startReadingJourney"), `${file}: no journey starts here, only on a plan's own page or in the wizard`);
     }
     const hero = read("src/components/reading/ReadingHeroCard.tsx");
     assert.ok(!hero.includes("onStartAnother") && !hero.includes("startAnother") && !hero.includes("words.state.finished"), "the hero's finished face is gone");
@@ -755,7 +758,8 @@ async function sourceChecks() {
     has(card, "if (plans.todayPlan.finish) {", "the finish while it is open");
     assert.match(card, /<FinishCard\s+view=\{lead\}\s+variant="today"/, "the today look");
     has(card, "onClose={() => closeFinish(lead.journey.id)}", "Close closes it for good");
-    has(card, 'navigation.navigate("ReadingPlanStart", { planId: lead.plan.id })', "the same plan, through the wizard");
+    has(card, "onAgain={() => openPlan(lead.plan.id)}", "the same plan, the one way any plan is opened");
+    has(card, 'onAnother={() => navigation.navigate("ReadingPlanFind")}', "another plan: Find a plan");
     has(card, 'onEarlier={() => navigation.navigate("ReadingHistory")}', "to Earlier journeys");
     assert.ok(!card.includes("useReadingPlans().lead") && !card.includes("const { lead"), "Today follows todayPlan, not the lead");
   });
@@ -784,14 +788,17 @@ async function sourceChecks() {
     has(card, '<ReadingHeroFrame picture="finish">', "the home look's painting");
     has(card, '<ReadingPicture picture="finish" height={132} shape="top" />', "Today's painting, 132 high");
     has(card, "rounded-card bg-blush p-4", "the plan look");
-    has(card, "journeyGlance(view.plan)", "the numbers from the data");
+    has(card, 'view.plan.kind === "calendar" ? journeyGlance(view.plan) : null', "the numbers from the data, and a whole-Bible plan's alone");
+    has(card, "const title = short ? words.shortTitle(view.plan.totalDays) : words.title;", "a short plan's quiet title (prompt 54)");
+    has(card, "const body = short ? view.name : words.body;", "a short plan never says the whole Bible was read");
+    has(card, "label={short ? words.shortAgain : words.again}", "read again, not a next journey");
     has(card, 'toLocaleString("en-US")', "a thousands comma");
     has(card, "numberOfLines={1} adjustsFontSizeToFit", "a number on one line, shrinking to fit");
     has(card, "accessibilityLabel={words.close}", "the close button says Close");
     has(card, "accessibilityHint={words.closeHint}", "and what it does");
     has(card, "size-11", "a 44 target");
     has(card, "size-8 items-center justify-center rounded-full bg-plum-deep/60", "drawn as a 32 circle");
-    has(card, "hint={words.againHint}", "Begin the next journey says where it goes");
+    has(card, "hint={short ? words.shortAgainHint : words.againHint}", "Begin the next journey says where it goes");
     has(card, "accessibilityHint={words.anotherHint}", "Choose another plan too");
     has(card, "hint = words.earlierHint", "and View earlier journeys");
     has(card, "copy.reading.home.threePlans", "neither way on: the three-plans line");
@@ -873,7 +880,9 @@ async function sourceChecks() {
     assert.equal(f.again, "Begin the next journey");
     assert.equal(f.againHint, "Opens the start of a new journey on this plan");
     assert.equal(f.another, "Choose another plan");
-    assert.equal(f.anotherHint, "Opens the reading plans");
+    assert.equal(f.anotherHint, "Opens Find a plan");
+    // Prompt 54: a short plan's finish.
+    assert.deepEqual([f.shortTitle(5), f.shortAgain, f.shortAgainHint], ["All 5 days read.", "Read it again", "Opens the plan"]);
     assert.equal(f.glance, "Your journey at a glance");
     assert.deepEqual(f.labels, { days: "days read", books: "books", chapters: "chapters" });
     assert.equal(f.tile("1,189", f.labels.chapters), "1,189 chapters");
@@ -910,6 +919,19 @@ async function sourceChecks() {
     has(read("src/components/reading/FinishCard.tsx"), "const groupId = groupsOpen && onOpenGroup !== undefined ? view.journey.groupId : null;", "the group's look only for a journey read with a group, while groups are open");
     const privacy = read("docs/privacy-policy.md");
     has(privacy, "that you started a reading plan (its order, its pace and whether you began today or at the plan’s beginning, never the day), that you completed a day of one (nothing more: not which plan, not which day) and that you finished one (its order and its pace, nothing more)", "the finish among the events");
+    // Prompt 54: short plans, and the plans saved for later.
+    has(privacy, "and when it is a short plan, only that it is a short one, never which one or what it is about", "a short plan among the events");
+    has(privacy, "the five reading plan screens,", "the screens counted");
+    for (const words of [
+      "and the plans you save for later (which plan, and when you saved it)",
+      "and a plan you saved for later until you start it, take it off your saved plans or delete your account",
+      "The reading plans you follow or save for later can reveal such things too",
+      "and the plans you saved for later) as data and as readable text",
+      "the readings you marked as read and the plans you saved for later, everything you wrote",
+      "comes off your saved plans when you press Saved on its page, or when you start it",
+    ]) {
+      has(privacy, words, "the saved plans, wherever the policy speaks of the plans");
+    }
     has(privacy, "A plan you finished is removed the same way, with Remove this journey, then Remove.", "how a finished plan is removed");
   });
 }

@@ -334,6 +334,8 @@ function readBibleAudioAnswer(state, body) {
 // a file of the plan's length on the guide's calendar (no February 29; a year only in a plan of more than one), one chapter of
 // Genesis a day (two readings on a Balanced plan, with Matthew; an era on a Chronological one), and on day 2 a verse range, so
 // a check can see "Read the whole chapter". The words are placeholders: the app never reads a word of scripture from a plan.
+// Prompt 54: a short plan's file has no date and no era, a title of its own for each day ("A made-up title 3") and two readings
+// on its odd days, one on the others.
 const READING_PLAN_DAYS = {
   "traditional-order-6-month": 181,
   "traditional-order": 365,
@@ -351,9 +353,36 @@ const READING_PLAN_DAYS = {
   "balanced-3-year": 1095,
   "balanced-4-year": 1460,
 };
-const READING_PLAN_IDS = Object.keys(READING_PLAN_DAYS);
+const SHORT_PLAN_DAYS = Object.fromEntries(
+  [7, 7, 5, 7, 7, 5, 7, 7, 5, 7, 7, 7, 5, 5, 5, 5, 10, 7, 7, 5, 7, 21, 4, 5, 4, 6, 7, 14, 24, 12, 7, 40, 8, 7].map((days, index) => [
+    `short-${String(index + 1).padStart(2, "0")}`,
+    days,
+  ]),
+);
+const READING_PLAN_IDS = [...Object.keys(READING_PLAN_DAYS), ...Object.keys(SHORT_PLAN_DAYS)];
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function readShortPlanAnswer(planId) {
+  const days = Array.from({ length: SHORT_PLAN_DAYS[planId] }, (_, index) => {
+    const n = index + 1;
+    const psalm = { slot: "old_testament", label: `Psalm ${n}`, book: "PSA", chapter: n, verses: null };
+    const range = { slot: "new_testament", label: `Matthew ${((n - 1) % 28) + 1}:1–2`, book: "MAT", chapter: ((n - 1) % 28) + 1, verses: [1, 2] };
+    return {
+      day: n,
+      year: null,
+      month: null,
+      dayOfMonth: null,
+      summary: `A made-up title ${n}`,
+      era: null,
+      secondSlot: null,
+      oldTestament: null,
+      second: null,
+      readings: n % 2 === 1 ? [psalm, range] : [psalm],
+    };
+  });
+  return { planId, version: "0123456789abcdef", totalDays: days.length, eras: null, days };
+}
 function readPlanAnswer(planId) {
+  if (SHORT_PLAN_DAYS[planId] !== undefined) return readShortPlanAnswer(planId);
   const totalDays = READING_PLAN_DAYS[planId];
   const balanced = planId.startsWith("balanced");
   const chronological = planId.startsWith("chronological");
@@ -482,6 +511,9 @@ function makeServer() {
     groupEncouragements: [],
     readingProgress: [],
     readingOpenLimit: 3,
+    // Prompt 54 (supabase/migrations/20261223180000_short_plans.sql): the plans saved for later, in database shape. The app inserts
+    // plan_id alone and deletes; the key is the person and the plan.
+    planBookmarks: [],
     // 2026-11-18: Scholar is for Pro alone. The free plan and a free trial are refused by their plan, a trial with the day its
     // plan begins (serverPlanEnds: the server's subscription_expires_at). A Pro account spends credits (scholar_credits in
     // database shape, supabase/migrations/20261118120000_scholar_credits.sql) from a window that renews scholarWindowMs after
@@ -524,6 +556,7 @@ function makeServer() {
       scholar_free_use: [],
       reading_journeys: [],
       reading_progress: [],
+      plan_bookmarks: [],
     },
     // What a process-entry call with no scripted answer makes of the entry.
     makeEntry: readyResult,
@@ -624,6 +657,7 @@ function makeServer() {
     scholar_free_use: "scholarFreeUse",
     reading_journeys: "readingJourneys",
     reading_progress: "readingProgress",
+    plan_bookmarks: "planBookmarks",
   };
 
   // A PostgREST error body, as supabase-js hands it to the app (the status is the response's).
@@ -637,16 +671,25 @@ function makeServer() {
       return pgError(400, "PGRST102", "one row expected");
     }
     const row = rows[0];
-    const granted =
-      table === "reading_journeys"
-        ? ["id", "plan_id", "starts_on", "group_id", "year_one"]
-        : ["journey_id", "day", "position", "read_at"];
+    const granted = {
+      reading_journeys: ["id", "plan_id", "starts_on", "group_id", "year_one"],
+      reading_progress: ["journey_id", "day", "position", "read_at"],
+      plan_bookmarks: ["plan_id"],
+    }[table];
     const extra = Object.keys(row).filter((key) => !granted.includes(key));
     if (extra.length > 0) {
       state.violations.push(`grant: ${extra.join(", ")}`);
       return pgError(403, "42501", `permission denied for table ${table}`);
     }
-    if (table === "reading_journeys") {
+    if (table === "plan_bookmarks") {
+      if (!READING_PLAN_IDS.includes(row.plan_id)) {
+        return pgError(409, "23503", 'insert or update on table "plan_bookmarks" violates foreign key constraint "plan_bookmarks_plan_id_fkey"');
+      }
+      if (state.planBookmarks.some((kept) => kept.user_id === sub && kept.plan_id === row.plan_id)) {
+        return pgError(409, "23505", 'duplicate key value violates unique constraint "plan_bookmarks_pkey"');
+      }
+      state.planBookmarks.push({ user_id: sub, plan_id: row.plan_id, created_at: stamp(clock.now) });
+    } else if (table === "reading_journeys") {
       if (typeof row.id !== "string" || typeof row.plan_id !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(String(row.starts_on))) {
         return pgError(400, "22P02", "invalid input syntax");
       }
@@ -832,7 +875,7 @@ function makeServer() {
       state.violations.push(`no user filter on ${table}`);
     }
     if (method === "POST") {
-      if (table !== "reading_journeys" && table !== "reading_progress") {
+      if (table !== "reading_journeys" && table !== "reading_progress" && table !== "plan_bookmarks") {
         state.violations.push(`${method} ${table}`);
         return json(405, { message: "the fake server does not answer this" });
       }
@@ -940,6 +983,10 @@ function makeServer() {
     }
     if (method === "DELETE" && table === "reading_progress") {
       state.readingProgress = state.readingProgress.filter((row) => !matched.includes(row));
+      return new Response(null, { status: 204 });
+    }
+    if (method === "DELETE" && table === "plan_bookmarks") {
+      state.planBookmarks = state.planBookmarks.filter((row) => !matched.includes(row));
       return new Response(null, { status: 204 });
     }
     state.violations.push(`${method} ${table}`);
@@ -1482,6 +1529,7 @@ function makeServer() {
       "scholar_free_use",
       "reading_journeys",
       "reading_progress",
+      "plan_bookmarks",
     ];
     for (const table of GROUP_TABLES) {
       if (url.pathname === `/rest/v1/${table}`) return groupRest(table, method, url, headers, body, sub);

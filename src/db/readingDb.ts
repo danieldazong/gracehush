@@ -1,11 +1,12 @@
 import { getDb } from "@/db/database";
-import type { ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
+import type { PlanBookmark, ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
 import { readPlanResponse } from "@/utils/planFile";
 
 // The reading plans on this phone (prompt 45, schema version 8): the plan files read-plan sent, the person's journeys and the
 // readings they marked as read, as the server has them with this phone's unsent changes on top (db/readingChanges.ts holds
 // those). Plan ids, days, positions and dates: no words, nothing sealed. Since version 9 (prompt 47) a journey keeps its group's
-// id and year one; the groups themselves are kept by db/groupDb.ts. Every query binds its values. Everything here throws
+// id and year one; the groups themselves are kept by db/groupDb.ts. Since version 11 (prompt 54) the plans saved for later are
+// here too. Every query binds its values. Everything here throws
 // when the database is not open: the repository (data/readingRepository.ts) treats that as "nothing kept".
 
 type PlanRow = { version: string; days_json: string; fetched_at: number };
@@ -147,4 +148,24 @@ export async function countTicks(journeyId: string): Promise<number> {
     journeyId,
   );
   return row?.n ?? 0;
+}
+
+// The plans saved for later, the newest first.
+export async function listBookmarks(): Promise<PlanBookmark[]> {
+  const rows = await getDb().getAllAsync<{ plan_id: string; created_at: string }>(
+    "SELECT plan_id, created_at FROM plan_bookmarks ORDER BY created_at DESC, plan_id ASC",
+  );
+  return rows.map((row) => ({ planId: row.plan_id, savedAt: row.created_at }));
+}
+
+export async function putBookmark(bookmark: PlanBookmark): Promise<void> {
+  await getDb().runAsync(
+    "INSERT OR REPLACE INTO plan_bookmarks (plan_id, created_at) VALUES (?, ?)",
+    bookmark.planId,
+    bookmark.savedAt,
+  );
+}
+
+export async function removeBookmark(planId: string): Promise<void> {
+  await getDb().runAsync("DELETE FROM plan_bookmarks WHERE plan_id = ?", planId);
 }

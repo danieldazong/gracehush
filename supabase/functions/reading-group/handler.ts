@@ -155,10 +155,13 @@ async function refuseCreatedToday(admin: SupabaseClient, context: GroupContext, 
 }
 
 // ---- the actions --------------------------------------------------------------------------------------------------------
-// A new plan's group: a plan of the catalog, starting from yesterday to STARTS_AHEAD_DAYS ahead on the server's calendar.
+// A new plan's group: one of the lead's fifteen (a short plan has no date, so no day of a group's: prompt 54), starting from
+// yesterday to STARTS_AHEAD_DAYS ahead on the server's calendar.
 function newPlan(body: Body): { planId: string; startsOn: string } {
   const { planId, startsOn } = body;
-  if (typeof planId !== "string" || planInfo(planId) === null) throw new AppError("INVALID_REQUEST", "planId");
+  if (typeof planId !== "string" || planInfo(planId)?.kind !== "calendar") {
+    throw new AppError("INVALID_REQUEST", "planId");
+  }
   const day = dayNumber(startsOn);
   const today = serverDay();
   if (day === null || day < today - 1 || day > today + STARTS_AHEAD_DAYS) {
@@ -201,6 +204,7 @@ async function create(
     if (plan === null) {
       const own = (await readOpenJourneys(admin, context, me)).find((row) => row.id === journeyId);
       if (own === undefined) throw ruleRefusal("create", "journey_missing");
+      if (planInfo(String(own.plan_id))?.kind === "short") throw new AppError("INVALID_REQUEST", "short_plan");
       if ((own.group_id ?? null) !== null) throw ruleRefusal("create", "journey_grouped");
     } else {
       const open = await readOpenJourneys(admin, context, me);

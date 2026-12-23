@@ -10,7 +10,7 @@ import { orderPicture, ReadingPicture } from "@/components/reading/ReadingPictur
 import { Skeleton } from "@/components/Skeleton";
 import { GROUP_SEARCH_MAX_LENGTH } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { PLAN_ARRANGEMENTS, planById } from "@/constants/readingPlans";
+import { calendarPlanById, PLAN_ARRANGEMENTS } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { useFoundGroups, useMyGroups } from "@/hooks/useReadingGroups";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -28,7 +28,7 @@ const icons = {
 // One found group, as a plan's row is drawn (JourneyRow): the order's painting, the name, "{plan} · {n} members", "Led by
 // {name}" and the description on two lines; a group the person is in says "Open the group". Decision 3: nothing else.
 function FoundRow({ group, member, onOpen }: { group: FoundGroup; member: boolean; onOpen: (group: FoundGroup) => void }) {
-  const plan = planById(group.planId);
+  const plan = calendarPlanById(group.planId);
   const members = copy.groups.group.memberCount(group.members);
   const line = plan === null ? members : words.planLine(planName(plan), members);
   const ledBy = words.ledBy(group.leaderName);

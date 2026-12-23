@@ -2,6 +2,7 @@ import type {
   DailyAffirmationRow,
   JournalEntryRow,
   JournalEntryUpdate,
+  PlanBookmarkRow,
   ReadingJourneyRow,
   ReadingProgressRow,
   ScholarConversationRow,
@@ -67,5 +68,8 @@ export type FreeUseRow = Pick<ScholarFreeUseRow, "conversation_id" | "messages">
 // its finished_at, and a tick's four columns: what the migration grants, and nothing else (data/readingRemote.ts).
 export const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one" as const;
 export const TICK_COLUMNS = "journey_id, day, position, read_at" as const;
+// The plans saved for later (prompt 54): the plan and when. The app inserts the plan alone, and deletes.
+export const BOOKMARK_COLUMNS = "plan_id, created_at" as const;
 export type JourneyRow = Omit<ReadingJourneyRow, "user_id">;
 export type TickRow = Omit<ReadingProgressRow, "user_id">;
+export type BookmarkRow = Omit<PlanBookmarkRow, "user_id">;

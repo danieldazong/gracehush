@@ -188,6 +188,25 @@ Deno.test(
 );
 
 Deno.test(
+  "create: a group reads one of the fifteen (prompt 54): a short plan is a bad request, from the plan or from the person's own journey",
+  flow(async (world) => {
+    const refusals = async (body: Row) => {
+      const response = await send(world, body);
+      assertEquals([response.status, await failure(response)], [400, "INVALID_REQUEST"]);
+    };
+    for (const planId of ["short-01", "short-22", "no-such-plan"]) await refusals(createNew({ planId }));
+    const own = seedJourney(world, ME, { plan_id: "short-02", starts_on: TODAY });
+    await refusals({ action: "create", name: "G", displayName: "D", journeyId: own.id });
+    savedNothing(world, 0, 0, 1);
+    assertEquals([own.group_id ?? null, own.year_one ?? null], [null, null]);
+    assertEquals(world.rpcCalls.filter((call) => call.name === "create_reading_group").length, 0);
+    for (const line of world.logs) assert(!/short-0|short-2/.test(line), "the log names no plan");
+    // The same person can still make one on a plan of the fifteen.
+    assertEquals((await send(world, createNew())).status, 200);
+  }),
+);
+
+Deno.test(
   "create, a plan the person follows: one already read with a group, or one that is not theirs, makes nothing",
   flow(async (world) => {
     const elsewhere = seedGroup(world, OTHER);

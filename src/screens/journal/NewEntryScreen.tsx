@@ -35,6 +35,7 @@ import * as outbox from "@/db/outbox";
 import { useAiPermission } from "@/hooks/useAiPermission";
 import { useRecorder } from "@/hooks/useRecorder";
 import type { RootStackScreenProps } from "@/navigation/types";
+import { keepOutOfAnalytics } from "@/services/analytics";
 import { openLegalPage } from "@/services/externalLinks";
 import { haptics } from "@/services/haptics";
 import { discardItem, syncAndWait, syncNow } from "@/services/syncEngine";
@@ -308,6 +309,8 @@ export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewE
   // reflection that takes longer, which is the usual case, opens its own screen, which fills in when the server has finished.
   // Offline, there is nothing to wait for. A prayer with no AI permission yet waits for the sheet's answer (prompt 42).
   async function save(item: QueuedItem) {
+    // Words a group's private sheet kept (prompt 47): no event ever says that this entry was saved (prompt 54).
+    if (route.params.words !== undefined) keepOutOfAnalytics(item.clientEntryId);
     const online = selectIsOnline(useOfflineStore.getState()) !== false;
     const waitsForPermission = isPrayer && !allowed;
     if (online && !waitsForPermission) {

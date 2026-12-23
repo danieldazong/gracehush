@@ -29,6 +29,10 @@ export type RootStackParamList = {
   ReadingPlanStart: { planId?: string } | undefined;
   ReadingPlan: { journeyId: string };
   ReadingDay: { journeyId: string; day: number };
+  // Prompt 54: Find a plan, with every plan by group (`saved` opens it on the plans saved for later), and a short plan's page
+  // before it starts, by its catalog id. useOpenPlan() (hooks/useReadingPlans.ts) opens the right screen for any plan.
+  ReadingPlanFind: { saved?: true } | undefined;
+  ReadingPlanPreview: { planId: string };
   // Reading groups (prompt 47). Create: on a plan being started in the wizard ("Read together": its plan and start), or on a plan
   // the person already follows ("Read this plan with others": its journey). Join: from an invitation link (its code) or from
   // "Join a group" on the Bible tab (no code: a field takes it). The group's own space, by its id. Prompt 48: a tapped group

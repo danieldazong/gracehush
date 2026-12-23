@@ -92,6 +92,36 @@ Deno.test(
 );
 
 Deno.test(
+  "a short plan (prompt 54) is served with its days in order and their titles, with no date; the log holds neither the plan nor a word of it",
+  flow(async (world, handle) => {
+    upload(world, "three-day-short", "fixture-short");
+    const response = await read(world, handle, { planId: "fixture-short" });
+    assertEquals(response.status, 200);
+    const body = await answer(response);
+    assertEquals([body.planId, body.totalDays, body.eras], ["fixture-short", 3, null]);
+    assertEquals(body.days.map((day) => [day.day, day.month, day.dayOfMonth, day.year, day.summary]), [
+      [1, null, null, null, "A made-up first day"],
+      [2, null, null, null, "Two readings"],
+      [3, null, null, null, "The last one"],
+    ]);
+    assertEquals(body.days[1].readings.map((reading) => reading.label), ["Matthew 17:22–27", "Psalm 46"]);
+    for (const line of world.logs) assert(!/fixture|short|Psalm|Matthew|readings/.test(line), line);
+  }),
+);
+
+Deno.test(
+  "a short plan's file that breaks a rule is PLAN_UNAVAILABLE, with the reason alone in the log",
+  flow(async (world, handle) => {
+    const plan = structuredClone(fixtureJson("three-day-short"));
+    (plan.days as Record<string, unknown>[])[1].month = 1;
+    world.plans.set("fixture-short.json", encoder.encode(JSON.stringify(plan)));
+    const response = await read(world, handle, { planId: "fixture-short" });
+    assertEquals([response.status, (await failure(response)).error.code], [503, "PLAN_UNAVAILABLE"]);
+    assertEquals(lastLog(world).reason, "plan_invalid:date");
+  }),
+);
+
+Deno.test(
   "a second call is answered from this instance's cache: one storage download, and the log says so",
   flow(async (world, handle) => {
     upload(world, "three-day-whole", "fixture-whole");

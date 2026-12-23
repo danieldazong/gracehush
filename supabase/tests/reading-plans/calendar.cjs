@@ -32,8 +32,8 @@ function test(name, work) {
 
 test("the catalog: fifteen plans, one for each arrangement and span, found by planFor", () => {
   assert.equal(READING_PLANS.length, 15);
-  assert.deepEqual(oneYear, { id: "traditional-order", arrangement: "traditional", span: "1_year", totalDays: 365 });
-  assert.deepEqual(sixMonths, { id: "balanced-6-month", arrangement: "balanced", span: "6_months", totalDays: 181 });
+  assert.deepEqual(oneYear, { kind: "calendar", id: "traditional-order", arrangement: "traditional", span: "1_year", totalDays: 365 });
+  assert.deepEqual(sixMonths, { kind: "calendar", id: "balanced-6-month", arrangement: "balanced", span: "6_months", totalDays: 181 });
   assert.equal(planFor("chronological", "4_years").totalDays, 1460);
   assert.equal(new Set(READING_PLANS.map((plan) => plan.id)).size, 15, "every id once");
 });
@@ -183,30 +183,32 @@ const chapter = [
   ...[24, 25, 26, 27].map(verse),
 ];
 
+const passage = (verses) => passageBlocks(chapter, { book: "MAT", chapter: 17, verses });
+
 test("a range shows only its verses: Matthew 17:14–21 gives verses 14 to 20 and no error, a verse the chapter lacks is simply absent", () => {
-  const blocks = passageBlocks(chapter, [14, 21]);
+  const blocks = passage([14, 21]);
   assert.deepEqual(blocks.filter((block) => block.type === "verse").map((block) => block.number), [14, 15, 16, 17, 18, 19, 20]);
   assert.ok(!blocks.some((block) => block.type === "verse" && block.number === 21));
 });
 
 test("a heading before the range is dropped and one inside it is kept; paragraph breaks only between its verses", () => {
-  let blocks = passageBlocks(chapter, [14, 21]);
+  let blocks = passage([14, 21]);
   assert.deepEqual(blocks[0], heading("The Boy with a Demon"), "the heading that opens the range is kept");
   assert.ok(!blocks.some((block) => block.type === "heading" && block.text !== "The Boy with a Demon"), "the headings after it are dropped");
-  blocks = passageBlocks(chapter, [10, 13]);
+  blocks = passage([10, 13]);
   assert.deepEqual(blocks.map((block) => block.type), ["verse", "verse", "verse", "verse"], "no heading before the range, no leading paragraph");
-  blocks = passageBlocks(chapter, [1, 13]);
+  blocks = passage([1, 13]);
   assert.deepEqual(blocks[0], heading("The Transfiguration"));
   assert.equal(blocks.filter((block) => block.type === "paragraph").length, 1, "the break between verses 8 and 9 stays");
-  blocks = passageBlocks(chapter, [5, 8]);
+  blocks = passage([5, 8]);
   assert.deepEqual(blocks.map((block) => block.type), ["verse", "verse", "verse", "verse"], "a break after the range's last verse goes");
-  blocks = passageBlocks(chapter, [13, 14]);
+  blocks = passage([13, 14]);
   assert.deepEqual(blocks.map((block) => (block.type === "verse" ? block.number : block.type)), [13, "heading", 14], "a heading between two verses of the range stays");
 });
 
 test("a whole chapter (no range) is given as it is", () => {
-  assert.deepEqual(passageBlocks(chapter, null), chapter);
-  assert.deepEqual(passageBlocks(chapter, [1, 27]).length, chapter.length);
+  assert.deepEqual(passage(null), chapter);
+  assert.deepEqual(passage([1, 27]).length, chapter.length);
 });
 
 for (const failure of failures) console.log(`  FAIL ${failure}`);

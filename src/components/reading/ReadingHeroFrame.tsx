@@ -18,7 +18,8 @@ type ReadingHeroFrameProps = {
 // plum-deep card like Scholar's hero, the reading plans' painting across its top, 180 high, melting into the plum as the word
 // card's scene does (gradients.readingHeroFade), and the words and the actions over the painting's foot. They start 56 above
 // it, where the fade is already dark enough for white text, and a long title grows down into the plain plum, never up into the
-// clear picture. The plan's hero, the invitation to start a plan, their loading state and the finish card (prompt 49) share it.
+// clear picture. The plan's hero, the invitation to start a plan, their loading state, the finish card (prompt 49) and the whole
+// Bible's card on Find (2026-12-23) share it.
 // The painting is decorative.
 export function ReadingHeroFrame({ children, picture = "hero" }: ReadingHeroFrameProps) {
   return (

@@ -1,6 +1,8 @@
 import {
+  deleteBookmark,
   deleteJourney,
   deleteTick,
+  insertBookmark,
   insertJourney,
   insertTick,
   type ReadingWriteResult,
@@ -11,9 +13,9 @@ import * as readingDb from "@/db/readingDb";
 import type { ReadingRefusal } from "@/types";
 
 // What the sync engine does with one reading-plan change (prompt 45): the request it stands for, and what happens to the phone
-// when the server refuses it for good. A change that reached the server before, whose answer was lost, is no refusal: a journey
-// or a tick that is already there counts as saved. The engine decides retry, pause or drop (services/syncPolicy.ts); this knows
-// the tables.
+// when the server refuses it for good. A change that reached the server before, whose answer was lost, is no refusal: a journey,
+// a tick or a saved plan that is already there counts as saved. The engine decides retry, pause or drop
+// (services/syncPolicy.ts); this knows the tables.
 
 export type ReadingSendOutcome = { kind: "saved" } | { kind: "failed"; status: number; code: string; message: string };
 
@@ -26,6 +28,12 @@ const unreadable: ReadingWriteResult = { ok: false, status: 400, code: "UNREADAB
 
 function request(change: readingChanges.PendingReadingChange): Promise<ReadingWriteResult> {
   const { journeyId, day, position, value } = change;
+  if (change.kind === "bookmark") {
+    if (value.planId === undefined || value.saved === undefined) return Promise.resolve(unreadable);
+    return value.saved ? insertBookmark(value.planId) : deleteBookmark(value.planId);
+  }
+  // Every other change is a journey's.
+  if (journeyId === null) return Promise.resolve(unreadable);
   switch (change.kind) {
     case "start":
       if (value.planId === undefined || value.startsOn === undefined) return Promise.resolve(unreadable);
@@ -73,7 +81,7 @@ export async function dropReadingChange(
   change: readingChanges.PendingReadingChange,
   failure: { code: string; message: string },
 ): Promise<ReadingRefusal | null> {
-  if (change.kind !== "start") {
+  if (change.kind !== "start" || change.journeyId === null) {
     await readingChanges.removeReadingChange(change.key, change.revision);
     return null;
   }

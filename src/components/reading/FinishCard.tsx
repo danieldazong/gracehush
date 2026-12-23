@@ -11,7 +11,7 @@ import { useGroupThoughts } from "@/hooks/useReadingGroups";
 import type { JourneyView } from "@/hooks/useReadingPlans";
 import { selectGroupsOpen, useGroupStore } from "@/store/groupStore";
 import { journeyDates } from "@/utils/planName";
-import { journeyGlance } from "@/utils/planProgress";
+import { type JourneyGlance, journeyGlance } from "@/utils/planProgress";
 
 const words = copy.reading.finish;
 const icons = {
@@ -47,14 +47,18 @@ type ActionsProps = Pick<FinishCardProps, "again" | "another" | "onAgain" | "onA
   tone: "dark" | "light";
   // The group's way on in place of the two (Decision 21): the member's next journey has already started with the group.
   group: (() => void) | null;
+  // A short plan is read again, not begun as a next journey.
+  short: boolean;
 };
 
 // A journey completed (prompt 49): "What a beautiful journey.", "You’ve read the whole Bible." and when it ran, the journey at
 // a glance in three true numbers (the plan's days, and the Bible's books and chapters from the book list), and the ways on,
-// which open the wizard. It fades in over half a second when it first shows and is there at once under Reduce Motion: no
-// confetti, no sound and no haptic. It starts nothing itself. A journey read with a group (prompt 47, Decision 21) says its
-// group reads on, counts the person's own posts there as "thoughts shared" in place of the chapters (the chapters again while
-// the count cannot be read), and offers the group in place of the two ways on: its next journey started with the finish.
+// which open the plan again and Find a plan. It fades in over half a second when it first shows and is there at once under
+// Reduce Motion: no confetti, no sound and no haptic. It starts nothing itself. A journey read with a group (prompt 47,
+// Decision 21) says its group reads on, counts the person's own posts there as "thoughts shared" in place of the chapters (the
+// chapters again while the count cannot be read), and offers the group in place of the two ways on: its next journey started
+// with the finish. A short plan's finish is quiet (prompt 54, Decision 12): "All 7 days read.", the plan's title and its dates,
+// and no numbers, because seven days of grief are no "beautiful journey" and not the whole Bible.
 export function FinishCard({
   view,
   variant,
@@ -71,9 +75,14 @@ export function FinishCard({
   const thoughts = useGroupThoughts(groupId);
   const dates = journeyDates(view);
   const groupLine = groupId === null ? null : words.groupLine;
-  const spoken = [words.title, words.body, groupLine, dates].filter((part): part is string => part !== null).join(" ");
+  const short = view.plan.kind === "short";
+  const title = short ? words.shortTitle(view.plan.totalDays) : words.title;
+  const body = short ? view.name : words.body;
+  const spoken = [title, short ? `${body}.` : body, groupLine, dates].filter((part): part is string => part !== null).join(" ");
   const group = groupId === null || onOpenGroup === undefined ? null : () => onOpenGroup(groupId);
-  const actions = { again, another, onAgain, onAnother, group };
+  const actions = { again, another, onAgain, onAnother, group, short };
+  const glance = view.plan.kind === "calendar" ? journeyGlance(view.plan) : null;
+  const said = { spoken, title, body, dates, groupLine };
 
   if (variant === "home") {
     return (
@@ -81,20 +90,24 @@ export function FinishCard({
         <View className="gap-6">
           <ReadingHeroFrame picture="finish">
             <View accessible accessibilityRole="header" accessibilityLabel={spoken}>
-              <Text className="text-headline text-white">{words.title}</Text>
-              <Text className="mt-1.5 text-body text-white/80">{words.body}</Text>
+              <Text className="text-headline text-white">{title}</Text>
+              <Text className="mt-1.5 text-body text-white/80">{body}</Text>
               {groupLine !== null ? <Text className="mt-1 text-body text-white/80">{groupLine}</Text> : null}
               {dates !== null ? <Text className="mt-1 text-body-sm text-white/70">{dates}</Text> : null}
             </View>
             <Actions {...actions} tone="dark" />
           </ReadingHeroFrame>
           <View className="gap-3">
-            <Text accessibilityRole="header" className="text-section text-plum-deep">
-              {words.glance}
-            </Text>
-            <View className="card px-2 py-4">
-              <Glance view={view} onBlush={false} thoughts={thoughts} />
-            </View>
+            {glance !== null ? (
+              <>
+                <Text accessibilityRole="header" className="text-section text-plum-deep">
+                  {words.glance}
+                </Text>
+                <View className="card px-2 py-4">
+                  <Glance glance={glance} onBlush={false} thoughts={thoughts} />
+                </View>
+              </>
+            ) : null}
             {onEarlier !== undefined ? <EarlierJourneysRow label={words.viewEarlier} onPress={onEarlier} /> : null}
           </View>
         </View>
@@ -125,9 +138,9 @@ export function FinishCard({
             ) : null}
           </View>
           <View className="gap-4 p-4">
-            <Words spoken={spoken} dates={dates} groupLine={groupLine} />
+            <Words {...said} />
             <Actions {...actions} tone="light" />
-            <Glance view={view} onBlush={false} thoughts={thoughts} />
+            {glance !== null ? <Glance glance={glance} onBlush={false} thoughts={thoughts} /> : null}
           </View>
           {onEarlier !== undefined ? (
             <>
@@ -143,8 +156,8 @@ export function FinishCard({
   return (
     <FadeIn duration={500}>
       <View className="gap-4 rounded-card bg-blush p-4">
-        <Words spoken={spoken} dates={dates} groupLine={groupLine} />
-        <Glance view={view} onBlush thoughts={thoughts} />
+        <Words {...said} />
+        {glance !== null ? <Glance glance={glance} onBlush thoughts={thoughts} /> : null}
         <Actions {...actions} tone="light" />
       </View>
     </FadeIn>
@@ -152,11 +165,13 @@ export function FinishCard({
 }
 
 // The card's words on a white or blush card, one element for a screen reader.
-function Words({ spoken, dates, groupLine }: { spoken: string; dates: string | null; groupLine: string | null }) {
+type WordsProps = { spoken: string; title: string; body: string; dates: string | null; groupLine: string | null };
+
+function Words({ spoken, title, body, dates, groupLine }: WordsProps) {
   return (
     <View accessible accessibilityLabel={spoken}>
-      <Text className="text-section text-plum-deep">{words.title}</Text>
-      <Text className="mt-1 text-body text-ink">{words.body}</Text>
+      <Text className="text-section text-plum-deep">{title}</Text>
+      <Text className="mt-1 text-body text-ink">{body}</Text>
       {groupLine !== null ? <Text className="mt-1 text-body text-ink">{groupLine}</Text> : null}
       {dates !== null ? <Text className="mt-1 text-body-sm text-mauve">{dates}</Text> : null}
     </View>
@@ -165,7 +180,7 @@ function Words({ spoken, dates, groupLine }: { spoken: string; dates: string | n
 
 // The ways on: "Begin the next journey" as the card's pill, then "Choose another plan" as a text button; with neither, the
 // three-plans line. A group journey's finish has one: "You’re already part of it." with "Open the group".
-function Actions({ again, another, onAgain, onAnother, tone, group }: ActionsProps) {
+function Actions({ again, another, onAgain, onAnother, tone, group, short }: ActionsProps) {
   const dark = tone === "dark";
   if (group !== null) {
     return (
@@ -184,7 +199,14 @@ function Actions({ again, another, onAgain, onAnother, tone, group }: ActionsPro
   }
   return (
     <View className={dark ? "mt-4 items-start gap-1" : "items-start gap-1"}>
-      {again ? <HeroPill label={words.again} tone={tone} onPress={onAgain} hint={words.againHint} /> : null}
+      {again ? (
+        <HeroPill
+          label={short ? words.shortAgain : words.again}
+          tone={tone}
+          onPress={onAgain}
+          hint={short ? words.shortAgainHint : words.againHint}
+        />
+      ) : null}
       {another ? (
         <Pressable
           accessibilityRole="button"
@@ -205,8 +227,7 @@ function Actions({ again, another, onAgain, onAnother, tone, group }: ActionsPro
 // The journey at a glance (Decision 3): three equal columns, each an icon in a 36 circle, its number on one line (shrinking to
 // fit) and its label, said as one element ("181 days read"). Hairlines part the columns on a white card.
 // A group journey's third tile is the person's own posts in the group (Decision 21), while that count is known.
-function Glance({ view, onBlush, thoughts }: { view: JourneyView; onBlush: boolean; thoughts: number | null }) {
-  const glance = journeyGlance(view.plan);
+function Glance({ glance, onBlush, thoughts }: { glance: JourneyGlance; onBlush: boolean; thoughts: number | null }) {
   const tiles = [
     { key: "days", icon: icons.days, value: glance.days, label: words.labels.days },
     { key: "books", icon: icons.books, value: glance.books, label: words.labels.books },

@@ -16,6 +16,8 @@ import { ReadingGroupFindScreen } from "@/screens/reading/ReadingGroupFindScreen
 import { ReadingGroupJoinScreen } from "@/screens/reading/ReadingGroupJoinScreen";
 import { ReadingGroupScreen } from "@/screens/reading/ReadingGroupScreen";
 import { ReadingHistoryScreen } from "@/screens/reading/ReadingHistoryScreen";
+import { ReadingPlanFindScreen } from "@/screens/reading/ReadingPlanFindScreen";
+import { ReadingPlanPreviewScreen } from "@/screens/reading/ReadingPlanPreviewScreen";
 import { ReadingPlanScreen } from "@/screens/reading/ReadingPlanScreen";
 import { ReadingPlanStartScreen } from "@/screens/reading/ReadingPlanStartScreen";
 import { ConversationScreen } from "@/screens/scholar/ConversationScreen";
@@ -117,6 +119,8 @@ export function RootNavigator() {
           <Stack.Screen name="ReadingPlanStart" component={ReadingPlanStartScreen} />
           <Stack.Screen name="ReadingPlan" component={ReadingPlanScreen} />
           <Stack.Screen name="ReadingDay" component={ReadingDayScreen} />
+          <Stack.Screen name="ReadingPlanFind" component={ReadingPlanFindScreen} />
+          <Stack.Screen name="ReadingPlanPreview" component={ReadingPlanPreviewScreen} />
           {/* Reading groups (prompt 47): Create and Join, and a group's own space, pushed over the tabs. Join also opens from an
               invitation link, once the signed-in screens are up (services/groupLinks.ts). Prompt 48: one group is one screen
               (getId), so a tapped notification reaches a group already open; its Sharing and notifications is pushed over it.

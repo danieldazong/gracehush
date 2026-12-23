@@ -1,11 +1,12 @@
 import { assert, assertEquals } from "../../process-entry/testing/assert.ts";
 import { FIXTURE_CATALOG, fixtureJson } from "./fixtures/catalog.ts";
-import { MAX_LABEL_LENGTH, MAX_READINGS_A_DAY, parsePlanFile } from "./validate.ts";
+import { MAX_DAY_TITLE, MAX_LABEL_LENGTH, MAX_READINGS_A_DAY, MAX_SHORT_READINGS, parsePlanFile } from "./validate.ts";
 
 // A plan file (prompt 45) is checked before it is served: the schema, the plan id, the day count against the catalog, the
 // calendar (days in order, real dates, no February 29, a year only in a multi-year plan), each reading's slot, label, book,
 // chapter and verse range (within the chapter's last verse from the file's own books table), and the books table against
-// the server's list. A fault is a short reason word, never a label, a book or the plan's id.
+// the server's list. A short plan (prompt 54) is read by its kind: days in order, a title of its own for each, one to three
+// readings, and no date anywhere. A fault is a short reason word, never a label, a book or the plan's id.
 
 const info = (id: string) => FIXTURE_CATALOG.find((plan) => plan.id === id)!;
 type Day = Record<string, unknown> & { readings: Record<string, unknown>[] };
@@ -131,6 +132,94 @@ Deno.test("a verse range is checked against the file's own verse counts: past th
     assert(!result.ok, `${what} is refused`);
     assertEquals(result.reason, reason, what);
   }
+});
+
+Deno.test("short: the fixture parses: its days in order, each with its own title, no date, no era, and its readings checked as any", () => {
+  const result = parsePlanFile(fixtureJson("three-day-short"), info("fixture-short"));
+  assert(result.ok, "ok");
+  assertEquals([result.plan.totalDays, result.plan.eras], [3, null]);
+  assertEquals(result.plan.days.map((day) => [day.day, day.summary]), [
+    [1, "A made-up first day"],
+    [2, "Two readings"],
+    [3, "The last one"],
+  ]);
+  assertEquals(result.plan.days[1], {
+    day: 2,
+    year: null,
+    month: null,
+    dayOfMonth: null,
+    summary: "Two readings",
+    era: null,
+    secondSlot: null,
+    oldTestament: null,
+    second: null,
+    readings: [
+      { slot: "new_testament", label: "Matthew 17:22–27", book: "MAT", chapter: 17, verses: [22, 27] },
+      { slot: "old_testament", label: "Psalm 46", book: "PSA", chapter: 46, verses: null },
+    ],
+  });
+});
+
+Deno.test("short: every rule of a short plan refuses what breaks it, by a reason that names nothing", () => {
+  assertEquals([MAX_DAY_TITLE, MAX_SHORT_READINGS], [40, 3], "the prompt's two numbers");
+  const reading = { slot: "old_testament", label: "Psalm 1", book: "PSA", chapter: 1 };
+  const faults: [string, string, (plan: Record<string, unknown>) => void][] = [
+    ["a missing day", "day_count", (plan) => void daysOf(plan).pop()],
+    ["a day numbered twice", "day_order", (plan) => void (daysOf(plan)[2].day = 2)],
+    ["a day with no title", "title", (plan) => void delete daysOf(plan)[0].summary],
+    ["a day with an empty title", "title", (plan) => void (daysOf(plan)[0].summary = "")],
+    ["a title too long", "title", (plan) => void (daysOf(plan)[0].summary = "a".repeat(MAX_DAY_TITLE + 1))],
+    ["a day with no readings", "readings", (plan) => void (daysOf(plan)[1].readings = [])],
+    [
+      `a day with ${MAX_SHORT_READINGS + 1} readings`,
+      "readings",
+      (plan) => void (daysOf(plan)[1].readings = Array.from({ length: MAX_SHORT_READINGS + 1 }, () => reading)),
+    ],
+    ["a month", "date", (plan) => void (daysOf(plan)[1].month = 1)],
+    ["a day of the month", "date", (plan) => void (daysOf(plan)[1].day_of_month = 2)],
+    ["a year", "date", (plan) => void (daysOf(plan)[1].year = 1)],
+    ["a date's label", "date", (plan) => void (daysOf(plan)[1].date_label = "Jan 2")],
+    ["an era on a day", "date", (plan) => void (daysOf(plan)[1].era = "Beginnings")],
+    ["a second slot", "date", (plan) => void (daysOf(plan)[1].second_slot = "psalms")],
+    ["the list of eras", "eras", (plan) => void (plan.eras = [{ name: "Beginnings", first_day: 1 }])],
+    ["a range past the chapter", "range", (plan) => void (daysOf(plan)[1].readings[0].verses = [22, 28])],
+    ["a book the table lacks", "books", (plan) => void (plan.books = [])],
+    ["an unknown book", "book", (plan) => void (daysOf(plan)[0].readings[0].book = "XYZ")],
+    ["another plan's id", "plan_id", (plan) => void (plan.plan_id = "short-01")],
+  ];
+  for (const [what, reason, fault] of faults) {
+    const plan = clone("three-day-short");
+    fault(plan);
+    const result = parsePlanFile(plan, info("fixture-short"));
+    assert(!result.ok, `${what} is refused`);
+    assertEquals(result.reason, reason, what);
+    assert(!/fixture|short|PSA|Psalm|XYZ|Two/.test(result.reason), `the reason for ${what} names nothing of the file`);
+  }
+  // The longest title and three readings are allowed.
+  const plan = clone("three-day-short");
+  daysOf(plan)[0].summary = "a".repeat(MAX_DAY_TITLE);
+  daysOf(plan)[0].readings = Array.from({ length: MAX_SHORT_READINGS }, () => reading);
+  assert(parsePlanFile(plan, info("fixture-short")).ok);
+});
+
+Deno.test("short: a file is read by the kind the catalog gives its plan, never by what it looks like", () => {
+  const dated = parsePlanFile(fixtureJson("three-day-whole"), {
+    kind: "short",
+    id: "fixture-whole",
+    title: "A dated file",
+    totalDays: 3,
+  });
+  assert(!dated.ok);
+  assertEquals(dated.reason, "date");
+  const undated = parsePlanFile(fixtureJson("three-day-short"), {
+    kind: "calendar",
+    id: "fixture-short",
+    arrangement: "balanced",
+    span: "1_year",
+    totalDays: 3,
+  });
+  assert(!undated.ok);
+  assertEquals(undated.reason, "date");
 });
 
 Deno.test("what is not a plan at all is refused as a shape", () => {

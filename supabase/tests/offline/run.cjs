@@ -62,15 +62,15 @@ const count = async (db, table = "outbox") => (await db.getFirstAsync(`SELECT CO
 
 // ================================================================== database
 async function databaseChecks() {
-  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 10, with a key in the keychain", async (w) => {
+  await test("the file is named after a hash of the user id, in WAL mode, migrated to version 11, with a key in the keychain", async (w) => {
     const { db } = await openAs(w, "user_secret_id");
     const hash = sha16("user_secret_id");
     assert.deepEqual(w.sqlite.stats.opens, [`gracehush-${hash}.db`]);
     assert.ok(!w.sqlite.files().join(" ").includes("secret"));
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 11);
     assert.equal((await db.getFirstAsync("PRAGMA journal_mode")).journal_mode, "wal");
     const tables = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map((r) => r.name);
-    for (const name of ["outbox", "entries_cache", "affirmations_cache", "mutations", "word_calendar", "bible_chapters", "reading_plans", "reading_journeys", "reading_progress", "reading_changes", "reading_groups"]) assert.ok(tables.includes(name), name);
+    for (const name of ["outbox", "entries_cache", "affirmations_cache", "mutations", "word_calendar", "bible_chapters", "reading_plans", "reading_journeys", "reading_progress", "reading_changes", "reading_groups", "plan_bookmarks"]) assert.ok(tables.includes(name), name);
     assert.ok(w.secure.items.has(`gracehush.dbkey.${hash}`));
     assert.equal(w.secure.options.get(`gracehush.dbkey.${hash}`).keychainAccessible, "when-unlocked-this-device-only");
     assert.ok(!w.logs.some((line) => line.includes("secret")));
@@ -162,8 +162,8 @@ async function databaseChecks() {
       "kept",
     );
     await database.migrate(db);
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
-    assert.equal(MIGRATIONS.length, 10);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 11);
+    assert.equal(MIGRATIONS.length, 11);
     const kept = await db.getFirstAsync("SELECT client_entry_id, text, kind, name, origin FROM outbox");
     assert.deepEqual({ ...kept }, { client_entry_id: "kept", text: "v1.sealed", kind: "prayer", name: "v1.name", origin: null });
     await db.runAsync("UPDATE outbox SET origin = 'today' WHERE client_entry_id = 'kept'");
@@ -186,8 +186,8 @@ async function databaseChecks() {
       "INSERT INTO reading_changes (key, journey_id, kind, value_json, next_attempt_at, updated_at) VALUES ('start:j1', 'j1', 'start', '{}', 1000, 1000)",
     );
     await database.migrate(db);
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
-    assert.equal(MIGRATIONS.length, 10);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 11);
+    assert.equal(MIGRATIONS.length, 11);
     const journey = await db.getFirstAsync("SELECT id, plan_id, group_id, year_one FROM reading_journeys");
     assert.deepEqual({ ...journey }, { id: "j1", plan_id: "traditional-order-1-year", group_id: null, year_one: null });
     const change = await db.getFirstAsync("SELECT key, kind, after_journey_id FROM reading_changes");
@@ -224,8 +224,8 @@ async function databaseChecks() {
       "INSERT INTO reading_journeys (id, plan_id, starts_on, created_at, finished_at) VALUES ('j1', 'traditional-order-1-year', '2026-01-01', '2026-01-01T09:00:00.000Z', NULL)",
     );
     await database.migrate(db);
-    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
-    assert.equal(MIGRATIONS.length, 10);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 11);
+    assert.equal(MIGRATIONS.length, 11);
     assert.equal(await count(db, "bible_chapters"), 0, "the kept chapters are read again once");
     assert.equal(await count(db, "outbox"), 1, "the outbox is kept");
     assert.equal(await count(db, "reading_journeys"), 1, "the journeys are kept");
@@ -238,6 +238,50 @@ async function databaseChecks() {
     await assert.rejects(() => db.runAsync("INSERT INTO bible_chapters (book_id, chapter, blocks_json, read_at) VALUES ('JHN', 4, '[]', 1)"), /NOT NULL/);
     const indexes = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'bible_chapters'")).map((r) => r.name);
     assert.ok(indexes.includes("bible_chapters_read"), indexes.join(", "));
+    await db.closeAsync();
+  });
+
+  // Prompt 54: the plans saved for later, and a queue that takes any small change: no closed list of kinds, and a change with no
+  // journey. What waits on a phone when it updates is kept whole and in its order, which is the order it is sent in: here an order
+  // its keys do not sort in, with a hole where a change was sent, a merged one, one that was refused and one that waits behind
+  // another journey's finish.
+  await test("version 11 (prompt 54): changes waiting at version 10 are kept whole and in their order, and the queue takes a change of a new kind with no journey; the saved plans have their table", async (w) => {
+    const database = w.use("@/db/database");
+    const { MIGRATIONS } = w.use("@/db/schema");
+    const db = await w.sqlite.module.openDatabaseAsync("version10.db");
+    await database.migrate(db, MIGRATIONS.slice(0, 10));
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 10);
+    const add = (key, journey, kind, fields = {}) => {
+      const row = { day: null, position: null, value_json: "{}", revision: 1, attempts: 0, next_attempt_at: 1000, last_error_code: null, updated_at: 1000, after_journey_id: null, ...fields };
+      return db.runAsync(
+        "INSERT INTO reading_changes (key, journey_id, kind, day, position, value_json, revision, attempts, next_attempt_at, last_error_code, updated_at, after_journey_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        key, journey, kind, row.day, row.position, row.value_json, row.revision, row.attempts, row.next_attempt_at, row.last_error_code, row.updated_at, row.after_journey_id,
+      );
+    };
+    await add("tick:j2:9:0", "j2", "tick", { day: 9, position: 0, value_json: '{"readAt":"2026-12-20T07:00:00.000Z"}', revision: 3 });
+    await add("tick:j9:1:0", "j9", "tick", { day: 1, position: 0 });
+    await add("journey:j1", "j1", "start", { value_json: '{"planId":"traditional-order","startsOn":"2026-12-20"}' });
+    await add("tick:j1:354:0", "j1", "tick", { day: 354, position: 0, attempts: 2, next_attempt_at: 9000, last_error_code: "NETWORK" });
+    await add("finish:j2", "j2", "finish", { value_json: '{"finishedAt":"2026-12-21T07:00:00.000Z"}' });
+    await add("journey:j3", "j3", "start", { value_json: '{"planId":"balanced-1-year","startsOn":"2027-01-01"}', after_journey_id: "j2" });
+    await add("journey:j4", "j4", "stop", { last_error_code: "UNAUTHORIZED" });
+    await db.runAsync("DELETE FROM reading_changes WHERE key = 'tick:j9:1:0'");
+    await assert.rejects(() => add("bookmark:short-01", "j1", "bookmark"), /CHECK/, "version 10 takes the five kinds alone");
+    await assert.rejects(() => add("tick:x", null, "tick"), /NOT NULL/, "version 10 wants a journey");
+    const waiting = async () => (await db.getAllAsync("SELECT * FROM reading_changes ORDER BY rowid")).map((row) => ({ ...row }));
+    const before = await waiting();
+    assert.equal(before.length, 6);
+    await database.migrate(db);
+    assert.equal((await db.getFirstAsync("PRAGMA user_version")).user_version, 11);
+    assert.deepEqual(await waiting(), before, "every column of every change, in the order they wait");
+    await add("bookmark:short-01", null, "bookmark", { value_json: '{"planId":"short-01","saved":true}' });
+    await add("a-kind-of-later", null, "something");
+    assert.deepEqual((await waiting()).slice(-2).map((row) => [row.key, row.journey_id]), [["bookmark:short-01", null], ["a-kind-of-later", null]], "new changes go last");
+    await assert.rejects(() => add("journey:j1", "j1", "stop"), /UNIQUE|PRIMARY/, "one change a key");
+    const names = (await db.getAllAsync("SELECT type, name, tbl_name FROM sqlite_master WHERE name LIKE 'reading_changes%' AND name NOT LIKE 'sqlite%'")).map((row) => `${row.type} ${row.name} ${row.tbl_name}`);
+    assert.deepEqual(names.sort(), ["index reading_changes_journey reading_changes", "table reading_changes reading_changes"], "the index is on the new table, and the old one is gone");
+    await db.runAsync("INSERT INTO plan_bookmarks (plan_id, created_at) VALUES ('short-01', '2026-12-23T07:00:00.000Z')");
+    await assert.rejects(() => db.runAsync("INSERT INTO plan_bookmarks (plan_id, created_at) VALUES ('short-01', '2026-12-24T07:00:00.000Z')"), /UNIQUE|PRIMARY/);
     await db.closeAsync();
   });
 

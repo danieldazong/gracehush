@@ -127,6 +127,30 @@ Deno.test("a denied passage is denied whenever any of its verses falls in a rang
   }
 });
 
+Deno.test("nine more places about asking to die are never given in a heavy moment (prompt 54), and the verses beside them still are", () => {
+  for (
+    const [book, chapter, from, to] of [
+      ["JDG", 9, 54, 54],
+      ["2SA", 1, 9, 10],
+      ["1CH", 10, 4, 6],
+      ["ECC", 6, 3, 5],
+      ["JER", 8, 3, 3],
+      ["JER", 15, 10, 10],
+      ["JER", 20, 14, 18],
+      ["ACT", 1, 18, 18],
+      ["REV", 9, 6, 6],
+    ] as const
+  ) {
+    const name = `${book} ${chapter}:${from}`;
+    for (let verse = from; verse <= to; verse += 1) {
+      assert(isDeniedPassage(ref(book, chapter, verse)), `${name}, verse ${verse}`);
+    }
+    assert(isDeniedPassage(ref(book, chapter, Math.max(1, from - 1), to + 1)), `${name}: a run around it`);
+    assert(!isDeniedPassage(ref(book, chapter, from - 1)), `${name}: the verse before it`);
+    assert(!isDeniedPassage(ref(book, chapter, to + 1)), `${name}: the verse after it`);
+  }
+});
+
 Deno.test("the instruction's heavy section holds no number and names no service: the app shows the one line itself", () => {
   assert(!/\d/.test(HEAVY_INSTRUCTION));
   assert(!/hotline|lifeline|988|911/i.test(HEAVY_INSTRUCTION));

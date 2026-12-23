@@ -1,13 +1,20 @@
 import { copy } from "@/constants/copy";
-import type { ReadingPlanInfo } from "@/constants/readingPlans";
+import type { ReadingPlanInfo, ShortPlan } from "@/constants/readingPlans";
 import { formatCalendarDate } from "@/utils/format";
 import { isoDate } from "@/utils/planCalendar";
 import type { CalendarDay } from "@/utils/zonedTime";
 
-// A plan's name as the screens, the export and the stop sheet say it (prompt 45): "Traditional order · 1 year".
-export function planName(plan: Pick<ReadingPlanInfo, "arrangement" | "span">): string {
+// A plan's name as the screens and the stop sheet say it (prompt 45): "Traditional order · 1 year", or a short plan's title
+// (prompt 54). Inside the app alone: a short plan's title says what a person carries.
+export function planName(plan: ReadingPlanInfo): string {
+  if (plan.kind === "short") return copy.reading.find.plans[plan.id].title;
   const names = copy.reading.names;
   return names.plan(names.arrangement[plan.arrangement], names.span[plan.span]);
+}
+
+// How long a short plan is, before it starts: "7 days · about a minute a day". The minutes are measured, plan by plan.
+export function planLength(plan: ShortPlan): string {
+  return `${copy.reading.find.days(plan.totalDays)} · ${copy.reading.find.minutes(plan.minutes)}`;
 }
 
 // What a plan has read, in words (2026-12-18): "2 of 3 days read" once a day of those that have come round is read, and
@@ -18,8 +25,15 @@ export function planReadLine(progress: { finished: boolean; daysRead: number; da
   return progress.daysRead > 0 ? copy.reading.numbers.daysRead(progress.daysRead, progress.daysDue) : null;
 }
 
-// What "About this plan" says: the order's line, then the pace's.
-export function planAbout(plan: Pick<ReadingPlanInfo, "arrangement" | "span">): string {
+// What a listen says of its plan on the lock screen, which anyone can see: a calendar plan's name, and for a short plan the day
+// alone ("Day 3 of 7"), never its title (prompt 54, Decision 4).
+export function planOnLockScreen(plan: ReadingPlanInfo, day: number): string {
+  return plan.kind === "short" ? copy.reading.numbers.dayOf(day, plan.totalDays) : planName(plan);
+}
+
+// What "About this plan" says: the order's line, then the pace's; a short plan's sentence.
+export function planAbout(plan: ReadingPlanInfo): string {
+  if (plan.kind === "short") return copy.reading.find.plans[plan.id].body;
   return `${copy.reading.wizard.order[plan.arrangement]} ${copy.reading.wizard.pace[plan.span].body}`;
 }
 

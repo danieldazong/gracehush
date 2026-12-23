@@ -61,6 +61,9 @@ const FORBIDDEN_IN_LOGS = [
   "2028-",
   "2029-",
   "one_open_per_plan",
+  // Prompt 54: a short plan is private to the person: neither its id nor a word of it.
+  "short-",
+  "made-up title",
 ];
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 function assertQuiet(lines) {
@@ -537,7 +540,7 @@ async function changeChecks() {
     assert.equal(w.server.state.requests.length, before, "within a minute nothing is asked");
     W.clock.now += 60_001;
     await r.refreshReading();
-    assert.equal(w.server.state.requests.length, before + 3, "a minute later the two tables are read: the journeys, and the ticks in their two pages");
+    assert.equal(w.server.state.requests.length, before + 4, "a minute later the three tables are read: the journeys, the ticks in their two pages, and the saved plans (prompt 54)");
     // Unsent changes stand: an untick and a tick made offline survive a forced refresh.
     setOnline(w, false);
     await r.setReadingRead(FOUR_YEARS, 1, 0, false);
@@ -641,7 +644,7 @@ async function hookChecks() {
     await r.setReadingRead(j.id, 298, 0, true);
     await until(() => h.result.current.lead?.todayComplete === true, "the tick reaches the hook");
     s = h.result.current;
-    assert.deepEqual(hooks.heroStateOf(s.lead), { kind: "done", day: 298 });
+    assert.deepEqual(hooks.heroStateOf(s.lead), { kind: "done", day: 298, next: null }, "a calendar plan names no next day");
     assert.deepEqual([s.lead.daysComplete, s.lead.daysRead, s.lead.daysDue, s.lead.percent], [1, 1, 298, 0], "1 of the 298 days that came round: the share rounds down");
     // A second plan: the one the store names stays the lead until the person opens the new one.
     later();
@@ -914,6 +917,431 @@ async function hookChecks() {
   });
 }
 
+// ================================================================== short plans (prompt 54)
+const inZone = (iso) => Date.parse(iso);
+// The ticks of whole days, each reading of a day at the same time.
+const ticksOf = (file, days) =>
+  Object.entries(days).flatMap(([day, readAt]) =>
+    file.days[Number(day) - 1].readings.map((_, position) => ({ journeyId: "j1", day: Number(day), position, readAt })),
+  );
+const bookmarks = (w) => rest(w, "plan_bookmarks");
+const savedIds = async (w) => (await repo(w).readBookmarks()).map((bookmark) => bookmark.planId);
+
+async function shortChecks() {
+  await test("short plan: its day for today is the first day not fully read, read in or out of order; a day finished today waits with the next one named, the highest of several; a tick taken back opens the day again; a new date moves on, and nothing is ever missed", async (w) => {
+    const { shortPlanDay } = w.use("@/utils/planProgress");
+    const file = W.readPlanAnswer("short-01");
+    const day = (ticks, today, zone = "UTC") => shortPlanDay(file, ticks, today, zone);
+    const TODAY = DAY(2026, 12, 23);
+    const AT = "2026-12-23T07:00:00.000Z";
+    const BEFORE = "2026-12-22T07:00:00.000Z";
+    assert.deepEqual(day([], TODAY), { day: 1, done: false, next: 1 });
+    assert.deepEqual(day(ticksOf(file, { 1: AT }).slice(0, 1), TODAY), { day: 1, done: false, next: 1 }, "one of its two readings");
+    assert.deepEqual(day(ticksOf(file, { 1: AT }), TODAY), { day: 1, done: true, next: 2 }, "finished today");
+    assert.deepEqual(day(ticksOf(file, { 1: AT }), DAY(2026, 12, 24)), { day: 2, done: false, next: 2 }, "the next date");
+    assert.deepEqual(day(ticksOf(file, { 1: AT }), DAY(2027, 1, 30)), { day: 2, done: false, next: 2 }, "weeks later the same day waits");
+    assert.deepEqual(day(ticksOf(file, { 1: AT, 2: AT }), TODAY), { day: 2, done: true, next: 3 }, "two on one date: the highest counts");
+    assert.deepEqual(day(ticksOf(file, { 3: BEFORE }), TODAY), { day: 1, done: false, next: 1 }, "read out of order: the first not read");
+    assert.deepEqual(day(ticksOf(file, { 1: BEFORE, 3: BEFORE }), TODAY), { day: 2, done: false, next: 2 });
+    assert.deepEqual(day(ticksOf(file, { 3: AT }), TODAY), { day: 3, done: true, next: 1 }, "day 3 finished today, and day 1 is the next");
+    assert.deepEqual(day(ticksOf(file, { 1: AT }).slice(1), TODAY), { day: 1, done: false, next: 1 }, "a tick taken back opens the day again");
+    // The last tick decides the date: begun yesterday, finished today.
+    const begun = [{ journeyId: "j1", day: 1, position: 0, readAt: BEFORE }, { journeyId: "j1", day: 1, position: 1, readAt: AT }];
+    assert.deepEqual(day(begun, TODAY), { day: 1, done: true, next: 2 });
+    const all = Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [n, n === 7 ? AT : BEFORE]));
+    assert.deepEqual(day(ticksOf(file, all), TODAY), { day: 7, done: true, next: null }, "every day read");
+    assert.deepEqual(day(ticksOf(file, all), DAY(2026, 12, 24)), { day: 7, done: false, next: null });
+  }, { signIn: false });
+
+  await test("short plan: a day finished just before midnight belongs to that date on the phone's own clock, in any zone", async (w) => {
+    const { shortPlanDay } = w.use("@/utils/planProgress");
+    const file = W.readPlanAnswer("short-01");
+    // 23:59 on December 22 in New York is already December 23 in UTC, and in Auckland.
+    const late = ticksOf(file, { 1: "2026-12-23T04:59:00.000Z" });
+    assert.deepEqual(shortPlanDay(file, late, DAY(2026, 12, 22), "America/New_York"), { day: 1, done: true, next: 2 });
+    assert.deepEqual(shortPlanDay(file, late, DAY(2026, 12, 23), "America/New_York"), { day: 2, done: false, next: 2 });
+    assert.deepEqual(shortPlanDay(file, late, DAY(2026, 12, 23), "UTC"), { day: 1, done: true, next: 2 });
+    assert.deepEqual(shortPlanDay(file, late, DAY(2026, 12, 23), "Pacific/Auckland"), { day: 1, done: true, next: 2 });
+  }, { signIn: false });
+
+  await test("hooks: a short plan from its start to its finish: the hero reads its day, says the next is ready once the day is read, moves on the next date with nothing missed, and the finish is one event that never says which plan", async (w) => {
+    const r = repo(w);
+    const hooks = hooksOf(w);
+    await hydrated(w);
+    const { data: j } = await r.startReadingJourney("short-06", DAY(2026, 10, 25));
+    const h = w.renderHook(() => hooks.useReadingPlans());
+    const lead = () => h.result.current.lead;
+    await until(() => lead()?.fileStatus === "ready", "the plan and its file");
+    assert.equal(lead().name, "Tired and rest");
+    assert.deepEqual(hooks.heroStateOf(lead()), { kind: "reading", day: 1, title: "A made-up title 1" });
+    assert.deepEqual([lead().daysRead, lead().daysDue, lead().percent, lead().nextDay], [0, 5, 0, null], "of all its days");
+    const day = w.renderHook(() => hooks.useReadingDay(j.id, 1));
+    await until(() => day.result.current.status === "ready", "day 1");
+    assert.equal(day.result.current.view.date, null, "a day has no date");
+    assert.equal(day.result.current.view.title, "A made-up title 1");
+    day.result.current.completeDay();
+    await until(() => lead()?.todayComplete === true, "day 1 read");
+    assert.deepEqual(hooks.heroStateOf(lead()), { kind: "done", day: 1, next: 2 });
+    assert.deepEqual([lead().daysRead, lead().daysDue, lead().percent], [1, 5, 20]);
+    // Day 2 on the same date: the same words, with day 3.
+    await r.completeReadingDay(j.id, 2, [0]);
+    await until(() => lead()?.daysComplete === 2, "day 2 read");
+    assert.deepEqual(hooks.heroStateOf(lead()), { kind: "done", day: 2, next: 3 });
+    day.unmount();
+    // Ten days later: day 3 waits, and nothing was missed.
+    W.clock.now += 10 * 24 * 60 * 60_000;
+    w.appState.emit("active");
+    await until(() => lead()?.today.kind === "day" && lead().today.day === 3, "day 3 waits");
+    assert.deepEqual(hooks.heroStateOf(lead()), { kind: "reading", day: 3, title: "A made-up title 3" });
+    assert.deepEqual([lead().daysRead, lead().daysDue], [2, 5]);
+    await r.completeReadingDay(j.id, 3, [0, 1]);
+    await r.completeReadingDay(j.id, 4, [0]);
+    const last = w.renderHook(() => hooks.useReadingDay(j.id, 5));
+    await until(() => last.result.current.status === "ready" && lead()?.daysComplete === 4, "the last day");
+    last.result.current.completeDay();
+    await until(() => lead()?.finished === true, "finished");
+    assert.deepEqual(hooks.heroStateOf(lead()), { kind: "finished" });
+    assert.deepEqual(w.analyticsCalls, [
+      ["reading_day_completed", {}],
+      ["reading_day_completed", {}],
+      ["reading_plan_finished", { arrangement: "short", span: "days" }],
+    ]);
+    assert.deepEqual(hooks.nextJourneys(lead(), h.result.current), { again: true, another: true });
+    last.unmount();
+    h.unmount();
+  });
+
+  await test("hooks: a short plan whose file is not here yet has no day to name; its lock screen says the day of the plan alone, and a calendar plan's still says its name", async (w) => {
+    const r = repo(w);
+    const hooks = hooksOf(w);
+    await hydrated(w);
+    setOnline(w, false);
+    const { data: j } = await r.startReadingJourney("short-02", DAY(2026, 10, 25));
+    const h = w.renderHook(() => hooks.useReadingPlans());
+    await until(() => h.result.current.lead?.fileStatus === "offline", "offline");
+    assert.deepEqual(h.result.current.lead.today, { kind: "unknown" }, "no “Day 1 of 7” before the file is here");
+    assert.deepEqual(hooks.heroStateOf(h.result.current.lead), { kind: "offline" });
+    setOnline(w, true);
+    await until(() => h.result.current.lead?.fileStatus === "ready", "loaded by itself");
+    hooks.listenToDay(h.result.current.lead, 1);
+    const started = w.readingAudio.starts[0];
+    assert.deepEqual([started.journeyId, started.planId, started.day, started.planName], [j.id, "short-02", 1, "Day 1 of 7"]);
+    assert.ok(!JSON.stringify(started).includes("Grief"), "nothing about what the plan is about");
+    const { planOnLockScreen, planName } = w.use("@/utils/planName");
+    const { planById, SHORT_PLANS } = w.use("@/constants/readingPlans");
+    assert.equal(planOnLockScreen(planById("traditional-order"), 298), "Traditional order · 1 year");
+    for (const plan of SHORT_PLANS) {
+      assert.equal(planOnLockScreen(plan, 3), `Day 3 of ${plan.totalDays}`);
+      assert.ok(!planOnLockScreen(plan, 3).includes(planName(plan)));
+    }
+    h.unmount();
+  });
+
+  await test("save for later: a plan saved offline is on the phone at once and sent when online, the plan's id alone; saved then taken off offline is one request; saved on two phones is one row and no error; a plan the catalog lacks is nothing", async (w) => {
+    const r = repo(w);
+    setOnline(w, false);
+    await r.setBookmark("short-01", true);
+    later();
+    await r.setBookmark("short-09", true);
+    assert.deepEqual(await savedIds(w), ["short-09", "short-01"], "the newest first");
+    assert.equal(await r.countPendingReadingChanges(), 2);
+    assert.equal(bookmarks(w).length, 0, "nothing sent offline");
+    await r.setBookmark("short-09", false);
+    assert.deepEqual(await savedIds(w), ["short-01"]);
+    await r.setBookmark("no-such-plan", true);
+    assert.equal(await r.countPendingReadingChanges(), 2, "one change a plan, and none for a plan that is not one");
+    // The other phone saved the first plan already.
+    w.server.state.planBookmarks.push({ user_id: "user_a", plan_id: "short-01", created_at: W.stamp(W.clock.now - 5_000) });
+    setOnline(w, true);
+    await w.startEngine();
+    await drained(w);
+    const sent = bookmarks(w).filter((request) => request.method !== "GET");
+    assert.deepEqual(sent.map((request) => [request.method, request.body ?? null]), [["POST", { plan_id: "short-01" }], ["DELETE", null]]);
+    assert.ok(sent[1].search.includes("plan_id=eq.short-09") && sent[1].search.includes("user_id=eq.user_a"), sent[1].search);
+    assert.equal(w.server.state.planBookmarks.length, 1, "one row for the two phones");
+    await r.refreshReading(true);
+    assert.deepEqual(await savedIds(w), ["short-01"]);
+    // Taken off on the other phone: the refresh takes it off here; saved there, it comes.
+    w.server.state.planBookmarks = [{ user_id: "user_a", plan_id: "short-20", created_at: W.stamp(W.clock.now) }, { user_id: "user_b", plan_id: "short-21", created_at: W.stamp(W.clock.now) }];
+    await r.refreshReading(true);
+    assert.deepEqual(await savedIds(w), ["short-20"], "the server's, and never another account's");
+  });
+
+  await test("save for later: starting a plan takes it off, on the phone and on the server, and no other; a plan the server refuses to save leaves quietly", async (w) => {
+    const r = repo(w);
+    await w.startEngine();
+    await r.setBookmark("short-01", true);
+    later();
+    await r.setBookmark("short-02", true);
+    await drained(w);
+    assert.equal(w.server.state.planBookmarks.length, 2);
+    const started = await r.startReadingJourney("short-01", DAY(2026, 10, 25));
+    assert.equal(started.ok, true);
+    assert.deepEqual(await savedIds(w), ["short-02"]);
+    await drained(w);
+    assert.deepEqual(w.server.state.planBookmarks.map((row) => row.plan_id), ["short-02"]);
+    assert.equal(w.server.state.readingJourneys.length, 1);
+    // Refused for good (the server's catalog lacks it): nothing is said, and the next refresh takes it off the phone.
+    w.server.state.rest.plan_bookmarks.push(() => W.json(409, { code: "23503", message: "plan_bookmarks_plan_id_fkey", details: null, hint: null }));
+    await r.setBookmark("short-03", true);
+    await drained(w);
+    assert.equal(notices(w).getState().readingRefused, null, "no notice for a saved plan");
+    await r.refreshReading(true);
+    assert.deepEqual(await savedIds(w), ["short-02"]);
+    // One started on another phone while saved here: it runs, and its bookmark goes with the refresh.
+    w.server.state.readingJourneys.push(serverJourney(OTHER_PHONE, "short-02"));
+    w.server.state.planBookmarks = [];
+    await r.refreshReading(true);
+    assert.deepEqual(await savedIds(w), []);
+    assert.equal((await r.readJourneys()).length, 2);
+  });
+
+  await test("refresh: saved plans that cannot be read leave the phone's as they are, and the plans and the ticks are laid down all the same", async (w) => {
+    const r = repo(w);
+    await w.startEngine();
+    await r.setBookmark("short-05", true);
+    await drained(w);
+    w.server.state.readingJourneys.push(serverJourney(OTHER_PHONE, "short-04"));
+    w.server.state.readingProgress.push({ journey_id: OTHER_PHONE, user_id: "user_a", day: 1, position: 0, read_at: W.stamp(W.clock.now) });
+    w.server.state.planBookmarks = [];
+    w.server.state.rest.plan_bookmarks.push(() => W.json(404, { code: "42P01", message: "no such table", details: null, hint: null }));
+    await r.refreshReading(true);
+    assert.deepEqual((await r.readJourneys()).map((journey) => journey.id), [OTHER_PHONE]);
+    assert.equal((await r.readTicks(OTHER_PHONE)).length, 1);
+    assert.deepEqual(await savedIds(w), ["short-05"], "not taken off by an answer that never came");
+  });
+
+  // A change made and sent while a refresh's answer is on its way is in no list when the answer is laid down, and the answer is
+  // older than it. Each kind of change keeps what the phone has.
+  const race = (name, during, kept) =>
+    test(`refresh: ${name} while the server's answer is on its way is kept`, async (w) => {
+      const r = repo(w);
+      const db = readingDb(w);
+      const remote = w.use("@/data/readingRemote");
+      await w.startEngine();
+      const { data: j } = await r.startReadingJourney("traditional-order", DAY(2026, 10, 20));
+      await r.setReadingRead(j.id, 1, 0, true);
+      await r.setBookmark("short-08", true);
+      await drained(w);
+      await r.refreshReading(true);
+      let open;
+      const gate = new Promise((resolve) => (open = resolve));
+      let answered = 0;
+      const real = { ...remote };
+      // The server answers now, and the answer arrives later.
+      for (const ask of ["selectJourneys", "selectTicks", "selectBookmarks"]) {
+        remote[ask] = async () => {
+          const answer = await real[ask]();
+          answered += 1;
+          await gate;
+          return answer;
+        };
+      }
+      const refreshing = r.refreshReading(true);
+      await until(() => answered === 3, "the server has answered");
+      const made = await during({ w, r, db, id: j.id });
+      await drained(w);
+      open();
+      await refreshing;
+      Object.assign(remote, real);
+      assert.equal(await kept({ r, db, id: j.id, made }), true, "the older answer undid it");
+      // The next refresh agrees with the phone.
+      await r.refreshReading(true);
+      assert.equal(await kept({ r, db, id: j.id, made }), true, "and it is on the server");
+    });
+  await race("a reading ticked", ({ r, id }) => r.setReadingRead(id, 1, 1, true), async ({ r, id }) => (await r.readTicks(id)).some((tick) => tick.position === 1));
+  await race("a tick taken back", ({ r, id }) => r.setReadingRead(id, 1, 0, false), async ({ r, id }) => (await r.readTicks(id)).length === 0);
+  await race("a plan started", async ({ r }) => (await r.startReadingJourney("short-03", DAY(2026, 10, 25))).data.id, async ({ r, made }) => (await r.readJourney(made)) !== null);
+  await race("a plan stopped", ({ r, id }) => r.stopReadingJourney(id), async ({ r, id }) => (await r.readJourney(id)) === null);
+  await race(
+    "a plan finished",
+    async ({ r, db, id }) => {
+      // A kept file of one day, so the tick that completes the day finishes the plan.
+      await db.keepPlan({ ...W.readPlanAnswer("traditional-order"), totalDays: 1, days: W.readPlanAnswer("traditional-order").days.slice(0, 1) });
+      await r.setReadingRead(id, 1, 0, false);
+      return r.setReadingRead(id, 1, 0, true);
+    },
+    async ({ r, id, made }) => made === true && (await r.readJourney(id)).finishedAt !== null,
+  );
+  await race("a plan saved for later", ({ r }) => r.setBookmark("short-01", true), async ({ r }) => (await r.readBookmarks()).some((bookmark) => bookmark.planId === "short-01"));
+  await race("a saved plan taken off", ({ r }) => r.setBookmark("short-08", false), async ({ r }) => !(await r.readBookmarks()).some((bookmark) => bookmark.planId === "short-08"));
+
+  await test("reminder plan: a short plan's names the first day not fully read by its passages, every date ahead, never a title of a day or of the plan; none on a date a day was finished, and none once every day is read", async (w) => {
+    const { planReadingReminders } = w.use("@/utils/readingReminder");
+    const { planById, SHORT_PLANS } = w.use("@/constants/readingPlans");
+    const { planName } = w.use("@/utils/planName");
+    const { READING_REMINDER_DAYS } = w.use("@/constants/app");
+    const file = W.readPlanAnswer("short-01");
+    const journey = { id: "j1", planId: "short-01", startsOn: "2026-12-20", createdAt: "2026-12-20T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null };
+    const base = { journey, plan: planById("short-01"), file, ticks: [], accountId: "user_a", time: "07:00", timeZone: "UTC", hash: sha, nowMs: inZone("2026-12-23T06:00:00.000Z") };
+    let items = await planReadingReminders(base);
+    assert.equal(items.length, READING_REMINDER_DAYS, "one a date");
+    assert.deepEqual(new Set(items.map((item) => item.body)), new Set(["Psalm 1 · Matthew 1:1–2"]), "day 1's passages, on every date");
+    assert.deepEqual(items.map((item) => item.data.day), items.map(() => 1));
+    assert.equal(new Set(items.map((item) => item.identifier)).size, items.length);
+    // Day 1 finished this morning: nothing today, and day 2 from tomorrow.
+    items = await planReadingReminders({ ...base, ticks: ticksOf(file, { 1: "2026-12-23T05:30:00.000Z" }) });
+    assert.equal(items[0].fireAt.toISOString(), "2026-12-24T07:00:00.000Z");
+    assert.equal(items.length, READING_REMINDER_DAYS - 1);
+    assert.deepEqual(new Set(items.map((item) => [item.body, item.data.day].join("|"))), new Set(["Psalm 2|2"]));
+    // Read yesterday: today's names day 2.
+    items = await planReadingReminders({ ...base, ticks: ticksOf(file, { 1: "2026-12-22T05:30:00.000Z" }) });
+    assert.equal(items[0].fireAt.toISOString(), "2026-12-23T07:00:00.000Z");
+    assert.equal(items[0].data.day, 2);
+    const all = Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [n, "2026-12-22T05:30:00.000Z"]));
+    assert.deepEqual(await planReadingReminders({ ...base, ticks: ticksOf(file, all) }), [], "every day read");
+    // Whatever the plan and the day, the words are a place in the Bible: the day's title and the plan's never stand in them.
+    for (const plan of SHORT_PLANS) {
+      const answer = W.readPlanAnswer(plan.id);
+      const [item] = await planReadingReminders({ ...base, plan, file: answer, journey: { ...journey, planId: plan.id } });
+      assert.equal(item.title, "Today’s reading");
+      for (const word of ["title", planName(plan), plan.id]) assert.ok(!`${item.title} ${item.body} ${item.identifier}`.includes(word), word);
+    }
+  }, { signIn: false });
+
+  await test("shelf: the newest saved, the season's, what people carry, and the whole Bible last: at most twelve, each plan once, never a running one, and no whole Bible while a whole-Bible plan runs", async (w) => {
+    const { planShelf } = w.use("@/utils/planShelf");
+    const { PLAN_SHELF_MAX } = w.use("@/constants/app");
+    const QUIET = DAY(2027, 7, 1);
+    const shelf = (saved = [], running = [], today = QUIET) => planShelf({ saved, running: new Set(running), today });
+    const ids = (cards) => cards.map((card) => (card.kind === "whole" ? "whole" : card.plan.id));
+    const FEELINGS = Array.from({ length: 10 }, (_, index) => `short-${String(index + 1).padStart(2, "0")}`);
+    assert.deepEqual(ids(shelf()), [...FEELINGS, "whole"], "nothing saved, no season");
+    assert.ok(shelf().every((card) => card.kind === "whole" || card.saved === false));
+    // Five saved: the newest four come first with their bookmark, each once; the fifth keeps its own place, saved too.
+    const saved = ["short-22", "short-03", "short-11", "short-17", "short-05"];
+    const cards = shelf(saved);
+    assert.deepEqual(ids(cards).slice(0, 6), ["short-22", "short-03", "short-11", "short-17", "short-01", "short-02"], "four saved ones lead, never five");
+    assert.equal(new Set(ids(cards)).size, cards.length, "no plan twice");
+    assert.equal(cards.length, PLAN_SHELF_MAX);
+    assert.equal(ids(cards).at(-1), "whole");
+    assert.deepEqual(cards.filter((card) => card.kind === "plan" && card.saved).map((card) => card.plan.id), saved, "a small bookmark on each saved one");
+    // A season's comes after the saved ones and before what people carry; one saved is not shown again in its season.
+    assert.deepEqual(ids(shelf(["short-22"], [], DAY(2026, 12, 28))).slice(0, 4), ["short-22", "short-30", "short-31", "short-01"]);
+    assert.deepEqual(ids(shelf(["short-30"], [], DAY(2026, 12, 28))).slice(0, 3), ["short-30", "short-31", "short-01"]);
+    // Running plans are not offered, saved or not; three running leave the shelf with what is left.
+    const busy = shelf(["short-01", "short-22"], ["short-01", "short-30", "traditional-order"], DAY(2026, 12, 28));
+    assert.deepEqual(ids(busy), ["short-22", "short-31", ...FEELINGS.slice(1)], "no running plan, and no whole Bible while one of the fifteen runs");
+    // The most there can be, on the fullest day: never over the most, and the whole Bible still last.
+    const full = shelf(["short-22", "short-23", "short-24", "short-25", "short-26"], [], DAY(2026, 12, 28));
+    assert.equal(full.length, PLAN_SHELF_MAX);
+    assert.equal(ids(full).at(-1), "whole");
+    assert.equal(shelf(["short-22", "short-23", "short-24", "short-25"], ["balanced-1-year"], DAY(2026, 12, 28)).length, PLAN_SHELF_MAX);
+    // A saved plan the catalog has no longer is not a card.
+    assert.deepEqual(ids(shelf(["short-99", "short-22"])).slice(0, 2), ["short-22", "short-01"]);
+  }, { signIn: false });
+
+  await test("seasons: each is offered only while starting makes sense, from the date of Easter each year; never more than two at once", async (w) => {
+    const { seasonsOn } = w.use("@/utils/planShelf");
+    const { easterSunday } = w.use("@/utils/verseOfDay");
+    const { addDays } = w.use("@/utils/zonedTime");
+    const { parseIsoDate } = w.use("@/utils/planCalendar");
+    const { SHORT_PLANS } = w.use("@/constants/readingPlans");
+    const on = (...date) => seasonsOn(DAY(...date));
+    assert.deepEqual(on(2026, 12, 28).sort(), ["christmas", "new_year"]);
+    assert.deepEqual(on(2027, 2, 23), ["lent"], "13 days after Ash Wednesday, February 10");
+    assert.deepEqual(on(2027, 2, 24), []);
+    assert.deepEqual(on(2027, 3, 22), ["holy_week"]);
+    assert.deepEqual(on(2027, 3, 28), ["easter"]);
+    assert.deepEqual(on(2027, 7, 1), []);
+    assert.deepEqual(on(2027, 12, 3), ["advent"]);
+    // The edges of each window, both included.
+    for (const [first, last, season] of [
+      [DAY(2027, 11, 24), DAY(2027, 12, 10), "advent"],
+      [DAY(2027, 12, 11), DAY(2027, 12, 30), "christmas"],
+      [DAY(2027, 12, 26), DAY(2028, 1, 15), "new_year"],
+      [DAY(2028, 2, 23), DAY(2028, 3, 14), "lent"],
+      [DAY(2028, 4, 9), DAY(2028, 4, 15), "holy_week"],
+      [DAY(2028, 4, 16), DAY(2028, 4, 23), "easter"],
+    ]) {
+      assert.ok(seasonsOn(first).includes(season) && seasonsOn(last).includes(season), `${season}: its first and last day`);
+      assert.ok(!seasonsOn(addDays(first, -1)).includes(season) && !seasonsOn(addDays(last, 1)).includes(season), `${season}: not a day outside`);
+    }
+    // Every day of 2027 to 2030: two at most, and two only from December 26 to 30.
+    for (let date = DAY(2027, 1, 1); date.year < 2031; date = addDays(date, 1)) {
+      const seasons = seasonsOn(date);
+      const both = date.month === 12 && date.day >= 26 && date.day <= 30;
+      assert.equal(seasons.length > 1, both, JSON.stringify(date));
+      assert.ok(seasons.length <= 2);
+    }
+    // Begun on their first day, Lent ends on Palm Sunday and Holy Week on Easter Sunday.
+    const days = (season) => SHORT_PLANS.find((plan) => plan.season === season).totalDays;
+    for (const year of [2027, 2028, 2029, 2030]) {
+      const easter = parseIsoDate(easterSunday(year));
+      assert.deepEqual(addDays(addDays(easter, -46), days("lent") - 1), addDays(easter, -7), "Ash Wednesday to Palm Sunday");
+      assert.deepEqual(addDays(addDays(easter, -7), days("holy_week") - 1), easter, "Palm Sunday to Easter");
+    }
+  }, { signIn: false });
+
+  await test("words: a short plan is its title, its sentence and its days inside the app; the finish and the hero say it in its own words, and every singular reads right", async (w) => {
+    const copy = copyOf(w).reading;
+    const { planName, planAbout, planLength } = w.use("@/utils/planName");
+    const { planById } = w.use("@/constants/readingPlans");
+    const worry = planById("short-01");
+    assert.equal(planName(worry), "Worry and peace");
+    assert.equal(planAbout(worry), "Seven days for a mind that will not settle.");
+    assert.equal(planLength(worry), "7 days · about a minute a day");
+    assert.equal(planLength(planById("short-24")), "5 days · about 3 minutes a day");
+    assert.equal(planAbout(planById("short-05")), "Seven days for when you are hurt and angry. Forgiving someone never means staying where they hurt you.");
+    assert.equal(copy.state.nextReady(2), "Day 2 is ready when you are.");
+    assert.equal(copy.state.done, "You’ve read today’s passages.");
+    assert.equal(copy.plan.allDays, "All the days");
+    assert.equal(copy.finish.shortTitle(7), "All 7 days read.");
+    assert.equal(copy.finish.shortAgain, "Read it again");
+    assert.equal(copy.home.inviteTitle, "Begin with a few minutes a day");
+    assert.equal(copy.home.inviteBody, "Short plans on what you carry, or the whole Bible at your pace.");
+    assert.equal(copy.home.findPlan, "Find a plan");
+    assert.equal(copy.home.startPlan, undefined, "“Start a reading plan” is gone");
+    const find = copy.find;
+    assert.deepEqual([find.title, find.seeAll, find.start, find.save, find.saved, find.theDays, find.day(1)], ["Find a plan", "See all", "Start this plan", "Save for later", "Saved", "The days", "Day 1"]);
+    assert.deepEqual(find.groups, { all: "All", saved: "Saved", feelings: "What you carry", life: "Your life", faith: "Faith", books: "Books of the Bible", seasons: "Seasons" });
+    assert.deepEqual([find.wholeBible.title, find.wholeBible.body], ["The whole Bible", "Your pace, from 6 months to 4 years"]);
+    assert.deepEqual([find.a11y.card("Worry and peace", "7 days", true), find.a11y.card("John", "Day 3 of 21", false), find.a11y.seeGroup("Faith")], ["Worry and peace, 7 days, saved", "John, Day 3 of 21", "See all, Faith"]);
+  }, { signIn: false });
+
+  await ntest("source: Find a plan and a plan's page before it starts: on the root stack and tracked by name alone, their chips silent, no haptic, no search field, no count of people, and one way to open any plan", async () => {
+    const types = read("src/navigation/types.ts");
+    has(types, "  ReadingPlanFind: { saved?: true } | undefined;", "Find");
+    has(types, "  ReadingPlanPreview: { planId: string };", "a plan's page");
+    const root = read("src/navigation/RootNavigator.tsx");
+    for (const name of ["ReadingPlanFind", "ReadingPlanPreview"]) has(root, `name="${name}" component={${name}Screen}`, "on the root stack");
+    const find = read("src/screens/reading/ReadingPlanFindScreen.tsx");
+    const preview = read("src/screens/reading/ReadingPlanPreviewScreen.tsx");
+    const shelf = read("src/components/reading/PlanShelf.tsx");
+    const card = read("src/components/reading/PlanCard.tsx");
+    const day = read("src/components/reading/PlanDayRow.tsx");
+    for (const [name, text] of Object.entries({ find, preview, shelf, card, day })) {
+      assert.ok(!/haptic/i.test(text), `${name}: no haptic`);
+      assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(text), `${name}: no raw color`);
+      assert.ok(!/TextInput|\bfetch\(|console\.|from "@\/api\//.test(text), `${name}: no field, no fetch, no log line`);
+      assert.ok(!/popular|trending|rating|people (are )?reading/i.test(text), `${name}: nothing counts or ranks`);
+    }
+    has(find, "silent", "the chips are silent");
+    // The covers lead (2026-12-23): the whole Bible first, then a shelf for each group; a chip or "See all" shows a group whole.
+    assert.ok(find.indexOf('navigation.navigate("ReadingPlanStart")') > 0 && find.indexOf('navigation.navigate("ReadingPlanStart")') < find.indexOf("<PlanShelf"), "the whole Bible first");
+    has(find, "{PLAN_GROUPS.map((group) => (", "a shelf for each group");
+    has(find, "onSeeAll={() => choose(group)}", "its “See all” is its chip");
+    has(find, "{cards(filter === \"saved\" ? saved : inGroup(filter), half)}", "two covers to a row");
+    has(find, "scrollRef.current?.scrollTo({ y: 0, animated: false });", "what is chosen starts at its top");
+    has(find, "copy.reading.numbers.dayOf(running.today.day, plan.totalDays)", "a running plan says its day");
+    assert.ok(!shelf.includes("absolute"), "nothing over a cover: a saved plan's bookmark is in the line under it (2026-12-23; covers.cjs)");
+    has(read("src/components/reading/ReadingHeroCard.tsx"), '.map((part) => part.replace(/\\.$/, ""))', "one full stop between what a screen reader hears");
+    has(find, "useOpenPlan(", "Find opens a plan the one way");
+    has(preview, "startReadingJourney(plan.id, todayCalendar())", "it begins today");
+    has(preview, 'track("reading_plan_started", { ...planEventProps(plan), start: "today" })', "the event says it was a short one, and today");
+    assert.ok(!preview.includes("ReadingGroup"), "never with a group");
+    has(read("src/screens/reading/ReadingDayScreen.tsx"), "planName: planOnLockScreen(shown.plan, day),", "a listen from the day itself says the day of the plan too");
+    const events = read("src/services/analyticsPolicy.ts");
+    has(events, 'return plan.kind === "short" ? { arrangement: "short", span: "days" }', "never which short plan");
+    // Every group screen reads the fifteen alone.
+    for (const file of ["GroupSharingScreen", "ReadingGroupCreateScreen", "ReadingGroupFindScreen", "ReadingGroupJoinScreen", "ReadingGroupScreen"]) {
+      const text = read(`src/screens/reading/${file}.tsx`);
+      has(text, "calendarPlanById(", file);
+      assert.ok(!/[^r]planById\(/i.test(text.replaceAll("calendarPlanById(", "")), `${file}: never a short plan`);
+    }
+  });
+}
+
 // ================================================================== the pure pieces
 async function pureChecks() {
   await test("progress: the days read are the complete days among those that have come round, over those days, as a share rounded down and full only when every one is read; in words, nothing until a day is read, then the days read, then Complete", async (w) => {
@@ -945,12 +1373,13 @@ async function pureChecks() {
       verse(4),
       verse(5),
     ];
-    assert.deepEqual(passageBlocks(blocks, [2, 3]), [{ type: "heading", text: "Before two" }, verse(2), { type: "paragraph" }, verse(3, true)]);
-    assert.deepEqual(passageBlocks(blocks, [4, 5]), [verse(4), verse(5)], "a break before the first verse is dropped");
-    assert.deepEqual(passageBlocks(blocks, [1, 1]), [{ type: "heading", text: "Before one" }, verse(1)]);
-    assert.deepEqual(passageBlocks(blocks, [6, 9]), [], "verses the chapter does not have are absent");
-    assert.equal(passageBlocks(blocks, null).length, blocks.length);
-    assert.notEqual(passageBlocks(blocks, null), blocks, "a copy");
+    const shown = (verses) => passageBlocks(blocks, { book: "GEN", chapter: 1, verses });
+    assert.deepEqual(shown([2, 3]), [{ type: "heading", text: "Before two" }, verse(2), { type: "paragraph" }, verse(3, true)]);
+    assert.deepEqual(shown([4, 5]), [verse(4), verse(5)], "a break before the first verse is dropped");
+    assert.deepEqual(shown([1, 1]), [{ type: "heading", text: "Before one" }, verse(1)]);
+    assert.deepEqual(shown([6, 9]), [], "verses the chapter does not have are absent");
+    assert.equal(shown(null).length, blocks.length);
+    assert.notEqual(shown(null), blocks, "a copy");
   }, { signIn: false });
 
   await test("reminder plan: a week at the person's time, only days with a reading left: February 29 and a six-month plan's rests skipped, a day read skipped, a time within a minute left out, none for a finished plan or a time that is not one; identifiers hide the account and the plan", async (w) => {
@@ -1306,6 +1735,7 @@ async function sourceChecks() {
     assert.ok(!service.includes("cancelAllScheduledNotificationsAsync") && !service.includes("dismissAllNotificationsAsync"));
     const files = [
       "src/components/reading/ReadingPicture.tsx",
+      "src/components/reading/PlanCover.tsx",
       "src/components/reading/ProgressBar.tsx",
       "src/components/reading/ReminderRow.tsx",
       "src/components/reading/ReadingHeroCard.tsx",
@@ -1347,7 +1777,7 @@ async function sourceChecks() {
     assert.ok(map, "a whole Record: every key has its picture, and no gradient stands in");
     const keys = ["hero", "order-traditional", "order-chronological", "order-balanced", "pace-6-months", "pace-1-year", "pace-2-years", "pace-3-years", "pace-4-years", "banner-traditional", "banner-chronological", "banner-balanced"];
     assert.equal(map[1].split("\n").filter((line) => line.trim() !== "").length, keys.length + 1, "thirteen entries: the finish's too");
-    const pictures = keys.map((key) => [key, `reading-${key}.jpg`, key === "hero" ? [1290, 726] : key.startsWith("banner-") ? [1290, 561] : [384, 384]]);
+    const pictures = keys.map((key) => [key, `reading-${key}.jpg`, key === "hero" ? [1290, 726] : key.startsWith("banner-") ? [1290, 561] : [512, 512]]);
     pictures.push(["the lock screen", "reading-hero-square.jpg", [1024, 1024]]);
     for (const [key, file, size] of pictures) {
       const name = file
@@ -1386,11 +1816,11 @@ async function sourceChecks() {
     assert.ok(!hero.includes("headphones") && !hero.includes("listen.instead"), "no Listen instead button");
     has(read("src/components/today/ReadingCard.tsx"), "listenToDay(lead, day);", "Today's card listens too");
     const row = read("src/components/reading/JourneyRow.tsx");
-    has(row, 'height={64} shape="square"', "the picture grows to 64");
+    has(row, "<PlanCover plan={view.plan} size={80} />", "the plan's cover, 80 (2026-12-23; 64 and no words until then)");
     has(row, "planReadLine(view)", "the days read");
     assert.ok(!row.includes("numbers.percent"), "no percent");
     const plan = read("src/screens/reading/ReadingPlanScreen.tsx");
-    has(plan, '<ReadingPicture picture={orderBanner(view.plan.arrangement)} height={160} shape="banner" />', "the order's banner");
+    has(plan, '<ReadingPicture picture={planBanner(view.plan)} height={160} shape="banner" />', "the plan's banner: a whole-Bible plan's order, a short plan's own (prompt 54)");
     has(plan, "{words.plan.readings}", "one list of readings");
     has(plan, 'variant="plan"', "today first");
     has(plan, "listenToDay(view, day);", "listening from the plan's today card");
@@ -1447,6 +1877,7 @@ async function sourceChecks() {
   await fileChecks();
   await changeChecks();
   await hookChecks();
+  await shortChecks();
   await pureChecks();
   await serviceChecks();
   await tapChecks();

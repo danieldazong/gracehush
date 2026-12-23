@@ -2,7 +2,7 @@ import { useNavigation } from "@react-navigation/native";
 
 import { FinishCard } from "@/components/reading/FinishCard";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
-import { listenToDay, nextJourneys, useReadingPlans } from "@/hooks/useReadingPlans";
+import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { useReadingStore } from "@/store/readingStore";
 
@@ -14,6 +14,7 @@ import { useReadingStore } from "@/store/readingStore";
 export function ReadingCard() {
   const navigation = useNavigation<MainTabScreenProps<"Journal">["navigation"]>();
   const plans = useReadingPlans();
+  const openPlan = useOpenPlan(plans.journeys);
   const closeFinish = useReadingStore((state) => state.closeFinish);
   if (plans.todayPlan === null) return null;
   const lead = plans.todayPlan.view;
@@ -23,8 +24,8 @@ export function ReadingCard() {
         view={lead}
         variant="today"
         {...nextJourneys(lead, plans)}
-        onAgain={() => navigation.navigate("ReadingPlanStart", { planId: lead.plan.id })}
-        onAnother={() => navigation.navigate("ReadingPlanStart")}
+        onAgain={() => openPlan(lead.plan.id)}
+        onAnother={() => navigation.navigate("ReadingPlanFind")}
         onEarlier={() => navigation.navigate("ReadingHistory")}
         onClose={() => closeFinish(lead.journey.id)}
         onOpenGroup={(groupId) => navigation.navigate("ReadingGroup", { groupId })}

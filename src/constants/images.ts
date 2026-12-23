@@ -61,6 +61,11 @@ import playerSceneSquare20 from "@/assets/images/player-scene-20-square.jpg";
 import playerScene20 from "@/assets/images/player-scene-20.jpg";
 import readingBannerBalanced from "@/assets/images/reading-banner-balanced.jpg";
 import readingBannerChronological from "@/assets/images/reading-banner-chronological.jpg";
+import readingBannerPace1Year from "@/assets/images/reading-banner-pace-1-year.jpg";
+import readingBannerPace2Years from "@/assets/images/reading-banner-pace-2-years.jpg";
+import readingBannerPace3Years from "@/assets/images/reading-banner-pace-3-years.jpg";
+import readingBannerPace4Years from "@/assets/images/reading-banner-pace-4-years.jpg";
+import readingBannerPace6Months from "@/assets/images/reading-banner-pace-6-months.jpg";
 import readingBannerTraditional from "@/assets/images/reading-banner-traditional.jpg";
 import readingHeroSquare from "@/assets/images/reading-hero-square.jpg";
 import readingHero from "@/assets/images/reading-hero.jpg";
@@ -95,6 +100,7 @@ import voiceAvatarSteady from "@/assets/images/voice-avatar-steady.jpg";
 import voiceAvatarStoryteller from "@/assets/images/voice-avatar-storyteller.jpg";
 import voiceAvatarWarm from "@/assets/images/voice-avatar-warm.jpg";
 import voiceAvatarWise from "@/assets/images/voice-avatar-wise.jpg";
+import type { ShortPlanId } from "@/constants/readingPlans";
 import type { ScholarVoiceKey } from "@/constants/scholarVoices";
 
 export const images = {
@@ -239,8 +245,8 @@ export const images = {
 // reading card: the whole 16:9 painting, 1290 by 726, drawn 180 high on the Bible home (melting into plum-deep) and 132 on
 // Today, cover-cropped, so the plant and the cup stay whole from the narrowest phone to the widest (until the redesign of
 // 2026-12-18, a 1290 by 493 band of it). Each order's painting also gives a banner for the top of a plan's screen: a band of it
-// at 2.3:1, 1290 by 561, drawn 160 high (the 384 square would be stretched almost three times). The three orders and the five
-// paces are small squares, 384 by 384, drawn 64: a shelf of books (traditional), an old stone road through olive hills
+// at 2.3:1, 1290 by 561, drawn 160 high (the square would be stretched more than twice). The three orders and the five
+// paces are small squares, 512 by 512 (384 until 2026-12-23), drawn 64 in the wizard and up to 140 as covers: a shelf of books (traditional), an old stone road through olive hills
 // (chronological) and bread with honey (balanced); and the paces from the boldest scene to the quietest, a sunrise over
 // mountains (6 months), the tree by the water of Psalm 1 (1 year), a garden bench (2 years), a rowboat on the quiet waters of
 // Psalm 23 (3 years) and a branch of blossoms, a few open each day (4 years).
@@ -352,3 +358,54 @@ export const playerSceneSquares = [
   playerSceneSquare19,
   playerSceneSquare20,
 ] as const;
+
+// A short plan's two pictures (prompt 54): the square of its cover (PlanCover), and the banner of its page. `fromTop` holds a banner
+// made from a scene of a person near the scene's top, so every head stays in the frame at 160 high.
+export type PlanPicture = { square: number; banner: number; fromTop?: true };
+
+// Plan pictures from the twenty scenes (scene 7 is player-scene-7) and from the reading plans' own paintings.
+const scene = (n: number): PlanPicture => ({ square: playerSceneSquares[n - 1], banner: playerScenes[n - 1], fromTop: true });
+const painting = (square: number, banner: number): PlanPicture => ({ square, banner });
+// Until the owner's twelve paintings come (2026-12-23), one for each of the six other books and one for each season: two paintings
+// the whole Bible's plans already have. Their covers differ by their words, and the seasons' by their colours too.
+const books = painting(readingOrderTraditional, readingBannerTraditional);
+const season = painting(readingHeroSquare, readingHero);
+
+// What each short plan is known by: people in ordinary moments for what a person carries, landscapes for the rest. No person is
+// the face of shame.
+export const shortPlanPictures: Record<ShortPlanId, PlanPicture> = {
+  "short-01": scene(7), // Worry and peace
+  "short-02": scene(20), // Grief and comfort
+  "short-03": scene(4), // Lonely and loved
+  "short-04": scene(6), // Fear and courage
+  "short-05": scene(2), // Anger and forgiveness
+  "short-06": scene(12), // Tired and rest
+  "short-07": scene(14), // Waiting on God
+  "short-08": scene(16), // Doubt and faith
+  "short-09": painting(readingPace4Years, readingBannerPace4Years), // Shame and grace: the branch of blossoms
+  "short-10": scene(3), // Thankful
+  "short-11": painting(readingPace2Years, readingBannerPace2Years), // Marriage: the garden bench
+  "short-12": scene(11), // Raising children
+  "short-13": scene(10), // Work and calling
+  "short-14": painting(readingOrderBalanced, readingBannerBalanced), // Friendship: the shared loaf
+  "short-15": scene(19), // Money and enough
+  "short-16": scene(18), // Making a decision
+  "short-17": painting(readingPace1Year, readingBannerPace1Year), // New to faith: the tree by the water
+  "short-18": painting(readingOrderChronological, readingBannerChronological), // Who Jesus is: the road
+  "short-19": scene(1), // Learning to pray
+  "short-20": scene(8), // Hearing God
+  "short-21": painting(readingPace6Months, readingBannerPace6Months), // The Holy Spirit: the sun over the hills
+  "short-22": books, // John
+  "short-23": books, // Philippians
+  "short-24": books, // James
+  "short-25": books, // Ruth
+  "short-26": books, // Ephesians
+  "short-27": books, // The Sermon on the Mount
+  "short-28": painting(readingPace3Years, readingBannerPace3Years), // Psalms for hard days: the quiet waters
+  "short-29": season, // Advent
+  "short-30": season, // Christmas
+  "short-31": season, // New year
+  "short-32": season, // Lent
+  "short-33": season, // Holy Week
+  "short-34": season, // Easter
+};

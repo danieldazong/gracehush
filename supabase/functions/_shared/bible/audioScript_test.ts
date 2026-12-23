@@ -6,6 +6,7 @@ import {
   FIRST_PART_CHARS,
   MAX_PART_CHARS,
   PART_GROWTH,
+  readingEnd,
   type ReadingPlace,
   readingVerses,
   spokenReadingName,
@@ -135,6 +136,27 @@ Deno.test("a verse the translation leaves out is absent, as on the screen: the M
   assert(parts !== null);
   assertEquals(readingVerses(blocks, whole("MAT", 17)).length, 10);
   assertEquals(digits(parts.join(" ")), digits("17") + digits(versesOf(blocks).map((verse) => verse.text).join("")));
+});
+
+Deno.test("Romans 14 read to verse 23 goes on to the chapter's end, where the World English Bible prints three more verses; nothing else does", () => {
+  const verses = (from: number, to: number) =>
+    Array.from(
+      { length: to - from + 1 },
+      (_, index): [number, string] => [from + index, `Made-up verse ${from + index}.`],
+    );
+  const place = (from: number, to: number): ReadingPlace => ({ book: "ROM", chapter: 14, verses: [from, to] });
+  const longer = madeUp("ROM", 14, verses(1, 26));
+  const read = (blocks: BibleBlock[], where: ReadingPlace) =>
+    readingVerses(blocks, where).map((verse) => digits(verse));
+  assertEquals(read(longer, place(13, 23)), Array.from({ length: 14 }, (_, index) => String(13 + index)));
+  assertEquals(read(longer, place(1, 12)).at(-1), "12", "the first part stops where it says");
+  assertEquals(read(longer, place(13, 22)).at(-1), "22", "a part that stops earlier stops there");
+  // In the other three translations the chapter ends at 23, and nothing changes.
+  assertEquals(read(madeUp("ROM", 14, verses(1, 23)), place(13, 23)).at(-1), "23");
+  assertEquals(readingEnd("ROM", 14, 23), Infinity);
+  for (const [book, number, last] of [["ROM", 15, 23], ["MAT", 14, 23], ["ROM", 14, 12]] as const) {
+    assertEquals(readingEnd(book, number, last), last);
+  }
 });
 
 Deno.test("a square bracket is dropped and its words are read; the LORD is read as a word", () => {

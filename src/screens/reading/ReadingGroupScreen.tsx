@@ -41,7 +41,7 @@ import {
   PRIVACY_POLICY_URL,
 } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { planById } from "@/constants/readingPlans";
+import { calendarPlanById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import {
   answerJoinRequest,
@@ -265,7 +265,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const ready = space.state.kind === "ready" ? space.state : null;
   const group = ready?.group ?? null;
   const members = ready?.members ?? NO_MEMBERS;
-  const plan = group === null ? null : planById(group.planId);
+  const plan = group === null ? null : calendarPlanById(group.planId);
   const { state: fileState } = usePlanFile(plan?.id ?? null);
   const leader = group !== null && me !== null && group.leaderId === me;
 

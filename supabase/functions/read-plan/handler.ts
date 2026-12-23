@@ -6,8 +6,8 @@ import { PLAN_CATALOG, type PlanInfo, planInfo } from "../_shared/plans/catalog.
 import { loadPlan, makePlanCache } from "../_shared/plans/load.ts";
 import { readJsonBody } from "../process-entry/validate.ts";
 
-// Reading plans (prompt 45): one of the lead's fifteen plan files, read from the private reading-plans bucket with the service
-// role (the app has no way into the bucket), checked by _shared/plans/validate.ts, and served to a signed-in account in the
+// Reading plans (prompt 45; the short plans since prompt 54): one plan's file, read from the private reading-plans bucket with the
+// service role (the app has no way into the bucket), checked by _shared/plans/validate.ts, and served to a signed-in account in the
 // shape the app keeps. It calls no model and touches no table, and it has no count or limit (the plans are free on every
 // plan of GraceHush). A plan is the same for everyone, so an instance keeps each plan it has served (_shared/plans/load.ts,
 // shared with read-bible-audio since prompt 46). What a person reads is theirs: the log never names the plan.

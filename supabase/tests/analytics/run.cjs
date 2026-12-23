@@ -194,12 +194,15 @@ function world(options = {}) {
       return () => listeners.delete(listener);
     },
   };
-  const nav = { ready: true, route: undefined };
+  const nav = { ready: true, route: undefined, key: undefined, params: undefined };
   const navigation = {
     __esModule: true,
     navigationRef: {
       isReady: () => nav.ready,
-      getCurrentRoute: () => (nav.route === undefined ? undefined : { key: `${nav.route}-1`, name: nav.route, params: { entryId: "entry-secret" } }),
+      getCurrentRoute: () =>
+        nav.route === undefined
+          ? undefined
+          : { key: nav.key ?? `${nav.route}-1`, name: nav.route, params: nav.params ?? { entryId: "entry-secret" } },
     },
   };
   const player = zustand.create(() => ({ entryId: null, status: "idle", rate: 1 }));
@@ -402,6 +405,9 @@ async function policyChecks() {
       ["reading_plan_started", { arrangement: "classic", span: "1_year", start: "today" }],
       ["reading_plan_started", { arrangement: "traditional", span: "5_years", start: "today" }],
       ["reading_plan_started", { arrangement: "traditional", span: "1_year", start: "tomorrow" }],
+      ["reading_plan_started", { arrangement: "short-02", span: "days", start: "today" }],
+      ["reading_plan_started", { arrangement: "short", span: "7", start: "today" }],
+      ["reading_plan_finished", { arrangement: "grief", span: "days" }],
       // Prompt 46: a day's readings read aloud say the kind of voice alone, one of two words.
       ["reading_listen_started", {}],
       ["reading_listen_started", { voice: "elevenlabs" }],
@@ -428,6 +434,8 @@ async function policyChecks() {
       ["scholar_talk_ended", { length: "under_1", ended_by: "goodbye" }],
       ["scholar_talk_ended", { length: "1_to_5", ended_by: "person" }],
       ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "beginning" }],
+      ["reading_plan_started", { arrangement: "short", span: "days", start: "today" }],
+      ["reading_plan_finished", { arrangement: "short", span: "days" }],
       ["reading_day_completed", {}],
       ["reading_listen_started", { voice: "google" }],
       ["reading_group_created", {}],
@@ -504,10 +512,10 @@ async function policyChecks() {
     const { sanitizeEvent, TRACKED_SCREENS } = world().policy();
     // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day. Prompt 47: a
     // reading group, Create and Join, never which group; prompt 48 a group's Sharing and notifications; prompt 50 Find a group,
-    // never its search or filter (17 in all).
+    // never its search or filter; prompt 54 Find a plan and a short plan’s page, never which plan, group or saved plan (19 in all).
     assert.deepEqual(
       [...TRACKED_SCREENS],
-      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
+      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingPlanFind", "ReadingPlanPreview", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
     );
     const find = sanitizeEvent(message("$screen", { $screen_name: "ReadingGroupFind", query: "grace", arrangement: "balanced" }));
     assert.equal(find.properties.$screen_name, "ReadingGroupFind");
@@ -516,6 +524,11 @@ async function policyChecks() {
       const group = sanitizeEvent(message("$screen", { $screen_name: screen, groupId: "g", name: "Grace Group", section: "today" }));
       assert.equal(group.properties.$screen_name, screen);
       for (const key of ["groupId", "name", "section"]) assert.equal(key in group.properties, false, `${screen} ${key}`);
+    }
+    for (const screen of ["ReadingPlanFind", "ReadingPlanPreview"]) {
+      const plan = sanitizeEvent(message("$screen", { $screen_name: screen, planId: "short-02", saved: true, group: "feelings" }));
+      assert.equal(plan.properties.$screen_name, screen);
+      for (const key of ["planId", "saved", "group"]) assert.equal(key in plan.properties, false, `${screen} ${key}`);
     }
     const day = sanitizeEvent(message("$screen", { $screen_name: "ReadingDay", journeyId: "j", day: 73, planId: "traditional-order" }));
     assert.equal(day.properties.$screen_name, "ReadingDay");
@@ -1208,6 +1221,136 @@ async function screenChecks() {
   });
 }
 
+// ================================================================== the quiet stretch (prompt 54)
+// A heavy group post is never published, and its private sheet can keep the words in the person's own journal: New Entry opens
+// with `words`. A group's screen followed by New Entry would say what happened, so nothing is sent until the person is back.
+async function quietChecks() {
+  const moves = (w) => (route, params, key) => {
+    Object.assign(w.nav, { route, params, key });
+    w.analytics().trackCurrentScreen();
+  };
+  const screens = (w) => w.client().calls.filter((call) => call[0] === "screen").map((call) => call[1]);
+  // What the SDK sends by itself, as when the phone is locked over New Entry.
+  const lifecycle = (w) => {
+    w.client().enqueue("Application Backgrounded", {});
+    w.client().enqueue("Application Became Active", {});
+  };
+  const WORDS = { mode: "write", origin: "today", words: "made-up words", returnTo: "back" };
+
+  await test("quiet: from New Entry opened with a group's words nothing is sent, no screen, no event and nothing of the SDK's own, until the person is back on that group, which is not counted again", async () => {
+    const w = world({ consent: "granted" });
+    await w.start();
+    const go = moves(w);
+    go("Bible");
+    go("ReadingGroup", { groupId: "group-secret" }, "ReadingGroup-a");
+    const before = [w.queued().length, w.captures().length];
+    go("NewEntry", WORDS);
+    lifecycle(w);
+    w.analytics().track("affirmation_favorited", { favorited: true });
+    w.player.setState({ entryId: "e1", status: "playing" });
+    assert.deepEqual([w.queued().length, w.captures().length], before, "nothing left the phone");
+    go("ReadingGroup", { groupId: "group-secret" }, "ReadingGroup-a");
+    assert.deepEqual(screens(w), ["Bible", "ReadingGroup"], "the return is not counted");
+    // Everything counts again from here on.
+    w.analytics().track("group_post_sent", {});
+    lifecycle(w);
+    go("ReadingDay");
+    assert.deepEqual(w.queued().slice(before[0]), ["group_post_sent", "Application Backgrounded", "Application Became Active", "$screen"]);
+    assert.deepEqual(screens(w), ["Bible", "ReadingGroup", "ReadingDay"]);
+    assert.ok(!JSON.stringify(w.client().queue).includes("made-up words"));
+  });
+
+  await test("quiet: the way back through Reflection and Now Playing stays quiet, and it ends on a tab, which is counted as usual", async () => {
+    for (const tab of ["Journal", "Bible", "Scholar", "Prayers"]) {
+      const w = world({ consent: "granted" });
+      await w.start();
+      const go = moves(w);
+      go("ReadingGroup", {}, "ReadingGroup-a");
+      go("NewEntry", WORDS);
+      go("Reflection", { entryId: "e1" });
+      lifecycle(w);
+      go("NowPlaying", { entryId: "e1" });
+      w.analytics().track("ambient_changed", { sound: "piano", source: "now_playing" });
+      go("Reflection", { entryId: "e1" });
+      go("ScholarConversation");
+      go("Paywall");
+      assert.deepEqual(w.queued(), ["$screen"], "still quiet");
+      go(tab);
+      assert.deepEqual(screens(w), ["ReadingGroup", tab]);
+      go("Profile");
+      assert.deepEqual(screens(w), ["ReadingGroup", tab, "Profile"]);
+    }
+  });
+
+  await test("quiet: it is the very screen they came from that ends it, not another of the same name; and the group last seen is the one that counts", async () => {
+    const w = world({ consent: "granted" });
+    await w.start();
+    const go = moves(w);
+    go("ReadingGroup", { groupId: "one" }, "ReadingGroup-a");
+    go("ReadingGroup", { groupId: "two" }, "ReadingGroup-b");
+    go("NewEntry", WORDS);
+    go("ReadingGroup", { groupId: "one" }, "ReadingGroup-a");
+    go("ReadingDay");
+    assert.deepEqual(screens(w), ["ReadingGroup"], "another group's screen does not end it");
+    go("ReadingGroup", { groupId: "two" }, "ReadingGroup-b");
+    go("ReadingDay");
+    assert.deepEqual(screens(w), ["ReadingGroup", "ReadingDay"]);
+  });
+
+  await test("quiet: an entry saved from there never sends entry_saved, entry_failed or reflection_ready, however late the server answers; any other entry does, and sign-out forgets it", async () => {
+    const w = world({ consent: "granted" });
+    await w.start();
+    const go = moves(w);
+    go("ReadingGroup", {}, "ReadingGroup-a");
+    go("NewEntry", WORDS);
+    w.analytics().keepOutOfAnalytics("kept");
+    go("ReadingGroup", {}, "ReadingGroup-a");
+    go("Journal");
+    const saved = (id) => ({ type: "finished", clientEntryId: id, entryId: "e1", status: "prayer", sent: "prayer", isCrisis: false, inputType: "text", scriptureVerified: false, origin: "today", tracked: false });
+    const failed = (id) => ({ type: "settled", clientEntryId: id, status: "needs_action", code: "TOO_SHORT", entryId: null });
+    const ready = (id) => ({ type: "finished", clientEntryId: id, entryId: "e1", status: "ready", sent: "entry", isCrisis: false, inputType: "text", scriptureVerified: true, origin: null, tracked: false });
+    for (const event of [saved("kept"), failed("kept"), ready("kept")]) w.emit(event);
+    assert.deepEqual(w.captures(), [], "nothing about the entry that was kept");
+    for (const event of [saved("other"), failed("other"), ready("other")]) w.emit(event);
+    assert.deepEqual(w.captures().map((call) => call[1]), ["entry_saved", "entry_failed", "reflection_ready"]);
+    await w.analytics().resetAnalytics();
+    w.emit(saved("kept"));
+    assert.equal(w.captures().length, 4, "forgotten at sign-out");
+  });
+
+  await test("quiet: sign-out ends it; an ordinary New Entry counts as ever, with a title or an entry to edit too", async () => {
+    const w = world({ consent: "granted" });
+    await w.start();
+    const go = moves(w);
+    go("Journal");
+    go("NewEntry", { mode: "write", origin: "today" });
+    go("Journal");
+    go("NewEntry", { mode: "write", origin: "today", title: "Psalm 23", returnTo: "back" });
+    go("ReadingDay");
+    assert.deepEqual(screens(w), ["Journal", "NewEntry", "Journal", "NewEntry", "ReadingDay"]);
+    go("NewEntry", WORDS);
+    await w.analytics().resetAnalytics();
+    go("Profile");
+    assert.deepEqual(screens(w).at(-1), "Profile");
+  });
+
+  await test("quiet: New Entry hands its id over before it saves, whenever it opened with words; the rule names no screen a person came from", async () => {
+    const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8").replace(/\r\n/g, "\n");
+    const screen = read("src/screens/journal/NewEntryScreen.tsx");
+    const given = screen.indexOf("if (route.params.words !== undefined) keepOutOfAnalytics(item.clientEntryId);");
+    assert.ok(given > 0 && given < screen.indexOf("await outbox.enqueue(item);"), "before the outbox");
+    assert.equal(screen.split("await outbox.enqueue(").length, 2, "the only place it saves");
+    const analytics = read("src/services/analytics.ts");
+    for (const name of ["ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin"]) assert.ok(!analytics.includes(`"${name}"`), name);
+    // Every way into New Entry from the groups carries the words.
+    for (const rel of ["ReadingGroupScreen", "ReadingGroupCreateScreen", "ReadingGroupJoinScreen"]) {
+      const text = read(`src/screens/reading/${rel}.tsx`);
+      const ways = text.split('navigate("NewEntry", {').slice(1).map((part) => part.slice(0, part.indexOf("}")));
+      assert.ok(ways.length > 0 && ways.every((part) => /\bwords: /.test(part)), rel);
+    }
+  });
+}
+
 // ================================================================== the plan
 async function tierChecks() {
   await test("tier: a plan change registers the new tier, and a plan that becomes unknown unregisters it", async () => {
@@ -1323,6 +1466,7 @@ async function contractChecks() {
   await engineChecks();
   await playerChecks();
   await screenChecks();
+  await quietChecks();
   await tierChecks();
   await devChecks();
   await contractChecks();

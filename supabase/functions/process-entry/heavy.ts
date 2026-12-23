@@ -113,6 +113,16 @@ export const DENIED_PASSAGES: readonly DeniedRange[] = [
   { book: "1SA", chapter: 31, from: 3, to: 6 },
   { book: "JDG", chapter: 16, from: 28, to: 30 },
   { book: "ACT", chapter: 16, from: 27, to: 27 },
+  // Nine more of the same kind (prompt 54, the owner's yes of 2026-12-23).
+  { book: "JDG", chapter: 9, from: 54, to: 54 },
+  { book: "2SA", chapter: 1, from: 9, to: 10 },
+  { book: "1CH", chapter: 10, from: 4, to: 6 },
+  { book: "ECC", chapter: 6, from: 3, to: 5 },
+  { book: "JER", chapter: 8, from: 3, to: 3 },
+  { book: "JER", chapter: 15, from: 10, to: 10 },
+  { book: "JER", chapter: 20, from: 14, to: 18 },
+  { book: "ACT", chapter: 1, from: 18, to: 18 },
+  { book: "REV", chapter: 9, from: 6, to: 6 },
   // The body as a temple that God destroys, or as not one's own.
   { book: "1CO", chapter: 3, from: 16, to: 17 },
   { book: "1CO", chapter: 6, from: 19, to: 20 },

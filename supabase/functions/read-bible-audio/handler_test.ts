@@ -19,7 +19,7 @@ import type { UsfmBookId } from "../_shared/bible/books.ts";
 import { parseChapterBlocks } from "../_shared/bible/helloao.ts";
 import { blankLogLine } from "../_shared/log.ts";
 import { PLAN_CATALOG, type PlanInfo } from "../_shared/plans/catalog.ts";
-import { fixtureJson as planFixture } from "../_shared/plans/fixtures/catalog.ts";
+import { FIXTURE_CATALOG, fixtureBytes, fixtureJson as planFixture } from "../_shared/plans/fixtures/catalog.ts";
 import { AUDIO_BUCKET, LINK_SECONDS, makeHandler } from "./handler.ts";
 
 // read-bible-audio (prompt 46): one part of one reading of a plan's day, read by the devotional's Google voice the first time
@@ -28,7 +28,13 @@ import { AUDIO_BUCKET, LINK_SECONDS, makeHandler } from "./handler.ts";
 // the plan's file from the reading-plans bucket, and Storage.
 
 const USER = "user_listener";
-const PLAN: PlanInfo = { id: "fixture-audio", arrangement: "traditional", span: "1_year", totalDays: 3 };
+const PLAN: PlanInfo = {
+  kind: "calendar",
+  id: "fixture-audio",
+  arrangement: "traditional",
+  span: "1_year",
+  totalDays: 3,
+};
 const encoder = new TextEncoder();
 const bibleJson = (name: string) =>
   JSON.parse(Deno.readTextFileSync(new URL(`../_shared/bible/fixtures/${name}.simple.json`, import.meta.url)));
@@ -166,6 +172,24 @@ Deno.test(
     assertEquals([line.reason, line.tts, line.ttsChars, line.audioMs], ["found", null, 0, null]);
     assertEquals(restCalls(world), 0, "no table is touched");
     assertEquals(world.geminiCalls.length, 0, "no model is asked");
+  }),
+);
+
+Deno.test(
+  "a short plan's day (prompt 54) is read aloud as any other, and its file is the same one: nothing in the path or the log names the plan",
+  flow(async (world) => {
+    world.plans.set("fixture-short.json", fixtureBytes("three-day-short"));
+    const handle = makeHandler([...PLAN_CATALOG, ...FIXTURE_CATALOG, PLAN]);
+    const own = await answer(await listen(world, handle, { planId: "fixture-short", day: 1, position: 0, part: 1 }));
+    // Day 1 of the other plan is the same psalm: the file made for one serves the other.
+    const other = await answer(await listen(world, handle, PSALM));
+    assertEquals([other.url, other.durationMs], [own.url, own.durationMs]);
+    assertEquals(world.ttsCalls.length, 1, "made once");
+    const range = await listen(world, handle, { planId: "fixture-short", day: 2, position: 0, part: 1 });
+    assertEquals(range.status, 200);
+    assert(markupOf(world.ttsCalls[1]).startsWith("Matthew chapter 17, verses 22 through 27."));
+    for (const upload of world.bibleAudioUploads) assert(!/short|fixture/.test(upload.path), upload.path);
+    for (const line of world.logs) assert(!/short|fixture|Matthew|Psalm/.test(line), line);
   }),
 );
 

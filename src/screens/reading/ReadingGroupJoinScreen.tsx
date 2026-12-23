@@ -13,7 +13,7 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { GROUP_DISPLAY_NAME_MAX_LENGTH, PRIVACY_POLICY_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { planById } from "@/constants/readingPlans";
+import { calendarPlanById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { askToJoin, joinGroup, joinGroupById, previewGroup, previewGroupById } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
@@ -253,7 +253,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     );
   } else {
     const group = preview.group;
-    const plan = planById(group.planId);
+    const plan = calendarPlanById(group.planId);
     const withListing = pageId !== null || discoverableOpen;
     const door = doorOf(group, pageId !== null, answered);
     body = (

@@ -13,7 +13,7 @@ import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { GROUP_DISPLAY_NAME_MAX_LENGTH, GROUP_NAME_MAX_LENGTH, PRIVACY_POLICY_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { planById } from "@/constants/readingPlans";
+import { calendarPlanById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { createGroup } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
@@ -113,7 +113,7 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
     setLead(outcome.data.journey.id);
     // A plan begun in the wizard is a plan started, as every start is (Decision 19).
     if (!("journeyId" in params)) {
-      const plan = planById(params.planId);
+      const plan = calendarPlanById(params.planId);
       const today = todayCalendar();
       if (plan !== null) {
         const beginning = nextStartDate(plan, today);

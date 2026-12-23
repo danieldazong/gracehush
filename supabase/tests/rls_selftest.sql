@@ -95,6 +95,13 @@
 -- columns, all three start in the BSB, only the server writes the translation a passage and a verse were made in, and the text's
 -- bucket is private, JSON up to 1 MiB, with no storage policy and nothing an app role may read or write. Run it after that
 -- migration.
+--
+-- 2026-12-23 (prompt 54, supabase/migrations/20261223180000_short_plans.sql): checks 179 to 183 prove the short plans and the
+-- plans saved for later: a short plan is 3 to 40 days with the span of days and a calendar plan keeps its five day counts; a
+-- short plan starts, is ticked and counts among the three like any other, and no group is ever made on one or moved to one,
+-- while an unknown plan stays the foreign key's to refuse; a person saves a plan once, sees and takes off their own alone; the
+-- app writes the plan of a saved plan and nothing else; and saved plans go with the account. Check 106 counts 49 plans since.
+-- Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -377,6 +384,9 @@ declare
   journey_b_g1 constant text := $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)
     values ('e2000000-0000-4000-8000-000000000002', 'selftest_b', 'traditional-order', current_date,
             '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer)$q$;
+  -- Prompt 54: a saved one plan for later, and b another.
+  two_bookmarks constant text := $q$insert into public.plan_bookmarks (user_id, plan_id)
+    values ('selftest_a', 'short-01'), ('selftest_b', 'short-02')$q$;
   block_a_b constant text := $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name)
     values ('selftest_a', 'selftest_b', 'B')$q$;
   report_p2_by_c constant text := $q$insert into public.reading_group_reports (reporter_id, group_id, post_id, reason)
@@ -1952,11 +1962,13 @@ begin
       streak_zone)], streak) = 'ok:0');
 
   -- ===== Reading plans (supabase/migrations/20261217130000_reading_plans.sql) =====
-  -- The catalog of the fifteen plans is the server's: the app holds the same list in its code and has no grant here.
-  insert into rls_results values (106, 'the catalog holds the fifteen plans, under row level security, and only the server reads it',
-    (select count(*) from public.reading_plans) = 15
+  -- The catalog is the server's: the app holds the same list in its code and has no grant here. Since prompt 54 it holds the lead's
+  -- fifteen and the 34 short plans.
+  insert into rls_results values (106, 'the catalog holds the fifteen plans and the 34 short ones, under row level security, and only the server reads it',
+    (select count(*) from public.reading_plans) = 49
+    and (select count(*) from public.reading_plans where arrangement = 'short') = 34
     and (select relrowsecurity from pg_class where oid = 'public.reading_plans'::regclass)
-    and pg_temp.try_as('service_role', no_claims, null, 'select * from public.reading_plans') = 'ok:15'
+    and pg_temp.try_as('service_role', no_claims, null, 'select * from public.reading_plans') = 'ok:49'
     and pg_temp.try_as('authenticated', claims_a, null, 'select * from public.reading_plans') = '42501'
     and pg_temp.try_as('anon', no_claims, null, 'select * from public.reading_plans') = '42501'
     and pg_temp.try_as('authenticated', claims_a, null,
@@ -3915,15 +3927,119 @@ begin
                     where schemaname = 'storage' and tablename = 'objects'
                       and (coalesce(qual, '') like '%bible-text%' or coalesce(with_check, '') like '%bible-text%'))
     and pg_temp.try_as('authenticated', claims_a,
-      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'KJV-JHN.json')$q$,
+      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'selftest-KJV-JHN.json')$q$,
       $q$select * from storage.objects where bucket_id = 'bible-text'$q$) in ('ok:0', '42501')
     and pg_temp.try_as('anon', no_claims,
-      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'KJV-JHN.json')$q$,
+      $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'selftest-KJV-JHN.json')$q$,
       $q$select * from storage.objects where bucket_id = 'bible-text'$q$) in ('ok:0', '42501')
     and pg_temp.try_as('authenticated', claims_a, null,
       $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'selftest-KJV-JHN.json')$q$) = '42501'
     and pg_temp.try_as('anon', no_claims, null,
       $q$insert into storage.objects (bucket_id, name) values ('bible-text', 'selftest-KJV-JHN.json')$q$) = '42501');
+
+  -- ===== Short plans and the plans saved for later (prompt 54) =====
+
+  -- The catalog's own rules: 3 to 40 days for a short plan, whose span is 'days', and the five day counts for the others, which
+  -- never have it.
+  all_ok := true;
+  foreach stmt in array array[
+    $q$('selftest-plan', 'short', 'days', 2)$q$, $q$('selftest-plan', 'short', 'days', 41)$q$,
+    $q$('selftest-plan', 'short', '1_year', 7)$q$, $q$('selftest-plan', 'traditional', '1_year', 7)$q$,
+    $q$('selftest-plan', 'traditional', 'days', 365)$q$, $q$('selftest-plan', 'topical', '1_year', 365)$q$,
+    $q$('selftest-plan', 'traditional', 'weeks', 365)$q$]
+  loop
+    outcome := pg_temp.try_as('service_role', no_claims, null, 'insert into public.reading_plans values ' || stmt);
+    all_ok := all_ok and outcome = '23514';
+  end loop;
+  insert into rls_results values (179, 'a short plan is 3 to 40 days with the span of days, and a calendar plan keeps its five day counts',
+    all_ok
+    and pg_temp.try_as('service_role', no_claims, null, $q$insert into public.reading_plans values
+      ('selftest-plan', 'short', 'days', 3), ('selftest-plan-2', 'short', 'days', 40),
+      ('selftest-plan-3', 'balanced', '4_years', 1460)$q$) = 'ok:3');
+
+  -- A short plan is a journey like any other: the app starts it, ticks it and finishes it, and it counts among the three. It is
+  -- never read with a group, whoever asks: not from the plan, not from a journey, not by moving a group to it. A calendar plan
+  -- still is, and a plan the catalog lacks is still the foreign key's to refuse.
+  insert into rls_results values (180, 'a short plan is started, ticked and counted among the three like any other, and is never read with a group',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000001', 'short-01', current_date)$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'short-01', current_date)$q$,
+      $q$insert into public.reading_progress (journey_id, day, position, read_at)
+         values ('e1000000-0000-4000-8000-000000000001', 7, 0, now())$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date),
+           ('e1000000-0000-4000-8000-000000000004', 'selftest_a', 'short-01', current_date),
+           ('e1000000-0000-4000-8000-000000000005', 'selftest_a', 'short-02', current_date)$q$,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e1000000-0000-4000-8000-000000000006', 'short-03', current_date)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$select public.create_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000011', 'G', 'A', null, 'TESTGGG8',
+           'e1000000-0000-4000-8000-000000000001', 'short-01', current_date)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'short-01', current_date)$q$,
+      $q$select public.create_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000011', 'G', 'A', null, 'TESTGGG8',
+           'e1000000-0000-4000-8000-000000000001', null, null)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$update public.reading_groups set plan_id = 'short-01'
+         where id = '9a000000-0000-4000-8000-000000000001'$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$select public.create_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000011', 'G', 'A', null, 'TESTGGG8',
+           'e1000000-0000-4000-8000-000000000001', 'traditional-order', current_date)$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$insert into public.reading_groups (name, plan_id, starts_on, leader_id, invite_code)
+         values ('G', 'no-such-plan', current_date, 'selftest_a', 'TESTGGG8')$q$) = '23503');
+
+  insert into rls_results values (181, 'a person saves a plan of the catalog for later, once, and sees and takes off their own alone',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.plan_bookmarks (plan_id) values ('short-01')$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, two_bookmarks,
+      $q$insert into public.plan_bookmarks (plan_id) values ('short-01')$q$) = '23505'
+    and pg_temp.try_as('authenticated', claims_a, two_bookmarks,
+      $q$insert into public.plan_bookmarks (plan_id) values ('short-02')$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.plan_bookmarks (plan_id) values ('no-such-plan')$q$) = '23503'
+    and pg_temp.value_as('authenticated', claims_a, array[two_bookmarks],
+      $q$select string_agg(user_id || ':' || plan_id, ',') from public.plan_bookmarks$q$) = 'ok:selftest_a:short-01'
+    and pg_temp.try_as('authenticated', claims_a, two_bookmarks,
+      $q$delete from public.plan_bookmarks where plan_id = 'short-01'$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, two_bookmarks,
+      $q$delete from public.plan_bookmarks where plan_id = 'short-02'$q$) = 'ok:0');
+
+  insert into rls_results values (182, 'the app writes the plan of a saved plan and nothing else, and a visitor touches nothing',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.plan_bookmarks (user_id, plan_id) values ('selftest_a', 'short-01')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.plan_bookmarks (user_id, plan_id) values ('selftest_b', 'short-01')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.plan_bookmarks (plan_id, created_at) values ('short-01', now())$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, two_bookmarks,
+      $q$update public.plan_bookmarks set plan_id = 'short-03'$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, two_bookmarks, 'select * from public.plan_bookmarks') = '42501'
+    and pg_temp.try_as('anon', no_claims, null,
+      $q$insert into public.plan_bookmarks (plan_id) values ('short-01')$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, two_bookmarks, 'delete from public.plan_bookmarks') = '42501');
+
+  insert into rls_results values (183, 'the server reads and deletes saved plans, they go with the account, and each of the three policies names the person',
+    pg_temp.value_as('service_role', no_claims, array[two_bookmarks],
+      $q$select count(*)::text from public.plan_bookmarks where user_id like 'selftest\_%'$q$) = 'ok:2'
+    and pg_temp.try_as('service_role', no_claims, two_bookmarks,
+      $q$delete from public.plan_bookmarks where user_id = 'selftest_a'$q$) = 'ok:1'
+    and pg_temp.value_as('service_role', no_claims, array[
+      $q$insert into public.users_profile (id) values ('selftest_rp')$q$,
+      $q$insert into public.plan_bookmarks (user_id, plan_id) values ('selftest_rp', 'short-01')$q$,
+      $q$delete from public.users_profile where id = 'selftest_rp'$q$],
+      $q$select count(*)::text from public.plan_bookmarks where user_id = 'selftest_rp'$q$) = 'ok:0'
+    and (select relrowsecurity from pg_class where oid = 'public.plan_bookmarks'::regclass)
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'plan_bookmarks') = 3
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'public' and tablename = 'plan_bookmarks'
+                      and ((cmd in ('SELECT', 'DELETE') and coalesce(qual, '') not like '%requesting_user_id%')
+                        or (cmd = 'INSERT' and coalesce(with_check, '') not like '%requesting_user_id%'))));
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

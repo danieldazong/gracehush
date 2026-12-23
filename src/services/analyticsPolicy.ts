@@ -1,5 +1,11 @@
 import { ACQUISITION_SOURCES, AMBIENT_SOUNDS, BIBLE_TRANSLATIONS, PLAYBACK_RATES } from "@/constants/app";
-import { PLAN_ARRANGEMENTS, PLAN_SPANS, type PlanArrangement, type PlanSpan } from "@/constants/readingPlans";
+import {
+  PLAN_ARRANGEMENTS,
+  PLAN_SPANS,
+  type PlanArrangement,
+  type PlanSpan,
+  type ReadingPlanInfo,
+} from "@/constants/readingPlans";
 import { SCHOLAR_VOICE_KEYS, type ScholarVoiceKey } from "@/constants/scholarVoices";
 import type { MainTabParamList, RootStackParamList } from "@/navigation/types";
 import type {
@@ -18,6 +24,14 @@ import type {
 
 // The needs_action codes of syncPolicy.ts that an entry_failed event may carry; any other code is "OTHER".
 export type EntryFailedCode = "TOO_SHORT" | "NO_SPEECH" | "PAYLOAD_TOO_LARGE" | "AUDIO_NOT_FOUND" | "UNREADABLE" | "OTHER";
+
+// What an event may say of a reading plan (prompt 45): the order and the pace of one of the fifteen, or (prompt 54) that it was a
+// short one. Never which short plan or its group: what one is about says something of the person.
+export type PlanEventProps = { arrangement: PlanArrangement | "short"; span: PlanSpan | "days" };
+
+export function planEventProps(plan: ReadingPlanInfo): PlanEventProps {
+  return plan.kind === "short" ? { arrangement: "short", span: "days" } : { arrangement: plan.arrangement, span: plan.span };
+}
 
 // The place of an affirmation a person added (2026-11-09): the fourth to the tenth of its reflection. A number, never the entry.
 export type AddedPosition = 4 | 5 | 6 | 7 | 8 | 9 | 10;
@@ -84,9 +98,10 @@ export type AnalyticsEvent =
     }
   // The reading plans (prompt 45, Decision 22): a plan started (its arrangement, its span and whether it began today or at the
   // plan's own beginning) and a day marked complete (nothing more). No event names a book, a chapter, a verse, a day or a plan id.
+  // Prompt 54: a short plan is "short" and "days", and always starts today.
   | {
       name: "reading_plan_started";
-      props: { arrangement: PlanArrangement; span: PlanSpan; start: "today" | "beginning" };
+      props: PlanEventProps & { start: "today" | "beginning" };
     }
   | { name: "reading_day_completed"; props: Record<string, never> }
   // Prompt 46: a day's readings read aloud, once when the voice first starts (not on a resume), with the kind of voice alone:
@@ -94,7 +109,7 @@ export type AnalyticsEvent =
   | { name: "reading_listen_started"; props: { voice: "google" } }
   // Prompt 49: a plan finished, sent once by the phone where its last day became complete (a tick, "Mark as complete" or a
   // reading heard to its end), never by a refresh or another phone of the account. Its order and pace alone.
-  | { name: "reading_plan_finished"; props: { arrangement: PlanArrangement; span: PlanSpan } }
+  | { name: "reading_plan_finished"; props: PlanEventProps }
   // Prompt 47, Decision 19: a reading group created, a group joined, and a post published, with nothing of their own: never a
   // group's name or id, a post's words, a day or a plan. Never an event for a heavy post, a refused post, a report or a block.
   | { name: "reading_group_created"; props: Record<string, never> }
@@ -117,6 +132,7 @@ export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEven
 // Scholar conversation (step 38: it can be a heavy one); the Scholar tab is. The Bible tab (prompt 43) is named and nothing more:
 // no event says which book, chapter or verse anyone reads. Profile keeps its name as a screen on the root stack.
 // The reading plans (prompt 45) add the chapter screen, the wizard, a plan and a day: names alone, never which plan or day.
+// Prompt 54 adds Find a plan and a short plan's page before it starts: names alone, never which plan, group or saved plan.
 // Earlier journeys (prompt 49) is not one, like Your Entries. Reading groups (prompt 47) add a group, Create and Join, and
 // prompt 48 a group's Sharing and notifications, and prompt 50 Find a group: names alone, never which group, search or filter.
 export const TRACKED_SCREENS = [
@@ -132,6 +148,8 @@ export const TRACKED_SCREENS = [
   "ReadingPlanStart",
   "ReadingPlan",
   "ReadingDay",
+  "ReadingPlanFind",
+  "ReadingPlanPreview",
   "ReadingGroup",
   "ReadingGroupCreate",
   "ReadingGroupJoin",
@@ -185,6 +203,8 @@ const PURCHASE_CODES = everyKey<PurchaseErrorCode>({
 const SLOTS = everyKey<TimeSlot>({ morning: true, afternoon: true, evening: true });
 const PLANS = everyKey<PackageKind>({ annual: true, monthly: true });
 const ADDED_POSITIONS: readonly AddedPosition[] = [4, 5, 6, 7, 8, 9, 10];
+const planArrangement = oneOf([...PLAN_ARRANGEMENTS, "short"]);
+const planSpan = oneOf([...PLAN_SPANS, "days"]);
 
 // Each event's own properties: all of them must be there and valid, or the event is dropped.
 const EVENT_PROPS: {
@@ -222,13 +242,13 @@ const EVENT_PROPS: {
     ended_by: oneOf(["person", "cap", "left_app", "dropped", "goodbye"]),
   },
   reading_plan_started: {
-    arrangement: oneOf(PLAN_ARRANGEMENTS),
-    span: oneOf(PLAN_SPANS),
+    arrangement: planArrangement,
+    span: planSpan,
     start: oneOf(["today", "beginning"]),
   },
   reading_day_completed: {},
   reading_listen_started: { voice: oneOf(["google"]) },
-  reading_plan_finished: { arrangement: oneOf(PLAN_ARRANGEMENTS), span: oneOf(PLAN_SPANS) },
+  reading_plan_finished: { arrangement: planArrangement, span: planSpan },
   reading_group_created: {},
   reading_group_joined: {},
   group_post_sent: {},
@@ -294,6 +314,13 @@ export function sanitizeEvent(input: SendableEvent): SendableEvent | null {
   properties.$process_person_profile = false;
   properties.$geoip_disable = true;
   return { ...input, properties, $set: undefined, $set_once: undefined };
+}
+
+// The four tabs: where a quiet stretch ends when the person does not go back to the screen it began on (prompt 54).
+const TABS = everyKey<keyof MainTabParamList>({ Journal: true, Bible: true, Scholar: true, Prayers: true });
+
+export function isTab(routeName: string | undefined): boolean {
+  return (TABS as readonly string[]).includes(routeName ?? "");
 }
 
 // A tracked screen's name, or null for a route that is never sent.

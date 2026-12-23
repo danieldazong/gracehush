@@ -13,7 +13,7 @@ import { AppError } from "../errors.ts";
 // share, and each group gains the encouragements the person sent and received there, as which way it went, the line and the
 // time: never the other person's id or name. Prompt 50: a group the person leads carries its description (no other group's),
 // and `groupRequests` holds the requests to join they sent, oldest first: the group's name, when and the answer (null while
-// waiting), never another person's name.
+// waiting), never another person's name. Prompt 54: the plans they saved for later, oldest first.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -32,6 +32,7 @@ export type UserData = {
   entries: UserEntry[];
   conversations: UserConversation[];
   readingPlans: UserJourney[];
+  planBookmarks: UserRow[];
   readingGroups: UserGroup[];
   groupRequests: UserGroupRequest[];
 };
@@ -107,6 +108,7 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
   const messages = await readAll(admin, "scholar_messages", userId);
   const journeys = await readAll(admin, "reading_journeys", userId);
   const ticks = await readAll(admin, "reading_progress", userId, ["journey_id", "day", "position"]);
+  const planBookmarks = await readAll(admin, "plan_bookmarks", userId, ["created_at", "plan_id"]);
   const memberships = await readAll(admin, "reading_group_members", userId, ["joined_at", "group_id"]);
   const posts = await readAll(admin, "reading_group_posts", userId);
   const sent = await readEncouragements(admin, userId, "sender_id");
@@ -163,6 +165,7 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
     conversations: conversations.map((row) => ({ ...row, messages: byConversation.get(row.id) ?? [] })),
     // The ticks were read by day and position, so each plan's list is in the order of its readings.
     readingPlans: journeys.map((row) => ({ ...row, ticks: byJourney.get(row.id) ?? [] })),
+    planBookmarks,
     // The memberships were read by the day they began, and the posts oldest first. A group deleted between the reads took its
     // membership and the posts in it with it.
     readingGroups: memberships.flatMap(({ group_id, ...own }) => {

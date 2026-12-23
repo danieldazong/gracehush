@@ -3,16 +3,16 @@ import { randomUUID } from "expo-crypto";
 import { readPlan } from "@/api/journalApi";
 import { READING_PLAN_FILE_MAX_AGE_MS, READING_PLAN_REFRESH_MS, READING_PLANS_MAX_OPEN } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { planById } from "@/constants/readingPlans";
+import { calendarPlanById, planById } from "@/constants/readingPlans";
 import { getDeviceTimezone } from "@/data/mappers";
 import { getDataSource } from "@/data/mock/scenario";
-import { selectJourneys, selectTicks } from "@/data/readingRemote";
+import { selectBookmarks, selectJourneys, selectTicks } from "@/data/readingRemote";
 import { isDatabaseOpen } from "@/db/database";
 import * as readingChanges from "@/db/readingChanges";
 import * as readingDb from "@/db/readingDb";
 import { subscribe as subscribeSync, syncNow } from "@/services/syncEngine";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { ReadingJourney, ReadingTick, ReadPlanResponse, RepoResult } from "@/types";
+import type { PlanBookmark, ReadingJourney, ReadingTick, ReadPlanResponse, RepoResult } from "@/types";
 import { dayOn, isoDate } from "@/utils/planCalendar";
 import { completedDays } from "@/utils/planProgress";
 import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
@@ -23,7 +23,8 @@ import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 // rows are read at most once a minute and laid under the phone's unsent changes. A plan's file comes from read-plan once and is
 // kept; it is asked for again when the kept copy is a week old and the phone is online. The server keeps the rules (at most three
 // unfinished plans, never the same plan twice), and the same rules are checked here first, so the usual case never reaches a
-// refusal; the engine tells the person when the server refuses anyway (store/noticeStore.ts). On the mock data source nothing
+// refusal; the engine tells the person when the server refuses anyway (store/noticeStore.ts). The plans saved for later (prompt
+// 54) go the same way: on the phone first, one waiting change per plan. On the mock data source nothing
 // is sent or asked: the phone's copy alone, with no plan file unless one is kept.
 
 const listeners = new Set<() => void>();
@@ -90,6 +91,15 @@ export async function readTicks(journeyId: string): Promise<ReadingTick[]> {
   }
 }
 
+// The plans saved for later, the newest first.
+export async function readBookmarks(): Promise<PlanBookmark[]> {
+  try {
+    return await readingDb.listBookmarks();
+  } catch {
+    return [];
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------- the refresh
 
 let lastRefreshAt = 0;
@@ -97,11 +107,19 @@ let refreshing: Promise<void> | null = null;
 // Journeys written on the phone from a function's answer (a group created, joined or left, prompt 47), which no waiting change
 // protects: a server answer read before such a write is older than the phone's copy, so it is not laid down.
 let answerWrites = 0;
+// The keys of the changes made on this phone while a refresh is on its way (null while none is). Every change below names its key
+// here before the phone's copy is written: made and sent meanwhile, it waits in no list by the time the answer is laid down, and
+// an answer older than it would undo it.
+let changedSince: Set<string> | null = null;
 
-// Lays the server's journeys and ticks under this phone's unsent changes, at most once every READING_PLAN_REFRESH_MS unless
-// forced: a journey the server no longer has goes (unless its start still waits here), a journey it has comes (unless its stop
-// waits here), a finish or a tick that waits here stands, and everything else is the server's. Nothing on the mock, offline or
-// with the database closed. It never throws.
+function noteChange(key: string): void {
+  changedSince?.add(key);
+}
+
+// Lays the server's journeys, ticks and saved plans under this phone's own changes, at most once every READING_PLAN_REFRESH_MS
+// unless forced. A plan, a tick or a saved plan that waited when the server was asked, or that was changed on this phone since,
+// keeps what the phone has; everything else is the server's: what it no longer has goes, and what it has comes. Nothing on the
+// mock, offline or with the database closed. It never throws.
 export function refreshReading(force = false): Promise<void> {
   if (refreshing !== null) return refreshing;
   if (!force && Date.now() - lastRefreshAt < READING_PLAN_REFRESH_MS) return Promise.resolve();
@@ -120,19 +138,17 @@ async function reconcile(): Promise<void> {
 // False when a journey was written from a function's answer while it ran: nothing more is laid down from its older answer.
 async function reconcileOnce(): Promise<boolean> {
   const seen = answerWrites;
-  const [journeys, ticks] = await Promise.all([selectJourneys(), selectTicks()]);
-  if (!journeys.ok || !ticks.ok) return true;
-  lastRefreshAt = Date.now();
+  const since = new Set<string>();
+  changedSince = since;
   let changed = false;
   let current = true;
   try {
-    const pending = await readingChanges.listReadingChanges();
-    const starting = new Set(pending.filter((change) => change.kind === "start").map((change) => change.journeyId));
-    const stopping = new Set(pending.filter((change) => change.kind === "stop").map((change) => change.journeyId));
-    const finishing = new Set(pending.filter((change) => change.kind === "finish").map((change) => change.journeyId));
-    const ticking = new Set(
-      pending.filter((change) => change.kind === "tick" || change.kind === "untick").map((change) => change.key),
-    );
+    // What waits is read before the server is asked; what is changed from here on is in `since`, looked at when it is needed.
+    const waiting = new Set((await readingChanges.listReadingChanges()).map((change) => change.key));
+    const held = (key: string): boolean => waiting.has(key) || since.has(key);
+    const [journeys, ticks, bookmarks] = await Promise.all([selectJourneys(), selectTicks(), selectBookmarks()]);
+    if (!journeys.ok || !ticks.ok) return true;
+    lastRefreshAt = Date.now();
     const local = await readingDb.listJourneys();
     const serverIds = new Set(journeys.data.map((journey) => journey.id));
     for (const journey of local) {
@@ -140,7 +156,7 @@ async function reconcileOnce(): Promise<boolean> {
         current = false;
         break;
       }
-      if (!serverIds.has(journey.id) && !starting.has(journey.id)) {
+      if (!serverIds.has(journey.id) && !held(readingChanges.journeyKey(journey.id))) {
         await readingDb.removeJourney(journey.id);
         changed = true;
       }
@@ -151,9 +167,10 @@ async function reconcileOnce(): Promise<boolean> {
         current = false;
         break;
       }
-      if (stopping.has(journey.id) || starting.has(journey.id)) continue;
+      if (held(readingChanges.journeyKey(journey.id))) continue;
       const mine = localById.get(journey.id);
-      const next = finishing.has(journey.id) && mine !== undefined ? { ...journey, finishedAt: mine.finishedAt } : journey;
+      const next =
+        held(readingChanges.finishKey(journey.id)) && mine !== undefined ? { ...journey, finishedAt: mine.finishedAt } : journey;
       if (mine === undefined || !sameJourney(mine, next)) {
         await readingDb.putJourney(next);
         changed = true;
@@ -163,23 +180,45 @@ async function reconcileOnce(): Promise<boolean> {
       );
       const ours = new Map((await readingDb.listTicks(journey.id)).map((tick) => [keyOf(tick), tick] as const));
       for (const [key, tick] of theirs) {
-        if (!ours.has(key) && !ticking.has(key)) {
+        if (!ours.has(key) && !held(key)) {
           await readingDb.putTick(tick);
           changed = true;
         }
       }
       for (const [key, tick] of ours) {
-        if (!theirs.has(key) && !ticking.has(key)) {
+        if (!theirs.has(key) && !held(key)) {
           await readingDb.removeTick(tick.journeyId, tick.day, tick.position);
           changed = true;
         }
       }
     }
+    // The saved plans that could not be read stay as they are; the plans and the ticks are laid down all the same.
+    if (bookmarks.ok && (await layBookmarks(bookmarks.data, held))) changed = true;
   } catch {
-    // The database closed (sign-out) while the answer was being laid down.
+    // The database closed (sign-out) while the server was asked or its answer laid down.
+  } finally {
+    changedSince = null;
   }
   if (changed) emit();
   return current;
+}
+
+// Lays the server's saved plans under the phone's own; true when that changed anything. A plan saved on both keeps the phone's.
+async function layBookmarks(theirs: readonly PlanBookmark[], held: (key: string) => boolean): Promise<boolean> {
+  let changed = false;
+  const ours = new Set((await readingDb.listBookmarks()).map((bookmark) => bookmark.planId));
+  const server = new Set(theirs.map((bookmark) => bookmark.planId));
+  for (const bookmark of theirs) {
+    if (ours.has(bookmark.planId) || held(readingChanges.bookmarkKey(bookmark.planId))) continue;
+    await readingDb.putBookmark(bookmark);
+    changed = true;
+  }
+  for (const planId of ours) {
+    if (server.has(planId) || held(readingChanges.bookmarkKey(planId))) continue;
+    await readingDb.removeBookmark(planId);
+    changed = true;
+  }
+  return changed;
 }
 
 const keyOf = (tick: ReadingTick): string => readingChanges.tickKey(tick.journeyId, tick.day, tick.position);
@@ -240,7 +279,8 @@ async function load(planId: string): Promise<RepoResult<ReadPlanResponse>> {
 // ---------------------------------------------------------------------------------------------------------------- the changes
 
 // Starts a plan on this phone, from `startsOn` (today, or the plan's next start date): the journey is saved and its start queued,
-// so it works offline. The server's two rules are checked here first (INVALID, with the notice the Bible tab would show).
+// so it works offline. The server's two rules are checked here first (INVALID, with the notice the Bible tab would show). A plan
+// that was saved for later is taken off the saved ones: it runs now (prompt 54, Decision 11).
 export async function startReadingJourney(planId: string, startsOn: CalendarDay): Promise<RepoResult<ReadingJourney>> {
   if (planById(planId) === null) return failure("NOT_FOUND", copy.reading.state.unavailablePlan);
   try {
@@ -256,14 +296,36 @@ export async function startReadingJourney(planId: string, startsOn: CalendarDay)
       groupId: null,
       yearOne: null,
     };
+    noteChange(readingChanges.journeyKey(journey.id));
     await readingDb.putJourney(journey);
     if (sends()) await readingChanges.enqueueStart(journey);
+    if ((await readingDb.listBookmarks()).some((bookmark) => bookmark.planId === planId)) await writeBookmark(planId, false);
     emit();
     if (sends()) void syncNow("mutation");
     return { ok: true, data: journey };
   } catch {
     return failure("UNKNOWN", copy.reading.state.unavailablePlan);
   }
+}
+
+// Saves a plan for later, or takes it off (prompt 54): on the phone at once, and one waiting change per plan. A plan the catalog
+// does not have, and a closed database, change nothing.
+export async function setBookmark(planId: string, saved: boolean): Promise<void> {
+  if (planById(planId) === null) return;
+  try {
+    await writeBookmark(planId, saved);
+  } catch {
+    // The database closed (sign-out).
+  }
+  emit();
+  if (sends()) void syncNow("mutation");
+}
+
+async function writeBookmark(planId: string, saved: boolean): Promise<void> {
+  noteChange(readingChanges.bookmarkKey(planId));
+  if (saved) await readingDb.putBookmark({ planId, savedAt: new Date().toISOString() });
+  else await readingDb.removeBookmark(planId);
+  if (sends()) await readingChanges.enqueueBookmark(planId, saved);
 }
 
 // One reading marked as read, or taken back. Saved on the phone at once and sent later; the plan is finished when this completes
@@ -273,6 +335,7 @@ export async function setReadingRead(journeyId: string, day: number, position: n
   let finished = false;
   try {
     const readAt = new Date().toISOString();
+    noteChange(readingChanges.tickKey(journeyId, day, position));
     if (read) await readingDb.putTick({ journeyId, day, position, readAt });
     else await readingDb.removeTick(journeyId, day, position);
     if (sends()) {
@@ -296,6 +359,7 @@ export async function completeReadingDay(journeyId: string, day: number, positio
     const ticked = new Set((await readingDb.listTicks(journeyId)).filter((tick) => tick.day === day).map((tick) => tick.position));
     for (const position of positions) {
       if (ticked.has(position)) continue;
+      noteChange(readingChanges.tickKey(journeyId, day, position));
       await readingDb.putTick({ journeyId, day, position, readAt });
       if (sends()) await readingChanges.enqueueTick(journeyId, day, position, readAt);
     }
@@ -328,6 +392,7 @@ async function finishOnce(journeyId: string): Promise<boolean> {
   const ticks = await readingDb.listTicks(journeyId);
   if (completedDays(kept.file, ticks).size < kept.file.totalDays) return false;
   const finishedAt = new Date().toISOString();
+  noteChange(readingChanges.finishKey(journeyId));
   await readingDb.setJourneyFinished(journeyId, finishedAt);
   if (sends()) await readingChanges.enqueueFinish(journeyId, finishedAt);
   if (journey.groupId !== null && journey.yearOne !== null) await startNextGroupJourney(journey, ticks);
@@ -339,7 +404,8 @@ async function finishOnce(journeyId: string): Promise<boolean> {
 // finished journey. It is queued like any start, offline too, and waits behind the finish (the server allows one unfinished
 // journey of a plan); the finished journey frees its place among the three. A journey read alone never gets one.
 async function startNextGroupJourney(finished: ReadingJourney, ticks: readonly ReadingTick[]): Promise<void> {
-  const plan = planById(finished.planId);
+  // A group reads one of the fifteen, never a short plan.
+  const plan = calendarPlanById(finished.planId);
   if (plan === null) return;
   const today = calendarDayIn(new Date(), getDeviceTimezone());
   const next: ReadingJourney = {
@@ -351,12 +417,14 @@ async function startNextGroupJourney(finished: ReadingJourney, ticks: readonly R
     groupId: finished.groupId,
     yearOne: finished.yearOne,
   };
+  noteChange(readingChanges.journeyKey(next.id));
   await readingDb.putJourney(next);
   if (sends()) await readingChanges.enqueueStart(next, Date.now(), finished.id);
   const state = dayOn(plan, today, today, finished.yearOne);
   if (state.kind !== "day") return;
   for (const tick of ticks) {
     if (tick.day !== state.day) continue;
+    noteChange(readingChanges.tickKey(next.id, tick.day, tick.position));
     await readingDb.putTick({ ...tick, journeyId: next.id });
     if (sends()) await readingChanges.enqueueTick(next.id, tick.day, tick.position, tick.readAt);
   }
@@ -365,6 +433,7 @@ async function startNextGroupJourney(finished: ReadingJourney, ticks: readonly R
 // "Stop this plan" (Decision 18): the journey and its ticks leave the phone now and the server when the stop is sent. There is no
 // pause, and the plan can be started again at any time.
 export async function stopReadingJourney(journeyId: string): Promise<void> {
+  noteChange(readingChanges.journeyKey(journeyId));
   try {
     await readingDb.removeJourney(journeyId);
     if (sends()) await readingChanges.enqueueStop(journeyId);

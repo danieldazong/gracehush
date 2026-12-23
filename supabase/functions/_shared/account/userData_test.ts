@@ -76,12 +76,14 @@ Deno.test(
       entries: [],
       conversations: [],
       readingPlans: [],
+      planBookmarks: [],
       readingGroups: [],
       groupRequests: [],
     });
     // Prompt 47: the memberships and the posts are read too; with no membership, no group is. Prompt 48: and the encouragements
     // sent and received. Prompt 50: and the requests to join sent; with none, no group is read for them.
-    assertEquals(world.requests.length, 12);
+    // Prompt 54: and the plans saved for later.
+    assertEquals(world.requests.length, 13);
   }),
 );
 
@@ -181,6 +183,24 @@ Deno.test(
     const journeys = world.requests.filter((request) => request.url.pathname === "/rest/v1/reading_journeys");
     assertEquals(journeys.length, 1);
     assertEquals(journeys[0].url.searchParams.get("order"), "created_at.asc,id.asc");
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 54): the plans the person saved for later, oldest first, and nobody else's",
+  flow(async (world) => {
+    world.seedUser(USER);
+    world.seedUser("user_other");
+    const save = (userId: string, planId: string, hours: number) =>
+      world.planBookmarks.push({ user_id: userId, plan_id: planId, created_at: hoursAgo(hours) });
+    save(USER, "short-07", 1);
+    save("user_other", "short-09", 5);
+    save(USER, "short-02", 30);
+    const data = await collectUserData(createAdmin(), USER);
+    assertEquals(data.planBookmarks.map((row) => row.plan_id), ["short-02", "short-07"]);
+    const reads = world.requests.filter((request) => request.url.pathname === "/rest/v1/plan_bookmarks");
+    assertEquals(reads.map((request) => request.url.searchParams.get("order")), ["created_at.asc,plan_id.asc"]);
     assertEquals(unscopedRequests(world, USER), []);
   }),
 );

@@ -1,18 +1,25 @@
 import { READING_TICKS_PAGE_SIZE } from "@/constants/app";
-import { JOURNEY_COLUMNS, TICK_COLUMNS, type JourneyRow, type TickRow } from "@/data/columns";
+import {
+  BOOKMARK_COLUMNS,
+  type BookmarkRow,
+  JOURNEY_COLUMNS,
+  type JourneyRow,
+  TICK_COLUMNS,
+  type TickRow,
+} from "@/data/columns";
 import { getSupabase, getSupabaseUserId } from "@/services/supabaseClient";
-import type { ReadingJourney, ReadingTick } from "@/types";
+import type { PlanBookmark, ReadingJourney, ReadingTick } from "@/types";
 import type { ReadingJourneyInsert, ReadingProgressInsert } from "@/types/database";
 import { describeFailure, NO_SESSION_CODE, toFailureCode } from "@/utils/supabaseErrors";
 import { normalizeTimestamp } from "@/utils/timestamp";
 
-// The only code that sends a request about reading_journeys and reading_progress (prompt 45), as entriesRemote.ts is for the
-// journal. It reads with the explicit column lists of data/columns.ts and writes only what the migration grants the app: a
-// journey's id, plan and start (and its group and year one, prompt 47), its finished_at, a tick's journey, day, position and
-// time, and a delete of either. Every query
-// filters by the user's id as well as relying on row level security (an insert's user_id is the token's, by the column's
-// default). Nothing here logs more than a table and an error code; the failure's message is kept for the engine alone, which
-// reads a constraint's name in it and never shows or logs it.
+// The only code that sends a request about reading_journeys, reading_progress (prompt 45) and plan_bookmarks (prompt 54), as
+// entriesRemote.ts is for the journal. It reads with the explicit column lists of data/columns.ts and writes only what the
+// migrations grant the app: a journey's id, plan and start (and its group and year one, prompt 47), its finished_at, a tick's
+// journey, day, position and time, a saved plan's id, and a delete of any of them. Every query filters by the user's id as well
+// as relying on row level security (an insert's user_id is the token's, by the column's default). Nothing here logs more than a
+// table and an error code; the failure's message is kept for the engine alone, which reads a constraint's name in it and never
+// shows or logs it.
 
 export type RemoteResult<T> = { ok: true; data: T } | RemoteFailure;
 export type RemoteFailure = { ok: false; status: number; code: string; message: string };
@@ -45,6 +52,11 @@ const toTick = (row: TickRow): ReadingTick => ({
   day: row.day,
   position: row.position,
   readAt: normalizeTimestamp(row.read_at),
+});
+
+const toBookmark = (row: BookmarkRow): PlanBookmark => ({
+  planId: row.plan_id,
+  savedAt: normalizeTimestamp(row.created_at),
 });
 
 function session(): { supabase: NonNullable<ReturnType<typeof getSupabase>>; userId: string } | null {
@@ -135,4 +147,35 @@ export async function deleteTick(journeyId: string, day: number, position: numbe
     .eq("position", position)
     .eq("user_id", live.userId);
   return error !== null ? failed("reading_progress", status, error) : { ok: true };
+}
+
+// The plans the person saved for later, the newest first. A person can save each plan of the catalog once, so one page holds them.
+export async function selectBookmarks(): Promise<RemoteResult<PlanBookmark[]>> {
+  const live = session();
+  if (live === null) return NO_SESSION;
+  const { data, error, status } = await live.supabase
+    .from("plan_bookmarks")
+    .select(BOOKMARK_COLUMNS)
+    .eq("user_id", live.userId)
+    .order("created_at", { ascending: false });
+  if (error !== null) return failed("plan_bookmarks", status, error);
+  return { ok: true, data: data.map(toBookmark) };
+}
+
+export async function insertBookmark(planId: string): Promise<ReadingWriteResult> {
+  const live = session();
+  if (live === null) return NO_SESSION;
+  const { error, status } = await live.supabase.from("plan_bookmarks").insert({ plan_id: planId });
+  return error !== null ? failed("plan_bookmarks", status, error) : { ok: true };
+}
+
+export async function deleteBookmark(planId: string): Promise<ReadingWriteResult> {
+  const live = session();
+  if (live === null) return NO_SESSION;
+  const { error, status } = await live.supabase
+    .from("plan_bookmarks")
+    .delete()
+    .eq("plan_id", planId)
+    .eq("user_id", live.userId);
+  return error !== null ? failed("plan_bookmarks", status, error) : { ok: true };
 }

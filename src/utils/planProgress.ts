@@ -1,11 +1,14 @@
 import { BIBLE_BOOKS } from "@/constants/bibleBooks";
-import { planById, type ReadingPlanInfo } from "@/constants/readingPlans";
+import { type CalendarPlan, planById, type ReadingPlanInfo } from "@/constants/readingPlans";
 import type { ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
+import { sameDay } from "@/utils/planCalendar";
+import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 
 // How far a journey has come (prompt 45, Decision 7). A day is complete when every reading of it is marked as read, and the plan
 // when every day is. Since 2026-12-18 the bar shows the days read of those that have come round since the start, not of the
 // whole plan (the owner's redesign: progress says what was done, and someone who began today is never shown 0%). Prompt 49 adds
-// a finished journey's numbers, the plan that leads and a plan that may begin again. Pure: data in, answers out.
+// a finished journey's numbers, the plan that leads and a plan that may begin again; prompt 54 a short plan's day for today.
+// Pure: data in, answers out.
 
 // The positions ticked on each day.
 export function ticksByDay(ticks: readonly ReadingTick[]): Map<number, Set<number>> {
@@ -35,6 +38,39 @@ export function completedDays(file: ReadPlanResponse, ticks: readonly ReadingTic
   return complete;
 }
 
+export type ShortPlanDay = {
+  // The plan's day for today: the one finished today, else the first day not fully read (the last day once all are).
+  day: number;
+  // The day was finished today: the next one waits for another date, and never opens by itself.
+  done: boolean;
+  // The first day not fully read, or null when every day is.
+  next: number | null;
+};
+
+// A short plan's day for today (prompt 54, Decisions 2 and 3). It has no dates and waits for the person: today is the first day
+// not fully read, so nothing is ever missed. A day is finished today when every reading of it is ticked and the last tick falls
+// on today's date in the phone's zone; of several, the highest counts.
+export function shortPlanDay(
+  file: ReadPlanResponse,
+  ticks: readonly ReadingTick[],
+  today: CalendarDay,
+  timeZone: string,
+): ShortPlanDay {
+  const complete = completedDays(file, ticks);
+  const lastTick = new Map<number, number>();
+  for (const tick of ticks) {
+    const at = Date.parse(tick.readAt);
+    if (at > (lastTick.get(tick.day) ?? -Infinity)) lastTick.set(tick.day, at);
+  }
+  const finishedToday = [...complete].filter((day) => {
+    const at = lastTick.get(day);
+    return at !== undefined && sameDay(calendarDayIn(new Date(at), timeZone), today);
+  });
+  const next = file.days.find((day) => !complete.has(day.day))?.day ?? null;
+  if (finishedToday.length > 0) return { day: Math.max(...finishedToday), done: true, next };
+  return { day: next ?? file.totalDays, done: false, next };
+}
+
 export type DaysRead = { read: number; due: number; percent: number };
 
 // Of the days that have come round (`due`: since the start, today included when it has a reading), how many are complete, and
@@ -47,10 +83,11 @@ export function daysRead(due: ReadonlySet<number>, complete: ReadonlySet<number>
 }
 
 // A finished journey at a glance (prompt 49, Decision 3): the plan's days, and the Bible's books and chapters as the book list
-// counts them (66 and 1,189). True numbers only: none is typed. The card adds the thousands comma.
+// counts them (66 and 1,189). True numbers only: none is typed. The card adds the thousands comma. A calendar plan's alone: a
+// short plan did not read the whole Bible.
 export type JourneyGlance = { days: number; books: number; chapters: number };
 
-export function journeyGlance(plan: Pick<ReadingPlanInfo, "totalDays">): JourneyGlance {
+export function journeyGlance(plan: CalendarPlan): JourneyGlance {
   return {
     days: plan.totalDays,
     books: BIBLE_BOOKS.length,

@@ -3,8 +3,8 @@ import { bibleBook } from "@/utils/bible";
 
 // A reading plan's file as the server sends it (prompt 45), checked field by field: the Edge Function gateway accepts an
 // answer only when it has this shape, and the phone's kept copy (db/readingDb.ts) is read through the same check, so a
-// damaged row is "not kept" rather than a crash. Nothing here reads a word of scripture: a reading is a book, a chapter and,
-// for part of a chapter, the first and last verse.
+// damaged row is "not kept" rather than a crash. A day has its calendar date, or (a short plan's, prompt 54) none at all.
+// Nothing here reads a word of scripture: a reading is a book, a chapter and, for part of a chapter, the first and last verse.
 
 const SLOTS: readonly PlanSlot[] = ["old_testament", "new_testament", "psalms", "proverbs"];
 const SECOND_SLOTS: readonly string[] = ["new_testament", "psalms", "proverbs"];
@@ -33,10 +33,18 @@ function readReading(value: unknown): PlanReading | null {
   return { slot: slot as PlanSlot, label, book, chapter, verses: verses === null ? null : [verses[0], verses[1]] };
 }
 
+// A day's month and day of the month: both, or neither.
+function readDate(month: unknown, dayOfMonth: unknown): Pick<PlanDay, "month" | "dayOfMonth"> | null {
+  if (month === null && dayOfMonth === null) return { month: null, dayOfMonth: null };
+  return isInt(month, 1, 12) && isInt(dayOfMonth, 1, 31) ? { month, dayOfMonth } : null;
+}
+
 function readDay(value: unknown, index: number, totalDays: number): PlanDay | null {
   if (!isRecord(value)) return null;
   const { day, year, month, dayOfMonth, summary, era, secondSlot, oldTestament, second, readings } = value;
-  if (day !== index + 1 || !isInt(month, 1, 12) || !isInt(dayOfMonth, 1, 31)) return null;
+  if (day !== index + 1) return null;
+  const date = readDate(month, dayOfMonth);
+  if (date === null) return null;
   if (year !== null && !isInt(year, 1, 4)) return null;
   // A year only in a plan of more than one (and always there in one).
   if ((year === null) !== (totalDays <= 365)) return null;
@@ -53,8 +61,7 @@ function readDay(value: unknown, index: number, totalDays: number): PlanDay | nu
   return {
     day,
     year,
-    month,
-    dayOfMonth,
+    ...date,
     summary,
     era,
     secondSlot: secondSlot as PlanDay["secondSlot"],

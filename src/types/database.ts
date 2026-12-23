@@ -14,6 +14,7 @@ export type ScholarCreditsRow = GeneratedTables["scholar_credits"]["Row"];
 export type ScholarFreeUseRow = GeneratedTables["scholar_free_use"]["Row"];
 export type ReadingJourneyRow = GeneratedTables["reading_journeys"]["Row"];
 export type ReadingProgressRow = GeneratedTables["reading_progress"]["Row"];
+export type PlanBookmarkRow = GeneratedTables["plan_bookmarks"]["Row"];
 export type ReadingGroupRow = GeneratedTables["reading_groups"]["Row"];
 export type ReadingGroupMemberRow = GeneratedTables["reading_group_members"]["Row"];
 export type ReadingGroupPostRow = GeneratedTables["reading_group_posts"]["Row"];
@@ -59,6 +60,9 @@ export type ReadingProgressInsert = Pick<
   GeneratedTables["reading_progress"]["Insert"],
   "journey_id" | "day" | "position" | "read_at"
 >;
+// A plan saved for later (prompt 54, supabase/migrations/20261223180000_short_plans.sql): the app inserts the plan alone (user_id is
+// the token’s, created_at the server’s), deletes it, and never updates one.
+export type PlanBookmarkInsert = Pick<GeneratedTables["plan_bookmarks"]["Insert"], "plan_id">;
 
 // The shape supabase-js wants: the generated database with the app's five tables narrowed. `Insert: never` makes
 // `.insert()` and `.upsert()` on a table the app may not insert into a type error. Scholar's two tables (step 38) are the
@@ -103,6 +107,10 @@ export type Database = Omit<GeneratedDatabase, "public"> & {
       };
       reading_progress: Omit<GeneratedTables["reading_progress"], "Insert" | "Update"> & {
         Insert: ReadingProgressInsert;
+        Update: never;
+      };
+      plan_bookmarks: Omit<GeneratedTables["plan_bookmarks"], "Insert" | "Update"> & {
+        Insert: PlanBookmarkInsert;
         Update: never;
       };
       // Reading groups (prompt 47): the app reads its groups, their members, posts and hearts under row level security, inserts

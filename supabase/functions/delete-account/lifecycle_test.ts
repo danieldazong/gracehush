@@ -17,8 +17,9 @@ import { deleteUserRows, removeUserFiles } from "./lifecycle.ts";
 const USER = "user_test";
 
 // One Scholar conversation of the person's (step 38), with one message, a day of usage and (step 39) the record of one live talk.
-// Prompt 45: one reading plan with two ticks.
+// Prompt 45: one reading plan with two ticks. Prompt 54: one plan saved for later.
 function seedReading(world: World, userId: string): void {
+  world.planBookmarks.push({ user_id: userId, plan_id: "short-05", created_at: world.now() });
   const journeyId = crypto.randomUUID();
   world.journeys.push({
     id: journeyId,
@@ -225,6 +226,7 @@ Deno.test(
     assertEquals(world.voiceSessions.map((row) => row.user_id), ["user_other"]);
     assertEquals(world.journeys.map((row) => row.user_id), ["user_other"]);
     assertEquals(world.readingTicks.map((row) => row.user_id), ["user_other", "user_other"]);
+    assertEquals(world.planBookmarks.map((row) => row.user_id), ["user_other"]);
     // Reading groups (prompt 47): the groups the person led are handed to the member who joined first, or deleted when no one
     // else is in them, before anything else; then everything of theirs goes, with the replies to their posts and the
     // reports of those posts, and nothing of anyone else's.
@@ -289,11 +291,11 @@ Deno.test(
     seedReading(world, USER);
     seedGroups(world, USER);
     world.cascade = false;
-    assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 12 });
+    assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 13 });
     assertEquals([world.entries.length, world.affirmations.length, world.deletedDevotionals.length], [0, 0, 0]);
     assertEquals([world.conversations.length, world.messages.length, world.scholarUsage.length], [0, 0, 0]);
     assertEquals([world.scholarCredits.length, world.scholarFree.length, world.voiceSessions.length], [0, 0, 0]);
-    assertEquals([world.journeys.length, world.readingTicks.length], [0, 0]);
+    assertEquals([world.journeys.length, world.readingTicks.length, world.planBookmarks.length], [0, 0, 0]);
     // Reading groups (prompt 47) are cleared before the profile goes: hearts, posts, the reports the person made and the
     // reports of them, the blocks either way, the requests to join (prompt 50), then the memberships. They were not left
     // behind, so they are no leftover.
@@ -323,6 +325,7 @@ Deno.test(
       "scholar_voice_sessions:user_id",
       "reading_progress:user_id",
       "reading_journeys:user_id",
+      "plan_bookmarks:user_id",
       "daily_affirmations:user_id",
       "journal_entries:user_id",
       "deleted_devotionals:user_id",

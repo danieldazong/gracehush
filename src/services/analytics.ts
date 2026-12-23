@@ -4,7 +4,9 @@ import { PostHog, PostHogPersistedProperty } from "posthog-react-native";
 
 import { analyticsEnv } from "@/constants/env";
 import { navigationRef } from "@/navigation/navigationRef";
+import type { RootStackParamList } from "@/navigation/types";
 import {
+  isTab,
   sanitizeEvent,
   screenToTrack,
   toEntryFailedCode,
@@ -26,7 +28,16 @@ import { usePlayerStore } from "@/store/playerStore";
 let client: PostHog | null = null;
 let started = false;
 // The route the last state change showed, tracked or not, so a return to the same tab after Reflection counts again.
-let lastRoute: string | null = null;
+let lastRoute: { name: string; key: string } | null = null;
+// Prompt 54, the quiet stretch: a heavy group post or name is never published, and its private sheet can keep the words in the
+// person's own journal. That is the one way New Entry opens with `words`, so a group's screen followed by New Entry would say
+// what happened. From that moment nothing is sent, no screen and no event, the SDK's own included, until the person is back on
+// the screen they came from (whose key this holds; it is not counted again) or on a tab (counted as usual). It hangs on `words`
+// and never on a list of screens.
+let quietFrom: string | null = null;
+// The entries saved from there, by the id this phone gave them: whatever the server answers about one, and whenever, nothing is
+// sent. Held in memory, and forgotten at sign-out.
+const keptOut = new Set<string>();
 // The devotional whose first play was sent; a replay after the end counts as a new play.
 let playedEntryId: string | null = null;
 // Development only: what the last events looked like when they left the filter, by name and property keys, never a value.
@@ -37,6 +48,7 @@ function consented(): boolean {
 }
 
 function beforeSend(event: SendableEvent): SendableEvent | null {
+  if (quietFrom !== null) return null;
   const out = sanitizeEvent(event);
   if (__DEV__ && out !== null) {
     recent.unshift({ name: out.event, keys: Object.keys(out.properties ?? {}).sort() });
@@ -110,19 +122,36 @@ function applyConsent(): void {
 
 // The one way an event is sent. A no-op without consent or a token.
 export function track<N extends AnalyticsEventName>(name: N, props: AnalyticsProps<N>): void {
-  if (client === null || !consented()) return;
+  if (client === null || !consented() || quietFrom !== null) return;
   const properties: { [key: string]: JsonValue } = props;
   client.capture(name, properties);
 }
 
+// New Entry gives the id of an entry whose words came from a group's private sheet, before it saves it.
+export function keepOutOfAnalytics(clientEntryId: string): void {
+  keptOut.add(clientEntryId);
+}
+
 // Called by the NavigationContainer on ready and on every state change. Route names only, never params, and only the
-// screens analyticsPolicy.ts lists.
+// screens analyticsPolicy.ts lists; nothing in a quiet stretch.
 export function trackCurrentScreen(): void {
   if (!navigationRef.isReady()) return;
-  const route = navigationRef.getCurrentRoute()?.name ?? null;
-  if (route === lastRoute) return;
-  lastRoute = route;
-  const screen = screenToTrack(route ?? undefined);
+  const route = navigationRef.getCurrentRoute() ?? null;
+  if (quietFrom !== null) {
+    if (route?.key === quietFrom) {
+      quietFrom = null;
+      return;
+    }
+    if (!isTab(route?.name)) return;
+    quietFrom = null;
+  } else if (route?.name === "NewEntry" && (route.params as RootStackParamList["NewEntry"]).words !== undefined) {
+    quietFrom = lastRoute?.key ?? "";
+    return;
+  }
+  const sameScreen = route?.name === lastRoute?.name;
+  lastRoute = route === null ? null : { name: route.name, key: route.key };
+  if (sameScreen) return;
+  const screen = screenToTrack(route?.name);
   if (screen === null || client === null || !consented()) return;
   void client.screen(screen);
 }
@@ -146,6 +175,7 @@ export function startAnalytics(): void {
     if (state.tier !== previous.tier && client !== null && consented()) void applySuperProperties(client);
   });
   subscribeToSync((event) => {
+    if ((event.type === "finished" || event.type === "settled") && keptOut.has(event.clientEntryId)) return;
     if (event.type === "finished" && !event.isCrisis) {
       const input = event.inputType === "audio" ? "voice" : "text";
       // Since 2026-11-09 the audio is made behind the answer, so whether it came is no fact of this moment. Prompt 42: an entry of
@@ -184,6 +214,8 @@ export function startAnalytics(): void {
 // sent stays, under the old id.
 export async function resetAnalytics(): Promise<void> {
   lastRoute = null;
+  quietFrom = null;
+  keptOut.clear();
   playedEntryId = null;
   if (client === null) return;
   client.reset();

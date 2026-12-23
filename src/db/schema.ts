@@ -7,7 +7,7 @@
 // never plain text. Everything else is bookkeeping: ids, statuses,
 // counts, flags and times (word_calendar holds ids, a slot and times, and no words). bible_chapters (version 6, kept per
 // translation since version 10) holds the Bible as the server read it: public text, so it is not sealed; nor are the reading
-// plans' tables (version 8), which hold plan ids, days, positions and dates.
+// plans' tables (version 8, and the saved plans' since version 11), which hold plan ids, days, positions and dates.
 export const MIGRATIONS: readonly (readonly string[])[] = [
   // Version 1.
   [
@@ -180,5 +180,38 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (translation, book_id, chapter)
     )`,
     "CREATE INDEX bible_chapters_read ON bible_chapters (read_at)",
+  ],
+  // Version 11 (prompt 54, short plans). plan_bookmarks: the plans the person saved for later, by catalog id, and when.
+  // reading_changes is made again so it can carry any small change made on the phone: with no closed list of kinds (a new kind is
+  // then a new value in db/readingChanges.ts and no migration), and with journey_id NULL for a change that has no journey. What
+  // waits is copied in its order (rowid is the order the engine sends in). The index comes last: its name is taken until the old
+  // table is gone. Plan ids and times only: nothing sealed.
+  [
+    `CREATE TABLE plan_bookmarks (
+      plan_id TEXT PRIMARY KEY NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE reading_changes_new (
+      key TEXT PRIMARY KEY NOT NULL,
+      journey_id TEXT,
+      kind TEXT NOT NULL,
+      day INTEGER,
+      position INTEGER,
+      value_json TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at INTEGER NOT NULL,
+      last_error_code TEXT,
+      updated_at INTEGER NOT NULL,
+      after_journey_id TEXT
+    )`,
+    `INSERT INTO reading_changes_new (key, journey_id, kind, day, position, value_json, revision, attempts, next_attempt_at,
+       last_error_code, updated_at, after_journey_id)
+     SELECT key, journey_id, kind, day, position, value_json, revision, attempts, next_attempt_at,
+       last_error_code, updated_at, after_journey_id
+     FROM reading_changes ORDER BY rowid`,
+    "DROP TABLE reading_changes",
+    "ALTER TABLE reading_changes_new RENAME TO reading_changes",
+    "CREATE INDEX reading_changes_journey ON reading_changes (journey_id, kind)",
   ],
 ];

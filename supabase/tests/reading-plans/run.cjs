@@ -3,7 +3,8 @@
 // the public repository), so this suite FAILS, and never skips, when the folder is missing or holds anything else. It checks
 // every file against the guide's rules (the calendar, the books, the coverage of all 1,189 chapters, the order of each
 // arrangement, the labels), the app's book list, the server's limits, and that the catalog is one list in the app
-// (src/constants/readingPlans.ts), on the server (_shared/plans/catalog.ts) and in the migration's rows.
+// (src/constants/readingPlans.ts), on the server (_shared/plans/catalog.ts) and in the migrations' rows. Since prompt 54 the
+// folder and the catalog also hold the 34 short plans, whose files short.cjs checks.
 //
 //   node supabase/tests/reading-plans/run.cjs
 const assert = require("node:assert/strict");
@@ -18,9 +19,10 @@ const PLANS_DIR = path.join(repo, "reading-plans");
 const APP_CATALOG = path.join(repo, "src", "constants", "readingPlans.ts");
 const SERVER_CATALOG = path.join(repo, "supabase", "functions", "_shared", "plans", "catalog.ts");
 const MIGRATION = path.join(repo, "supabase", "migrations", "20261217130000_reading_plans.sql");
+const SHORT_MIGRATION = path.join(repo, "supabase", "migrations", "20261223180000_short_plans.sql");
 const APP_BOOKS = path.join(repo, "src", "constants", "bibleBooks.ts");
 const WHERE_FROM =
-  "reading-plans/ (git-ignored, at the repo root) must hold the lead's fifteen plan files, one {plan_id}.json each, copied from the lead's zip (prompt 45, Decision 8). Fill the folder on this machine; the suite never skips.";
+  "reading-plans/ (git-ignored, at the repo root) must hold the lead's fifteen plan files, one {plan_id}.json each, copied from the lead's zip (prompt 45, Decision 8), and the 34 short plans, built by the script of prompt 54. Fill the folder on this machine; the suite never skips.";
 
 // The server's limits (_shared/plans/validate.ts), kept in step here so a file that passes this suite is served.
 const MAX_READINGS_A_DAY = 31;
@@ -56,6 +58,7 @@ function calendarOf(dayNumber) {
 const kindOf = (id) => (id.startsWith("traditional") ? "traditional" : id.startsWith("chronological") ? "chronological" : "balanced");
 const catalogRows = (list) =>
   [...list].map(({ id, arrangement, span, totalDays }) => ({ id, arrangement, span, totalDays })).sort((a, b) => a.id.localeCompare(b.id));
+const ofKind = (list, kind) => list.filter((plan) => plan.kind === kind);
 
 let passed = 0;
 const failures = [];
@@ -70,10 +73,10 @@ function test(name, work) {
 
 // ------------------------------------------------------------------ the catalog, three times
 let appCatalog = null;
-let serverCatalog = null;
+let shortCatalog = null;
 test("the catalog is one list in the app, on the server and in the migration's rows", () => {
   appCatalog = loadTs(APP_CATALOG).READING_PLANS;
-  serverCatalog = loadTs(SERVER_CATALOG).PLAN_CATALOG;
+  const serverCatalog = ofKind(loadTs(SERVER_CATALOG).PLAN_CATALOG, "calendar");
   assert.ok(Array.isArray(appCatalog) && appCatalog.length === 15, "the app lists fifteen plans");
   assert.deepEqual(catalogRows(serverCatalog), catalogRows(appCatalog), "the server's catalog is the app's");
   const sql = fs.readFileSync(MIGRATION, "utf8");
@@ -83,19 +86,37 @@ test("the catalog is one list in the app, on the server and in the migration's r
   assert.deepEqual(catalogRows(rows), catalogRows(appCatalog), "the migration's fifteen rows are the app's catalog");
   for (const plan of appCatalog) {
     assert.equal(plan.arrangement, kindOf(plan.id), `${plan.id}: the arrangement matches the id`);
+    assert.equal(plan.kind, "calendar", plan.id);
     assert.equal(plan.totalDays, DAYS_BY_SPAN[plan.span], `${plan.id}: the span's day count`);
   }
 });
 
+test("the 34 short plans are one list in the app, on the server and in their migration's rows, in order, and the server's titles are the app's", () => {
+  shortCatalog = loadTs(APP_CATALOG).SHORT_PLANS;
+  assert.equal(shortCatalog.length, 34);
+  const { copy } = makeEnv().use("@/constants/copy");
+  const server = loadTs(SERVER_CATALOG).PLAN_CATALOG;
+  assert.equal(server.length, 49, "nothing else is in the server's catalog");
+  assert.deepEqual(
+    ofKind(server, "short"),
+    shortCatalog.map((plan) => ({ kind: "short", id: plan.id, title: copy.reading.find.plans[plan.id].title, totalDays: plan.totalDays })),
+  );
+  const sql = fs.readFileSync(SHORT_MIGRATION, "utf8");
+  const rows = [...sql.matchAll(/^ {2}\('(short-\d\d)', 'short', 'days', (\d+)\)/gm)].map((m) => ({ id: m[1], totalDays: Number(m[2]) }));
+  assert.deepEqual(rows, shortCatalog.map(({ id, totalDays }) => ({ id, totalDays })), "the migration's 34 rows");
+  assert.deepEqual(Object.keys(copy.reading.find.plans).sort(), shortCatalog.map((plan) => plan.id), "words for each plan and no other");
+});
+
 // ------------------------------------------------------------------ the folder
-const expectedIds = appCatalog ? appCatalog.map((plan) => plan.id).sort() : [];
+const expectedIds = appCatalog && shortCatalog ? [...appCatalog, ...shortCatalog].map((plan) => plan.id).sort() : [];
 let files = [];
-test("reading-plans/ holds exactly the fifteen files, one for each plan of the catalog, and nothing else", () => {
-  assert.ok(appCatalog !== null, "the catalog could not be read (see the first test)");
+test("reading-plans/ holds exactly the 49 files, one for each plan of the catalog, and nothing else", () => {
+  assert.equal(expectedIds.length, 49, "the catalog could not be read (see the first tests)");
   assert.ok(fs.existsSync(PLANS_DIR) && fs.statSync(PLANS_DIR).isDirectory(), WHERE_FROM);
   const names = fs.readdirSync(PLANS_DIR);
   assert.deepEqual(names.map((name) => name.replace(/.json$/, "")).sort(), expectedIds, WHERE_FROM);
-  files = names.sort().map((name) => path.join(PLANS_DIR, name));
+  // The checks below are the lead's fifteen's; short.cjs has the short plans'.
+  files = names.filter((name) => !name.startsWith("short-")).sort().map((name) => path.join(PLANS_DIR, name));
 });
 
 // ------------------------------------------------------------------ the app's book list
