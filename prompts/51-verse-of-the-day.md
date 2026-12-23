@@ -4,10 +4,10 @@ Read AGENTS.md first and follow it strictly.
 
 This is the first of nine prompts, 51 to 59, that bring what people love in the Bible.com app (YouVersion) to GraceHush. The owner sent 24 screenshots of it on 2026-12-20 and asked for GraceHush to do better, not less. On 2026-12-21 the owner approved the roadmap with one change: **everything these prompts add lives in the Bible tab** (a standing instruction since). Nothing goes on Today. The owner's order is 51, 54, 52, 53 (release 1.6), then 55, 56, 57 (1.7), then 58, 59 (1.8). The agent's memory holds the comparison.
 
-Status: written 2026-12-21 on the owner's instruction "write the prompt 51, 54, 52, 53, then 55, 56, 57, then 58, 59. NOTE: all what we building its in the Bible Tab"; reviewed on 2026-12-23 against the app as prompt 43b left it (four translations, the chapter chip and its sheet with the King James Version first), and the review's findings are written into this text. It waits on:
-- the lead's yes to the calendar (step 1). The code does not wait for it; the 1.6 build does;
-- the owner's yes to the copy (step 5) and to the privacy policy's new words (step 6), then the site's upload;
-- the owner's deploy of `read-bible-audio` on development ("What you do yourself" A), and the walk-through.
+Status: written 2026-12-21 on the owner's instruction "write the prompt 51, 54, 52, 53, then 55, 56, 57, then 58, 59. NOTE: all what we building its in the Bible Tab"; reviewed on 2026-12-23 against the app as prompt 43b left it (four translations, the chapter chip and its sheet with the King James Version first), and the review's findings are written into this text. What it waited on, and where each stands:
+- the lead's yes to the calendar (step 1): given on 2026-12-23, with the owner's, for all 370 passages;
+- the owner's yes to the copy (step 5) and to the privacy policy's new words (step 6): given on 2026-12-23; the site's upload goes with the release;
+- the owner's deploy of `read-bible-audio` on development ("What you do yourself" A), and the walk-through: done on 2026-12-23, B0 to B8 passed. One more run of the owner's tool is owed, for the thirteen days changed after the walk-through and the repaired texts.
 
 ## The Bible tab through 1.8 (the frame prompts 51 to 59 follow)
 
