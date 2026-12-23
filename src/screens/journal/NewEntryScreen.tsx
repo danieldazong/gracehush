@@ -153,10 +153,11 @@ export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewE
   // A take that is recording or paused is already something to keep, and the toggle stays locked until it is stopped.
   const recordingOpen = recorder.state === "recording" || recorder.state === "paused";
   const hasAudio = recordingOpen || recorder.state === "recorded";
-  // An edit has something to keep only when its words or its name changed; a new prayer's name alone is something to keep.
+  // An edit has something to keep only when its words or its name changed. A new entry's name alone is something to keep once it
+  // is not the one the screen was opened with, which the app filled in ("Write about this verse", "Write about this reading").
   const changed = editStart !== null && (text.trim() !== editStart.text || name.trim() !== editStart.name);
-  const hasContent =
-    editId !== undefined ? changed : hasAudio || text.trim().length > 0 || (isPrayer && name.trim().length > 0);
+  const named = isPrayer && name.trim().length > 0 && name.trim() !== route.params.title?.trim();
+  const hasContent = editId !== undefined ? changed : hasAudio || text.trim().length > 0 || named;
   const canSubmit =
     (mode === "speak" ? hasAudio && recorder.durationMs >= MIN_RECORDING_MS : text.trim().length >= MIN_TEXT_LENGTH) &&
     (editId === undefined || changed);

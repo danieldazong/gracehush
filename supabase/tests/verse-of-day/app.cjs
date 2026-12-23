@@ -696,6 +696,34 @@ async function actionChecks() {
     assert.equal(home.now.sheet.content.reference, "Psalm 23:4");
   });
 
+  await test("write: an entry opened with the passage as its name has nothing to lose until the person writes, records or changes the name, so leaving it asks nothing before that", async () => {
+    const screen = read("src/screens/journal/NewEntryScreen.tsx");
+    // The screen's own two lines, run as they are written.
+    const line = (name) => {
+      const found = new RegExp(`^  const ${name} = ([^;]+);$`, "m").exec(screen);
+      assert.ok(found, `${name} is one line`);
+      return found[1];
+    };
+    const values = ["isPrayer", "name", "text", "hasAudio", "editId", "changed", "route"];
+    const keeps = new Function(...values, `const named = ${line("named")}; return ${line("hasContent")};`);
+    const open = (title, { name = title ?? "", text = "", hasAudio = false } = {}) =>
+      keeps(true, name, text, hasAudio, undefined, false, { params: { title } });
+    for (const title of ["Isaiah 9:6", "2 Peter 1–3"]) {
+      assert.equal(open(title), false, `${title}: the name the app filled in`);
+      assert.equal(open(title, { name: `${title} ` }), false, "a space is not a change");
+      assert.equal(open(title, { name: "" }), false, "a name taken away leaves nothing");
+      assert.equal(open(title, { name: "For my sister" }), true, "a name of the person's own");
+      assert.equal(open(title, { text: "Thank You." }), true, "words");
+      assert.equal(open(title, { hasAudio: true }), true, "a recording");
+    }
+    assert.equal(open(undefined), false, "a blank entry");
+    assert.equal(open(undefined, { name: "My new job" }), true, "a name alone, on an entry opened without one");
+    assert.equal(keeps(false, "", "", false, undefined, false, { params: {} }), false, "a blank reflection");
+    assert.equal(keeps(true, "My new job", "Words.", false, "an-entry", false, { params: {} }), false, "an edit with nothing changed");
+    assert.equal(keeps(true, "My new job", "Words.", false, "an-entry", true, { params: {} }), true, "an edit with something changed");
+    has(screen, 'usePreventRemove((allowed || isPrayer) && !asking && (phase !== "editing" || hasContent), ', "what leaving asks by");
+  });
+
   await test("reference: a passage is written as reflections write one: one verse, a range with an en dash, a psalm in the singular", async (w) => {
     const { passageReference } = w.use("@/utils/bible");
     assert.equal(passageReference("PSA", 46, 10, 10), "Psalm 46:10");
