@@ -8,10 +8,7 @@ It is a **second layer**. GraceHush's own checks come first and stay on for ever
 
 It needs one migration, two new actions (`group-post`, `reading-group`), a new version of `export-data` and `delete-account`, and app code. No dependency, no native change, no new development build, no new switch on the server.
 
-Status: written 2026-12-23, after the review of prompts 52 to 59, against the app of that day. It is built after 53 and before 55, one step of release 1.7. It waits on:
-- the owner's yes to the migration, then their part A below;
-- the owner's yes to the words (step 5), which the readers see on prompt 57's page;
-- the walk-through.
+Status: built 2026-12-24, on development and walked through the same day, B0 to B5 PASS (its entries in `docs/build-log.md` say what was decided on the way); the owner approved the words of steps 5 and 6 the same day; written 2026-12-23, after the review of prompts 52 to 59. One step of release 1.7. The readers see them on prompt 57's page. Production waits for release 1.7.
 
 ## What is there today
 
@@ -94,7 +91,7 @@ Run Part A before changing anything and write the counts down: lint; typecheck; 
 - **`group-post`, new `answer-post` `{ postId, approve }`:** the switch, the bar, then `answer_waiting_post`; `{ state: "approved" }` or `{ state: "declined" }`, `NOT_FOUND` for `gone`. An approved reply sends the usual `group_reply` push, from its writer.
 - **`group-post`, `delete`:** finds the person's own waiting post too.
 - **`reading-group`, new `set-approval` `{ groupId, on }`:** the leader alone, as `set-listing`; `{ ok: true }`.
-- **`_shared/groups/push.ts`** gains `group_waiting`, to the leader: none when another post of the group began to wait less than an hour before; the group's switch and a block are respected as for every push. Its sentence goes in `_shared/push/words.ts`, its data is `{ kind, groupId }`.
+- **`_shared/groups/push.ts`** gains `group_waiting`, to the leader: none when another post of the group that still waits began to wait less than an hour before (as built, on the model of the join requests: once the leader has answered the earlier ones, the next is told); the group's switch and a block are respected as for every push. Its sentence goes in `_shared/push/words.ts`, its data is `{ kind, groupId }`.
 - **The log:** `GroupAction` gains `answer-post` and `set-approval`. Never a word of a post, a name or an id.
 - **`export-data`:** Decision 13. **`delete-account`:** the table first in `GROUP_TABLES`.
 - **The contract** (`process-entry/contracts.ts`, `src/types/index.ts`, `contractParity.ts`) changes, so the functions and the app go in **one commit**. **Deployed:** the four functions, after the migration.
