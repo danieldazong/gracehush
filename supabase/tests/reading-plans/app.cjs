@@ -1111,6 +1111,38 @@ async function shortChecks() {
     assert.deepEqual(await savedIds(w), ["short-05"], "not taken off by an answer that never came");
   });
 
+  await test("refresh: an answer that comes after a sign-out is never laid on the next account's phone, whose own plans come at its first look, whatever the minute; the same person signing in again finds theirs at once", async (w) => {
+    const r = repo(w);
+    const { state } = w.server;
+    const { deleteUserDatabase } = w.use("@/db/database");
+    const onPhone = async () => [...(await r.readJourneys()).map((journey) => journey.id), ...(await savedIds(w))];
+    state.readingJourneys = [serverJourney(OTHER_PHONE, "traditional-order"), serverJourney(FOUR_YEARS, "short-04", { user: "user_b" })];
+    state.planBookmarks = [{ user_id: "user_a", plan_id: "short-05", created_at: W.stamp(W.clock.now) }];
+    setOnline(w, true);
+    await r.refreshReading();
+    assert.deepEqual(await onPhone(), [OTHER_PHONE, "short-05"]);
+    // Out and in again within the minute: the phone keeps nothing at a sign-out, so it asks.
+    await deleteUserDatabase("user_a");
+    await w.signIn();
+    assert.deepEqual(await onPhone(), []);
+    await r.refreshReading();
+    assert.deepEqual(await onPhone(), [OTHER_PHONE, "short-05"], "the same person's, at the first look");
+    // The three answers are still on their way when another account has signed in.
+    let open;
+    state.gate = new Promise((resolve) => (open = resolve));
+    const before = state.requests.length;
+    const refreshing = r.refreshReading(true);
+    await until(() => state.requests.length === before + 3, "the three requests");
+    await deleteUserDatabase("user_a");
+    await w.signIn({ id: "user_b", getToken: async () => "tokB" });
+    state.gate = null;
+    open();
+    await refreshing;
+    assert.deepEqual(await onPhone(), [], "the first account's plans on the second one's phone");
+    await r.refreshReading();
+    assert.deepEqual(await onPhone(), [FOUR_YEARS]);
+  });
+
   // A change made and sent while a refresh's answer is on its way is in no list when the answer is laid down, and the answer is
   // older than it. Each kind of change keeps what the phone has.
   const race = (name, during, kept) =>

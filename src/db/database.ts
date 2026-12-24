@@ -20,7 +20,8 @@ class DatabaseNotOpenError extends Error {
   }
 }
 
-let current: { db: Database; hash: string } | null = null;
+let current: { db: Database; hash: string; opening: number } | null = null;
+let openings = 0;
 let lifecycle: Promise<unknown> = Promise.resolve();
 
 function serialize<T>(task: () => Promise<T>): Promise<T> {
@@ -49,6 +50,12 @@ export function databaseName(hash: string): string {
 
 export function isDatabaseOpen(): boolean {
   return current !== null;
+}
+
+// Which opening of a database this is: a new number each time one is opened, the same person's again included, and null while none
+// is. What the network was asked for in one opening is never written in another, because somebody signed out in between.
+export function databaseOpening(): number | null {
+  return current?.opening ?? null;
 }
 
 export function getDb(): Database {
@@ -103,7 +110,8 @@ async function openFile(hash: string, mayReset: boolean): Promise<Database> {
       return openFile(hash, false);
     }
     await migrate(db);
-    current = { db, hash };
+    openings += 1;
+    current = { db, hash, opening: openings };
     return db;
   } catch (error) {
     await db.closeAsync().catch(() => undefined);

@@ -1013,6 +1013,75 @@ async function postChecks() {
   });
 }
 
+// ================================================================== an answer that comes after a sign-out
+async function lateChecks() {
+  const nextPerson = async (w) => {
+    await w.use("@/db/database").deleteUserDatabase("user_a");
+    groupsOf(w).forgetGroupMemory();
+    w.use("@/services/supabaseClient").setSupabaseSession(null);
+    await w.signIn({ id: "user_b", getToken: async () => "tokB" });
+  };
+  // The answers from the nth request on are held until the check lets them go.
+  const holdFrom = (w, nth) => {
+    const { state } = w.server;
+    const from = state.requests.length + nth;
+    let open;
+    let held = 0;
+    const gate = new Promise((resolve) => (open = resolve));
+    Object.defineProperty(state, "gate", {
+      configurable: true,
+      get: () => {
+        if (state.requests.length < from) return null;
+        held += 1;
+        return gate;
+      },
+    });
+    return {
+      held: async () => {
+        for (let i = 0; i < 400 && held === 0; i += 1) await W.settle(1);
+        assert.equal(held, 1, "the answer is on its way");
+      },
+      letGo: () => {
+        Object.defineProperty(state, "gate", { configurable: true, writable: true, value: null });
+        open();
+      },
+    };
+  };
+
+  for (const [which, nth] of [["the first", 1], ["the second", 2]]) {
+    await test(`sign-out: the person's groups are read in two requests; ${which} one's answer that comes when another account has signed in writes nothing, tells the push service nothing, and the next look reads the other's own`, async (w) => {
+      const g = groupsOf(w);
+      seedGroup(w, { members: ["user_a"] });
+      seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_b"] });
+      const { held, letGo } = holdFrom(w, nth);
+      const asked = g.refreshMyGroups(true);
+      await held();
+      await nextPerson(w);
+      // What the other person's phone keeps already.
+      await w.use("@/db/groupDb").keepGroups([{ id: OTHER_GROUP, name: OTHER_NAME, planId: SIX, startsOn: "2026-01-01", isLeader: true }]);
+      letGo();
+      await asked;
+      assert.deepEqual((await g.readMyGroups()).map((group) => group.id), [OTHER_GROUP], "neither the first person's group, nor no group");
+      assert.deepEqual(w.pushCalls, []);
+      await g.refreshMyGroups();
+      assert.deepEqual((await g.readMyGroups()).map((group) => group.id), [OTHER_GROUP]);
+      assert.deepEqual(w.pushCalls, ["groups read 1"]);
+    });
+  }
+
+  await test("sign-out: a group joined whose answer comes when another account has signed in puts no plan and no group on the other's phone", async (w) => {
+    const g = groupsOf(w);
+    answer(w, "reading-group", { groupId: GROUP, journey: groupJourney() });
+    const { held, letGo } = holdFrom(w, 1);
+    const asked = g.joinGroup(CODE, NAMES.user_a, DAY(2026, 10, 25));
+    await held();
+    await nextPerson(w);
+    letGo();
+    assert.notEqual((await asked).kind, "ok");
+    assert.deepEqual([await readingOf(w).readJourneys(), await g.readMyGroups(), w.pushCalls], [[], [], []]);
+  });
+}
+
 // ================================================================== prompt 48: sharing, encouragement, the facts and the push token
 async function sharingChecks() {
   const FOUR = { shareFinishedDays: true, shareProgress: true, welcomeEncouragement: true, notificationsOn: true };
@@ -1684,6 +1753,7 @@ async function fileChecks() {
   await joinChecks();
   await groupChecks();
   await postChecks();
+  await lateChecks();
   await sharingChecks();
   await discoverableChecks();
   await fileChecks();

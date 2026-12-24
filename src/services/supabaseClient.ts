@@ -24,6 +24,19 @@ export function getSupabaseUserId(): string | null {
   return session?.userId ?? null;
 }
 
+// Every answer of the client below comes through here, and an answer belongs to the person who asked. When they have signed out
+// before it is whole, it is no answer (NoSessionError, as for a request with no session), so no caller can write it on the phone
+// of whoever has signed in since. Expo's fetch hands an answer over at its first bytes: its words are read to the end first.
+// They are text: the app asks Supabase for nothing else (a sound or a picture is downloaded by its signed link).
+const sessionFetch: typeof fetch = async (input, init) => {
+  const userId = getSupabaseUserId();
+  const answer = await fetch(input, init);
+  const { status, statusText, headers } = answer;
+  const words = await answer.text();
+  if (getSupabaseUserId() !== userId) throw new NoSessionError();
+  return new Response(words === "" ? null : words, { status, statusText, headers });
+};
+
 // The one client of the app, or null when nobody is signed in (or the keys are not set), so a caller has to
 // handle "no session" before it can send anything. It is created on first use, because supabase-js asks for a
 // token the moment it is created. Never call supabase.auth.* on it: with the accessToken option Clerk owns the
@@ -33,10 +46,13 @@ export function getSupabase(): SupabaseClient<Database> | null {
   if (session === null || supabaseEnv.status !== "ok") return null;
   client ??= createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     accessToken: async () => {
-      const token = session === null ? null : await session.getToken();
-      if (!token) throw new NoSessionError();
+      const asked = session;
+      const token = asked === null ? null : await asked.getToken();
+      // A token that comes after its person has signed out is not used either.
+      if (!token || getSupabaseUserId() !== asked?.userId) throw new NoSessionError();
       return token;
     },
+    global: { fetch: sessionFetch },
     // postgrest-js retries a failed read 3 times, 1 s, 2 s and 4 s apart: offline, Profile would hold its
     // skeleton for about 7 seconds. The app is offline-first and its screens retry on focus, so fail at once.
     db: { retry: false },

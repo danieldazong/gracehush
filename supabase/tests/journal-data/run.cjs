@@ -860,6 +860,169 @@ async function liveChecks() {
   });
 }
 
+// ================================================================== an answer that comes after a sign-out
+// What is still on its way when its person signs out, and comes when somebody else has signed in on the same phone, is the first
+// person's: nothing of it may be written for the second.
+async function signOutChecks() {
+  const live = (w) => w.use("@/data/entriesLive");
+  // The rows in every table of the database that is open.
+  const rowsOnPhone = async (w) => {
+    const db = w.use("@/db/database").getDb();
+    const tables = await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
+    assert.ok(tables.length > 5, "the phone's tables are there");
+    let rows = 0;
+    for (const { name } of tables) rows += (await db.getFirstAsync(`SELECT count(*) AS n FROM "${name}"`)).n;
+    return rows;
+  };
+  const nextPerson = async (w) => {
+    await w.use("@/db/database").deleteUserDatabase("user_a");
+    w.use("@/services/supabaseClient").setSupabaseSession(null);
+    await w.signIn({ id: "user_b", getToken: async () => "tokB" });
+  };
+  const ID = serverRow(1).id;
+  const cachedEntry = (w, extra) => w.use("@/db/cache").upsertEntry(modelOf(w, 1, extra));
+  const waitingChange = async (w) => {
+    await cachedEntry(w);
+    const mutations = w.use("@/db/mutations");
+    await mutations.enqueuePatch(ID, { is_active_prayer: false });
+    return (await mutations.listMutations())[0];
+  };
+  // Everything that writes what the server answered about an entry, each with what the phone has before it asks.
+  const asks = {
+    "a page of Today": async (w) => () => live(w).loadEntriesPage(null, 30),
+    "the prayers": async (w) => () => live(w).loadPrayerEntries(),
+    "one reflection": async (w) => () => live(w).fetchEntry(ID),
+    "a reflection's affirmations": async (w) => () => live(w).fetchAffirmations(ID),
+    "the words of Today's deck": async (w) => () => live(w).hydrateWords([ID]),
+    "the words of the reminders": async (w) => {
+      await cachedEntry(w);
+      return () => live(w).hydrateWordPool(new Date(clock.now), "UTC");
+    },
+    "a heart": async (w) => () => live(w).saveFavorite(affirmationRows(ID)[0].id, true),
+    "one more affirmation": async (w) => () => w.use("@/data/journalRepository").addAffirmation(ID),
+    "a passage confirmed": async (w) => {
+      const { scripture } = modelOf(w, 1);
+      w.server.state.functions["confirm-scripture"].push(() => json(200, { scripture }));
+      return () => w.use("@/services/scriptureConfirm").confirmScriptureIfNeeded(modelOf(w, 1, { scripture_verified: false }));
+    },
+    "a prayer change": async (w) => {
+      const change = await waitingChange(w);
+      return () => live(w).sendPrayerChange(change);
+    },
+    "a prayer change the server refused": async (w) => {
+      const change = await waitingChange(w);
+      return () => live(w).dropPrayerChange(change);
+    },
+  };
+  for (const [what, prepare] of Object.entries(asks)) {
+    await test(`sign-out: ${what} that comes when another account has signed in is written nowhere`, async (w) => {
+      seedServer(w, 2, () => ({ is_active_prayer: true, prayer_title: "A title" }));
+      const ask = await prepare(w);
+      let open;
+      w.server.state.gate = new Promise((resolve) => (open = resolve));
+      const before = w.server.state.requests.length;
+      // Whatever the ask says to a screen that has gone, it is settled.
+      const asked = ask().then(() => undefined, () => undefined);
+      for (let i = 0; i < 400 && w.server.state.requests.length === before; i += 1) await settle(1);
+      assert.equal(w.server.state.requests.length, before + 1, "the server was asked");
+      await nextPerson(w);
+      w.server.state.gate = null;
+      open();
+      await asked;
+      await settle(5);
+      assert.equal(await rowsOnPhone(w), 0, "the first person's, on the second one's phone");
+      // The second person's own reads work.
+      assert.equal((await live(w).loadEntriesPage(null, 30)).ok, true);
+    });
+  }
+
+  await test("sign-out: an answer whose first bytes came before and whose words come after is written nowhere (Expo's fetch hands an answer over at its first bytes)", async (w) => {
+    seedServer(w, 2);
+    let open;
+    const gate = new Promise((resolve) => (open = resolve));
+    const whole = globalThis.fetch;
+    let begun = 0;
+    globalThis.fetch = async (...args) => {
+      const answer = await whole(...args);
+      const words = new TextEncoder().encode(await answer.text());
+      begun += 1;
+      const slow = new ReadableStream({
+        async start(controller) {
+          await gate;
+          controller.enqueue(words);
+          controller.close();
+        },
+      });
+      return new Response(slow, { status: answer.status, headers: answer.headers });
+    };
+    const asked = live(w).loadEntriesPage(null, 30);
+    for (let i = 0; i < 400 && begun === 0; i += 1) await settle(1);
+    assert.equal(begun, 1, "the answer has begun");
+    await nextPerson(w);
+    open();
+    assert.deepEqual([(await asked).ok, await rowsOnPhone(w)], [false, 0]);
+  });
+
+  await test("sign-out: a session token that comes when another account has signed in is never used: nothing is sent with it", async (w) => {
+    seedServer(w, 2);
+    let open;
+    const gate = new Promise((resolve) => (open = resolve));
+    await w.signIn({
+      getToken: async () => {
+        await gate;
+        return "tokA";
+      },
+    });
+    const asked = live(w).loadEntriesPage(null, 30);
+    await settle(5);
+    await nextPerson(w);
+    open();
+    assert.equal((await asked).code, "UNAUTHORIZED");
+    assert.deepEqual([w.server.state.requests.length, await rowsOnPhone(w)], [0, 0]);
+  });
+
+  await test("sign-out: the same person signed in again has their own answer", async (w) => {
+    seedServer(w, 2);
+    let open;
+    w.server.state.gate = new Promise((resolve) => (open = resolve));
+    const asked = live(w).loadEntriesPage(null, 30);
+    for (let i = 0; i < 400 && w.server.state.requests.length === 0; i += 1) await settle(1);
+    await w.use("@/db/database").deleteUserDatabase("user_a");
+    await w.signIn();
+    w.server.state.gate = null;
+    open();
+    assert.equal((await asked).data.entries.length, 2);
+    assert.equal((await live(w).readCachedEntries()).length, 2);
+  });
+
+  // The client reads each answer to its end and hands it on. On the phone the Response it makes is React Native's (whatwg-fetch),
+  // here Node's as well.
+  const PHONE = require(path.join(REPO, "node_modules", "whatwg-fetch")).Response;
+  for (const [name, Kind] of [["Node's Response", Response], ["the phone's Response", PHONE]]) {
+    await test(`client: an answer is handed on as it came, words beyond ASCII, the count, an empty answer and a failure's body included (${name})`, async (w) => {
+      const words = "“Être là” — 平安, Señor";
+      seedServer(w, 3, (n) => (n === 1 ? { transcript: words } : {}));
+      const before = globalThis.Response;
+      try {
+        globalThis.Response = Kind;
+        const page = await live(w).loadEntriesPage(null, 2);
+        assert.deepEqual([page.ok, page.data.entries.length, page.data.total], [true, 2, 3]);
+        assert.equal(page.data.entries[0].transcript, words);
+        const plans = w.use("@/data/readingRemote");
+        assert.deepEqual([(await plans.insertBookmark("short-01")).ok, (await plans.deleteBookmark("short-01")).ok], [true, true]);
+        w.server.state.functions["process-entry"].push(() => json(402, limitBody(ID, "2026-10-26T00:00:00.000Z")));
+        const refused = await w.use("@/api/journalApi").processEntry(text("c0000000-0000-4000-8000-000000000777"));
+        assert.deepEqual([refused.ok, refused.status, refused.code], [false, 402, "LIMIT_REACHED"]);
+        w.server.state.offline = true;
+        assert.equal((await live(w).loadEntriesPage(null, 2)).code, "NETWORK");
+        w.server.state.offline = false;
+      } finally {
+        globalThis.Response = before;
+      }
+    });
+  }
+}
+
 // ================================================================== the repository
 const ZONES = [
   "UTC", "America/Los_Angeles", "America/New_York", "Europe/London", "Africa/Lagos", "Asia/Kolkata", "Pacific/Auckland",
@@ -3879,6 +4042,7 @@ async function entriesChecks() {
   await gatewayChecks();
   await queryChecks();
   await liveChecks();
+  await signOutChecks();
   await repositoryChecks();
   await processorChecks();
   await engineChecks();

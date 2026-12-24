@@ -7,7 +7,7 @@ import { calendarPlanById, planById } from "@/constants/readingPlans";
 import { getDeviceTimezone } from "@/data/mappers";
 import { getDataSource } from "@/data/mock/scenario";
 import { selectBookmarks, selectJourneys, selectTicks } from "@/data/readingRemote";
-import { isDatabaseOpen } from "@/db/database";
+import { databaseOpening } from "@/db/database";
 import * as readingChanges from "@/db/readingChanges";
 import * as readingDb from "@/db/readingDb";
 import { subscribe as subscribeSync, syncNow } from "@/services/syncEngine";
@@ -102,7 +102,8 @@ export async function readBookmarks(): Promise<PlanBookmark[]> {
 
 // ---------------------------------------------------------------------------------------------------------------- the refresh
 
-let lastRefreshAt = 0;
+// The minute belongs to one sign-in: at a sign-out the phone keeps nothing, so whoever signs in next asks at once.
+let lastRefresh: { opening: number | null; at: number } = { opening: null, at: 0 };
 let refreshing: Promise<void> | null = null;
 // Journeys written on the phone from a function's answer (a group created, joined or left, prompt 47), which no waiting change
 // protects: a server answer read before such a write is older than the phone's copy, so it is not laid down.
@@ -117,26 +118,27 @@ function noteChange(key: string): void {
 }
 
 // Lays the server's journeys, ticks and saved plans under this phone's own changes, at most once every READING_PLAN_REFRESH_MS
-// unless forced. A plan, a tick or a saved plan that waited when the server was asked, or that was changed on this phone since,
-// keeps what the phone has; everything else is the server's: what it no longer has goes, and what it has comes. Nothing on the
-// mock, offline or with the database closed. It never throws.
+// of a sign-in unless forced. A plan, a tick or a saved plan that waited when the server was asked, or that was changed on this
+// phone since, keeps what the phone has; everything else is the server's: what it no longer has goes, and what it has comes.
+// Nothing on the mock, offline or with the database closed. It never throws.
 export function refreshReading(force = false): Promise<void> {
   if (refreshing !== null) return refreshing;
-  if (!force && Date.now() - lastRefreshAt < READING_PLAN_REFRESH_MS) return Promise.resolve();
-  if (!canAsk() || !isDatabaseOpen()) return Promise.resolve();
-  refreshing = reconcile().finally(() => {
+  const opening = databaseOpening();
+  if (!force && lastRefresh.opening === opening && Date.now() - lastRefresh.at < READING_PLAN_REFRESH_MS) return Promise.resolve();
+  if (opening === null || !canAsk()) return Promise.resolve();
+  refreshing = reconcile(opening).finally(() => {
     refreshing = null;
   });
   return refreshing;
 }
 
 // The server is read once more when a journey was written from a function's answer while it was read (answerWrites).
-async function reconcile(): Promise<void> {
-  if (!(await reconcileOnce())) await reconcileOnce();
+async function reconcile(opening: number): Promise<void> {
+  if (!(await reconcileOnce(opening))) await reconcileOnce(opening);
 }
 
 // False when a journey was written from a function's answer while it ran: nothing more is laid down from its older answer.
-async function reconcileOnce(): Promise<boolean> {
+async function reconcileOnce(opening: number): Promise<boolean> {
   const seen = answerWrites;
   const since = new Set<string>();
   changedSince = since;
@@ -147,8 +149,9 @@ async function reconcileOnce(): Promise<boolean> {
     const waiting = new Set((await readingChanges.listReadingChanges()).map((change) => change.key));
     const held = (key: string): boolean => waiting.has(key) || since.has(key);
     const [journeys, ticks, bookmarks] = await Promise.all([selectJourneys(), selectTicks(), selectBookmarks()]);
-    if (!journeys.ok || !ticks.ok) return true;
-    lastRefreshAt = Date.now();
+    // An answer that comes after a sign-out is never laid in the next account's database.
+    if (!journeys.ok || !ticks.ok || databaseOpening() !== opening) return true;
+    lastRefresh = { opening, at: Date.now() };
     const local = await readingDb.listJourneys();
     const serverIds = new Set(journeys.data.map((journey) => journey.id));
     for (const journey of local) {
