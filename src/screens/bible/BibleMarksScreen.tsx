@@ -27,8 +27,6 @@ const icons = {
   erase: { android: "format_color_reset", ios: "eraser" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 const BOTTOM_AIR = 36;
-// read-bible reads a reference of up to six verses: a longer passage opens by its first verse (prompt 53 lifts this).
-const LONGEST_REFERENCE = 6;
 
 type MarkView = "saved" | "highlights";
 type Item = { kind: "color"; color: MarkColor } | { kind: "passage"; place: VersePlace };
@@ -66,10 +64,7 @@ export function BibleMarksScreen({ navigation }: RootStackScreenProps<"BibleMark
   const headings = items.flatMap((item, index) => (item.kind === "color" ? [index] : []));
   const nothing = marks !== null && marks.length === 0 ? words.empty : shown === "saved" ? words.emptySaved : words.emptyHighlights;
 
-  function open(place: VersePlace) {
-    const last = place.last - place.first < LONGEST_REFERENCE ? place.last : place.first;
-    navigation.navigate("BibleChapter", { reference: referenceOf({ ...place, last }) });
-  }
+  const open = (place: VersePlace) => navigation.navigate("BibleChapter", { reference: referenceOf(place) });
 
   function remove() {
     setSheetOpen(false);

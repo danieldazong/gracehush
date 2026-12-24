@@ -3,7 +3,7 @@ import { installWorld, type World } from "../../process-entry/testing/fakes.ts";
 import type { BibleBlock } from "../../process-entry/contracts.ts";
 import { buildBookFile, parseBookFile, versesOf } from "./bookFile.ts";
 import { BSB_BOOKS, type UsfmBookId } from "./books.ts";
-import { BOOKS_KEPT, readBlocks, readVerses } from "./store.ts";
+import { BOOKS_KEPT, readBlocks, readVerses, signBooks } from "./store.ts";
 
 // The one reader of the Bible on the server (prompt 43b): a book's file from the private bible-text bucket, checked strictly and
 // kept. The fake world builds every file from the fixtures with the build's own functions; world.bibleCalls holds each download.
@@ -163,4 +163,62 @@ Deno.test("reads of one book at the same time share one download, and each trans
     assertEquals(downloads(world), ["KJV-JHN.json", "BSB-JHN.json"]);
     assert(JSON.stringify(a.blocks) !== JSON.stringify(bsb.blocks), "the KJV's words are not the BSB's");
   });
+});
+
+Deno.test("signBooks (prompt 53) asks for one translation's files alone and answers the 66 in the Bible's order", async () => {
+  await withWorld(async (world) => {
+    const books = await signBooks("KJV");
+    assert(books !== null);
+    assertEquals(books.map((book) => book.bookId), BSB_BOOKS.map((book) => book.id));
+    const [list, sign] = world.bibleCalls;
+    assertEquals(world.bibleCalls.length, 2, "one list and one signing, and no book downloaded");
+    const { limit, search } = list.json as { limit: number; search: string };
+    assertEquals([limit, search], [100, "KJV-"]);
+    assertEquals(sign.json, { expiresIn: 3600, paths: BSB_BOOKS.map((book) => `KJV-${book.id}.json`) });
+    for (const book of books) {
+      assert(/^[0-9a-f]{32}$/.test(book.version), `${book.bookId}: the file's mark without its quotes`);
+      assert(new URL(book.url).pathname.endsWith(`/object/sign/bible-text/KJV-${book.bookId}.json`), book.url);
+    }
+  });
+});
+
+Deno.test("signBooks answers nothing when a book, its mark or its link is missing, or Storage does not answer", async () => {
+  const obadiah = (row: Record<string, unknown>) => row.name === "BSB-OBA.json" || row.path === "BSB-OBA.json";
+  const metadata = (row: Record<string, unknown>) => row.metadata as Record<string, unknown>;
+  const cases: [string, (world: World) => void][] = [
+    ["a book that is not in the bucket", (world) => world.bible.set("OBA/1", { kind: "status", status: 404 })],
+    ["a list that fails", (world) => world.fail.storageList = 1],
+    ["a signing that fails", (world) => world.fail.storageSign = 1],
+    [
+      "a file with no mark",
+      (world) =>
+        world.bibleListed = (files) =>
+          files.map((file) => obadiah(file) ? { ...file, metadata: { ...metadata(file), eTag: undefined } } : file),
+    ],
+    [
+      "a mark that is only its quotes",
+      (world) =>
+        world.bibleListed = (files) =>
+          files.map((file) => obadiah(file) ? { ...file, metadata: { ...metadata(file), eTag: '""' } } : file),
+    ],
+    [
+      "a file with nothing said of it",
+      (world) => world.bibleListed = (files) => files.map((file) => obadiah(file) ? { ...file, metadata: null } : file),
+    ],
+    [
+      "a link that was not made",
+      (world) =>
+        world.bibleSigned = (links) =>
+          links.map((link) => obadiah(link) ? { ...link, error: "not there", signedURL: null } : link),
+    ],
+    ["a list that is not one", (world) => world.bibleListed = () => ({}) as never],
+    ["a link short", (world) => world.bibleSigned = (links) => links.filter((link) => !obadiah(link))],
+    ["no connection", () => globalThis.fetch = () => Promise.reject(new TypeError("network down"))],
+  ];
+  for (const [what, breakIt] of cases) {
+    await withWorld(async (world) => {
+      breakIt(world);
+      assertEquals(await signBooks("BSB"), null, what);
+    });
+  }
 });

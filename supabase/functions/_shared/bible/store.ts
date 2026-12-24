@@ -1,17 +1,20 @@
 import type { BibleBlock, BibleTranslation } from "../../process-entry/contracts.ts";
 import { createAdmin } from "../admin.ts";
 import { BIBLE_TEXT_BUCKET, bookFileName, parseBookFile, versesOf } from "./bookFile.ts";
-import { bookById, type UsfmBookId } from "./books.ts";
+import { bookById, USFM_BOOK_IDS, type UsfmBookId } from "./books.ts";
 import type { VerseText } from "./helloao.ts";
 
 // The one reader of the Bible on the server (prompt 43b). Every word of Scripture GraceHush shows or speaks is read here, from
 // the four public-domain translations GraceHush keeps in its private bible-text bucket, one file per book per translation
 // (bookFile.ts). Nothing reads an outside Bible service at run time.
 //
-// A book's file is downloaded once per instance with the service role (the app has no way into the bucket), checked strictly
-// (parseBookFile), and kept parsed: up to BOOKS_KEPT books, the one used longest ago going first. A missing file, a failed
-// download (after one retry) or a broken file is UNAVAILABLE, and nothing of it is kept, so the next read tries again; a
-// chapter the book does not have is NOT_FOUND. The text is public and never changes, so it is the same for everyone.
+// A book's file is downloaded once per instance with the service role, checked strictly (parseBookFile), and kept parsed: up
+// to BOOKS_KEPT books, the one used longest ago going first. A missing file, a failed download (after one retry) or a broken
+// file is UNAVAILABLE, and nothing of it is kept, so the next read tries again; a chapter the book does not have is NOT_FOUND.
+// The text is public and never changes, so it is the same for everyone.
+//
+// The app has no way into the bucket but the links signBooks makes (prompt 53): one to each book of one translation, good for an
+// hour, so a phone can keep the whole Bible from the same files.
 //
 // For this machine only, setBibleSource(folder) reads the built files from a local folder instead (process-entry/live_check.ts
 // and the two evaluations). Nothing deployed calls it, and no setting switches it.
@@ -28,6 +31,11 @@ export type BlocksRead =
 export type VersesRead =
   | { ok: true; verses: ReadonlyMap<number, VerseText> }
   | { ok: false; kind: "NOT_FOUND" | "UNAVAILABLE" };
+
+export type SignedBook = { bookId: UsfmBookId; version: string; url: string };
+
+// How long a signed link opens its file. The text is public, and a slow phone needs the time.
+const LINK_SECONDS = 3_600;
 
 type Book = { chapters: BibleBlock[][]; verses: Map<number, ReadonlyMap<number, VerseText>> };
 
@@ -175,4 +183,36 @@ export async function readVerses(
     found.book.verses.set(chapter, verses);
   }
   return { ok: true, verses };
+}
+
+// The ETag Storage holds for a file, without its quotes: it changes when the file's bytes do.
+function versionOf(metadata: unknown): string | null {
+  const mark = typeof metadata === "object" && metadata !== null && "eTag" in metadata ? metadata.eTag : null;
+  const version = typeof mark === "string" ? mark.replaceAll('"', "") : "";
+  return version === "" ? null : version;
+}
+
+// A link to each of the 66 books of a translation, in the Bible's order, with its file's version (read-bible, prompt 53). Null
+// when a file, its version or its link is missing: a Bible with a book short is not handed out.
+export async function signBooks(translation: BibleTranslation): Promise<SignedBook[] | null> {
+  const bucket = createAdmin().storage.from(BIBLE_TEXT_BUCKET);
+  const names = USFM_BOOK_IDS.map((book) => bookFileName(translation, book));
+  try {
+    const listed = await bucket.list("", { limit: 100, search: `${translation}-` });
+    if (listed.error !== null) return null;
+    const versions = new Map(listed.data.map((file) => [file.name, versionOf(file.metadata)]));
+    const signed = await bucket.createSignedUrls(names, LINK_SECONDS);
+    if (signed.error !== null) return null;
+    const links = new Map(signed.data.map((link) => [link.path, link.signedUrl]));
+    const books: SignedBook[] = [];
+    for (const [index, bookId] of USFM_BOOK_IDS.entries()) {
+      const version = versions.get(names[index]);
+      const url = links.get(names[index]);
+      if (!version || !url) return null;
+      books.push({ bookId, version, url });
+    }
+    return books;
+  } catch {
+    return null;
+  }
 }

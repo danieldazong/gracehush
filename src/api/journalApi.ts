@@ -22,6 +22,7 @@ import {
   SCHOLAR_VOICE_START_TIMEOUT_MS,
   SYNC_SUBSCRIPTION_TIMEOUT_MS,
 } from "@/constants/app";
+import { BIBLE_BOOKS } from "@/constants/bibleBooks";
 import { getSupabase } from "@/services/supabaseClient";
 import type {
   AddAffirmationRequest,
@@ -82,6 +83,8 @@ import type {
   RegisterPushResponse,
   Scripture,
   SyncSubscriptionResponse,
+  WholeBibleRequest,
+  WholeBibleResponse,
 } from "@/types";
 import { affirmationPosition } from "@/utils/affirmationOrder";
 import { readAffirmationVerse } from "@/utils/affirmationVerse";
@@ -296,6 +299,31 @@ function isReadBibleResponse(value: unknown): value is ReadBibleAnswer {
   );
 }
 
+// read-bible's third answer (prompt 53): a link to each of the 66 books of one translation, with the version of its words.
+function isWholeBibleResponse(value: unknown): value is WholeBibleResponse {
+  if (!isRecord(value)) return false;
+  const { translation, translations, books } = value;
+  return (
+    isTranslation(translation) &&
+    Array.isArray(translations) &&
+    translations.length > 0 &&
+    translations.every(isTranslation) &&
+    Array.isArray(books) &&
+    books.length === BIBLE_BOOKS.length &&
+    BIBLE_BOOKS.every(({ id }) =>
+      books.some(
+        (book: unknown) =>
+          isRecord(book) &&
+          book.bookId === id &&
+          isString(book.version) &&
+          book.version !== "" &&
+          isString(book.url) &&
+          book.url.startsWith("https://"),
+      ),
+    )
+  );
+}
+
 function isDeleteEntryResponse(value: unknown): value is DeleteEntryResponse {
   return isRecord(value) && value.deleted === true;
 }
@@ -474,6 +502,7 @@ async function callFunction<T>(
     | ScholarVoiceStartRequest
     | ScholarVoiceEndRequest
     | ReadBibleRequest
+    | WholeBibleRequest
     | ReadPlanRequest
     | ReadBibleAudioRequest
     | ReadingGroupRequest
@@ -537,6 +566,12 @@ export async function readBible(request: ReadBibleRequest): Promise<FunctionResu
       translations: translations ?? [DEFAULT_BIBLE_TRANSLATION],
     },
   };
+}
+
+// read-bible for the whole Bible (prompt 53): a link to each of the 66 book files of a translation, good for an hour, with the version
+// of its words, so the phone can keep them all (services/wholeBible.ts) and later replace the ones that changed.
+export function readWholeBible(request: WholeBibleRequest): Promise<FunctionResult<WholeBibleResponse>> {
+  return callFunction("read-bible", request, READ_BIBLE_TIMEOUT_MS, isWholeBibleResponse);
 }
 
 // An answer with the contract's shape, every day and reading checked (utils/planFile.ts).

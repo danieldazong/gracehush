@@ -1,6 +1,8 @@
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
-import { bibleTranslationsOn, installWorld, post, type World } from "../process-entry/testing/fakes.ts";
-import type { BibleBlock, ReadBibleError, ReadBibleResponse } from "../process-entry/contracts.ts";
+import { bibleTranslationsOn, installWorld, post, SUPABASE_URL, type World } from "../process-entry/testing/fakes.ts";
+import type { BibleBlock, ReadBibleError, ReadBibleResponse, WholeBibleResponse } from "../process-entry/contracts.ts";
+import { buildBookFile } from "../_shared/bible/bookFile.ts";
+import { bookById, BSB_BOOKS } from "../_shared/bible/books.ts";
 import { tidyVerse } from "../_shared/bible/helloao.ts";
 import { handle } from "./handler.ts";
 
@@ -125,6 +127,34 @@ Deno.test(
 );
 
 Deno.test(
+  "a passage of any length inside its chapter opens with its verses marked (John 3:1–21)",
+  flow(async (world) => {
+    const long = await read(world, { reference: "John 3:1–21" });
+    assertEquals(long.status, 200);
+    const body = await answer(long);
+    assertEquals([body.bookId, body.chapter, body.highlight], ["JHN", 3, { start: 1, end: 21 }]);
+    const psalm = await answer(await read(world, { reference: "Psalm 119:1–176" }));
+    assertEquals([psalm.bookId, psalm.chapter, psalm.highlight], ["PSA", 119, { start: 1, end: 176 }]);
+  }),
+);
+
+Deno.test(
+  "every whole chapter of the shared list opens as it says, with nothing marked",
+  flow(async (world) => {
+    type Shared = { text: string; bookId: string; chapter: number; first: number | null };
+    const list: Shared[] = JSON.parse(
+      Deno.readTextFileSync(new URL("../../tests/bible-search/references.json", import.meta.url)),
+    );
+    const whole = list.filter((item) => item.first === null);
+    assert(whole.length >= BSB_BOOKS.length, "one for each book at least");
+    for (const { text, bookId, chapter } of whole) {
+      const body = await answer(await read(world, { reference: text }));
+      assertEquals([body.bookId, body.chapter, body.highlight], [bookId, chapter, null], text);
+    }
+  }),
+);
+
+Deno.test(
   "a chapter past the book's count and a book the Bible does not have are NOT_FOUND, and the Bible is not asked",
   flow(async (world) => {
     const missing: [string, unknown][] = [
@@ -173,7 +203,9 @@ Deno.test(
       ["an empty reference", () => read(world, { reference: "" })],
       ["a reference that is not one", () => read(world, { reference: "hello there" })],
       ["a book with no chapter", () => read(world, { reference: "John" })],
-      ["a passage longer than a reflection's", () => read(world, { reference: "John 3:1–21" })],
+      ["a passage that runs backwards", () => read(world, { reference: "John 3:21–1" })],
+      ["a passage from verse 0", () => read(world, { reference: "John 3:0–4" })],
+      ["a passage that runs into the next chapter", () => read(world, { reference: "John 3:16–4:3" })],
       ["a reference far too long", () => read(world, { reference: `John 3:16 ${"x".repeat(200)}` })],
       ["a list", () => read(world, [{ bookId: "JHN", chapter: 3 }])],
       ["a body that is not JSON", () => read(world, null, { raw: "{ broken" })],
@@ -343,5 +375,155 @@ Deno.test(
       "ASV-PSA.json",
       "BSB-JHN.json",
     ]);
+  }),
+);
+
+// The whole Bible, for the phone to keep (prompt 53).
+const wholeOf = async (response: Response) => (await response.json()) as WholeBibleResponse;
+const versions = (body: WholeBibleResponse) => body.books.map((book) => book.version);
+
+Deno.test(
+  "the whole Bible is a link to each of the 66 books in the Bible's order, with its file's own mark, and no book is read",
+  flow(async (world) => {
+    const response = await read(world, { whole: true });
+    assertEquals(response.status, 200);
+    const body = await wholeOf(response);
+    assertEquals(Object.keys(body).sort(), ["books", "translation", "translations"]);
+    assertEquals([body.translation, body.translations], ["BSB", ["BSB"]]);
+    assertEquals(body.books.map((book) => book.bookId), BSB_BOOKS.map((book) => book.id));
+    for (const book of body.books) {
+      assertEquals(Object.keys(book).sort(), ["bookId", "url", "version"], book.bookId);
+      assert(/^[0-9a-f]{32}$/.test(book.version), `${book.bookId}: the mark has no quotes`);
+      const url = new URL(book.url);
+      assertEquals(
+        [url.origin, url.pathname, url.searchParams.get("token")],
+        [SUPABASE_URL, `/storage/v1/object/sign/bible-text/BSB-${book.bookId}.json`, "signed-test-token"],
+      );
+    }
+    assertEquals(new Set(versions(body)).size, 66, "each book has a mark of its own");
+    assertEquals(downloads(world), ["/storage/v1/object/list/bible-text", "/storage/v1/object/sign/bible-text"]);
+    assertEquals((world.bibleCalls[1].json as { expiresIn: number }).expiresIn, 3600, "a link is good for an hour");
+    assertEquals([world.requests.length, world.geminiCalls.length], [0, 0], "no table and no model");
+  }),
+);
+
+Deno.test(
+  "a book's version stays while its file stays, and changes with that file alone",
+  flow(async (world) => {
+    const before = await wholeOf(await read(world, { whole: true }));
+    assertEquals(versions(await wholeOf(await read(world, { whole: true }))), versions(before));
+    const repaired = Array.from({ length: bookById("JHN")!.chapters }, (_, index): BibleBlock[] => [
+      { type: "verse", number: 1, text: `A repaired verse of chapter ${index + 1}.`, poetic: false },
+    ]);
+    const file = JSON.stringify(buildBookFile("BSB", "JHN", repaired));
+    world.bibleTextFiles.set("BSB-JHN.json", new TextEncoder().encode(file));
+    const after = await wholeOf(await read(world, { whole: true }));
+    const changed = after.books.filter((book, index) => book.version !== before.books[index].version);
+    assertEquals(changed.map((book) => book.bookId), ["JHN"]);
+  }),
+);
+
+Deno.test(
+  "the whole Bible comes in the translation asked while the switch is on, and in the BSB while it is off",
+  flow(async (world) => {
+    const files = (body: WholeBibleResponse) =>
+      new Set(body.books.map((book) => new URL(book.url).pathname.split("/").at(-1)!.slice(0, 4)));
+    const off = await wholeOf(await read(world, { whole: true, translation: "KJV" }));
+    assertEquals([off.translation, off.translations, [...files(off)]], ["BSB", ["BSB"], ["BSB-"]]);
+    bibleTranslationsOn();
+    const on = await wholeOf(await read(world, { whole: true, translation: "KJV" }));
+    assertEquals([on.translation, on.translations, [...files(on)]], ["KJV", ["BSB", "KJV", "WEB", "ASV"], ["KJV-"]]);
+    assertEquals(on.books.length, 66);
+    const none = await wholeOf(await read(world, { whole: true }));
+    assertEquals([none.translation, [...files(none)]], ["BSB", ["BSB-"]]);
+  }),
+);
+
+Deno.test(
+  "a Bible with a book missing, or a bucket that cannot be listed or signed, is BIBLE_UNAVAILABLE, and nothing of it is kept",
+  flow(async (world) => {
+    const broken: [string, () => void, () => void][] = [
+      [
+        "a book missing",
+        () => world.bible.set("OBA/1", { kind: "status", status: 404 }),
+        () => world.bible.delete("OBA/1"),
+      ],
+      ["a list that fails", () => world.fail.storageList = 1, () => {}],
+      ["a signing that fails", () => world.fail.storageSign = 1, () => {}],
+    ];
+    for (const [what, breakIt, mend] of broken) {
+      breakIt();
+      const response = await read(world, { whole: true });
+      assertEquals(response.status, 503, what);
+      const json = await failure(response);
+      assertEquals(json.error.code, "BIBLE_UNAVAILABLE", what);
+      assertEquals(Object.keys(json.error).sort(), ["code", "message", "requestId"], what);
+      mend();
+      assertEquals((await read(world, { whole: true })).status, 200, `${what}: the next one is asked again`);
+    }
+  }),
+);
+
+Deno.test(
+  "the whole Bible is asked for alone: beside a book, a chapter or a reference, or with any other value, it is refused",
+  flow(async (world) => {
+    const bad: [string, unknown][] = [
+      ["with a book", { whole: true, bookId: "JHN" }],
+      ["with a book and a chapter", { whole: true, bookId: "JHN", chapter: 3 }],
+      ["with a chapter", { whole: true, chapter: 3 }],
+      ["with a reference", { whole: true, reference: "John 3:16" }],
+      ["false", { whole: false }],
+      ["false beside a book and a chapter", { whole: false, bookId: "JHN", chapter: 3 }],
+      ["the word true", { whole: "true" }],
+      ["a number", { whole: 1 }],
+      ["null", { whole: null }],
+      ["null beside a reference", { whole: null, reference: "John 3:16" }],
+      ["a translation GraceHush does not keep", { whole: true, translation: "NIV" }],
+      ["a translation that is null", { whole: true, translation: null }],
+    ];
+    for (const [what, body] of bad) {
+      const response = await read(world, body);
+      assertEquals(response.status, 400, what);
+      assertEquals((await failure(response)).error.code, "INVALID_REQUEST", what);
+    }
+    const none = await read(world, { whole: true }, { token: null });
+    assertEquals(none.status, 401);
+    assertEquals(world.bibleCalls.length, 0);
+  }),
+);
+
+Deno.test(
+  "the log says that the whole Bible was asked for, and never in which translation, nor a book or a link",
+  flow(async (world) => {
+    bibleTranslationsOn();
+    const token = await world.token({ sub: USER });
+    assertEquals((await read(world, { whole: true, translation: "KJV" }, { token })).status, 200);
+    world.fail.storageList = 1;
+    assertEquals((await read(world, { whole: true, translation: "KJV" }, { token })).status, 503);
+    world.bibleListed = (files) => files.filter((file) => file.name !== "KJV-OBA.json");
+    assertEquals((await read(world, { whole: true, translation: "KJV" }, { token })).status, 503);
+    assertEquals((await read(world, { whole: true, bookId: "JHN" }, { token })).status, 400);
+    const lines = world.logs.map((text) => JSON.parse(text));
+    assertEquals(lines.map((line) => [line.status, line.code, line.reason]), [
+      [200, null, "whole"],
+      [503, "BIBLE_UNAVAILABLE", "whole"],
+      [503, "BIBLE_UNAVAILABLE", "whole"],
+      [400, "INVALID_REQUEST", "body_shape"],
+    ]);
+    const empty = new Set([null, 0]);
+    for (const line of lines) {
+      for (const key of Object.keys(line).filter((name) => !empty.has(line[name]))) {
+        assert(
+          ["authMs", "bibleMs", "code", "reason", "requestId", "status", "totalMs", "user"].includes(key),
+          `the log must not fill ${key}`,
+        );
+      }
+    }
+    const text = world.logs.join("\n");
+    for (
+      const word of [USER, token, "KJV", "King", "OBA", "GEN", "JHN", "bible-text", ".json", "signed", "sign/", "http"]
+    ) {
+      assert(!text.includes(word), `the log must not contain: ${word}`);
+    }
   }),
 );

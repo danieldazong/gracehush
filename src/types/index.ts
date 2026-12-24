@@ -625,6 +625,20 @@ export interface ReadBibleError {
   error: { code: ReadBibleErrorCode; message: string; requestId: string };
 }
 
+// read-bible, the whole Bible (prompt 53): a link to each of the 66 book files of one translation in the private bible-text
+// bucket, in the Bible's order, so the phone can keep it all. `whole` stands alone but for `translation` (beside a book, a
+// chapter or a reference it is INVALID_REQUEST). `version` is the file's own mark in Storage (its ETag), which changes when its
+// words change; `url` is good for an hour. BIBLE_UNAVAILABLE: a book is missing, or the links could not be made.
+export interface WholeBibleRequest {
+  whole: true;
+  translation?: BibleTranslation;
+}
+export interface WholeBibleResponse {
+  translation: BibleTranslation; // the translation served, as for a chapter
+  translations: BibleTranslation[];
+  books: { bookId: string; version: string; url: string }[];
+}
+
 // read-plan (prompt 45): one reading plan of the catalog, as the server read and checked its file. Every day with its
 // calendar place (the guide's: day 1 is January 1, no February 29, a year only in a multi-year plan; a short plan's day has
 // none, prompt 54), its title parts and its readings in order; a reading is a whole chapter (verses null) or a verse range.

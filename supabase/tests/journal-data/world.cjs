@@ -298,6 +298,18 @@ function readBibleAnswer(state, body) {
   return { bookId: body.bookId, bookName: `Book ${body.bookId}`, chapter: body.chapter, chapters: 50, blocks: bibleBlocks(body.chapter, translation, body.bookId), highlight: null, ...served };
 }
 
+// Prompt 53: a link to each of the 66 books of the translation served, with the version of its words.
+const BOOK_IDS = [...fs.readFileSync(path.join(REPO, "supabase/functions/_shared/bible/books.ts"), "utf8").matchAll(/id: "([1-3A-Z]{3})",\s*order:/g)].map(([, id]) => id);
+function wholeBibleAnswer(state, body) {
+  const translation = servedTranslation(state, body.translation);
+  const books = BOOK_IDS.map((bookId) => ({
+    bookId,
+    version: state.bookVersion(translation, bookId),
+    url: `https://project.supabase.co/storage/v1/object/sign/bible-text/${translation}-${bookId}.json?token=signed`,
+  }));
+  return { translation, translations: [...state.bibleTranslations], books };
+}
+
 // Prompt 46: read-bible-audio's answer when a check queues none, shaped as the real function's: every reading is read in two
 // parts of thirty seconds by the devotional's voice, so a reading is a minute; a third part is NOT_FOUND. The link is a
 // placeholder the fake download takes as it is.
@@ -451,6 +463,12 @@ function makeServer() {
     violations: [],
     // Prompt 43b: the translations read-bible and read-bible-audio serve: the four while the server's switch is on.
     bibleTranslations: [...BIBLE_TRANSLATIONS],
+    // Prompt 53: the whole Bible. The version of a book's words in the bucket, its file as text (a check gives its own), and what was
+    // asked of the signed files: "KJV-JHN", with how many were on their way at once at most.
+    bookVersion: (translation, bookId) => `${translation}-${bookId}-1`,
+    bookFile: () => null,
+    bookRequests: [],
+    booksAtOnce: { now: 0, most: 0 },
     // Prompt 51: a chapter's blocks, (chapter, translation, bookId): a check that needs more than two verses gives its own.
     bibleBlocks,
     tokens: { tokA: "user_a", tokB: "user_b" },
@@ -1426,8 +1444,27 @@ function makeServer() {
   // A check can hold a Scholar call and then answer it as the fake would (a scripted function that calls these).
   state.scholarRoutes = { turn: scholarTurn, speak: scholarSpeak, voiceStart, voiceEnd };
 
+  // One of the Bible's files by its signed link (prompt 53): public text, asked for with no key and no token of the person's.
+  async function signedBook(url, init) {
+    const name = url.pathname.split("/").pop().replace(/\.json$/, "");
+    const headers = init.headers instanceof Headers ? [...init.headers.keys()] : Object.keys(init.headers ?? {});
+    if (headers.length > 0) state.violations.push(`a Bible file was asked for with ${headers.join(", ")}`);
+    state.bookRequests.push(name);
+    state.booksAtOnce.now += 1;
+    state.booksAtOnce.most = Math.max(state.booksAtOnce.most, state.booksAtOnce.now);
+    try {
+      if (state.offline) throw new TypeError("Network request failed");
+      const file = await withAbort(init.signal, Promise.resolve(state.bookFile(...name.split("-"))));
+      if (file instanceof Response) return file;
+      return file === null ? new Response("expired", { status: 400 }) : new Response(file, { status: 200 });
+    } finally {
+      state.booksAtOnce.now -= 1;
+    }
+  }
+
   async function fake(input, init = {}) {
     const url = new URL(typeof input === "string" ? input : input.url);
+    if (url.pathname.startsWith("/storage/v1/object/sign/bible-text/")) return signedBook(url, init);
     const rawHeaders = init.headers instanceof Headers ? [...init.headers.entries()] : Object.entries(init.headers ?? {});
     const headers = Object.fromEntries(rawHeaders.map(([k, v]) => [k.toLowerCase(), v]));
     const method = init.method ?? "GET";
@@ -1531,8 +1568,10 @@ function makeServer() {
         // Prompt 43: the app sends a book and a chapter, or a reference, and nothing else; since prompt 43b always with the
         // translation to read it in, one of the four.
         const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
-        if (keys !== "bookId,chapter,translation" && keys !== "reference,translation") state.violations.push(`read-bible was sent "${keys}"`);
+        const whole = keys === "translation,whole" && body.whole === true;
+        if (!whole && keys !== "bookId,chapter,translation" && keys !== "reference,translation") state.violations.push(`read-bible was sent "${keys}"`);
         if (!BIBLE_TRANSLATIONS.includes(body?.translation)) state.violations.push("read-bible was sent an unknown translation");
+        if (whole) return json(200, wholeBibleAnswer(state, body));
         return json(200, readBibleAnswer(state, body));
       }
       if (name === "read-bible-audio") {
@@ -1633,6 +1672,7 @@ function makeLiveWorld({
   verseAudio = "fake",
   pushRegistration = "fake",
   groupFacts = "fake",
+  wholeBible = "fake",
 } = {}) {
   const sqlite = offline.makeSqlite();
   const secure = offline.makeSecureStore();
@@ -1698,6 +1738,25 @@ function makeLiveWorld({
   // brings its own (supabase/tests/deletion checks the service against its own stand-ins, supabase/tests/playback the real ones).
   fakes["@/store/playerStore"] = { __esModule: true, usePlayerStore: { getState: () => ({ entryId: null, stop: () => {} }) } };
   fakes["@/services/devotionalAudio"] = { __esModule: true, forgetDevotionalFile: () => {} };
+  // Prompt 53: the whole Bible kept on the phone needs expo-file-system, which plain Node cannot load. A stand-in keeps nothing, so
+  // a chapter comes from the phone's kept chapters and the server, as before (supabase/tests/bible-search runs the real one).
+  if (wholeBible === "fake") {
+    fakes["@/db/bibleText"] = {
+      __esModule: true,
+      readBookChapter: async () => null,
+      keptBooks: async () => new Map(),
+      keepBook: async () => undefined,
+      searchVerses: async () => null,
+      clearBibleText: async () => undefined,
+    };
+    // And nothing is brought: the Bible home begins it as it opens.
+    fakes["@/services/wholeBible"] = {
+      __esModule: true,
+      openWholeBible: async () => undefined,
+      getWholeBible: async () => undefined,
+      stopWholeBible: () => undefined,
+    };
+  } else fakes["expo-file-system"] = sqlite.fileSystem;
   // Step 34: the analytics service imports PostHog and expo-constants, which plain Node cannot load. A stand-in records
   // every event the app would send (supabase/tests/analytics checks the real service).
   const analyticsCalls = [];

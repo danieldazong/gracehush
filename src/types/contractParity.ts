@@ -96,6 +96,9 @@ export type ContractParity = [
   Expect<Same<App.ReadBibleResponse, Server.ReadBibleResponse>>,
   Expect<Same<App.ReadBibleErrorCode, Server.ReadBibleErrorCode>>,
   Expect<Same<App.ReadBibleError, Server.ReadBibleError>>,
+  // The whole Bible on the phone (prompt 53).
+  Expect<Same<App.WholeBibleRequest, Server.WholeBibleRequest>>,
+  Expect<Same<App.WholeBibleResponse, Server.WholeBibleResponse>>,
   // Reading plans (prompt 45).
   Expect<Same<App.ReadPlanRequest, Server.ReadPlanRequest>>,
   Expect<Same<App.PlanSlot, Server.PlanSlot>>,

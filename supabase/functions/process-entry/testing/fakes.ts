@@ -2,7 +2,7 @@ import { exportJWK, exportPKCS8, generateKeyPair, jwtVerify, SignJWT } from "jos
 
 import { PLAN_CATALOG } from "../../_shared/plans/catalog.ts";
 import { buildBookFile } from "../../_shared/bible/bookFile.ts";
-import { bookById, type UsfmBookId } from "../../_shared/bible/books.ts";
+import { bookById, USFM_BOOK_IDS, type UsfmBookId } from "../../_shared/bible/books.ts";
 import { buildChapter, serviceChapter } from "../../_shared/bible/build.ts";
 import { clearBibleStore, storeTiming } from "../../_shared/bible/store.ts";
 import { pushTiming } from "../../_shared/push/expo.ts";
@@ -423,9 +423,13 @@ export type World = {
   kindnessCalls: Recorded[];
   kindnessQueue: GeminiReply[];
   bible: Map<string, BibleReply>;
-  // Every download of a book's file from the bible-text bucket, and files that replace a built one by name ("BSB-JHN.json").
+  // Every download of a book's file from the bible-text bucket (since prompt 53 its list and the signing of its links too), and
+  // files that replace a built one by name ("BSB-JHN.json").
   bibleCalls: Recorded[];
   bibleTextFiles: Map<string, Uint8Array>;
+  // Prompt 53: a test changes the files the bucket lists, or the links it signs, before they are answered.
+  bibleListed: ((files: Row[]) => Row[]) | null;
+  bibleSigned: ((links: Row[]) => Row[]) | null;
   // Google, for the speech step (step 22). A token request is answered with a fresh token ("ya29.test-1", "-2"...) unless
   // tokenQueue holds a reply, and a synthesize request with FIXTURE_WAV unless ttsQueue does.
   tokenCalls: Recorded[];
@@ -2594,6 +2598,73 @@ async function bibleTextFile(world: World, name: string, request: Request): Prom
   return fileResponse(new TextEncoder().encode(JSON.stringify(buildBookFile(translation, book.id, chapters))));
 }
 
+// Whether the bible-text bucket holds a file: one a test put there, or a book no test said is missing (a 404 in world.bible).
+function hasBibleText(world: World, name: string): boolean {
+  if (world.bibleTextFiles.has(name)) return true;
+  const match = BOOK_FILE.exec(name);
+  if (match === null || bookById(match[2]) === null) return false;
+  const book = `${match[1] === "BSB" ? "" : `${match[1]}:`}${match[2]}/`;
+  return ![...world.bible].some(([key, reply]) =>
+    key.startsWith(book) && reply.kind === "status" && reply.status === 404
+  );
+}
+
+// storage-js list("", { limit, search }) on the bible-text bucket (prompt 53): POST /object/list/bible-text. As the real one, it
+// answers the files whose name begins with `search`, sorted by name, each with its ETag: a mark of the file's bytes (the real one
+// is their MD5), held inside quotes.
+async function listBibleText(world: World, json: unknown): Promise<Response> {
+  if (world.fail.storageList > 0) {
+    world.fail.storageList -= 1;
+    return jsonResponse(500, { statusCode: "500", error: "Internal", message: "the folder could not be listed" });
+  }
+  const { limit = 100, offset = 0, search = "" } = (json ?? {}) as { limit?: number; offset?: number; search?: string };
+  const names = new Set(world.bibleTextFiles.keys());
+  for (const code of TRANSLATION_CODES) for (const book of USFM_BOOK_IDS) names.add(`${code}-${book}.json`);
+  const wanted = [...names].filter((name) =>
+    name.toLowerCase().startsWith(search.toLowerCase()) && hasBibleText(world, name)
+  ).sort();
+  const files: Row[] = [];
+  for (const name of wanted.slice(offset, offset + limit)) {
+    const bytes = await (await bibleTextFile(world, name, new Request(SUPABASE_URL))).arrayBuffer();
+    const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))];
+    const mark = digest.slice(0, 16).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    files.push({
+      name,
+      id: crypto.randomUUID(),
+      updated_at: MEDIA_CREATED_AT,
+      created_at: MEDIA_CREATED_AT,
+      last_accessed_at: MEDIA_CREATED_AT,
+      metadata: {
+        eTag: `"${mark}"`,
+        size: bytes.byteLength,
+        mimetype: "application/json",
+        cacheControl: "max-age=3600",
+        httpStatusCode: 200,
+      },
+    });
+  }
+  return jsonResponse(200, world.bibleListed?.(files) ?? files);
+}
+
+// storage-js createSignedUrls(paths, expiresIn) on the bible-text bucket (prompt 53): POST /object/sign/bible-text with
+// { expiresIn, paths }. One answer a path, in the order asked: a file that is not there has no link and says why.
+function signBibleText(world: World, json: unknown): Response {
+  if (world.fail.storageSign > 0) {
+    world.fail.storageSign -= 1;
+    return jsonResponse(500, { statusCode: "500", error: "Internal", message: "the links could not be made" });
+  }
+  const paths = (json as { paths?: unknown } | null)?.paths;
+  if (!Array.isArray(paths) || paths.length === 0) {
+    return jsonResponse(400, { statusCode: "400", error: "Bad Request", message: "paths must be a list of paths" });
+  }
+  const links: Row[] = paths.map((path: string) =>
+    hasBibleText(world, path)
+      ? { error: null, path, signedURL: `/object/sign/bible-text/${path}?token=signed-test-token` }
+      : { error: "Either the object does not exist or you do not have access to it", path, signedURL: null }
+  );
+  return jsonResponse(200, world.bibleSigned?.(links) ?? links);
+}
+
 // storage-js remove(): DELETE /object/{bucket} with { prefixes }. Storage answers with the objects it removed; a path that is not
 // there is simply not in the answer, and that is not an error.
 function removeObjects(world: World, bucket: string, request: Recorded): Response {
@@ -2861,6 +2932,8 @@ export function installWorld(): World {
     bible: new Map(),
     bibleCalls: [],
     bibleTextFiles: new Map(),
+    bibleListed: null,
+    bibleSigned: null,
     tokenCalls: [],
     tokenQueue: [],
     ttsCalls: [],
@@ -3126,8 +3199,14 @@ export function installWorld(): World {
       });
     }
 
-    // The private bible-text bucket (prompt 43b): the store downloads a book's file with the service role. Counted in
-    // bibleCalls only, as the Bible service's reads were, so world.requests still holds only what is about the person.
+    // The private bible-text bucket (prompt 43b): the store downloads a book's file with the service role, and since prompt 53
+    // lists the files of a translation and signs a link to each. Counted in bibleCalls only, as the Bible service's reads were,
+    // so world.requests still holds only what is about the person.
+    const bibleText = /^\/storage\/v1\/object\/(list|sign)\/bible-text$/.exec(url.pathname);
+    if (url.origin === SUPABASE_URL && bibleText !== null && request.method === "POST") {
+      world.bibleCalls.push(recorded);
+      return bibleText[1] === "list" ? await listBibleText(world, json) : signBibleText(world, json);
+    }
     if (
       url.origin === SUPABASE_URL && url.pathname.startsWith("/storage/v1/object/bible-text/") &&
       request.method === "GET"

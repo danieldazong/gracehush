@@ -4,8 +4,8 @@ import { readChapter, readReference, type BibleChapter } from "@/data/bibleRepos
 import { useBibleStore } from "@/store/bibleStore";
 import type { BibleTranslation } from "@/types";
 
-// The chapter the Bible tab shows (prompt 43): by its book and number, or by a reflection's reference (the server reads it and
-// marks the passage), in the translation asked for (prompt 43b: a new one reads the open chapter again). The state follows what
+// The chapter the Bible tab shows (prompt 43): by its book and number, or by a reference (read on the phone since prompt
+// 53, its passage marked), in the translation asked for (prompt 43b: a new one reads the open chapter again). The state follows what
 // is asked: a new chapter is loading until its answer comes, and an answer for a chapter no longer asked for is dropped. A
 // chapter that opens becomes the last one read.
 export type BibleChapterState =

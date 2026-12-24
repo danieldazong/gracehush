@@ -38,26 +38,43 @@ function placeIn(params: RootStackParamList["BibleChapter"]): ChapterPlace | nul
   return bookId !== undefined && chapter !== undefined && isChapterPlace(bookId, chapter) ? { bookId, chapter } : null;
 }
 
+// The step the screen opens at when its params name a book and no chapter (the search's books, prompt 53): the book's chapters. A book
+// of one chapter opens at once, so it has no step.
+function bookAlone(params: RootStackParamList["BibleChapter"]): string | null {
+  const bookId = params?.reference === undefined && params?.chapter === undefined ? params?.bookId : undefined;
+  return bookId === undefined ? null : (bibleBook(bookId)?.id ?? null);
+}
+
 // The Bible, chapter by chapter (prompt 43; a screen pushed on the root stack since prompt 45, with a back chevron and no tab
 // bar). It opens the chapter a reflection sent ("Read the whole chapter", by its reference, with the passage marked), otherwise
 // the chapter in its params, otherwise the last chapter read, otherwise the books. The header's book and chapter open the picker;
 // a tap on a verse selects it, and the bar at the foot acts on the selection (prompt 52: highlight, save, ask Scholar, write,
 // share, copy). Every word of scripture comes from the server (read-bible) or from the chapters kept on the phone, which the
 // server sent. No event says what anyone reads. One chevron: in the picker's chapters it goes back to the books, in the books
-// with a chapter open it goes back to the chapter, and otherwise it closes the screen. Since prompt 43b a chip at the header's
-// right end, shown while the server offers a choice, names the translation and opens the sheet that chooses another: the open
-// chapter is read again in it.
+// with a chapter open it goes back to the chapter, and otherwise it closes the screen, as it does at the chapters of a book the
+// search opened (prompt 53). Since prompt 43b a chip at the header's right end, shown while the server offers a choice, names the
+// translation and opens the sheet that chooses another: the open chapter is read again in it.
 export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"BibleChapter">) {
   const params = route.params;
   const last = useBibleStore((state) => state.last);
   const offered = useBibleStore((state) => state.offered);
   const reference = params?.reference ?? null;
-  const place = reference === null ? (placeIn(params) ?? last) : null;
+  const onlyBook = bookAlone(params);
+  const place =
+    reference !== null
+      ? null
+      : onlyBook === null
+        ? (placeIn(params) ?? last)
+        : bibleBook(onlyBook)?.chapters === 1
+          ? { bookId: onlyBook, chapter: 1 }
+          : null;
   // The translation asked for: the person's setting when the screen opens, then the one chosen in the sheet.
   const [chosen, setChosen] = useState<BibleTranslation>(getKnownBibleTranslation);
   const [choosing, setChoosing] = useState(false);
   const { state, retry } = useBibleChapter(place?.bookId ?? null, place?.chapter ?? null, reference, chosen);
-  const [picker, setPicker] = useState<PickerStep | null>(null);
+  const [picker, setPicker] = useState<PickerStep | null>(
+    onlyBook !== null && place === null ? { step: "chapters", bookId: onlyBook, alone: true } : null,
+  );
   const scrollRef = useRef<ScrollViewInstance>(null);
   const insets = useSafeAreaInsets();
 
@@ -90,15 +107,15 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
 
   // Back to the chapter that is open, when the person opened the picker from it.
   const backToChapter = step?.step === "books" && picker !== null && !nothingOpen && placeName !== null;
-  const backLabel =
-    step?.step === "chapters"
-      ? words.a11y.backToBooks
-      : backToChapter
-        ? words.a11y.backToReading(placeName ?? "")
-        : copy.reading.a11y.back;
+  const inBooks = step?.step === "chapters" && step.alone !== true;
+  const backLabel = inBooks
+    ? words.a11y.backToBooks
+    : backToChapter
+      ? words.a11y.backToReading(placeName ?? "")
+      : copy.reading.a11y.back;
 
   function back() {
-    if (step?.step === "chapters") setPicker({ step: "books" });
+    if (inBooks) setPicker({ step: "books" });
     else if (backToChapter) setPicker(null);
     else navigation.goBack();
   }
@@ -124,6 +141,7 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
       <BiblePicker
         step={step}
         current={nothingOpen ? null : current}
+        translation={bibleTranslationToRead(chosen, offered)}
         scrollRef={scrollRef}
         paddingBottom={paddingBottom}
         indicatorBottom={insets.bottom}

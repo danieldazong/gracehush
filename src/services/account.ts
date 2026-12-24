@@ -4,6 +4,7 @@ import { forgetGroupMemory } from "@/data/groupRepository";
 import { simulateWrite } from "@/data/journalRepository";
 import { getDataSource, takeMockPrayerMutationFailure } from "@/data/mock/scenario";
 import { forgetScholarSession } from "@/data/scholarRepository";
+import { clearBibleText } from "@/db/bibleText";
 import { deleteUserDatabase } from "@/db/database";
 import { clearAffirmations } from "@/services/affirmationScheduler";
 import { resetAnalytics } from "@/services/analytics";
@@ -23,6 +24,7 @@ import { clearReadingAudio } from "@/services/readingPlayer";
 import { clearReadingReminder } from "@/services/readingReminder";
 import { clearTrialReminder } from "@/services/trialReminder";
 import { clearVerseAudio } from "@/services/verseAudio";
+import { stopWholeBible } from "@/services/wholeBible";
 import { deleteWordPictures } from "@/services/wordCardShare";
 import { useBibleStore } from "@/store/bibleStore";
 import { useOnboardingStore } from "@/store/onboardingStore";
@@ -145,6 +147,10 @@ export async function signOutCleanup(): Promise<void> {
   await clearReadingAudio();
   // The verse of the day's own file (prompt 51), and its voice.
   clearVerseAudio();
+  // The whole Bible kept for the search (prompt 53): what is on its way stops, and the files go. The words are public, but a file's
+  // name says which translation this account chose.
+  stopWholeBible();
+  await clearBibleText();
   // Scholar (step 38): its voice stops and the parts it read are deleted, and the turn in flight and the uploads this session
   // remembers go with the session. Conversations themselves live on the server and nothing of them is kept on the phone.
   clearScholarAudio();

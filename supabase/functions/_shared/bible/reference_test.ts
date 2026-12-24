@@ -3,6 +3,7 @@ import { BSB_BOOKS } from "./books.ts";
 import {
   formatReference,
   MAX_VERSE_SPAN,
+  parseChapterRange,
   parseReference,
   type ScriptureRef,
   spokenChapter,
@@ -79,6 +80,71 @@ Deno.test("parseReference refuses what is not a passage", () => {
   ) {
     assertEquals(parseReference(bad), null, JSON.stringify(bad));
   }
+});
+
+Deno.test("parseChapterRange (prompt 53) reads what parseReference reads, and a passage of any length inside its chapter", () => {
+  for (
+    const text of ["John 3:16", "Philippians 4:6–7", "Psalms 127:1-2", "1john 4:18", `John 3:1–${1 + MAX_VERSE_SPAN}`]
+  ) {
+    const passage = parseReference(text);
+    assert(passage !== null, text);
+    assertEquals(parseChapterRange(text), passage, text);
+  }
+  for (
+    const [text, passage] of [
+      [`John 3:1–${2 + MAX_VERSE_SPAN}`, ref("JHN", 3, 1, 2 + MAX_VERSE_SPAN)],
+      ["John 3:1–21", ref("JHN", 3, 1, 21)],
+      ["Psalm 119:1–176", ref("PSA", 119, 1, 176)],
+    ] as const
+  ) {
+    assertEquals(parseChapterRange(text), passage, text);
+    // A passage a model chooses keeps its six verses.
+    assertEquals(parseReference(text), null, text);
+  }
+  for (
+    const bad of [
+      "Hezekiah 1:1",
+      "John 99:1",
+      "John 3",
+      "",
+      "John 3:21–1",
+      "John 3:0–4",
+      "Psalm 23:1–24:3",
+      "Obadiah 2:1–21",
+    ]
+  ) {
+    assertEquals(parseChapterRange(bad), null, JSON.stringify(bad));
+  }
+});
+
+// The places the phone's own reader of references is held to as well (supabase/tests/bible-search), so the two never read one
+// place two ways: every book's first and last chapter as formatReference writes them, long passages, and older spellings.
+type SharedReference = { text: string; bookId: string; chapter: number; first: number | null; last: number | null };
+const SHARED: SharedReference[] = JSON.parse(
+  Deno.readTextFileSync(new URL("../../../tests/bible-search/references.json", import.meta.url)),
+);
+
+Deno.test("every passage of the shared list reads as it says, and the list holds every book as the server writes it", () => {
+  const passages = SHARED.filter((item) => item.first !== null);
+  for (const { text, bookId, chapter, first, last } of passages) {
+    assertEquals(parseChapterRange(text), { bookId, chapter, verseStart: first, verseEnd: last }, text);
+  }
+  const written = new Set(SHARED.map((item) => item.text));
+  for (const book of BSB_BOOKS) {
+    for (
+      const passage of [
+        ref(book.id, 1, 1),
+        ref(book.id, 1, 1, 3),
+        ref(book.id, book.chapters, 2),
+        ref(book.id, book.chapters, 2, 4),
+      ]
+    ) {
+      assert(written.has(formatReference(passage)), `the list has no "${formatReference(passage)}"`);
+    }
+    assert(SHARED.some((item) => item.bookId === book.id && item.first === null), `${book.id}: no whole chapter`);
+  }
+  const long = passages.filter((item) => item.last! - item.first! > MAX_VERSE_SPAN);
+  assert(long.length >= 5, "passages longer than a model's are in the list");
 });
 
 Deno.test("validateRefShape names the first thing wrong", () => {

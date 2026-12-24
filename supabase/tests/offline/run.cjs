@@ -1071,6 +1071,9 @@ async function accountChecks() {
       "@/services/readingPlayer": { __esModule: true, clearReadingAudio: async () => void order.push("reading audio") },
       // Prompt 51: the verse of the day's voice stops and its file goes (expo-audio and expo-file-system cannot load here).
       "@/services/verseAudio": { __esModule: true, clearVerseAudio: () => void order.push("verse audio") },
+      // Prompt 53: what is on its way of the whole Bible stops, then its files go (supabase/tests/bible-search runs the real ones).
+      "@/services/wholeBible": { __esModule: true, stopWholeBible: () => void order.push("whole Bible stopped") },
+      "@/db/bibleText": { __esModule: true, clearBibleText: async () => void order.push("whole Bible") },
     };
     const mod = makeWorld2(w, extra);
     const database = mod.use("@/db/database");
@@ -1116,6 +1119,7 @@ async function accountChecks() {
     );
     assert.equal(order.filter((step) => step === "reading audio").length, 1, "the readings' parts go once");
     assert.equal(order.filter((step) => step === "verse audio").length, 1, "the verse of the day's file goes once");
+    assert.deepEqual(order.filter((step) => step.startsWith("whole Bible")), ["whole Bible stopped", "whole Bible"], "the whole Bible stops coming, then its files go, once");
     assert.equal(order.filter((step) => step === "affirmations").length, 1, "the affirmation notifications are cleared once");
     assert.equal(order.filter((step) => step === "trial reminder").length, 1, "the trial reminder is cleared once");
     assert.equal(order.filter((step) => step === "reading reminder").length, 1, "the reading reminder is cleared once");

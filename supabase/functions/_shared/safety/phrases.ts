@@ -6,7 +6,9 @@
 // purpose. A negation ("I'm not suicidal anymore") still matches, and a rare figure of speech may too: a calm screen for
 // someone who did not need it costs far less than a devotional for someone who did.
 //
-// Server-only. The list is never sent to the client, never shown to anyone and never logged, and neither is what matched.
+// The server's, with one copy on the phone for the Bible's search (src/constants/heavyPhrases.ts, written from this file by
+// supabase/tests/bible-search/phrases.cjs --write; the owner's yes, 2026-12-23): there what is typed is compared on the phone
+// alone. The list is never shown to anyone and never logged, and neither is what matched.
 // It holds no method or means of any kind, and nothing here may ever be extended with one.
 
 // A template is a phrase with groups of alternatives: "i want to (die|be dead)" stands for two phrases. Every phrase is

@@ -1258,7 +1258,7 @@ export const copy = {
       audioUnavailable: "This verse can’t be read aloud right now.",
       audioOffline: "Connect to the internet to hear this verse.",
     },
-    // Highlights and saved verses (prompt 52): the selection's bar, its toasts, the picture and the list. For the owner's approval.
+    // Highlights and saved verses (prompt 52): the selection's bar, its toasts, the picture and the list. The owner approved the words (2026-12-24).
     marks: {
       colors: { rose: "Rose", gold: "Gold", sage: "Sage", lavender: "Lavender" } satisfies Record<MarkColor, string>,
       save: "Save",
@@ -1291,6 +1291,33 @@ export const copy = {
         more: (reference: string) => `More for ${reference}`,
         openHint: "Opens the chapter at this passage",
         saveDay: (saved: boolean) => (saved ? "Saved, the verse of the day" : "Save the verse of the day"),
+      },
+    },
+    // The Bible's search and the whole Bible on the phone (prompt 53). The owner approved the words (2026-12-24). What is typed is never sent.
+    search: {
+      // The home's pill and the screen's title.
+      title: "Search the Bible",
+      placeholder: "A word, a verse or a book",
+      hint: "Try “peace”, “John 3:16” or “Psalms”.",
+      goTo: (reference: string) => `Go to ${reference}`,
+      chapters: (book: string, n: number) => `${book} has ${n} ${n === 1 ? "chapter" : "chapters"}.`,
+      books: "Books",
+      plans: "Plans",
+      verses: "Verses",
+      some: "Verses with some of these words",
+      none: (text: string, translationName: string) => `Nothing matches “${text}” in the ${translationName}.`,
+      first: (n: number) => `These are the first ${n} verses. Add a word to find fewer.`,
+      // No number before the first book: a "0%" that stands still says nothing.
+      progress: (percent: number) => (percent === 0 ? "Getting the Bible ready…" : `Getting the Bible ready… ${percent}%`),
+      // Both are said over the verses of the books that are already there, too.
+      offline: "Connect to the internet to search the whole Bible.",
+      failed: "We couldn’t get the whole Bible ready.",
+      retry: "Try again",
+      // The books' row.
+      keep: "Keep the whole Bible on this phone",
+      kept: "The whole Bible is on this phone",
+      a11y: {
+        count: (n: number) => `${n} ${n === 1 ? "verse" : "verses"}`,
       },
     },
     a11y: {

@@ -665,6 +665,9 @@ const row = ({
     fakes["@/services/readingPlayer"] = { stopReadings: () => undefined, clearReadingAudio: async () => undefined };
     // Prompt 51: the same for the verse of the day's voice.
     fakes["@/services/verseAudio"] = { clearVerseAudio: () => undefined };
+    // Prompt 53: the same for the whole Bible kept for the search (expo-file-system and expo-sqlite cannot load in Node).
+    fakes["@/services/wholeBible"] = { stopWholeBible: () => undefined };
+    fakes["@/db/bibleText"] = { clearBibleText: async () => undefined };
     // Prompt 47: signOutCleanup forgets the reading groups held in memory and a waiting invitation (the repository loads the
     // functions and the reading plans' data, which these checks are not about).
     fakes["@/data/groupRepository"] = { forgetGroupMemory: () => void calls.groupsForgotten++ };
@@ -1324,6 +1327,9 @@ const row = ({
         "@/services/readingPlayer": { stopReadings: () => undefined, clearReadingAudio: async () => undefined },
         // Prompt 51: the same for the verse of the day's voice.
         "@/services/verseAudio": { clearVerseAudio: () => undefined },
+        // Prompt 53: the same for the whole Bible kept for the search.
+        "@/services/wholeBible": { stopWholeBible: () => undefined },
+        "@/db/bibleText": { clearBibleText: async () => undefined },
         "@/data/groupRepository": { forgetGroupMemory: () => undefined },
       },
     });

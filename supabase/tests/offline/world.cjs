@@ -15,14 +15,18 @@ const { clock, installClock, uninstallClock, flush, advance, makeAppState } = re
 function makeSqlite() {
   const { DatabaseSync } = require("node:sqlite");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gracehush-offline-"));
-  const fileOf = (name) => path.join(dir, name);
+  // A database in a folder of its own (prompt 53, the whole Bible in the caches folder): `directory` is a file uri under the phone's
+  // storage, which is `dir` here.
+  const onDisk = (uri) => path.join(dir, ...uri.replace(/^file:\/+/, "").split("/").filter(Boolean));
+  const fileOf = (name, directory) => (directory === undefined ? path.join(dir, name) : path.join(onDisk(directory), name));
   const stats = { opens: [], closes: 0, deletes: [], failOpen: false };
   const open = new Set();
   const spread = (params) => (params.length === 1 && Array.isArray(params[0]) ? params[0] : params);
   class Db {
-    constructor(name) {
+    constructor(name, directory) {
       this.name = name;
-      this.sync = new DatabaseSync(fileOf(name));
+      if (directory !== undefined) fs.mkdirSync(onDisk(directory), { recursive: true });
+      this.sync = new DatabaseSync(fileOf(name, directory));
       this.closed = false;
     }
     check() {
@@ -74,24 +78,48 @@ function makeSqlite() {
   }
   const module = {
     __esModule: true,
-    openDatabaseAsync: async (name) => {
+    openDatabaseAsync: async (name, options, directory) => {
       if (stats.failOpen) throw new Error("cannot open");
       stats.opens.push(name);
-      const db = new Db(name);
+      const db = new Db(name, directory);
       open.add(db);
       return db;
     },
-    deleteDatabaseAsync: async (name) => {
-      const file = fileOf(name);
+    deleteDatabaseAsync: async (name, directory) => {
+      const file = fileOf(name, directory);
       if (!fs.existsSync(file)) throw new Error("the database does not exist");
       stats.deletes.push(name);
       for (const suffix of ["", "-wal", "-shm", "-journal"]) fs.rmSync(file + suffix, { force: true });
     },
   };
+  // expo-file-system 58, as much of it as the whole Bible's files use, over the same place.
+  const uriOf = (parts) => parts.map((part) => (typeof part === "string" ? part : part.uri)).map((part) => part.replace(/\/+$/, "")).join("/");
+  class Directory {
+    constructor(...parts) {
+      this.uri = `${uriOf(parts)}/`;
+    }
+    get exists() {
+      return fs.existsSync(onDisk(this.uri));
+    }
+    delete() {
+      if (!this.exists) throw new Error("the folder does not exist");
+      fs.rmSync(onDisk(this.uri), { recursive: true });
+    }
+  }
+  class File {
+    constructor(...parts) {
+      this.uri = uriOf(parts);
+    }
+    get exists() {
+      return fs.existsSync(onDisk(this.uri));
+    }
+  }
   return {
     module,
     stats,
     dir,
+    fileSystem: { __esModule: true, Directory, File, Paths: { cache: new Directory("file:///caches") } },
+    onDisk,
     files: () => fs.readdirSync(dir),
     exists: (name) => fs.existsSync(fileOf(name)),
     // A second, plain connection to the file: what someone with the phone's files would see.

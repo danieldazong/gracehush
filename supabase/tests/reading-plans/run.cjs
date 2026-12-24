@@ -120,7 +120,7 @@ test("reading-plans/ holds exactly the 49 files, one for each plan of the catalo
 });
 
 // ------------------------------------------------------------------ the app's book list
-const appBooks = [...fs.readFileSync(APP_BOOKS, "utf8").matchAll(/\{ id: "(\w+)", name: "([^"]+)", chapters: (\d+), testament: "(old|new)" \}/g)].map(
+const appBooks = [...fs.readFileSync(APP_BOOKS, "utf8").matchAll(/\{ id: "(\w+)", name: "([^"]+)", chapters: (\d+), testament: "(old|new)"/g)].map(
   (m) => ({ id: m[1], name: m[2], chapters: Number(m[3]), testament: m[4] }),
 );
 

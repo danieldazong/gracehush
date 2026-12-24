@@ -3588,18 +3588,26 @@ async function bibleChecks() {
     assert.equal(await keptCount(w), 0);
   });
 
-  await test("bible: a reflection's reference is read by the server every time, and the chapter it opens is kept", async (w) => {
+  await test("bible (prompt 53): a reflection's reference is read on the phone: its chapter opens as any other, with the passage marked, then with no call and offline; a text the phone cannot read goes to the server", async (w) => {
     const bible = w.use("@/data/bibleRepository");
-    let result = await bible.readReference("Philippians 4:6–7");
-    assert.deepEqual({ ok: result.ok, place: `${result.data.bookId} ${result.data.chapter}`, highlight: result.data.highlight }, { ok: true, place: "PHP 4", highlight: { start: 6, end: 7 } });
-    result = await bible.readReference("Philippians 4:6–7");
-    assert.equal(bibleCalls(w).length, 2, "a reference always goes to the server, which says what to mark");
-    result = await bible.readChapter("PHP", 4);
-    assert.deepEqual({ ok: result.ok, highlight: result.data.highlight }, { ok: true, highlight: null });
-    assert.equal(bibleCalls(w).length, 2, "opened by its place, the kept chapter needs no call");
+    const marked = { ok: true, place: "PHP 4", highlight: { start: 6, end: 7 } };
+    const opened = async (reference) => {
+      const { ok, data } = await bible.readReference(reference);
+      return { ok, place: `${data.bookId} ${data.chapter}`, highlight: data.highlight };
+    };
+    assert.deepEqual(await opened("Philippians 4:6–7"), marked);
+    assert.deepEqual(bibleCalls(w).map((call) => call.body), [{ bookId: "PHP", chapter: 4, translation: "BSB" }], "asked for by its place");
+    assert.deepEqual(await opened("Philippians 4:6–7"), marked);
+    const chapter = await bible.readChapter("PHP", 4);
+    assert.deepEqual({ ok: chapter.ok, highlight: chapter.data.highlight }, { ok: true, highlight: null });
     net(w, false);
-    assert.deepEqual(await bible.readReference("Philippians 4:6–7"), { ok: false, code: "NETWORK", message: words(w).offline });
-    assert.equal(bibleCalls(w).length, 2);
+    assert.deepEqual(await opened("Phil. 4:6-7"), marked, "offline, once kept");
+    assert.deepEqual(await opened("Philippians 4"), { ...marked, highlight: null }, "a whole chapter marks nothing");
+    assert.equal(bibleCalls(w).length, 1);
+    assert.deepEqual(await bible.readReference("Philippians 9:1"), { ok: false, code: "NOT_FOUND", message: words(w).unavailable });
+    net(w, true);
+    assert.equal((await bible.readReference("Philippians 4:6–7, 9")).ok, true);
+    assert.deepEqual(bibleCalls(w).at(-1).body, { reference: "Philippians 4:6–7, 9", translation: "BSB" });
   });
 
   await test("bible: the server's refusals become calm states, and a chapter that failed is not kept", async (w) => {

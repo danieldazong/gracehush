@@ -1,12 +1,12 @@
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { type BibleBook, bookById, resolveBook } from "../_shared/bible/books.ts";
-import { parseReference } from "../_shared/bible/reference.ts";
-import { readBlocks } from "../_shared/bible/store.ts";
+import { parseChapterRange } from "../_shared/bible/reference.ts";
+import { readBlocks, signBooks } from "../_shared/bible/store.ts";
 import { isBibleTranslation, offeredTranslations, servedTranslation } from "../_shared/bible/translations.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 import { AppError, errorResponse, jsonResponse } from "../_shared/errors.ts";
 import { blankLogLine, shortHash, writeLog } from "../_shared/log.ts";
-import type { BibleTranslation, ReadBibleResponse } from "../process-entry/contracts.ts";
+import type { BibleTranslation, ReadBibleResponse, WholeBibleResponse } from "../process-entry/contracts.ts";
 import { readJsonBody } from "../process-entry/validate.ts";
 
 // The Bible tab (prompt 43): one chapter, read from the Bible GraceHush keeps in its private bible-text bucket (prompt 43b,
@@ -15,6 +15,9 @@ import { readJsonBody } from "../process-entry/validate.ts";
 // it served and which the server offers. Every word of scripture the app shows comes from here or from a reflection: the app
 // never ships a verse, and nothing reads an outside Bible service. It calls no model and touches no table, and it has no count
 // or limit. What a person reads is theirs: the log never names a book, a chapter, a reference or a word of the text.
+//
+// Since prompt 53 it also answers { whole: true }: a link to each of the 66 books of the translation it would serve, so the
+// phone can keep the whole Bible and search it there. The log says "whole", and never which translation.
 
 // The largest body this function reads. A request is a book id and a number, or one short reference.
 const MAX_BODY_BYTES = 1_024;
@@ -32,8 +35,8 @@ type Context = {
   authMs: number;
   bibleMs: number;
   // "cached" or "fetched": whether this instance already held the chapter's book, or read it from the bucket now. Never which
-  // chapter it was.
-  source: "cached" | "fetched" | null;
+  // chapter it was. "whole": the whole Bible was asked for.
+  source: "cached" | "fetched" | "whole" | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -67,6 +70,15 @@ function askedTranslation(body: Record<string, unknown>): BibleTranslation {
   return body.translation;
 }
 
+// Whether a request asks for the whole Bible. It is asked for alone, with a translation at most: `whole` beside a book, a chapter
+// or a reference, or with any other value, is INVALID_REQUEST.
+function wantsWhole(body: Record<string, unknown>): boolean {
+  if (body.whole === undefined) return false;
+  const alone = body.bookId === undefined && body.chapter === undefined && body.reference === undefined;
+  if (body.whole !== true || !alone) throw new AppError("INVALID_REQUEST", "body_shape");
+  return true;
+}
+
 // The chapter a request names. A request that is not a book and a chapter, or one short reference, is INVALID_REQUEST; one
 // that names a book or a chapter the Bible does not have is NOT_FOUND, before the store is read.
 function locate(body: Record<string, unknown>): Wanted {
@@ -92,10 +104,22 @@ function locate(body: Record<string, unknown>): Wanted {
   const number = Number(match[2]);
   if (!inBook(book, number)) throw new AppError("NOT_FOUND", "no_chapter");
   if (match[3] === undefined) return { book, chapter: number, highlight: null };
-  // The verses are read by the same parser that reads a reflection's stored reference (no second parser).
-  const passage = parseReference(text);
+  // The verses are read by the parser that reads a reflection's stored reference (no second parser), at any length: what a person
+  // opens may be longer than the six verses a model chooses.
+  const passage = parseChapterRange(text);
   if (!passage) throw new AppError("INVALID_REQUEST", "reference");
   return { book, chapter: number, highlight: { start: passage.verseStart, end: passage.verseEnd } };
+}
+
+// The links to the whole Bible in one translation. A bucket that cannot give all 66 is BIBLE_UNAVAILABLE.
+async function answerWhole(translation: BibleTranslation, context: Context): Promise<Response> {
+  const started = Date.now();
+  const books = await signBooks(translation);
+  context.bibleMs = Date.now() - started;
+  if (books === null) throw new AppError("BIBLE_UNAVAILABLE", "whole");
+  context.source = "whole";
+  const answer: WholeBibleResponse = { translation, translations: offeredTranslations(), books };
+  return jsonResponse(200, answer, corsHeaders);
 }
 
 async function run(req: Request, context: Context): Promise<Response> {
@@ -107,9 +131,9 @@ async function run(req: Request, context: Context): Promise<Response> {
   });
   context.userHash = await shortHash(user.userId);
   const body = await readBody(req);
-  const asked = askedTranslation(body);
+  const translation = servedTranslation(askedTranslation(body));
+  if (wantsWhole(body)) return await answerWhole(translation, context);
   const wanted = locate(body);
-  const translation = servedTranslation(asked);
 
   const bibleStarted = Date.now();
   const result = await readBlocks(translation, wanted.book.id, wanted.chapter);

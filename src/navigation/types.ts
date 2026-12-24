@@ -22,7 +22,8 @@ export type RootStackParamList = {
   Profile: undefined;
   // The Berean Standard Bible, chapter by chapter (prompt 43; a pushed screen since prompt 45): a chapter (a book's USFM id and a
   // number, from the picker) or the stored reference of a reflection, or the verse of the day's (`reference`, "Read the whole
-  // chapter"), whose passage is marked; with no params it opens the chapter read last.
+  // chapter"), whose passage is marked; a book alone (the search's, prompt 53) opens at its chapter numbers; with no params it opens
+  // the chapter read last.
   BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;
   // The reading plans (prompt 45): the wizard that starts one, a plan the person follows, and one day of it. `planId` (prompt
   // 49, "Begin the next journey") opens the wizard on its last step with that plan chosen, when it is known and does not run.
@@ -84,6 +85,8 @@ export type RootStackParamList = {
   Entries: undefined;
   // Earlier journeys (prompt 49): every finished reading plan, the latest finish first, each opening its plan's screen.
   ReadingHistory: undefined;
+  // The Bible's search (prompt 53), behind the pill at the top of the Bible home. No params: what is typed never becomes one.
+  BibleSearch: undefined;
   // "Highlights and saved verses" (prompt 52), behind the Bible home's row.
   BibleMarks: undefined;
   // Scholar's live talk (step 39): a full-screen page over the conversation it belongs to. `entryId` only when that

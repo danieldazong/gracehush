@@ -113,6 +113,13 @@ export const READ_BIBLE_TIMEOUT_MS = 15_000;
 // The Bible chapters kept on the phone (prompt 43): past this many, the one read longest ago goes, across every translation
 // (prompt 43b).
 export const BIBLE_CHAPTERS_KEPT = 300;
+// The whole Bible on the phone (prompt 53): how many of its 66 book files are on their way at once (33 bring them all in 2 seconds
+// where 6 took 13, on the owner's iPhone, 2026-12-24), and how many seconds without a word from the server end the wait.
+export const WHOLE_BIBLE_AT_ONCE = 33;
+export const WHOLE_BIBLE_SILENCE_SECONDS = 15;
+// The Bible's search: the verses it lists at most, and how long the typing has to rest before the verses are looked for.
+export const BIBLE_SEARCH_LIMIT = 100;
+export const BIBLE_SEARCH_DEBOUNCE_MS = 150;
 // The highlights' four colors (prompt 52), in the order the selection's bar and the list of highlights show them.
 export const MARK_COLORS: readonly MarkColor[] = ["rose", "gold", "sage", "lavender"];
 // The longest passage that is shared as a picture (prompt 52), in characters: every single verse but one, and four in five

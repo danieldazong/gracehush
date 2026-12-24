@@ -7,6 +7,9 @@ import { SettingsGroup } from "@/components/profile/SettingsGroup";
 import type { BibleTestament } from "@/constants/bibleBooks";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import { useWholeBible, wholeBibleProgress } from "@/hooks/useWholeBible";
+import { getWholeBible } from "@/services/wholeBible";
+import type { BibleTranslation } from "@/types";
 import { bibleBook, type ChapterPlace, findBooks } from "@/utils/bible";
 
 const { bible: words } = copy;
@@ -15,18 +18,23 @@ const icons = {
   book: { android: "menu_book", ios: "book" },
   search: { android: "search", ios: "magnifyingglass" },
   clear: { android: "cancel", ios: "xmark.circle.fill" },
+  get: { android: "download", ios: "arrow.down.circle" },
+  kept: { android: "check_circle", ios: "checkmark.circle.fill" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 const GROUPS: readonly { testament: BibleTestament; title: string }[] = [
   { testament: "old", title: words.oldTestament },
   { testament: "new", title: words.newTestament },
 ];
 
-export type PickerStep = { step: "books" } | { step: "chapters"; bookId: string };
+// `alone`: the screen was opened at this book's chapters (the search's, prompt 53), so its chevron closes the screen.
+export type PickerStep = { step: "books" } | { step: "chapters"; bookId: string; alone?: boolean };
 
 type BiblePickerProps = {
   step: PickerStep;
   // The chapter that is open, marked in the lists.
   current: ChapterPlace | null;
+  // The translation being read: the one "Keep the whole Bible on this phone" keeps.
+  translation: BibleTranslation;
   scrollRef: RefObject<ScrollViewInstance | null>;
   paddingBottom: number;
   indicatorBottom: number;
@@ -37,8 +45,8 @@ type BiblePickerProps = {
 // The Bible's picker (prompt 43; the search and the continue row since 2026-12-18), drawn in the chapter screen: "Find a book",
 // which filters the 66 names on the phone as the person types (nothing is sent and no event is made), "Continue at John 3" back
 // to the chapter that is open, the books in their two groups, then the chosen book's chapter numbers. It works offline: the
-// books list is on the phone (constants/bibleBooks.ts). Every target is at least 44 and the lists wrap, so it holds at 320 wide
-// and at a large text size.
+// books list is on the phone (constants/bibleBooks.ts). Under the search one row keeps the whole Bible on the phone (prompt 53).
+// Every target is at least 44 and the lists wrap, so it holds at 320 wide and at a large text size.
 export function BiblePicker(props: BiblePickerProps) {
   const { step, scrollRef, paddingBottom, indicatorBottom } = props;
   return (
@@ -58,7 +66,7 @@ export function BiblePicker(props: BiblePickerProps) {
   );
 }
 
-function Books({ current, onBook, onChapter }: BiblePickerProps) {
+function Books({ current, translation, onBook, onChapter }: BiblePickerProps) {
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
   const found = findBooks(query);
@@ -97,6 +105,7 @@ function Books({ current, onBook, onChapter }: BiblePickerProps) {
           </Pressable>
         ) : null}
       </View>
+      {!searching ? <WholeBibleRow translation={translation} /> : null}
       {!searching && current !== null && continueLabel !== null ? (
         <Pressable
           accessibilityRole="button"
@@ -145,6 +154,40 @@ function Books({ current, onBook, onChapter }: BiblePickerProps) {
         <Text className="text-center text-body text-mauve">{words.noBooks(query.trim())}</Text>
       ) : null}
     </>
+  );
+}
+
+// "Keep the whole Bible on this phone" (prompt 53): the row that asks for it, then how far it is, then that it is there. A Bible that
+// stopped halfway goes on when the books open; one never begun waits for this tap or for the search.
+function WholeBibleRow({ translation }: { translation: BibleTranslation }) {
+  const { state } = useWholeBible(translation, false);
+  if (state === null) return null;
+  const { search } = copy.bible;
+  if (state.phase === "kept" || state.phase === "getting") {
+    const line = state.phase === "kept" ? search.kept : wholeBibleProgress(state.stored);
+    return (
+      <View accessible accessibilityLabel={line} className="min-h-11 flex-row items-center gap-2 px-2">
+        <Icon name={state.phase === "kept" ? icons.kept : icons.get} size={18} color={colors.mauve} />
+        <Text className="flex-1 text-body text-mauve">{line}</Text>
+      </View>
+    );
+  }
+  const failed = state.phase === "failed";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={failed ? `${search.failed} ${search.retry}` : search.keep}
+      onPress={() => void getWholeBible(translation)}
+      style={({ pressed }) => pressed && styles.pressed}
+    >
+      <View className="min-h-11 flex-row items-center gap-2 px-2">
+        <Icon name={icons.get} size={18} color={colors.plum} />
+        <View className="flex-1">
+          {failed ? <Text className="text-body text-mauve">{search.failed}</Text> : null}
+          <Text className="text-label-lg text-plum">{failed ? search.retry : search.keep}</Text>
+        </View>
+      </View>
+    </Pressable>
   );
 }
 

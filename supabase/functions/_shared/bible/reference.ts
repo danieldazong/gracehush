@@ -74,9 +74,10 @@ export function spokenChapter(bookId: UsfmBookId, chapter: number): string {
 
 const REFERENCE = /^(.+?)\s+(\d{1,3}):(\d{1,3})(?:\s*[–-]\s*(\d{1,3}))?$/;
 
-// Reads what formatReference() writes, and the spellings older rows may hold ("Psalms 127:1-2", "Phil. 4:6-7"). Null when
-// the text is not a reference or names a passage that cannot exist.
-export function parseReference(text: string): ScriptureRef | null {
+// Reads what formatReference() writes, and the spellings older rows may hold ("Psalms 127:1-2", "Phil. 4:6-7"), a passage of any
+// length inside its chapter: what a person opens (read-bible, prompt 53). Null when the text is not a reference or names a
+// passage that cannot exist.
+export function parseChapterRange(text: string): ScriptureRef | null {
   const match = REFERENCE.exec(text.trim());
   if (!match) return null;
   const book = resolveBook(match[1]);
@@ -88,5 +89,12 @@ export function parseReference(text: string): ScriptureRef | null {
     verseStart,
     verseEnd: match[4] === undefined ? verseStart : Number(match[4]),
   };
-  return validateRefShape(ref).ok ? ref : null;
+  const shape = validateRefShape(ref);
+  return shape.ok || shape.reason === "RANGE_TOO_LONG" ? ref : null;
+}
+
+// The same for a passage a model chose, or one that was made from its choice: at most six verses.
+export function parseReference(text: string): ScriptureRef | null {
+  const ref = parseChapterRange(text);
+  return ref !== null && validateRefShape(ref).ok ? ref : null;
 }

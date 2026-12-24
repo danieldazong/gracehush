@@ -492,7 +492,7 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
   }
 
   // The chapter of the passage (prompt 43; since prompt 45 BibleChapter, a screen pushed over this one, so its back chevron
-  // returns here): the stored reference as it is, which the server reads and marks.
+  // returns here): the stored reference as it is, which the phone reads and marks.
   function readChapter(reference: string) {
     navigation.navigate("BibleChapter", { reference });
   }

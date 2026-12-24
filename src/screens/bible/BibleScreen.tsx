@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { BibleRow } from "@/components/bible/BibleRow";
 import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
 import { VerseSheet } from "@/components/bible/VerseSheet";
 import { Icon } from "@/components/Icon";
@@ -29,6 +30,7 @@ import { useVerseListen } from "@/hooks/useVerseListen";
 import { useVerseOfDay } from "@/hooks/useVerseOfDay";
 import { useVerseShare } from "@/hooks/useVerseShare";
 import { useVerseSheet } from "@/hooks/useVerseSheet";
+import { useBringWholeBible } from "@/hooks/useWholeBible";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { useBibleStore } from "@/store/bibleStore";
 import { useNoticeStore } from "@/store/noticeStore";
@@ -42,7 +44,7 @@ const words = copy.reading;
 const icons = {
   book: { android: "menu_book", ios: "book" },
   saved: { android: "bookmark_added", ios: "bookmark.fill" },
-  chevron: { android: "chevron_right", ios: "chevron.right" },
+  search: { android: "search", ios: "magnifyingglass" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 // The air under the last control, as on Today: the Bible has no dock, so its content clears the tab bar alone.
 const BOTTOM_AIR = 36;
@@ -58,8 +60,10 @@ const BOTTOM_AIR = 36;
 // row away, on Earlier journeys. While reading groups are open (prompt 47), "Join a group" sits under the invitation's button and
 // at the end of the plans, even when three plans run, and a plan read with a group says "With {group name}". Under the hero,
 // whatever it shows, is the verse of the day (prompt 51). What the person highlighted or saved in the Bible is one row above
-// "Browse the Bible", there only while there is some (prompt 52).
+// "Browse the Bible", there only while there is some (prompt 52). First of all, under the header, is the pill that opens the Bible's
+// search (prompt 53); the whole Bible comes to the phone from here, so that search is ready when it opens.
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
+  useBringWholeBible();
   const plans = useReadingPlans();
   const { loading, journeys, lead, canStart, retryFile, saved, today } = plans;
   const openPlan = useOpenPlan(journeys);
@@ -161,6 +165,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         contentContainerStyle={{ paddingBottom }}
       >
         <View className="screen__content gap-6 pt-5">
+          <SearchPill onPress={() => navigation.navigate("BibleSearch")} />
           {refused !== null ? (
             <NoticeBanner
               message={words.notice[refused]}
@@ -235,7 +240,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
                 )}
           </PlanShelf>
           {marks !== null && marks.length > 0 ? (
-            <HomeRow
+            <BibleRow
               icon={icons.saved}
               label={copy.bible.marks.title}
               onPress={() => navigation.navigate("BibleMarks")}
@@ -245,7 +250,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
             <Text accessibilityRole="header" className="text-section text-plum-deep">
               {words.home.browse}
             </Text>
-            <HomeRow
+            <BibleRow
               icon={icons.book}
               label={browseLabel}
               hint={copy.bible.a11y.pickerHint}
@@ -268,24 +273,18 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   );
 }
 
-type HomeRowProps = { icon: SymbolViewProps["name"]; label: string; hint?: string; onPress: () => void };
-
-// One row of the home that opens a screen: the Bible itself, and what the person marked in it (prompt 52).
-function HomeRow({ icon, label, hint, onPress }: HomeRowProps) {
+// "Search the Bible" (prompt 53): the books' field drawn as a button.
+function SearchPill({ onPress }: { onPress: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={hint}
+      accessibilityLabel={copy.bible.search.title}
       onPress={onPress}
       style={({ pressed }) => pressed && styles.pressed}
     >
-      <View className="card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5">
-        <View className="size-10 items-center justify-center rounded-full bg-blush">
-          <Icon name={icon} size={20} color={colors.plum} />
-        </View>
-        <Text className="flex-1 text-label-lg text-ink">{label}</Text>
-        <Icon name={icons.chevron} size={18} color={colors.mauve} />
+      <View className="min-h-[46px] flex-row items-center gap-2 rounded-full border border-petal bg-card px-4">
+        <Icon name={icons.search} size={18} color={colors.mauve} />
+        <Text className="flex-1 text-body text-mauve">{copy.bible.search.title}</Text>
       </View>
     </Pressable>
   );
