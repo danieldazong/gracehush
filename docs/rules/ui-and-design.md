@@ -81,6 +81,9 @@ The tabs are labeled **Today**, **Prayers**, **Bible** and **Scholar**, in that 
 | `petal`      | `#EADFDB` | Borders, dividers                                   |
 | `crisis`     | `#B4443A` | Recording, crisis support, destructive actions ONLY |
 | `glass`      | `#F7E9DF` | The floating tab bar's glass tint (the Hopeful badge's background, under the name of its role; step 08b follow-up) |
+| `mark-rose`, `mark-gold`, `mark-sage`, `mark-lavender` | `#F5CCDA`, `#F8E3AB`, `#CDE0C2`, `#DACFF0` | The Bible's highlights and their dots, nothing else (prompt 52) |
+
+**Marks in the Bible (prompt 52).** On a mark's color the words are ink and the small verse number is plum (rosewood would be too faint there). The four stay apart from each other, from blush and from the page in every kind of color vision; a new one is measured the same way first. Color is never the only sign: a screen reader hears the color's name, and the list of highlights writes it. A class is written whole (`markClasses` in `theme.ts`), or Tailwind does not see it. **Saved is a bookmark everywhere in the Bible tab** (a plan, a verse); a heart is a kept affirmation or a heart on a group's post. No haptic for a selection, a color, a save or a copy.
 
 Emotion badges (bg / text): Anxious `#F3E6EE / #5B3A5E`, Weary `#F0EAE6 / #6B5D57`, Grateful `#E8EFE6 / #4F6B4A`, Grieving `#ECE6F0 / #4A3B5C`, Hopeful `#F7E9DF / #9A4F31`. Unknown emotions fall back to Weary styling.
 
