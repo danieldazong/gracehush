@@ -1356,6 +1356,30 @@ async function pushChecks() {
     stopRouting();
   });
 
+  await test("group tap (prompt 50c): a post that waits opens its leader's group on the Discussion, with no day, and only when the group is this account's", async () => {
+    const { w, push } = pushWorld({ groups: [{ id: "g-one" }] });
+    const routing = w.routing();
+    assert.deepEqual(routing.readGroupTap({ kind: "group_waiting", groupId: "g-one" }), { groupId: "g-one", section: "discussion" });
+    for (const other of [{ kind: "group_waiting" }, { kind: "group_waiting", groupId: "" }, { kind: "group_waiting", groupId: 7 }]) {
+      assert.equal(routing.readGroupTap(other), null, JSON.stringify(other));
+    }
+    const stopRouting = routing.startNotificationRouting();
+    w.navigation.signedIn();
+    const stop = push().startPushRegistration();
+    await W.settle();
+    w.notifications.tap("push-1", { data: { kind: "group_waiting", groupId: "g-one" } });
+    await W.settle();
+    assert.deepEqual(w.navigation.navigations, [
+      { name: "ReadingGroup", params: { groupId: "g-one", section: "discussion", day: undefined }, options: { pop: true } },
+    ]);
+    w.notifications.tap("push-2", { data: { kind: "group_waiting", groupId: "g-other" } });
+    await W.settle();
+    assert.equal(w.navigation.navigations.length, 1, "another account's group opens nothing");
+    assert.deepEqual(w.analyticsCalls, []);
+    stop();
+    stopRouting();
+  });
+
   await test("group tap (prompt 50): a request's notification opens its group's Members; a welcome's waits for the session's refresh, reads the account's groups again before the lookup, then opens the group's Today, and opens nothing when the group is still not this account's; a failed refresh leaves the kept groups to decide", async () => {
     const { w, state, push } = pushWorld({ groups: [{ id: "g-one" }] });
     const routing = w.routing();

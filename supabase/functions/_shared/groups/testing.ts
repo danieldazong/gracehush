@@ -142,6 +142,23 @@ export function seedPost(world: World, groupId: string, userId: string, fields: 
   return post;
 }
 
+// Prompt 50c: a post that waits for the group's leader, written an hour ago unless the fields say otherwise.
+export function seedWaiting(world: World, groupId: string, userId: string, fields: Row = {}): Row {
+  const waiting: Row = {
+    id: crypto.randomUUID(),
+    group_id: groupId,
+    user_id: userId,
+    day: 10,
+    parent_id: null,
+    body: "A thought that waits.",
+    created_at: hoursAgo(1),
+    declined_at: null,
+    ...fields,
+  };
+  world.groupWaiting.push(waiting);
+  return waiting;
+}
+
 // The screening's replies (the words never matter: the reply decides).
 export const screenHeavy = (help = "crisis") =>
   geminiOk(screenOutput({ risk: "crisis", categories: ["self_harm"], help_line: help }));

@@ -7,6 +7,7 @@ import type {
   GroupMember,
   GroupThreadPost,
   GroupVisibility,
+  GroupWaitingPost,
   ReadingGroupInfo,
   UserBlock,
 } from "@/types";
@@ -21,17 +22,19 @@ import { normalizeTimestamp } from "@/utils/timestamp";
 // its own hearts and deletes only its own hearts and blocks; everything else goes through reading-group and group-post. Nothing
 // here logs more than a table and an error code. Prompt 48: a member's welcome and two shared facts are read with their name
 // (never their switches: the person's own come from reading-group's `sharing`), and the person's encouragement, sent and
-// received, by their own id.
+// received, by their own id. Prompt 50c: a group's switch for reading posts first is read with it, and the posts that wait: row
+// level security shows a person their own, and the leader the ones that wait for them.
 
 export type RemoteResult<T> = { ok: true; data: T } | RemoteFailure;
 export type RemoteFailure = { ok: false; status: number; code: string };
 
-const GROUP_COLUMNS = "id, name, plan_id, starts_on, leader_id, invite_code" as const;
+const GROUP_COLUMNS = "id, name, plan_id, starts_on, leader_id, invite_code, approve_posts" as const;
 const MEMBER_COLUMNS =
   "user_id, display_name, picture_url, joined_at, left_at, welcome_encouragement, finished_on, days_read" as const;
 const ENCOURAGEMENT_COLUMNS = "sender_id, recipient_id, line, sent_at" as const;
 const ENCOURAGEMENT_LINES: readonly string[] = ["keep_going", "praying", "together"] satisfies GroupEncouragementLine[];
 const POST_COLUMNS = "id, user_id, day, parent_id, body, created_at" as const;
+const WAITING_COLUMNS = "id, user_id, day, parent_id, body, created_at, declined_at" as const;
 const NO_SESSION: RemoteFailure = { ok: false, status: 0, code: NO_SESSION_CODE };
 
 function failed(table: string, status: number, error: { message?: string | null; code?: string | null }): RemoteFailure {
@@ -60,6 +63,7 @@ type GroupRow = {
   starts_on: string;
   leader_id: string;
   invite_code: string;
+  approve_posts: boolean;
 };
 
 const toGroup = (row: GroupRow): ReadingGroupInfo => ({
@@ -69,6 +73,7 @@ const toGroup = (row: GroupRow): ReadingGroupInfo => ({
   startsOn: row.starts_on,
   leaderId: row.leader_id,
   inviteCode: row.invite_code,
+  approvePosts: row.approve_posts,
 });
 
 // The person's membership rows: the groups they are in (left_at null) and the ones they left or were removed from.
@@ -217,6 +222,41 @@ export async function selectThread(groupId: string, day: number): Promise<Remote
       createdAt: normalizeTimestamp(row.created_at),
       hearts: hearts.get(row.id)?.count ?? 0,
       hearted: hearts.get(row.id)?.mine ?? false,
+    })),
+  };
+}
+
+// The posts of a group that wait for its leader, as the person may see them (prompt 50c), the oldest first; for a reply, whose post
+// it answers.
+export async function selectWaitingPosts(groupId: string): Promise<RemoteResult<GroupWaitingPost[]>> {
+  const live = session();
+  if (live === null) return NO_SESSION;
+  const waiting = await live.supabase
+    .from("reading_group_waiting_posts")
+    .select(WAITING_COLUMNS)
+    .eq("group_id", groupId)
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(GROUP_POSTS_PAGE_SIZE);
+  if (waiting.error !== null) return failed("reading_group_waiting_posts", waiting.status, waiting.error);
+  const parents = [...new Set(waiting.data.flatMap((row) => (row.parent_id === null ? [] : [row.parent_id])))];
+  const writers = new Map<string, string>();
+  if (parents.length > 0) {
+    const answered = await live.supabase.from("reading_group_posts").select("id, user_id").in("id", parents);
+    if (answered.error !== null) return failed("reading_group_posts", answered.status, answered.error);
+    for (const row of answered.data) writers.set(row.id, row.user_id);
+  }
+  return {
+    ok: true,
+    data: waiting.data.map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      day: row.day,
+      parentId: row.parent_id,
+      parentUserId: row.parent_id === null ? null : (writers.get(row.parent_id) ?? null),
+      body: row.body,
+      createdAt: normalizeTimestamp(row.created_at),
+      declinedAt: row.declined_at === null ? null : normalizeTimestamp(row.declined_at),
     })),
   };
 }

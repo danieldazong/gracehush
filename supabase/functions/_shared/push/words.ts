@@ -34,3 +34,9 @@ export function requestWords(name: string, group: string): string {
 export function welcomeWords(group: string): string {
   return `You’re in ${group}.`;
 }
+
+// Prompt 50c (Decision 8), to a leader who reads posts before the group does: "A post is waiting for you in {group}." No name and
+// none of the post's words.
+export function waitingWords(group: string): string {
+  return `A post is waiting for you in ${group}.`;
+}

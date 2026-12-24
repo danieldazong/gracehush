@@ -83,6 +83,9 @@ import { refusalFor, ruleRefusal } from "./words.ts";
 // (its description screened with the two names, refused with a link, and Decision 5 asked of the leader); `preview` and `join`
 // by a group's id, `set-listing`, `find`, `ask`, `requests` and `answer` are discover.ts's, behind both switches; a join by code
 // meets the group's own cap (50, or 200 when it is discoverable).
+//
+// Prompt 50c: `set-approval` turns the leader's own switch, whether they read posts before the group does (group-post keeps
+// those that wait). It goes off by itself when the lead passes on (the migration's trigger).
 
 const ACTIONS: readonly GroupAction[] = [
   "status",
@@ -106,6 +109,7 @@ const ACTIONS: readonly GroupAction[] = [
   "ask",
   "requests",
   "answer",
+  "set-approval",
 ];
 
 // How many times a new group draws its invitation code before giving up (a code another group holds is drawn again).
@@ -388,6 +392,21 @@ async function rename(admin: SupabaseClient, context: GroupContext, me: string, 
   return ok({ ok: true });
 }
 
+// Prompt 50c: whether the leader reads posts before the group does. What already waits stays to be answered when it goes off.
+async function setApproval(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const groupId = uuidField(body, "groupId");
+  const on = body.on;
+  if (typeof on !== "boolean") throw new AppError("INVALID_REQUEST", "on");
+  await refuseClosed(admin, context, me);
+  await readLedGroup(admin, context, me, groupId);
+  const { error } = await timedDb(
+    context,
+    () => admin.from("reading_groups").update({ approve_posts: on }).eq("id", groupId).eq("leader_id", me),
+  );
+  if (error) throw new AppError("INTERNAL", "db:set_approval");
+  return ok({ ok: true });
+}
+
 // The group, its members and its posts go (on delete cascade); every journey read with it reads on alone, with its year one.
 async function deleteGroup(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
   const groupId = uuidField(body, "groupId");
@@ -623,6 +642,8 @@ async function run(req: Request, context: GroupContext, makeCode: () => string):
       return await ask(admin, context, me, body);
     case "requests":
       return await requests(admin, context, me, body);
+    case "set-approval":
+      return await setApproval(admin, context, me, body);
     case "answer":
       return await answer(admin, context, me, body);
     default:

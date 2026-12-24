@@ -9,6 +9,7 @@ import {
   countMyGroupPosts,
   findGroups,
   loadThread,
+  loadWaiting,
   openGroup,
   readMyGroups,
   refreshGroupStatus,
@@ -19,7 +20,7 @@ import {
 } from "@/data/groupRepository";
 import { selectDiscoverableOpen, selectGroupsOpen, useGroupStore } from "@/store/groupStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { FoundGroup, GroupFindArrangement, GroupThreadPost } from "@/types";
+import type { FoundGroup, GroupFindArrangement, GroupThreadPost, GroupWaitingPost } from "@/types";
 
 // Reading groups' hooks (prompt 47). Whether groups show at all is the server's switch, asked at most once a day; the person's
 // groups come from the phone's database (their names sealed) and are asked of the server on focus, at most once a minute; an
@@ -145,6 +146,51 @@ export function useGroupSpace(groupId: string): { state: GroupSpaceState; reload
   return { state, reload };
 }
 
+// Whether the app is in front: a thread and the posts that wait are read again only then.
+function useAppActive(): boolean {
+  const [active, setActive] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (status) => setActive(status === "active"));
+    return () => subscription.remove();
+  }, []);
+  return active;
+}
+
+export type GroupWaitingState = {
+  // The posts that wait for the group's leader, the oldest first, and one's own that were not shared (prompt 50c).
+  posts: GroupWaitingPost[];
+  refresh: () => Promise<void>;
+  // A change shown at once (a post that waits now, one answered or deleted), before the next refresh.
+  update: (change: (posts: GroupWaitingPost[]) => GroupWaitingPost[]) => void;
+};
+
+const NO_WAITING: GroupWaitingPost[] = [];
+
+// The posts that wait in an open group (prompt 50c): read when the group opens, so the leader's number shows on every part of it,
+// again when its leader or its switch changes (`version`; null until the group is open), and every 30 seconds with the thread while
+// the Discussion is shown. The repository asks the server only while there can be some.
+export function useWaitingPosts(groupId: string, version: string | null, shown: boolean): GroupWaitingState {
+  const appActive = useAppActive();
+  const [state, setState] = useState<{ groupId: string; posts: GroupWaitingPost[] }>({ groupId, posts: NO_WAITING });
+  const refresh = useCallback(async () => {
+    const posts = await loadWaiting(groupId);
+    setState({ groupId, posts });
+  }, [groupId]);
+  useFocusEffect(
+    useCallback(() => {
+      if (!appActive || version === null) return undefined;
+      void refresh();
+      if (!shown) return undefined;
+      const timer = setInterval(() => void refresh(), GROUP_REFRESH_MS);
+      return () => clearInterval(timer);
+    }, [appActive, version, shown, refresh]),
+  );
+  const update = useCallback((change: (posts: GroupWaitingPost[]) => GroupWaitingPost[]) => {
+    setState((current) => ({ ...current, posts: change(current.posts) }));
+  }, []);
+  return { posts: state.groupId === groupId ? state.posts : NO_WAITING, refresh, update };
+}
+
 export type GroupThreadState = {
   // The day's posts, oldest first, with their replies among them; null while the first answer is awaited or when the thread
   // cannot be had (offline, never loaded in this session).
@@ -158,7 +204,7 @@ export type GroupThreadState = {
 // One day's thread (Decision 15): read when it opens, on pull, and every 30 seconds while it is in front (the screen focused, the
 // app active and the Discussion shown). An answer for another day than the one now shown is dropped.
 export function useGroupThread(groupId: string, day: number | null, shown: boolean): GroupThreadState {
-  const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  const appActive = useAppActive();
   const key = day === null ? null : `${groupId}:${day}`;
   // The thread shown, by its group and day: a new day starts empty, so one day's posts never show under another's heading, and
   // an answer for a day no longer shown is dropped.
@@ -168,11 +214,6 @@ export function useGroupThread(groupId: string, day: number | null, shown: boole
     loading: true,
   });
   if (thread.key !== key) setThread({ key, posts: null, loading: true });
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (status) => setAppActive(status === "active"));
-    return () => subscription.remove();
-  }, []);
 
   const refresh = useCallback(async () => {
     if (day === null) return;

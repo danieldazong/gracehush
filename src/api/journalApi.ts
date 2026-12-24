@@ -41,6 +41,7 @@ import type {
   GroupJoinRequest,
   GroupJourney,
   GroupPostDoneResponse,
+  GroupPostAnswerResponse,
   GroupPostRequest,
   GroupPostResponse,
   JournalEntry,
@@ -747,7 +748,10 @@ function isGroupPost(value: unknown): boolean {
 }
 
 const isPostSent = (value: unknown): value is GroupPostResponse =>
-  isRecord(value) && (isScreenedRefusal(value) || isGroupPost(value.post));
+  isRecord(value) && (isScreenedRefusal(value) || (isGroupPost(value.post) && (value.waiting === undefined || value.waiting === true)));
+
+const isPostAnswered = (value: unknown): value is GroupPostAnswerResponse =>
+  isRecord(value) && (value.state === "approved" || value.state === "declined");
 
 const isPostDone = (value: unknown): value is GroupPostDoneResponse => isRecord(value) && value.ok === true;
 
@@ -764,7 +768,7 @@ const isOk = (value: unknown): value is { ok: true } => isRecord(value) && value
 
 type GroupChange = Extract<
   ReadingGroupRequest,
-  { action: "leave" | "remove" | "hand-over" | "rename" | "delete" | "set-name" | "set-listing" }
+  { action: "leave" | "remove" | "hand-over" | "rename" | "delete" | "set-name" | "set-listing" | "set-approval" }
 >;
 
 // reading-group (prompt 47): the switch's answer, creating and joining (a journey, or a heavy or refused name), a preview by code,
@@ -838,15 +842,22 @@ export async function readingGroup(request: ReadingGroupRequest): Promise<Functi
   return result;
 }
 
-// group-post (prompt 47): a post or a reply (saved, or heavy or refused), and a delete, a report or a block.
+// group-post (prompt 47): a post or a reply (saved, or heavy or refused), and a delete, a report or a block. Prompt 50c: a post may
+// be saved to wait for the group's leader (`waiting`), and the leader answers one that waits.
 export function groupPost(
   request: Extract<GroupPostRequest, { action: "post" }>,
 ): Promise<FunctionResult<GroupPostResponse>>;
 export function groupPost(
+  request: Extract<GroupPostRequest, { action: "answer-post" }>,
+): Promise<FunctionResult<GroupPostAnswerResponse>>;
+export function groupPost(
   request: Extract<GroupPostRequest, { action: "delete" | "report" | "block" }>,
 ): Promise<FunctionResult<GroupPostDoneResponse>>;
 export function groupPost(request: GroupPostRequest): Promise<FunctionResult<unknown>> {
-  const isValid = (value: unknown): value is unknown => (request.action === "post" ? isPostSent(value) : isPostDone(value));
+  const isValid = (value: unknown): value is unknown => {
+    if (request.action === "post") return isPostSent(value);
+    return request.action === "answer-post" ? isPostAnswered(value) : isPostDone(value);
+  };
   return callFunction("group-post", request, GROUP_POST_TIMEOUT_MS, isValid);
 }
 

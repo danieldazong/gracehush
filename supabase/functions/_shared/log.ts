@@ -147,7 +147,10 @@ export type GroupAction =
   | "find"
   | "ask"
   | "requests"
-  | "answer";
+  | "answer"
+  // Prompt 50c: a leader reads posts before the group does. Never a word of a post, or its id.
+  | "set-approval"
+  | "answer-post";
 export type KindnessStatus = "clear" | "refused" | "failed";
 
 // What the database did with a report (prompt 50b), as report_in_group answered it: "already" (the person had reported this

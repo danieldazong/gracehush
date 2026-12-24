@@ -309,7 +309,7 @@ export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewE
   // reflection that takes longer, which is the usual case, opens its own screen, which fills in when the server has finished.
   // Offline, there is nothing to wait for. A prayer with no AI permission yet waits for the sheet's answer (prompt 42).
   async function save(item: QueuedItem) {
-    // Words a group's private sheet kept (prompt 47): no event ever says that this entry was saved (prompt 54).
+    // Words that came from a group (prompts 47 and 50c): no event ever says that this entry was saved (prompt 54).
     if (route.params.words !== undefined) keepOutOfAnalytics(item.clientEntryId);
     const online = selectIsOnline(useOfflineStore.getState()) !== false;
     const waitsForPermission = isPrayer && !allowed;

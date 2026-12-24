@@ -129,6 +129,8 @@ export type ContractParity = [
   Expect<Same<App.GroupPost, Server.GroupPost>>,
   Expect<Same<App.GroupPostResponse, Server.GroupPostResponse>>,
   Expect<Same<App.GroupPostDoneResponse, Server.GroupPostDoneResponse>>,
+  // Prompt 50c.
+  Expect<Same<App.GroupPostAnswerResponse, Server.GroupPostAnswerResponse>>,
   Expect<Same<App.GroupPostErrorCode, Server.GroupPostErrorCode>>,
   Expect<Same<App.GroupPostError, Server.GroupPostError>>,
   // Sharing, encouragement and push (prompt 48).

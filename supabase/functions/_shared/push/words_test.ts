@@ -5,6 +5,7 @@ import {
   isEncouragementLine,
   replyWords,
   requestWords,
+  waitingWords,
   welcomeWords,
 } from "./words.ts";
 
@@ -34,6 +35,10 @@ Deno.test("words: the three lines by key, and nothing else is a line", () => {
   for (const other of ["", "Keep going", "__proto__", "toString", "constructor", null, undefined, 1, {}]) {
     assertEquals(isEncouragementLine(other), false, String(other));
   }
+});
+
+Deno.test("words (prompt 50c): a post that waits, to the leader: the group alone, no name and no words", () => {
+  assertEquals(waitingWords("Evening readers"), "A post is waiting for you in Evening readers.");
 });
 
 Deno.test("words (prompt 50): a request to the leader and a welcome, as Decision 13 writes them", () => {

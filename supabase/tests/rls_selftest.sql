@@ -109,6 +109,14 @@
 -- sees, changes and deletes nothing of it, and marks the same verse for itself; the app never writes whose a mark is, and
 -- neither a visitor nor a session with no claims touches one; the server reads and deletes marks, they go with the account,
 -- and no app role may do more than the migration grants. Run it after that migration.
+--
+-- 2026-12-24 (prompt 50c, supabase/migrations/20261224180000_group_post_approval.sql): checks 189 to 196 prove that a leader may
+-- read posts before the group: the switch is off to begin with, the server's alone to turn, and off again with a new leader; a
+-- post that waits is read by its writer and the leader alone and is in no thread; declined, 7 days old or between two people who
+-- blocked each other it is its writer's alone; only the server writes or answers one, under a post's own checks; a yes makes it
+-- the day's newest post under its own id, and nothing is answered twice; nobody but the group's leader of the moment answers; a
+-- member who leaves, is removed or is barred takes theirs with them, and a deleted post the replies that wait for it; and they go
+-- with the account and with the group. Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -406,6 +414,24 @@ declare
   in_app constant text := $q$set local role authenticated; select set_config('request.jwt.claims', %L, true)$q$;
   two_marks constant text := $q$insert into public.bible_marks (user_id, book, chapter, verse, color, saved_at)
     values ('selftest_a', 'JHN', 3, 16, 'rose', null), ('selftest_b', 'JHN', 3, 16, 'gold', '2026-12-24T10:00Z')$q$;
+  -- Prompt 50c: posts that wait for a leader. two_wait (after groups_setup): group one's leader approves posts first; b's post and
+  -- c's reply to a's post wait there. waiting_seen lists the words of the self-test's waiting posts its reader can see; answer_b
+  -- (with format: the person who answers, true or false) answers b's; after_b reads what became of it: how many posts have its id,
+  -- and whether it waits (gone, false, or true once declined).
+  two_wait constant text := $q$
+    update public.reading_groups set approve_posts = true where id = '9a000000-0000-4000-8000-000000000001';
+    insert into public.reading_group_waiting_posts (id, group_id, user_id, day, parent_id, body) values
+      ('9f000000-0000-4000-8000-000000000001', '9a000000-0000-4000-8000-000000000001', 'selftest_b', 1, null, 'b waits'),
+      ('9f000000-0000-4000-8000-000000000002', '9a000000-0000-4000-8000-000000000001', 'selftest_c', 1,
+       '9b000000-0000-4000-8000-000000000001', 'c replies')$q$;
+  waiting_seen constant text := $q$select coalesce(string_agg(body, ', ' order by body), 'none')
+    from public.reading_group_waiting_posts where user_id like 'selftest\_%'$q$;
+  answer_b constant text := $q$select public.answer_waiting_post(%L, '9f000000-0000-4000-8000-000000000001', %L)$q$;
+  after_b constant text := $q$select (select count(*) from public.reading_group_posts where id = '9f000000-0000-4000-8000-000000000001')
+    || ',' || coalesce((select (declined_at is not null)::text from public.reading_group_waiting_posts
+                         where id = '9f000000-0000-4000-8000-000000000001'), 'gone')$q$;
+  wait_as_b constant text := $q$insert into public.reading_group_waiting_posts (group_id, user_id, day, parent_id, body)
+    values ('9a000000-0000-4000-8000-000000000001', 'selftest_b', %s, %L, %L)$q$;
   marks_seen constant text := $q$select coalesce(string_agg(concat_ws(' ', user_id, book, chapter || ':' || verse,
       coalesce(color, '-'), coalesce(to_char(saved_at at time zone 'UTC', 'HH24:MI'), '-')), ', ' order by user_id), 'none')
     from public.bible_marks where user_id like 'selftest\_%'$q$;
@@ -4175,6 +4201,164 @@ begin
                            where a.attrelid = 'public.bible_marks'::regclass
                            group by x.grantee, x.privilege_type) g), 'none')
       = 'authenticated INSERT book chapter verse color saved_at, authenticated UPDATE book chapter verse color saved_at');
+
+  -- Prompt 50c. The switch is read with the group and turned by the server alone. When the leader leaves, c leads (c joined before
+  -- b) and decides anew; so does a member the lead is handed to. A change of anything else leaves the switch as it was.
+  insert into rls_results values (189, 'approving posts first is off to begin with, read by a member and turned by the server alone, and goes off whenever the lead passes on',
+    pg_temp.value_as('authenticated', claims_b, array[groups_setup],
+      'select string_agg(approve_posts::text, '','') from public.reading_groups') = 'ok:false'
+    and pg_temp.try_as('authenticated', claims_a, groups_setup, 'update public.reading_groups set approve_posts = true') = '42501'
+    and pg_temp.try_as('service_role', no_claims, groups_setup,
+      $q$update public.reading_groups set approve_posts = true where id = '9a000000-0000-4000-8000-000000000001'$q$) = 'ok:1'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$select public.leave_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000001', false, false)$q$,
+      $q$select leader_id || ',' || approve_posts from public.reading_groups
+         where id = '9a000000-0000-4000-8000-000000000001'$q$) = 'ok|selftest_c,false'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$update public.reading_groups set leader_id = 'selftest_b' where id = '9a000000-0000-4000-8000-000000000001'
+         returning leader_id$q$,
+      $q$select approve_posts::text from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001'$q$)
+      = 'selftest_b|false'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$update public.reading_groups set name = 'Renamed' where id = '9a000000-0000-4000-8000-000000000001' returning name$q$,
+      $q$select approve_posts::text from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001'$q$)
+      = 'Renamed|true');
+
+  -- c sees only the reply c wrote, d leads another group, and the group's thread and its place in Find know nothing of either.
+  insert into rls_results values (190, 'a post that waits is read by its writer and by the group''s leader, by nobody else, and it is in no thread and moves nothing in Find',
+    pg_temp.value_as('authenticated', claims_b, array[groups_setup, two_wait], waiting_seen) = 'ok:b waits'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, two_wait], waiting_seen) = 'ok:b waits, c replies'
+    and pg_temp.value_as('authenticated', claims_c, array[groups_setup, two_wait], waiting_seen) = 'ok:c replies'
+    and pg_temp.value_as('authenticated', claims_d, array[groups_setup, two_wait], waiting_seen) = 'ok:none'
+    and pg_temp.value_as('authenticated', no_claims, array[groups_setup, two_wait], waiting_seen) = 'ok:none'
+    and pg_temp.value_as('anon', no_claims, array[groups_setup, two_wait], waiting_seen) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup,
+        $q$update public.reading_groups set last_post_at = null where id = '9a000000-0000-4000-8000-000000000001'$q$, two_wait],
+      $q$select (select string_agg(body, ', ' order by body) from public.reading_group_posts) || ' / '
+           || (select coalesce(last_post_at::text, 'never') from public.reading_groups)$q$)
+      = 'ok:a post by a, a post by b / never');
+
+  -- Declined, or after 7 days, or across a block (either way), the leader no longer sees it and its writer still does. A minute
+  -- before the 7 days are over the leader sees it.
+  insert into rls_results values (191, 'declined, 7 days old or between two people who blocked each other, a post that waits is its writer''s alone',
+    pg_temp.value_as('authenticated', claims_a, array[groups_setup, two_wait, format(answer_b, 'selftest_a', false)], waiting_seen)
+      = 'ok:c replies'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, two_wait, format(answer_b, 'selftest_a', false)], waiting_seen)
+      = 'ok:b waits'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, two_wait,
+        $q$update public.reading_group_waiting_posts set created_at = now() - interval '7 days' where user_id = 'selftest_b'$q$],
+      waiting_seen) = 'ok:c replies'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, two_wait,
+        $q$update public.reading_group_waiting_posts set created_at = now() - interval '7 days' where user_id = 'selftest_b'$q$],
+      waiting_seen) = 'ok:b waits'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, two_wait,
+        $q$update public.reading_group_waiting_posts set created_at = now() - interval '6 days 23 hours 59 minutes'$q$],
+      waiting_seen) = 'ok:b waits, c replies'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, two_wait, block_a_b], waiting_seen) = 'ok:c replies'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, two_wait,
+        $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_b', 'selftest_a', 'A')$q$],
+      waiting_seen) = 'ok:c replies'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, two_wait, block_a_b], waiting_seen) = 'ok:b waits');
+
+  -- The server's writes meet a post's own checks: 1 to 1,000 characters, a day of the longest plan, and a reply to a post of the
+  -- same group and day that is not itself a reply. The last clause lists every right a visitor, the app or everyone ('-') holds.
+  all_ok := true;
+  foreach stmt in array array[
+    format(wait_as_b, 1, null, ''), format(wait_as_b, 1, null, repeat('x', 1001)),
+    format(wait_as_b, 0, null, 'x'), format(wait_as_b, 1461, null, 'x'),
+    format(wait_as_b, 2, '9b000000-0000-4000-8000-000000000001', 'a reply to another day'),
+    format(wait_as_b, 1, '9b000000-0000-4000-8000-000000000003', 'a reply to another group')]
+  loop
+    all_ok := all_ok and pg_temp.try_as('service_role', no_claims, groups_setup, stmt) = '23514';
+  end loop;
+  insert into rls_results values (192, 'only the server writes a waiting post or answers one, a waiting post keeps a post''s checks and a reply its rule, and the app may read and no more',
+    all_ok
+    and pg_temp.try_as('service_role', no_claims, groups_setup, format(wait_as_b, 1460, null, repeat('x', 1000))) = 'ok:1'
+    and pg_temp.call_then(array[groups_setup, two_wait,
+        $q$insert into public.reading_group_posts (id, group_id, user_id, day, parent_id, body)
+           values ('9b000000-0000-4000-8000-000000000009', '9a000000-0000-4000-8000-000000000001', 'selftest_c', 1,
+                   '9b000000-0000-4000-8000-000000000001', 'a reply')$q$],
+      format(wait_as_b, 1, '9b000000-0000-4000-8000-000000000009', 'a reply to a reply') || ' returning id::text', 'select 1') = '23514'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup, format(wait_as_b, 1, null, 'x')) = '42501'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, two_wait],
+      $q$update public.reading_group_waiting_posts set body = 'changed' returning body$q$) = '42501'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, two_wait],
+      $q$delete from public.reading_group_waiting_posts returning body$q$) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, array[groups_setup, two_wait], format(answer_b, 'selftest_a', true)) = '42501'
+    and has_function_privilege('service_role', 'public.answer_waiting_post(text, uuid, boolean)', 'execute')
+    and not has_function_privilege('authenticated', 'public.answer_waiting_post(text, uuid, boolean)', 'execute')
+    and not has_function_privilege('anon', 'public.answer_waiting_post(text, uuid, boolean)', 'execute')
+    and (select relrowsecurity from pg_class where oid = 'public.reading_group_waiting_posts'::regclass)
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'reading_group_waiting_posts') = 1
+    and coalesce((select string_agg(x.grantee::regrole || ' ' || x.privilege_type, ', ' order by x.grantee, x.privilege_type)
+                    from pg_class c cross join lateral aclexplode(c.relacl) x
+                   where c.oid = 'public.reading_group_waiting_posts'::regclass
+                     and x.grantee::regrole::text in ('-', 'anon', 'authenticated')), 'none') = 'authenticated SELECT');
+
+  -- The post had waited two days: it joins its day with the time of the yes, so it is the day's newest.
+  insert into rls_results values (193, 'the leader''s yes puts a waiting post in its day under its own id, with the time of the yes, a reply under its post, and nothing is answered twice',
+    pg_temp.call_then(array[groups_setup, two_wait,
+        $q$update public.reading_group_waiting_posts set created_at = now() - interval '2 days'$q$],
+      format(answer_b, 'selftest_a', true),
+      $q$select concat_ws(',', p.group_id = '9a000000-0000-4000-8000-000000000001', p.user_id, p.day, p.body, p.parent_id is null,
+                p.created_at = now(), (select count(*) from public.reading_group_waiting_posts where id = p.id))
+         from public.reading_group_posts p where p.id = '9f000000-0000-4000-8000-000000000001'$q$)
+      = 'approved|t,selftest_b,1,b waits,t,t,0'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$select public.answer_waiting_post('selftest_a', '9f000000-0000-4000-8000-000000000002', true)$q$,
+      $q$select parent_id::text from public.reading_group_posts where id = '9f000000-0000-4000-8000-000000000002'$q$)
+      = 'approved|9b000000-0000-4000-8000-000000000001'
+    and pg_temp.call_then(array[groups_setup, two_wait, format(answer_b, 'selftest_a', true)],
+      format(answer_b, 'selftest_a', true), after_b) = 'gone|1,gone'
+    and pg_temp.call_then(array[groups_setup, two_wait], format(answer_b, 'selftest_a', false), after_b) = 'declined|0,true'
+    and pg_temp.call_then(array[groups_setup, two_wait, format(answer_b, 'selftest_a', false)],
+      format(answer_b, 'selftest_a', true), after_b) = 'gone|0,true');
+
+  -- 'gone' for its writer, another member, the leader of another group, a leader who handed the group on, after 7 days, and
+  -- across a block; the new leader answers what already waited.
+  all_ok := true;
+  foreach outcome in array array['selftest_b', 'selftest_c', 'selftest_d', 'selftest_x'] loop
+    all_ok := all_ok and pg_temp.call_then(array[groups_setup, two_wait], format(answer_b, outcome, true), after_b) = 'gone|0,false';
+  end loop;
+  insert into rls_results values (194, 'nobody but the group''s leader of the moment answers, and not after 7 days or across a block',
+    all_ok
+    and pg_temp.call_then(array[groups_setup, two_wait,
+        $q$select public.leave_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000001', false, false)$q$],
+      format(answer_b, 'selftest_a', true), after_b) = 'gone|0,false'
+    and pg_temp.call_then(array[groups_setup, two_wait,
+        $q$select public.leave_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000001', false, false)$q$],
+      format(answer_b, 'selftest_c', true), after_b) = 'approved|1,gone'
+    and pg_temp.call_then(array[groups_setup, two_wait,
+        $q$update public.reading_group_waiting_posts set created_at = now() - interval '7 days'$q$],
+      format(answer_b, 'selftest_a', true), after_b) = 'gone|0,false'
+    and pg_temp.call_then(array[groups_setup, two_wait, block_a_b], format(answer_b, 'selftest_a', true), after_b) = 'gone|0,false'
+    and pg_temp.call_then(array[groups_setup, two_wait,
+        $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name) values ('selftest_b', 'selftest_a', 'A')$q$],
+      format(answer_b, 'selftest_a', true), after_b) = 'gone|0,false'
+    and pg_temp.call_then(array[groups_setup, two_wait], format(answer_b, null, true), after_b) = '22023');
+
+  insert into rls_results values (195, 'a member who leaves, is removed or is barred takes what waits with them, a deleted post takes the replies that wait for it, and the rest stays',
+    pg_temp.call_then(array[groups_setup, two_wait],
+      $q$select public.leave_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', false, false)$q$, waiting_seen)
+      = 'ok|c replies'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$select public.leave_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', false, true)$q$, waiting_seen)
+      = 'ok|c replies'
+    and pg_temp.call_then(array[groups_setup, two_wait], $q$select public.bar_from_reading_groups('selftest_b')$q$, waiting_seen)
+      = 'null|c replies'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$delete from public.reading_group_posts where id = '9b000000-0000-4000-8000-000000000001' returning body$q$, waiting_seen)
+      = 'a post by a|b waits'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$update public.reading_group_members set display_name = 'B two' where user_id = 'selftest_b' returning display_name$q$,
+      waiting_seen) = 'B two|b waits, c replies');
+
+  insert into rls_results values (196, 'what waits goes with the account and with the group',
+    pg_temp.call_then(array[groups_setup, two_wait],
+      $q$delete from public.users_profile where id = 'selftest_c' returning id$q$, waiting_seen) = 'selftest_c|b waits'
+    and pg_temp.call_then(array[groups_setup, two_wait],
+      $q$delete from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001' returning name$q$, waiting_seen)
+      = 'Group one|none');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

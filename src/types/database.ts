@@ -20,6 +20,7 @@ export type ReadingGroupRow = GeneratedTables["reading_groups"]["Row"];
 export type ReadingGroupMemberRow = GeneratedTables["reading_group_members"]["Row"];
 export type ReadingGroupPostRow = GeneratedTables["reading_group_posts"]["Row"];
 export type ReadingGroupHeartRow = GeneratedTables["reading_group_hearts"]["Row"];
+export type ReadingGroupWaitingPostRow = GeneratedTables["reading_group_waiting_posts"]["Row"];
 export type UserBlockRow = GeneratedTables["user_blocks"]["Row"];
 export type GroupEncouragementRow = GeneratedTables["group_encouragements"]["Row"];
 
@@ -135,6 +136,11 @@ export type Database = Omit<GeneratedDatabase, "public"> & {
         Update: never;
       };
       reading_group_posts: Omit<GeneratedTables["reading_group_posts"], "Insert" | "Update"> & {
+        Insert: never;
+        Update: never;
+      };
+      // Prompt 50c: the posts that wait for a leader, read only (one's own, and the leader's); group-post writes them.
+      reading_group_waiting_posts: Omit<GeneratedTables["reading_group_waiting_posts"], "Insert" | "Update"> & {
         Insert: never;
         Update: never;
       };

@@ -527,6 +527,9 @@ function makeServer() {
     // Prompt 48 (supabase/migrations/20261219120000_group_sharing.sql): who encouraged whom, in database shape; a member row may
     // also carry welcome_encouragement, finished_on and days_read (the three columns the app may read).
     groupEncouragements: [],
+    // Prompt 50c (supabase/migrations/20261224180000_group_post_approval.sql): the posts that wait for a group's leader, in database
+    // shape; readingGroups' rows may also carry approve_posts (false when a check does not say).
+    groupWaiting: [],
     readingProgress: [],
     readingOpenLimit: 3,
     // Prompt 54 (supabase/migrations/20261223180000_short_plans.sql): the plans saved for later, in database shape. The app inserts
@@ -803,8 +806,21 @@ function makeServer() {
   // a group and its members for its current members (blocked people's rows hidden both ways), a post for its group's members
   // unless hidden or blocked, a heart beside a post one can see, and one's own blocks. Columns outside the grants are refused.
   const GROUP_GRANTS = {
-    // Prompt 50: the listing's three columns, read by the leader's listing sheet (47's grant covers the whole table).
-    reading_groups: ["id", "name", "plan_id", "starts_on", "leader_id", "invite_code", "created_at", "visibility", "join_rule", "description"],
+    // Prompt 50: the listing's three columns, read by the leader's listing sheet (47's grant covers the whole table). Prompt 50c: the
+    // leader's switch, read with the group.
+    reading_groups: [
+      "id",
+      "name",
+      "plan_id",
+      "starts_on",
+      "leader_id",
+      "invite_code",
+      "created_at",
+      "visibility",
+      "join_rule",
+      "description",
+      "approve_posts",
+    ],
     reading_group_members: [
       "group_id",
       "user_id",
@@ -818,6 +834,7 @@ function makeServer() {
       "days_read",
     ],
     reading_group_posts: ["id", "group_id", "user_id", "day", "parent_id", "body", "created_at"],
+    reading_group_waiting_posts: ["id", "group_id", "user_id", "day", "parent_id", "body", "created_at", "declined_at"],
     reading_group_hearts: ["post_id", "user_id", "created_at"],
     user_blocks: ["blocker_id", "blocked_id", "blocked_name", "created_at"],
     group_encouragements: ["id", "group_id", "sender_id", "recipient_id", "line", "sent_at"],
@@ -836,6 +853,16 @@ function makeServer() {
       reading_group_members: () =>
         state.groupMembers.filter((row) => row.user_id === sub || (inGroup(row.group_id) && !blocked(row.user_id))),
       reading_group_posts: () => state.groupPosts.filter(seenPost),
+      // Prompt 50c: one's own always; the group's leader the ones not declined and not 7 days old, unless a block stands between.
+      reading_group_waiting_posts: () =>
+        state.groupWaiting.filter(
+          (row) =>
+            row.user_id === sub ||
+            (row.declined_at == null &&
+              RealDate.parse(row.created_at) > clock.now - 7 * 24 * 3600_000 &&
+              state.readingGroups.some((group) => group.id === row.group_id && group.leader_id === sub) &&
+              !blocked(row.user_id)),
+        ),
       reading_group_hearts: () =>
         state.groupHearts.filter((heart) => state.groupPosts.some((post) => post.id === heart.post_id && seenPost(post))),
       user_blocks: () => state.userBlocks.filter((row) => row.blocker_id === sub),
@@ -912,7 +939,8 @@ function makeServer() {
     const range = total === 0 ? "*/0" : `0-${page.length - 1}/${total}`;
     const counted = (headers.prefer ?? "").includes("count=exact");
     if (method === "HEAD") return new Response(null, { status: 200, headers: counted ? { "content-range": range } : {} });
-    const result = page.map((row) => Object.fromEntries(columns.map((column) => [column, row[column] ?? null])));
+    const valueOf = (row, column) => row[column] ?? (column === "approve_posts" ? false : null);
+    const result = page.map((row) => Object.fromEntries(columns.map((column) => [column, valueOf(row, column)])));
     return json(200, result, counted ? { "content-range": range } : {});
   }
 

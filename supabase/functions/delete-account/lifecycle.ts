@@ -9,11 +9,12 @@ import { AppError } from "../_shared/errors.ts";
 
 const BUCKETS = ["journal_media", "exports"] as const;
 // Prompt 47: what the person has in reading groups, cleared in this order before the profile goes, each by the column that holds
-// them: their hearts, their posts (with the replies to them, and the hearts and reports of both), the reports they made and the
-// reports of them, the blocks either way, their requests to join (prompt 50), then their memberships. The groups they lead were
-// handed on or deleted first (release_reading_groups, Decision 14), so the profile's delete is never refused for a group's
-// leader.
+// them: their posts that wait for a leader (prompt 50c), their hearts, their posts (with the replies to them, and the hearts and
+// reports of both), the reports they made and the reports of them, the blocks either way, their requests to join (prompt 50), then
+// their memberships. The groups they lead were handed on or deleted first (release_reading_groups, Decision 14), so the profile's
+// delete is never refused for a group's leader.
 const GROUP_TABLES = [
+  ["reading_group_waiting_posts", "user_id"],
   ["reading_group_hearts", "user_id"],
   ["reading_group_posts", "user_id"],
   ["reading_group_reports", "reporter_id"],

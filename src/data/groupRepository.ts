@@ -20,6 +20,7 @@ import {
   selectMembers,
   selectMyMemberships,
   selectThread,
+  selectWaitingPosts,
   type GroupListing,
 } from "@/data/groupRemote";
 import { getDataSource } from "@/data/mock/scenario";
@@ -49,6 +50,7 @@ import type {
   GroupMember,
   GroupReportReason,
   GroupThreadPost,
+  GroupWaitingPost,
   HelpKind,
   ReadingGroupFindResponse,
   ReadingGroupInfo,
@@ -76,7 +78,9 @@ import type { CalendarDay } from "@/utils/zonedTime";
 // the moments they follow (services/pushRegistration.ts, services/groupFacts.ts). Prompt 50: groups anyone can find, behind the
 // server's second switch. Find's list and a group's page by its id are answered here and kept nowhere (the screens hold them in
 // memory while they are open); a leader's listing is read live when its sheet opens; a request to join and the leader's answers
-// go through reading-group. `group_join_requested` goes once the server took a request.
+// go through reading-group. `group_join_requested` goes once the server took a request. Prompt 50c: a group's leader may read posts
+// before the group does. A post that waits is an outcome of its own ("waiting"), is held in memory only like every group post, and
+// is read again with the thread; the leader's answer goes through group-post and their switch through reading-group.
 
 export type GroupOutcome<T> =
   | { kind: "ok"; data: T }
@@ -231,6 +235,9 @@ export async function refreshGroupsForTap(): Promise<void> {
 // What other members wrote, for this session only. Gone at sign-out (forgetGroupMemory).
 const spaces = new Map<string, GroupSpace>();
 const threads = new Map<string, GroupThreadPost[]>();
+// The posts that wait in a group, as the person may see them (prompt 50c), and how often this phone changed them itself.
+const waiting = new Map<string, GroupWaitingPost[]>();
+let waitingChanges = 0;
 const threadKey = (groupId: string, day: number): string => `${groupId}:${day}`;
 
 // Opens a group: the group and its members from the server, or from this session's memory when offline. A group the person can
@@ -247,6 +254,7 @@ export async function openGroup(groupId: string): Promise<GroupOpenState> {
     const memberships = await selectMyMemberships();
     const mine = memberships.ok ? memberships.data.find((row) => row.groupId === groupId) : undefined;
     spaces.delete(groupId);
+    waiting.delete(groupId);
     await forgetGroupHere(groupId);
     return { kind: "gone", message: mine === undefined ? copy.groups.post.deleted : copy.groups.post.notMember };
   }
@@ -259,6 +267,8 @@ export async function openGroup(groupId: string): Promise<GroupOpenState> {
     sent: cheer.ok ? cheer.data.sent : (kept?.sent ?? []),
     received: cheer.ok ? cheer.data.received : (kept?.received ?? []),
   };
+  // Another leader, or the switch turned: what waits is read again, even when nothing did before (prompt 50c).
+  if (kept?.group.leaderId !== group.leaderId || kept.group.approvePosts !== group.approvePosts) waiting.delete(groupId);
   spaces.set(groupId, space);
   void shareGroupFacts();
   return { kind: "ready", ...space };
@@ -291,6 +301,25 @@ export async function loadThread(groupId: string, day: number): Promise<GroupThr
   return result.data;
 }
 
+// The posts that wait in an open group (prompt 50c): read when it opens, because a new leader finds what already waited though the
+// switch went off with the last one, then with the thread for as long as the switch is on or some are there. This session's
+// memory otherwise, when they cannot be read, and when a post was sent or answered while they were: that read is already old.
+export async function loadWaiting(groupId: string): Promise<GroupWaitingPost[]> {
+  const kept = waiting.get(groupId);
+  const on = spaces.get(groupId)?.group.approvePosts === true;
+  if (!canAsk() || (kept !== undefined && kept.length === 0 && !on)) return kept ?? [];
+  const before = waitingChanges;
+  const result = await selectWaitingPosts(groupId);
+  if (!result.ok || waitingChanges !== before) return waiting.get(groupId) ?? [];
+  waiting.set(groupId, result.data);
+  return result.data;
+}
+
+function keepWaiting(groupId: string, change: (posts: GroupWaitingPost[]) => GroupWaitingPost[]): void {
+  waitingChanges += 1;
+  waiting.set(groupId, change(waiting.get(groupId) ?? []));
+}
+
 // "Thoughts shared" on a group journey's finish: the person's own posts in the group, or null offline (the card shows the
 // chapters then).
 export async function countMyGroupPosts(groupId: string): Promise<number | null> {
@@ -304,6 +333,7 @@ export async function countMyGroupPosts(groupId: string): Promise<number | null>
 export function forgetGroupMemory(): void {
   spaces.clear();
   threads.clear();
+  waiting.clear();
   groupsAskedAt = 0;
   useGroupStore.getState().forget();
 }
@@ -635,6 +665,7 @@ export async function leaveGroup(groupId: string, stop: boolean): Promise<GroupO
   const alreadyOut = outcome.kind === "error" && (outcome.code === "NOT_MEMBER" || outcome.code === "NOT_FOUND");
   if (outcome.kind !== "ok" && !alreadyOut) return outcome;
   spaces.delete(groupId);
+  waiting.delete(groupId);
   try {
     await groupDb.forgetGroup(groupId);
   } catch {
@@ -669,7 +700,9 @@ export async function changeGroup(
     | { action: "remove"; groupId: string; userId: string }
     | { action: "hand-over"; groupId: string; userId: string }
     | { action: "rename"; groupId: string; name: string }
-    | { action: "set-name"; displayName: string },
+    | { action: "set-name"; displayName: string }
+    // Prompt 50c: whether they read posts before the group does.
+    | { action: "set-approval"; groupId: string; on: boolean },
 ): Promise<GroupOutcome<true>> {
   if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
   const outcome = outcomeOf(await readingGroup(request), done, CHANGE_LINES);
@@ -709,39 +742,64 @@ export async function refreshMyPicture(): Promise<void> {
 const POST_LINES = { offline: copy.groups.post.offline, failed: copy.groups.post.failed, limit: copy.groups.post.limit };
 
 // A post, or a reply to a post of the same day. Heavy: the private sheet, nothing published or kept. Refused: the words stay.
+// Waiting (prompt 50c): the server keeps it for the group's leader, and no thread holds it.
 export async function sendPost(
   groupId: string,
   day: number,
   body: string,
   parentId: string | null,
-): Promise<GroupOutcome<GroupThreadPost>> {
+): Promise<GroupOutcome<GroupThreadPost> | { kind: "waiting"; post: GroupWaitingPost }> {
   if (!canAsk()) return offlineOutcome(copy.groups.post.offline);
   const request =
     parentId === null
       ? { action: "post" as const, groupId, day, body }
       : { action: "post" as const, groupId, day, body, parentId };
-  const outcome = outcomeOf(
-    await groupPost(request),
-    (data) =>
-      "post" in data
-        ? {
-            id: data.post.id,
-            userId: data.post.userId,
-            day: data.post.day,
-            parentId: data.post.parentId,
-            body: data.post.body,
-            createdAt: data.post.createdAt,
-            hearts: 0,
-            hearted: false,
-          }
-        : null,
-    POST_LINES,
-  );
-  if (outcome.kind === "ok") {
-    const key = threadKey(groupId, day);
-    threads.set(key, [...(threads.get(key) ?? []), outcome.data]);
-    track("group_post_sent", {});
+  const outcome = outcomeOf(await groupPost(request), (data) => ("post" in data ? data : null), POST_LINES);
+  if (outcome.kind !== "ok") return outcome;
+  track("group_post_sent", {});
+  const { post: saved, waiting: waits } = outcome.data;
+  const written = {
+    id: saved.id,
+    userId: saved.userId,
+    day: saved.day,
+    parentId: saved.parentId,
+    body: saved.body,
+    createdAt: saved.createdAt,
+  };
+  const key = threadKey(groupId, day);
+  const thread = threads.get(key) ?? [];
+  if (waits === true) {
+    const parentUserId = thread.find((item) => item.id === saved.parentId)?.userId ?? null;
+    const post: GroupWaitingPost = { ...written, parentUserId, declinedAt: null };
+    keepWaiting(groupId, (posts) => [...posts, post]);
+    return { kind: "waiting", post };
   }
+  const post: GroupThreadPost = { ...written, hearts: 0, hearted: false };
+  threads.set(key, [...thread, post]);
+  return { kind: "ok", data: post };
+}
+
+// The leader's answer to a post that waits (prompt 50c): approved, it joins its day as the newest; declined, only its writer sees it.
+// NOT_FOUND: it is not waiting any more (its writer deleted it or left, it was answered elsewhere, 7 days are over).
+export async function answerPost(
+  groupId: string,
+  postId: string,
+  approve: boolean,
+): Promise<GroupOutcome<"approved" | "declined">> {
+  if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
+  const outcome = outcomeOf(
+    await groupPost({ action: "answer-post", postId, approve }),
+    (data) => data.state,
+    CHANGE_LINES,
+  );
+  if (outcome.kind === "ok") keepWaiting(groupId, (posts) => posts.filter((post) => post.id !== postId));
+  return outcome;
+}
+
+// The person's own post that waits or was not shared (prompt 50c): theirs to delete.
+export async function deleteWaitingPost(groupId: string, postId: string): Promise<GroupOutcome<true>> {
+  const outcome = await deletePost(postId);
+  if (outcome.kind === "ok") keepWaiting(groupId, (posts) => posts.filter((post) => post.id !== postId));
   return outcome;
 }
 

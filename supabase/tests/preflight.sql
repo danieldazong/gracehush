@@ -387,6 +387,40 @@ from (
                || case when has_table_privilege('service_role', 'public.bible_marks', 'select')
                         and has_table_privilege('service_role', 'public.bible_marks', 'delete')
                        then 'yes' else 'NO' end
+        end),
+    -- Prompt 50c: the app reads what waits (its writer's own, and the leader's) and writes nothing; only the server answers.
+    (32, 'posts that wait for a leader (prompt 50c)',
+        case
+          when to_regclass('public.reading_group_waiting_posts') is null then 'absent'
+          else 'exists, row level security '
+               || case when (select relrowsecurity from pg_class where oid = to_regclass('public.reading_group_waiting_posts'))
+                       then 'on' else 'OFF' end
+               || ', policies: '
+               || (select count(*) from pg_policies
+                    where schemaname = 'public' and tablename = 'reading_group_waiting_posts')::text
+               || ' of 1, the app may read: '
+               || case when has_table_privilege('authenticated', 'public.reading_group_waiting_posts', 'select')
+                       then 'yes' else 'NO' end
+               || ', the app may write: '
+               || case when has_any_column_privilege('authenticated', 'public.reading_group_waiting_posts', 'insert, update')
+                         or has_table_privilege('authenticated', 'public.reading_group_waiting_posts', 'delete')
+                       then 'YES' else 'no' end
+               || ', visitors may touch it: '
+               || case when has_any_column_privilege('anon', 'public.reading_group_waiting_posts', 'select, insert, update')
+                         or has_table_privilege('anon', 'public.reading_group_waiting_posts', 'delete')
+                       then 'YES' else 'no' end
+               || ', the switch on a group: '
+               || case when exists (select 1 from information_schema.columns
+                                     where table_schema = 'public' and table_name = 'reading_groups'
+                                       and column_name = 'approve_posts') then 'there' else 'MISSING' end
+               || ', only the server answers: '
+               || case when has_function_privilege('service_role',
+                                                   to_regprocedure('public.answer_waiting_post(text, uuid, boolean)'), 'execute')
+                        and not has_function_privilege('authenticated',
+                                                       to_regprocedure('public.answer_waiting_post(text, uuid, boolean)'), 'execute')
+                        and not has_function_privilege('anon',
+                                                       to_regprocedure('public.answer_waiting_post(text, uuid, boolean)'), 'execute')
+                       then 'yes' else 'NO' end
         end)
 ) as checks (position, item, found)
 order by position;

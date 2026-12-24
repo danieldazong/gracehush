@@ -2,7 +2,7 @@ import { createAdmin } from "../admin.ts";
 import { assert, assertEquals, expectAppError } from "../../process-entry/testing/assert.ts";
 import { installWorld, seedDevotional, unscopedRequests, type World } from "../../process-entry/testing/fakes.ts";
 import { BSB_BOOKS } from "../bible/books.ts";
-import { hoursAgo, seedGroup, seedMember, seedPost } from "../groups/testing.ts";
+import { hoursAgo, seedGroup, seedMember, seedPost, seedWaiting } from "../groups/testing.ts";
 import { collectUserData } from "./userData.ts";
 
 // Reading everything of one person for the export (step 31): the profile, every entry oldest first in pages of 500, and each
@@ -84,8 +84,8 @@ Deno.test(
     });
     // Prompt 47: the memberships and the posts are read too; with no membership, no group is. Prompt 48: and the encouragements
     // sent and received. Prompt 50: and the requests to join sent; with none, no group is read for them.
-    // Prompt 54: and the plans saved for later. Prompt 52: and the verses highlighted or saved.
-    assertEquals(world.requests.length, 14);
+    // Prompt 54: and the plans saved for later. Prompt 52: and the verses highlighted or saved. Prompt 50c: and the posts that wait.
+    assertEquals(world.requests.length, 15);
   }),
 );
 
@@ -312,6 +312,58 @@ Deno.test(
       assert(!text.includes(other), other);
     }
     assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 50c): a post that waits for the leader, or that they declined, is among the person's own, in order and with a post's fields; nobody else's is",
+  flow(async (world) => {
+    world.seedUser(USER);
+    const group = seedGroup(world, "user_leader", { name: "Morning readers", approve_posts: true });
+    seedMember(world, String(group.id), USER, { joined_at: hoursAgo(9) });
+    const led = seedGroup(world, USER, { name: "Evening readers", approve_posts: true, created_at: hoursAgo(8) });
+    seedWaiting(world, String(group.id), USER, { body: "It waits.", created_at: hoursAgo(1) });
+    seedPost(world, String(group.id), USER, { body: "It shows.", created_at: hoursAgo(2) });
+    seedWaiting(world, String(group.id), USER, {
+      body: "It was declined.",
+      created_at: hoursAgo(3),
+      declined_at: hoursAgo(2),
+    });
+    // What waits for this person to answer, as the leader of their own group, is another's.
+    seedWaiting(world, String(led.id), "user_other", { body: "Someone else's." });
+
+    const data = await collectUserData(createAdmin(), USER);
+    const posts = data.readingGroups.find((row) => row.group_id === group.id)!.posts;
+    assertEquals(posts.map((row) => row.body), ["It was declined.", "It shows.", "It waits."]);
+    const fields = Object.keys(posts[1]).sort();
+    for (const row of posts) {
+      assertEquals(Object.keys(row).sort(), fields, "the same fields, so the export's version stays");
+    }
+    assert(!JSON.stringify(data.readingGroups).includes("Someone else's."));
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 50c): a post the leader approves between the two reads is there, once",
+  flow(async (world) => {
+    world.seedUser(USER);
+    const group = seedGroup(world, "user_leader", { approve_posts: true });
+    seedMember(world, String(group.id), USER);
+    const waiting = seedWaiting(world, String(group.id), USER, { body: "Approved meanwhile." });
+    // Approved as soon as the waiting posts were read.
+    const rows = world.groupWaiting;
+    const filter = rows.filter.bind(rows);
+    rows.filter = ((...args: Parameters<typeof filter>) => {
+      const read = filter(...args);
+      if (rows.includes(waiting)) {
+        rows.splice(rows.indexOf(waiting), 1);
+        seedPost(world, String(group.id), USER, { id: waiting.id, body: waiting.body });
+      }
+      return read;
+    }) as typeof rows.filter;
+    const data = await collectUserData(createAdmin(), USER);
+    assertEquals(data.readingGroups[0].posts.map((row) => row.body), ["Approved meanwhile."]);
   }),
 );
 

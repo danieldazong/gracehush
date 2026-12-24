@@ -8,9 +8,10 @@ import { type GroupContext, timedDb } from "./request.ts";
 // The reads reading-group and group-post share (prompt 47). The service role bypasses row level security, so every read of a
 // person's own rows filters by the verified user id, and a group's rows are read only after the function knows the person may
 // see them. Named columns only. Prompt 50: a group's listing (who can find it, how it is joined, its description) is read with it.
+// Prompt 50c: so is whether its leader reads posts before the group does.
 
 export const GROUP_COLUMNS =
-  "id, name, plan_id, starts_on, leader_id, invite_code, created_at, visibility, join_rule, description";
+  "id, name, plan_id, starts_on, leader_id, invite_code, created_at, visibility, join_rule, description, approve_posts";
 export const MEMBER_COLUMNS = "group_id, user_id, display_name, picture_url, joined_at, left_at, removed_at";
 
 export type GroupRow = {
@@ -24,6 +25,7 @@ export type GroupRow = {
   visibility: GroupVisibility;
   join_rule: GroupJoinRule;
   description: string | null;
+  approve_posts: boolean;
 };
 
 export type MemberRow = {

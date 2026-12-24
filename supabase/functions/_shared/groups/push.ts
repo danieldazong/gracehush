@@ -9,25 +9,26 @@ import {
   type PushTokenRow,
   pushToTokens,
 } from "../push/expo.ts";
-import { encouragementWords, replyWords, requestWords, welcomeWords } from "../push/words.ts";
-import { LISTING } from "./constants.ts";
+import { encouragementWords, replyWords, requestWords, waitingWords, welcomeWords } from "../push/words.ts";
+import { LISTING, WAITING_PUSH_MS } from "./constants.ts";
 import { windowStart } from "./store.ts";
 
 // A push to one member of a group (prompt 48, Decisions 2, 3 and 8): a published reply to their post, or encouragement sent to
 // them; and since prompt 50 (Decision 13) a request to join, to the group's leader, and a welcome, to the person welcomed.
-// Nothing else (a decline is never pushed). It runs behind the answer (EdgeRuntime.waitUntil), so a push that fails never fails
-// the action.
+// Prompt 50c (Decision 8): a post that waits, to the group's leader, who reads posts before the group does. Nothing else (a
+// decline is never pushed). It runs behind the answer (EdgeRuntime.waitUntil), so a push that fails never fails the action.
 //
 // Nothing is pushed to the person who caused it, to a member who left or was removed, to a member who turned the group's
 // notifications off, or between two people who blocked each other, either way: the service role meets no row level security,
-// so the memberships and the blocks are read here. The words name the sender and the group, never what anyone wrote (never a
-// group's description either).
+// so the memberships and the blocks are read here. The words name the sender and the group (a post that waits, the group alone),
+// never what anyone wrote (never a group's description either).
 
 export type GroupPush =
   | { kind: "group_reply"; groupId: string; day: number; from: string; to: string }
   | { kind: "group_encouragement"; groupId: string; line: GroupEncouragementLine; from: string; to: string }
   | { kind: "group_request"; groupId: string; from: string; to: string }
-  | { kind: "group_welcome"; groupId: string; from: string; to: string };
+  | { kind: "group_welcome"; groupId: string; from: string; to: string }
+  | { kind: "group_waiting"; groupId: string; postId: string; from: string; to: string };
 
 type Who = { user_id: string; display_name: string; left_at: string | null; notifications_on: boolean };
 
@@ -51,6 +52,7 @@ export async function pushToMember(admin: SupabaseClient, push: GroupPush): Prom
     ? (senderIsMember ? null : await askerName(admin, push.groupId, push.from))
     : (senderIsMember ? sender.display_name : null);
   if (name === null) return nothing();
+  if (push.kind === "group_waiting" && !(await leaderToldOf(admin, push.groupId, push.postId))) return nothing();
 
   const { data: blocks, error: blocksError } = await admin.from("user_blocks").select("blocker_id, blocked_id")
     .in("blocker_id", pair).in("blocked_id", pair);
@@ -83,6 +85,21 @@ async function askerName(admin: SupabaseClient, groupId: string, askerId: string
   return (asked as { display_name: string }).display_name;
 }
 
+// Whether a post that waits is told to the leader: while it still waits, and unless another post of the group that still waits began
+// to wait less than an hour before it, whose push already told them (at most one an hour a group, as for the requests). A post that
+// comes after the leader has answered the others is told, so none is forgotten.
+async function leaderToldOf(admin: SupabaseClient, groupId: string, postId: string): Promise<boolean> {
+  const { data: mine, error: mineError } = await admin.from("reading_group_waiting_posts").select("created_at")
+    .eq("id", postId).is("declined_at", null).maybeSingle();
+  if (mineError || mine === null) return false;
+  const since = Date.parse((mine as { created_at: string }).created_at);
+  const { data: earlier, error: earlierError } = await admin.from("reading_group_waiting_posts").select("id")
+    .eq("group_id", groupId).neq("id", postId).is("declined_at", null)
+    .gte("created_at", new Date(since - WAITING_PUSH_MS).toISOString())
+    .lt("created_at", (mine as { created_at: string }).created_at).limit(1);
+  return !earlierError && Array.isArray(earlier) && earlier.length === 0;
+}
+
 function messageOf(push: GroupPush, name: string, group: string): PushMessage {
   const threadId = push.groupId;
   switch (push.kind) {
@@ -98,6 +115,8 @@ function messageOf(push: GroupPush, name: string, group: string): PushMessage {
       return { body: requestWords(name, group), threadId, data: { kind: push.kind, groupId: push.groupId } };
     case "group_welcome":
       return { body: welcomeWords(group), threadId, data: { kind: push.kind, groupId: push.groupId } };
+    case "group_waiting":
+      return { body: waitingWords(group), threadId, data: { kind: push.kind, groupId: push.groupId } };
   }
 }
 

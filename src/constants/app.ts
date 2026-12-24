@@ -269,6 +269,11 @@ export const READING_CLOSED_FINISHES_KEPT = 50;
 export const READING_GROUP_TIMEOUT_MS = 90_000;
 export const GROUP_POST_TIMEOUT_MS = 90_000;
 export const GROUP_REFRESH_MS = 30_000;
+// Prompt 50c: how long a post waits for the group's leader. The server ends it (the migration's own 7 days); the phone tells its
+// writer by the same count.
+export const GROUP_WAITING_MS = 7 * 24 * 60 * 60 * 1000;
+// How many of the posts that wait the leader's list shows before "Show all".
+export const GROUP_WAITING_SHOWN = 5;
 export const GROUPS_STATUS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const GROUP_POSTS_PAGE_SIZE = 200;
 export const GROUP_POST_MAX_LENGTH = 1_000;

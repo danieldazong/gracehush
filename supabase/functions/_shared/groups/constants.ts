@@ -30,6 +30,10 @@ export const LISTING = {
   queryMax: 40,
 } as const;
 
+// A leader reads posts before the group does (prompt 50c): the hour between two pushes to the leader about posts that wait. How long a
+// post waits is the migration's alone (7 days), and the app's, which tells its writer.
+export const WAITING_PUSH_MS = 60 * 60 * 1000;
+
 // Reports answered by the database at once (prompt 50b, 2026-12-20: no report waits for a person). report_in_group counts the
 // distinct reporters whose account is at least `reporterDays` old (the bar for listing a group) and acts at the threshold: a
 // post is hidden from everyone, a member is removed, a leader is struck, a group is delisted for good; "worried" never counts.

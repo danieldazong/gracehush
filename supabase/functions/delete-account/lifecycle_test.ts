@@ -8,7 +8,7 @@ import {
   unscopedStorage,
   type World,
 } from "../process-entry/testing/fakes.ts";
-import { hoursAgo, seedGroup, seedMember, seedPost, seedRequest } from "../_shared/groups/testing.ts";
+import { hoursAgo, seedGroup, seedMember, seedPost, seedRequest, seedWaiting } from "../_shared/groups/testing.ts";
 import { deleteUserRows, removeUserFiles } from "./lifecycle.ts";
 
 // The storage and database halves of delete-account (step 31): every file of the person in both buckets, and every row, with the
@@ -83,6 +83,13 @@ function seedGroups(world: World, userId: string): { led: Record<string, unknown
     blocked_name: "Reader ther",
     created_at: at,
   });
+  // Prompt 50c: a post that waits for another's leader, one the person's own group's leader (they themselves) has to answer, and one
+  // left behind in a group they had already left (which the database's trigger never leaves).
+  seedWaiting(world, String(theirs.id), userId);
+  seedWaiting(world, String(led.id), "user_other");
+  const past = seedGroup(world, "user_third");
+  seedMember(world, String(past.id), userId, { left_at: at });
+  seedWaiting(world, String(past.id), userId);
   // Prompt 48: encouragement sent and received, and a push token each.
   const cheer = (sender: string, recipient: string) =>
     world.encouragements.push({
@@ -264,12 +271,14 @@ Deno.test(
         encouragements: world.encouragements,
         tokens: world.pushTokens,
         requests: world.groupRequests,
+        waiting: world.groupWaiting,
       })
     ) {
       assertEquals(rows.filter(mentions).length, 0, name);
     }
-    // The group handed on keeps its other member, the group the person was alone in is gone, and another's keeps its two.
-    assertEquals(world.groupMembers.length, 3, "the other members stay");
+    // The group handed on keeps its other member, the group the person was alone in is gone, another's keeps its two, and the one
+    // they had already left its leader.
+    assertEquals(world.groupMembers.length, 4, "the other members stay");
     assertEquals(world.groupPosts.length, 2, "the replies to the person's posts went with them");
     assertEquals(world.groupHearts.length, 1);
     assertEquals(world.groupReports.length, 1, "the report of a reply that went went with it");
@@ -279,6 +288,8 @@ Deno.test(
     assertEquals(world.pushTokens.map((row) => row.user_id), ["user_other"]);
     // Prompt 50: the requests the person sent went; a request to the group they handed on stays with its new leader.
     assertEquals(world.groupRequests.map((row) => [row.group_id, row.user_id]), [[led.id, "user_third"]]);
+    // Prompt 50c: so does another member's post that waits in it, and the group's switch is off for its new leader.
+    assertEquals(world.groupWaiting.map((row) => [row.group_id, row.user_id]), [[led.id, "user_other"]]);
     assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 0, leftover: 0 });
     assertEquals(unscopedRequests(world, USER), []);
   }),
@@ -317,12 +328,14 @@ Deno.test(
     // A message goes before its conversation, a plan's ticks before the plan, and an affirmation before its entry.
     assertEquals(world.groupMembers.filter((row) => row.user_id === USER).length, 0);
     assertEquals(world.groupRequests.filter((row) => row.user_id === USER).length, 0);
+    assertEquals(world.groupWaiting.filter((row) => row.user_id === USER).length, 0);
     const deletes = world.requests.filter((request) => request.method === "DELETE").map((request) =>
       `${request.url.pathname.replace("/rest/v1/", "")}${
         [...request.url.searchParams.keys()].filter((key) => key.endsWith("_id")).map((key) => `:${key}`).join("")
       }`
     );
     assertEquals(deletes, [
+      "reading_group_waiting_posts:user_id",
       "reading_group_hearts:user_id",
       "reading_group_posts:user_id",
       "reading_group_reports:reporter_id",

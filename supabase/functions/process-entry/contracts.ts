@@ -619,6 +619,8 @@ export interface ReadBibleAudioError {
 // request declined in the last 30 days); `ask` answers { groupId } to a member, and RATE_LIMITED after 10 requests in 24
 // hours. `requests` and `answer` are the leader's: a welcome puts the person in on their own day, or answers
 // { lapsed: true } when they can no longer join; GROUP_FULL leaves the request waiting.
+// Prompt 50c: `set-approval` is the leader's switch "Approve posts first" (group-post's `waiting` and `answer-post`); it goes off by
+// itself when the lead passes on.
 export type GroupEncouragementLine = "keep_going" | "praying" | "together";
 export type GroupVisibility = "private" | "discoverable";
 export type DiscoverableJoinRule = "request" | "anyone";
@@ -679,7 +681,8 @@ export type ReadingGroupRequest =
   | { action: "find"; arrangement?: GroupFindArrangement; query?: string; offset?: number }
   | { action: "ask"; groupId: string; displayName: string }
   | { action: "requests"; groupId: string }
-  | { action: "answer"; groupId: string; requestId: string; welcome: boolean };
+  | { action: "answer"; groupId: string; requestId: string; welcome: boolean }
+  | { action: "set-approval"; groupId: string; on: boolean };
 export type ScreenedRefusal = { heavy: true; helpKind: HelpKind } | { refused: true };
 export interface GroupJourney {
   id: string;
@@ -711,7 +714,7 @@ export interface ReadingGroupCodeResponse {
 export interface ReadingGroupPictureResponse {
   pictureUrl: string | null;
 }
-// leave, remove, hand-over, rename, delete, set-name, set-listing
+// leave, remove, hand-over, rename, delete, set-name, set-listing, set-approval
 export type ReadingGroupDoneResponse = { ok: true } | ScreenedRefusal;
 // sharing, set-sharing
 export interface ReadingGroupSharingResponse {
@@ -791,9 +794,14 @@ export interface ReadingGroupError {
 // Prompt 50b: the database answers every report at once (report_in_group), by fixed rules: a post two people reported is
 // hidden from everyone, a member two people reported is removed, a group three people reported is delisted for good, and
 // "worried" is never counted. Nothing of that reaches the answer: the reporter is never told what happened.
+// Prompt 50c: in a group whose leader reads posts before the group does, a member's post that passed every check waits, and
+// `post` answers it with `waiting: true` beside it (an app that does not know the word shows it as posted until its next read).
+// `answer-post` is the leader's yes or no: `{ state }`, or NOT_FOUND when the post is not waiting for them any more (declined,
+// deleted, over 7 days, another leader). `delete` also deletes the person's own post that waits or was not shared.
 export type GroupReportReason = "unkind" | "inappropriate" | "spam" | "worried";
 export type GroupPostRequest =
   | { action: "post"; groupId: string; day: number; body: string; parentId?: string }
+  | { action: "answer-post"; postId: string; approve: boolean }
   | { action: "delete"; postId: string }
   | { action: "report"; groupId: string; postId: string; reason: GroupReportReason }
   | { action: "report"; groupId: string; userId: string; reason: GroupReportReason }
@@ -808,7 +816,11 @@ export interface GroupPost {
   body: string;
   createdAt: string;
 }
-export type GroupPostResponse = { post: GroupPost } | ScreenedRefusal; // post
+export type GroupPostResponse = { post: GroupPost; waiting?: true } | ScreenedRefusal; // post
+// answer-post
+export interface GroupPostAnswerResponse {
+  state: "approved" | "declined";
+}
 // delete, report, block
 export interface GroupPostDoneResponse {
   ok: true;

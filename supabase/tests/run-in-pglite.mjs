@@ -64,6 +64,7 @@ const REPORTS = migrations.find((name) => name.includes("report_actions"));
 const BIBLE = migrations.find((name) => name.includes("bible_translations"));
 const SHORT = migrations.find((name) => name.includes("short_plans"));
 const MARKS = migrations.find((name) => name.includes("bible_marks"));
+const APPROVAL = migrations.find((name) => name.includes("group_post_approval"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 if (!read(`migrations/${BASELINE}`).endsWith(read("schema.sql"))) {
@@ -271,6 +272,7 @@ for (const model of SHARD === 1 ? MODELS : []) {
             (select count(*) from public.reading_groups)::int as reading_groups,
             (select count(*) from public.reading_group_members)::int as reading_group_members,
             (select count(*) from public.reading_group_posts)::int as reading_group_posts,
+            (select count(*) from public.reading_group_waiting_posts)::int as reading_group_waiting_posts,
             (select count(*) from public.reading_group_hearts)::int as reading_group_hearts,
             (select count(*) from public.reading_group_reports)::int as reading_group_reports,
             (select count(*) from public.user_blocks)::int as user_blocks,
@@ -1010,6 +1012,41 @@ if (process.argv.includes("--negative")) {
     ["a visitor may read the marks", "off", (sql) => sql + "\ngrant select on public.bible_marks to anon;", [187, 188], MARKS],
     ["the server may not read the marks", "off", dropLine("grant select, insert, update, delete on public.bible_marks to service_role;"), [188], MARKS],
     ["ON: the marks keep the API roles' default grants", "on", dropLine("revoke all on public.bible_marks from public, anon, authenticated;"), [187, 188], MARKS],
+    // A leader reads posts before the group does (prompt 50c, its own migration), checks 189 to 196.
+    ["a group begins with posts waiting for its leader", "off", (sql) => sql.replace("approve_posts boolean not null default false;", "approve_posts boolean not null default true;"), [189], APPROVAL],
+    ["a new leader keeps the switch", "off", (sql) => sql.replace("  new.approve_posts := false;\n", ""), [189], APPROVAL],
+    ["any change of a group turns the switch off", "off", (sql) => sql.replace("  before update of leader_id on public.reading_groups\n  for each row when (old.leader_id is distinct from new.leader_id)\n", "  before update on public.reading_groups\n  for each row\n"), [189], APPROVAL],
+    ["every member reads what waits", "off", (sql) => sql.replace("where g.id = group_id and g.leader_id = (select public.requesting_user_id()))\n        and not", "where g.id = group_id)\n        and not"), [190], APPROVAL],
+    ["the writer does not see their own post wait", "off", (sql) => sql.replace("    user_id = (select public.requesting_user_id())\n    or (declined_at is null", "    (declined_at is null"), [190, 191], APPROVAL],
+    ["a visitor may read what waits", "off", (sql) => sql + "\ngrant select on public.reading_group_waiting_posts to anon;", [190, 192], APPROVAL],
+    ["row level security off on what waits", "off", (sql) => sql.replace("alter table public.reading_group_waiting_posts enable row level security;", "alter table public.reading_group_waiting_posts disable row level security;"), [190, 191, 192], APPROVAL],
+    ["the leader goes on seeing what they declined", "off", (sql) => sql.replace("    or (declined_at is null\n        and created_at >", "    or (created_at >"), [191], APPROVAL],
+    ["what waits never ends for the leader", "off", (sql) => sql.replace("        and created_at > now() - interval '7 days'\n", ""), [191], APPROVAL],
+    ["what waits ends for the leader a day early", "off", (sql) => sql.replace("        and created_at > now() - interval '7 days'\n", "        and created_at > now() - interval '6 days'\n"), [191], APPROVAL],
+    ["a block does not hide what waits", "off", (sql) => sql.replace("\n        and not private.blocked_either_way(user_id)", ""), [191], APPROVAL],
+    ["a waiting post of any length", "off", (sql) => sql.replace("check (char_length(body) between 1 and 1000)", "check (true)"), [192], APPROVAL],
+    ["a waiting post on any day", "off", (sql) => sql.replace("check (day between 1 and 1460)", "check (true)"), [192], APPROVAL],
+    ["a reply to another day waits (no trigger)", "off", dropLine(/create trigger reading_group_waiting_posts_reply_check\s+before insert on public\.reading_group_waiting_posts\s+for each row execute function public\.reading_group_posts_reply_check\(\);/), [192], APPROVAL],
+    ["the app writes what waits", "off", (sql) => sql + "\ngrant insert on public.reading_group_waiting_posts to authenticated;\ncreate policy waiting_insert_any on public.reading_group_waiting_posts for insert to authenticated with check (true);", [192], APPROVAL],
+    ["the app deletes what waits", "off", (sql) => sql + "\ngrant delete on public.reading_group_waiting_posts to authenticated;", [192], APPROVAL],
+    ["the app answers what waits", "off", (sql) => sql + "\ngrant execute on function public.answer_waiting_post(text, uuid, boolean) to authenticated;", [192], APPROVAL],
+    ["ON: what waits keeps the API roles' default grants", "on", dropLine("revoke all on public.reading_group_waiting_posts from public, anon, authenticated;"), [192], APPROVAL],
+    ["ON: anyone may answer what waits by default", "on", dropLine("revoke all on function public.answer_waiting_post(text, uuid, boolean) from public, anon, authenticated;"), [192], APPROVAL],
+    ["the server may not write what waits", "off", dropLine("grant select, insert, update, delete on public.reading_group_waiting_posts to service_role;"), [193], APPROVAL],
+    ["approved and still waiting", "off", (sql) => sql.replace("  delete from public.reading_group_waiting_posts where id = p_post;\n  return 'approved';", "  return 'approved';"), [193], APPROVAL],
+    ["approved with the time it was written", "off", (sql) => sql.replace("(id, group_id, user_id, day, parent_id, body)\n    values (w.id, w.group_id, w.user_id, w.day, w.parent_id, w.body);", "(id, group_id, user_id, day, parent_id, body, created_at)\n    values (w.id, w.group_id, w.user_id, w.day, w.parent_id, w.body, w.created_at);"), [193], APPROVAL],
+    ["approved under another id", "off", (sql) => sql.replace("    values (w.id, w.group_id,", "    values (gen_random_uuid(), w.group_id,"), [193], APPROVAL],
+    ["a reply approved as a post of its own", "off", (sql) => sql.replace("w.day, w.parent_id, w.body);", "w.day, null, w.body);"), [193], APPROVAL],
+    ["a declined post is approved later", "off", (sql) => sql.replace("  if not found or w.declined_at is not null or w.created_at", "  if not found or w.created_at"), [193], APPROVAL],
+    ["anyone answers", "off", (sql) => sql.replace("where g.id = v_group and g.leader_id = p_leader for update;", "where g.id = v_group for update;"), [194], APPROVAL],
+    ["answered after 7 days", "off", (sql) => sql.replace(" or w.created_at <= now() - interval '7 days'\n", "\n"), [194], APPROVAL],
+    ["a leader answers a person they blocked", "off", (sql) => sql.replace("                 where (b.blocker_id = p_leader and b.blocked_id = w.user_id)\n                    or (", "                 where ("), [194], APPROVAL],
+    ["a leader answers a person who blocked them", "off", (sql) => sql.replace("\n                    or (b.blocker_id = w.user_id and b.blocked_id = p_leader)", ""), [194], APPROVAL],
+    ["a member who leaves leaves what waits behind", "off", (sql) => sql.replace("  delete from public.reading_group_waiting_posts where group_id = new.group_id and user_id = new.user_id;\n", ""), [195], APPROVAL],
+    ["one who leaves takes everyone's", "off", (sql) => sql.replace("where group_id = new.group_id and user_id = new.user_id;", "where group_id = new.group_id;"), [195], APPROVAL],
+    ["a deleted post leaves its replies waiting", "off", (sql) => sql.replace("parent_id   uuid        references public.reading_group_posts (id) on delete cascade,", "parent_id   uuid        references public.reading_group_posts (id) on delete set null,"), [195], APPROVAL],
+    ["what waits does not go with the account (no cascade)", "off", (sql) => sql.replace("references public.users_profile (id) on delete cascade,", "references public.users_profile (id),"), [196], APPROVAL],
+    ["what waits does not go with the group (no cascade)", "off", (sql) => sql.replace("references public.reading_groups (id) on delete cascade,", "references public.reading_groups (id),"), [196], APPROVAL],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],

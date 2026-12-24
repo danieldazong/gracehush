@@ -1837,6 +1837,35 @@ export const copy = {
       tooNew: "You can make a group discoverable once your account is a week old.",
       refused: "This group can’t be made discoverable.",
     },
+    // Prompt 50c: a leader may read posts before the group does. For the owner's approval, and the readers' (prompt 57's page).
+    // "Keep it in my journal" and "Delete" are the heavy sheet's and a post's own.
+    approval: {
+      // The group's menu, and what it asks before it turns the switch on or off.
+      turnOn: "Approve posts first",
+      turnOff: "Stop approving posts",
+      onTitle: "Read every post before the group does?",
+      onBody:
+        "New posts wait for your answer, for up to 7 days. GraceHush still checks every post first, and helps anyone who may be in danger.",
+      on: "Turn on",
+      notNow: "Not now",
+      offTitle: "Stop approving posts?",
+      offBody: "New posts show at once. The ones already waiting still need your answer.",
+      off: "Stop",
+      keepOn: "Keep it on",
+      // The leader's list, at the top of the Discussion.
+      waitingForYou: "Waiting for you",
+      replyTo: (name: string) => `Reply to ${name}`,
+      approve: "Approve",
+      decline: "Decline",
+      showAll: "Show all",
+      gone: "This post isn’t waiting anymore.",
+      // The writer's own post, at the end of its day.
+      waiting: "Waiting for your leader",
+      declined: "Your leader didn’t share this one. Only you can see it.",
+      unanswered: "No one answered in time, so this wasn’t shared. Only you can see it.",
+      // Under the composer, for every member but the leader.
+      composer: "Your leader reads posts before the group sees them.",
+    },
     // Prompt 50: Find a group, a found group's page, and the leader's requests in Members.
     find: {
       title: "Find a group",
@@ -1895,6 +1924,10 @@ export const copy = {
       clearSearch: "Clear search",
       welcome: (name: string) => `Welcome ${name}`,
       decline: (name: string) => `Decline ${name}`,
+      // Prompt 50c: the Discussion's tab with its number, and the two answers to a post that waits.
+      discussionWaiting: (n: number) => `Discussion, ${n} ${n === 1 ? "post" : "posts"} waiting for you`,
+      approvePost: (name: string) => `Approve the post by ${name}`,
+      declinePost: (name: string) => `Decline the post by ${name}`,
     },
   },
   // Profile & Settings (step 15). Row titles are Title Case as in the design, subtitles and dialog buttons are

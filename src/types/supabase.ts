@@ -675,8 +675,65 @@ export type Database = {
           },
         ]
       }
+      reading_group_waiting_posts: {
+        Row: {
+          body: string
+          created_at: string
+          day: number
+          declined_at: string | null
+          group_id: string
+          id: string
+          parent_id: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body: string
+          created_at?: string
+          day: number
+          declined_at?: string | null
+          group_id: string
+          id?: string
+          parent_id?: string | null
+          user_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          day?: number
+          declined_at?: string | null
+          group_id?: string
+          id?: string
+          parent_id?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reading_group_waiting_posts_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "reading_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_waiting_posts_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "reading_group_posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reading_group_waiting_posts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       reading_groups: {
         Row: {
+          approve_posts: boolean
           created_at: string
           delisted_at: string | null
           description: string | null
@@ -692,6 +749,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          approve_posts?: boolean
           created_at?: string
           delisted_at?: string | null
           description?: string | null
@@ -706,6 +764,7 @@ export type Database = {
           visibility?: string
         }
         Update: {
+          approve_posts?: boolean
           created_at?: string
           delisted_at?: string | null
           description?: string | null
@@ -1270,6 +1329,10 @@ export type Database = {
           p_today: string
           p_welcome: boolean
         }
+        Returns: string
+      }
+      answer_waiting_post: {
+        Args: { p_approve: boolean; p_leader: string; p_post: string }
         Returns: string
       }
       ask_reading_group: {

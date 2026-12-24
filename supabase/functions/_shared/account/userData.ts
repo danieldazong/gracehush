@@ -15,7 +15,8 @@ import { AppError } from "../errors.ts";
 // time: never the other person's id or name. Prompt 50: a group the person leads carries its description (no other group's),
 // and `groupRequests` holds the requests to join they sent, oldest first: the group's name, when and the answer (null while
 // waiting), never another person's name. Prompt 54: the plans they saved for later, oldest first. Prompt 52: the verses they
-// highlighted or saved, in the Bible's order, each as its place, its color and when it was saved.
+// highlighted or saved, in the Bible's order, each as its place, its color and when it was saved. Prompt 50c: a post that waits for
+// a group's leader, or that the leader did not share, is among the person's own posts, with a post's fields.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -42,6 +43,8 @@ export type UserData = {
 
 // How many groups one read names.
 const GROUP_PAGE_SIZE = 100;
+// A waiting post with a post's own columns (prompt 50c); whether it was declined is not said.
+const WAITING_POST_COLUMNS = "id, group_id, user_id, day, parent_id, body, created_at";
 
 // Every row of the person in one table, in pages of ROW_PAGE_SIZE, ordered by `order` (each column ascending), so no row is
 // read twice or skipped between pages. The default order fits the tables with a creation time and an id; a tick of a reading
@@ -102,6 +105,8 @@ async function readEncouragements(
   }
 }
 
+const timeOf = (moment: unknown): number => Date.parse(String(moment)) || 0;
+
 // A book's place in the Bible, 1 to 66; a book the list does not know comes after them all.
 const bookPlace = (id: unknown): number => bookById(String(id))?.order ?? BSB_BOOKS.length + 1;
 
@@ -123,7 +128,14 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
     "book, chapter, verse, color, saved_at",
   );
   const memberships = await readAll(admin, "reading_group_members", userId, ["joined_at", "group_id"]);
-  const posts = await readAll(admin, "reading_group_posts", userId);
+  // The posts that wait are read first: one the leader approves between the two reads is then in both, and is kept once.
+  const waiting = await readAll(admin, "reading_group_waiting_posts", userId, undefined, WAITING_POST_COLUMNS);
+  const shown = await readAll(admin, "reading_group_posts", userId);
+  const shownIds = new Set(shown.map((row) => row.id));
+  const held = waiting.filter((row) => !shownIds.has(row.id)).map((
+    { id, group_id, user_id, day, parent_id, body, created_at },
+  ): UserRow => ({ id, group_id, user_id, day, parent_id, body, created_at, hidden_at: null }));
+  const posts = [...shown, ...held].sort((a, b) => timeOf(a.created_at) - timeOf(b.created_at));
   const sent = await readEncouragements(admin, userId, "sender_id");
   const received = await readEncouragements(admin, userId, "recipient_id");
   const groups = new Map(
@@ -166,8 +178,7 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
       encouragementsByGroup.set(row.group_id, list);
     }
   }
-  const sentMs = (row: UserEncouragement) => Date.parse(String(row.sent_at)) || 0;
-  for (const list of encouragementsByGroup.values()) list.sort((a, b) => sentMs(a) - sentMs(b));
+  for (const list of encouragementsByGroup.values()) list.sort((a, b) => timeOf(a.sent_at) - timeOf(b.sent_at));
   return {
     profile: (profile as UserRow | null) ?? null,
     entries: entries.map((entry) => ({

@@ -24,6 +24,7 @@ import { GroupNotifySheet } from "@/components/groups/GroupNotifySheet";
 import { GroupPostCard, type PostWriter } from "@/components/groups/GroupPostCard";
 import { GroupReportSheet, type ReportTarget } from "@/components/groups/GroupReportSheet";
 import { MemberAvatar } from "@/components/groups/MemberAvatar";
+import { OwnWaitingCard, WaitingPostCard } from "@/components/groups/WaitingPostCard";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrayerMenuSheet } from "@/components/prayers/PrayerMenuSheet";
@@ -38,6 +39,8 @@ import {
   GROUP_ENCOURAGEMENT_SHOWN_MS,
   GROUP_NAME_MAX_LENGTH,
   GROUP_POST_MAX_LENGTH,
+  GROUP_WAITING_MS,
+  GROUP_WAITING_SHOWN,
   PRIVACY_POLICY_URL,
 } from "@/constants/app";
 import { copy } from "@/constants/copy";
@@ -45,10 +48,12 @@ import { calendarPlanById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import {
   answerJoinRequest,
+  answerPost,
   blockMember,
   changeGroup,
   deleteGroup,
   deletePost,
+  deleteWaitingPost,
   leaveGroup,
   newInviteCode,
   readJoinRequests,
@@ -58,7 +63,7 @@ import {
   type GroupOutcome,
 } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
-import { useDiscoverableOpen, useGroupSpace, useGroupThread } from "@/hooks/useReadingGroups";
+import { useDiscoverableOpen, useGroupSpace, useGroupThread, useWaitingPosts } from "@/hooks/useReadingGroups";
 import { listenToDay, usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { AiPermissionSheet } from "@/screens/journal/AiPermissionSheet";
@@ -66,7 +71,7 @@ import { openLegalPage, openSystemShare } from "@/services/externalLinks";
 import { allowGroupNotifications } from "@/services/pushRegistration";
 import { useGroupStore } from "@/store/groupStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { GroupJoinRequest, GroupMember, GroupThreadPost, HelpKind } from "@/types";
+import type { GroupJoinRequest, GroupMember, GroupThreadPost, GroupWaitingPost, HelpKind } from "@/types";
 import { formatCalendarDate } from "@/utils/format";
 import { inviteLink } from "@/utils/groupCode";
 import { cameRound, dayOn, dayTitle, isoDate, parseIsoDate } from "@/utils/planCalendar";
@@ -97,11 +102,15 @@ type MenuAction =
   | "remove"
   // Prompt 50, while groups anyone can find are open: the leader's listing, and a report of the group itself.
   | "listing"
-  | "reportGroup";
+  | "reportGroup"
+  // Prompt 50c: the leader's switch for reading posts before the group does.
+  | "approvalOn"
+  | "approvalOff";
 // Whose menu is open: the group's, a post's or a member's. Kept while the sheet slides away, so its choice still knows.
 type Menu =
   | { kind: "group" }
   | { kind: "post"; post: GroupThreadPost; writer: PostWriter }
+  | { kind: "waiting"; post: GroupWaitingPost; writer: PostWriter }
   | { kind: "member"; member: GroupMember };
 // What a confirmation asks before it is done.
 type Confirm =
@@ -111,6 +120,8 @@ type Confirm =
   | { kind: "handOver"; member: GroupMember }
   | { kind: "removeMember"; member: GroupMember }
   | { kind: "deletePost"; post: GroupThreadPost; own: boolean }
+  | { kind: "deleteWaiting"; post: GroupWaitingPost }
+  | { kind: "approval"; on: boolean }
   | { kind: "block"; userId: string; name: string };
 type NameEdit = "set-name" | "rename";
 // What waits for the AI permission: a post, or a name (both are screened by Google's AI).
@@ -184,14 +195,33 @@ const ITEMS: Record<MenuAction, PrayerMenuItem<MenuAction>> = {
     icon: { android: "flag", ios: "flag" },
     destructive: false,
   },
+  approvalOn: {
+    action: "approvalOn",
+    label: words.approval.turnOn,
+    icon: { android: "approval", ios: "checkmark.bubble" },
+    destructive: false,
+  },
+  approvalOff: {
+    action: "approvalOff",
+    label: words.approval.turnOff,
+    icon: { android: "approval", ios: "checkmark.bubble" },
+    destructive: false,
+  },
 };
 
 // The rows of a menu (Decisions 11, 12, 14): the group's (Invite, Sharing and notifications since prompt 48, Change my name in
 // groups, Leave the group, and the leader's Rename, New invitation code, Hand over and Delete the group); a post's (Report and
 // Block on another's post, Delete on one's own, Remove for the leader); a member's (Report and Block, and the leader's Hand over
 // and Remove). Prompt 50, while groups anyone can find are open: the leader's "Who can find this group", and every other
-// member's "Report this group" (a leader reporting their own group would only take it out of Find).
-function menuItems(menu: Menu, me: string | null, leader: boolean, discoverable: boolean): PrayerMenuItem<MenuAction>[] {
+// member's "Report this group" (a leader reporting their own group would only take it out of Find). Prompt 50c: the leader's
+// "Approve posts first" (or, while it is on, "Stop approving posts"), and Delete on one's own post that waits.
+function menuItems(
+  menu: Menu,
+  me: string | null,
+  leader: boolean,
+  discoverable: boolean,
+  approving: boolean,
+): PrayerMenuItem<MenuAction>[] {
   switch (menu.kind) {
     case "group": {
       return leader
@@ -202,6 +232,7 @@ function menuItems(menu: Menu, me: string | null, leader: boolean, discoverable:
             ITEMS.changeName,
             ITEMS.leave,
             ITEMS.rename,
+            approving ? ITEMS.approvalOff : ITEMS.approvalOn,
             ITEMS.newCode,
             ITEMS.handOver,
             ITEMS.deleteGroup,
@@ -211,6 +242,8 @@ function menuItems(menu: Menu, me: string | null, leader: boolean, discoverable:
     case "post":
       if (menu.post.userId === me) return [ITEMS.delete];
       return leader ? [ITEMS.report, ITEMS.block, ITEMS.remove] : [ITEMS.report, ITEMS.block];
+    case "waiting":
+      return [ITEMS.delete];
     case "member":
       return leader ? [ITEMS.report, ITEMS.block, ITEMS.handOver, ITEMS.remove] : [ITEMS.report, ITEMS.block];
   }
@@ -230,6 +263,10 @@ function confirmed(confirm: Confirm, groupId: string): Promise<GroupOutcome<unkn
       return changeGroup({ action: "remove", groupId, userId: confirm.member.userId });
     case "deletePost":
       return deletePost(confirm.post.id);
+    case "deleteWaiting":
+      return deleteWaitingPost(groupId, confirm.post.id);
+    case "approval":
+      return changeGroup({ action: "set-approval", groupId, on: confirm.on });
     case "block":
       return blockMember(groupId, confirm.userId);
   }
@@ -251,6 +288,11 @@ const NO_MEMBERS: GroupMember[] = [];
 // Prompt 50, while groups anyone can find are open: the leader's menu opens "Who can find this group" (the listing sheet), every
 // member's menu "Report this group", and the leader's Members shows "Asking to join" above the members (read when Members opens,
 // on a tapped request and on pull; held here alone), each request with Welcome and Decline.
+// Prompt 50c: the leader's menu turns on reading posts before the group does. The posts that wait stand at the top of their
+// Discussion, whatever day they are about, each with Approve and Decline, and the Discussion's tab carries their number; a member's
+// own that waits, or was not shared, stands at the end of its day, seen by nobody else; and while the switch is on every member but
+// the leader is told so under the composer. GraceHush's own checks come first and nothing about them changes here: a heavy post
+// still opens the private sheet alone, and the leader never learns of it.
 export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"ReadingGroup">) {
   const { groupId } = route.params;
   const { userId } = useAuth();
@@ -342,6 +384,18 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const currentDay = calendar?.current ?? null;
   const shownDay = currentDay === null ? null : pickedDay === null ? currentDay : Math.min(pickedDay, currentDay);
   const thread = useGroupThread(groupId, shownDay, segment === "discussion" && ready !== null);
+  // The posts that wait (prompt 50c): the leader's to answer, and one's own.
+  const approving = group?.approvePosts ?? false;
+  const waiting = useWaitingPosts(
+    groupId,
+    group === null ? null : `${group.leaderId}:${group.approvePosts}`,
+    segment === "discussion",
+  );
+  const [allWaiting, setAllWaiting] = useState(false);
+  const [answeringPost, setAnsweringPost] = useState<{ id: string; approve: boolean } | null>(null);
+  const stillWaits = (post: GroupWaitingPost) =>
+    post.declinedAt === null && now.getTime() - Date.parse(post.createdAt) < GROUP_WAITING_MS;
+  const forLeader = leader ? waiting.posts.filter(stillWaits) : [];
 
   // The member's journey on the group's plan: the one that runs, else the finished one.
   const groupJourney = useMemo(() => {
@@ -382,6 +436,14 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     return copy.reading.numbers.dayOf(day, plan?.totalDays ?? day);
   }
 
+  // The day a post that waits is about: "Day 12: Genesis 24" (its number alone until the plan's file is there).
+  function dayLine(day: number): string {
+    return fileState.status === "ready" ? words.group.dayReading(day, titleOf(day)) : titleOf(day);
+  }
+
+  // Whom a reply that waits answers: null for a post of its own, or when that post cannot be read.
+  const repliedTo = (post: GroupWaitingPost) => (post.parentUserId === null ? null : writerOf(post.parentUserId).name);
+
   function changeDay(day: number) {
     if (currentDay === null) return;
     setPickedDay(day >= currentDay ? null : Math.max(1, day));
@@ -411,6 +473,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     await Promise.all([
       reload(),
       segment === "discussion" ? thread.refresh() : Promise.resolve(),
+      waiting.refresh(),
       readsRequests ? readRequestsNow() : Promise.resolve(),
     ]);
     setPulling(false);
@@ -438,6 +501,34 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     setNotice(outcome.kind === "error" ? outcome.message : words.post.actionFailed);
   }
 
+  // The leader's yes or no to a post that waits (prompt 50c), one at a time. Approved, it joins its day as the newest. One that is not
+  // waiting any more (its writer deleted it or left, or it was answered on another phone) leaves the list, with the line that says so.
+  async function answerWaiting(post: GroupWaitingPost, approve: boolean) {
+    if (answeringPost !== null) return;
+    setAnsweringPost({ id: post.id, approve });
+    setNotice(null);
+    const outcome = await answerPost(groupId, post.id, approve);
+    setAnsweringPost(null);
+    if (outcome.kind === "ok") {
+      waiting.update((posts) => posts.filter((item) => item.id !== post.id));
+      if (approve && post.day === shownDay) void thread.refresh();
+      return;
+    }
+    if (outcome.kind === "error" && outcome.code === "NOT_FOUND") {
+      setNotice(words.approval.gone);
+      void waiting.refresh();
+      void thread.refresh();
+      void reload();
+      return;
+    }
+    setNotice(outcome.kind === "error" ? outcome.message : words.post.actionFailed);
+  }
+
+  // A post that was not shared, into a private New Entry (prompt 50c). It stays here until its writer deletes it.
+  function keepWaitingInJournal(post: GroupWaitingPost) {
+    navigation.navigate("NewEntry", { mode: "write", origin: "today", words: post.body, returnTo: "back" });
+  }
+
   // Send: the AI permission first (Decision 10), then the server screens the words before anything else (Decision 8).
   async function send(permitted = allowed) {
     const body = draft.trim();
@@ -455,6 +546,13 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       thread.update((posts) => [...posts.filter((post) => post.id !== sent.id), sent]);
       setDraft("");
       setReplyTo(null);
+    } else if (outcome.kind === "waiting") {
+      // It waits for the leader (prompt 50c), at the end of its day. A switch turned on meanwhile is read with the group again.
+      const { post } = outcome;
+      waiting.update((posts) => [...posts.filter((item) => item.id !== post.id), post]);
+      setDraft("");
+      setReplyTo(null);
+      if (!approving) void reload();
     } else if (outcome.kind === "heavy") {
       // The private sheet, and nothing else: no haptic, no sound, no event, no notice, no log line. The words stay.
       setHeavy({ helpKind: outcome.helpKind, words: body, from: "post" });
@@ -573,6 +671,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         return;
       case "delete":
         if (menu.kind === "post") ask({ kind: "deletePost", post: menu.post, own: true });
+        else if (menu.kind === "waiting") ask({ kind: "deleteWaiting", post: menu.post });
         return;
       case "remove":
         if (menu.kind === "post") ask({ kind: "deletePost", post: menu.post, own: false });
@@ -583,6 +682,10 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         return;
       case "reportGroup":
         openReport({ groupId, about: "group" });
+        return;
+      case "approvalOn":
+      case "approvalOff":
+        ask({ kind: "approval", on: action === "approvalOn" });
         return;
     }
   }
@@ -595,6 +698,13 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     setConfirmBusy(false);
     setConfirmOpen(false);
     if (outcome.kind !== "ok") {
+      // One's own post that waited is not there any more: the leader answered it meanwhile (prompt 50c).
+      if (asked.kind === "deleteWaiting" && outcome.kind === "error" && outcome.code === "NOT_FOUND") {
+        void waiting.refresh();
+        void thread.refresh();
+        setNotice(words.approval.gone);
+        return;
+      }
       // No longer in the group, or the member asked about is gone: the group reads again (a leave answers ok either way).
       if (outcome.kind === "error" && (outcome.code === "NOT_MEMBER" || outcome.code === "NOT_FOUND")) void reload();
       setNotice(outcome.kind === "error" ? outcome.message : words.post.actionFailed);
@@ -608,9 +718,13 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       case "deletePost":
         thread.update((posts) => posts.filter((post) => post.id !== asked.post.id && post.parentId !== asked.post.id));
         return;
+      case "deleteWaiting":
+        waiting.update((posts) => posts.filter((post) => post.id !== asked.post.id));
+        return;
       case "block":
         void reload();
         void thread.refresh();
+        void waiting.refresh();
         return;
       default:
         void reload();
@@ -663,6 +777,30 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           cancel: words.confirm.keep,
           destructive: true,
         };
+      case "deleteWaiting":
+        return {
+          title: words.confirm.deletePostTitle,
+          body: "",
+          label: words.confirm.deletePost,
+          cancel: words.confirm.keep,
+          destructive: true,
+        };
+      case "approval":
+        return confirm.on
+          ? {
+              title: words.approval.onTitle,
+              body: words.approval.onBody,
+              label: words.approval.on,
+              cancel: words.approval.notNow,
+              destructive: false,
+            }
+          : {
+              title: words.approval.offTitle,
+              body: words.approval.offBody,
+              label: words.approval.off,
+              cancel: words.approval.keepOn,
+              destructive: false,
+            };
       case "block":
         return {
           title: words.block.title(confirm.name),
@@ -739,6 +877,10 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     const begins = words.group.begins(formatCalendarDate(group.startsOn));
     const posts = thread.posts;
     const roots = (posts ?? []).filter((post) => post.parentId === null);
+    // One's own posts of the shown day that wait or were not shared. A leader's own from before they led stands in their list.
+    const ownWaiting = waiting.posts.filter(
+      (post) => post.userId === me && post.day === shownDay && !(leader && stillWaits(post)),
+    );
 
     let pane;
     if (segment === "today") {
@@ -772,8 +914,50 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           {dayHeading}
         </Text>
       );
+      const listed = allWaiting ? forLeader : forLeader.slice(0, GROUP_WAITING_SHOWN);
       pane = (
         <View className="gap-4">
+          {listed.length > 0 ? (
+            <View className="gap-2">
+              <Text accessibilityRole="header" className="eyebrow">
+                {words.approval.waitingForYou}
+              </Text>
+              <View className="card px-4 py-1">
+                {listed.map((post, index) => {
+                  const mine = answeringPost?.id === post.id ? (answeringPost.approve ? "approve" : "decline") : null;
+                  return (
+                    <View key={post.id}>
+                      {index > 0 ? <View className="divider" /> : null}
+                      <View className="py-3">
+                        <WaitingPostCard
+                          post={post}
+                          writer={writerOf(post.userId)}
+                          replyTo={repliedTo(post)}
+                          now={now}
+                          dayTitle={dayLine(post.day)}
+                          answering={mine}
+                          disabled={answeringPost !== null}
+                          onAnswer={(approve) => void answerWaiting(post, approve)}
+                        />
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+              {listed.length < forLeader.length ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={words.approval.showAll}
+                  onPress={() => setAllWaiting(true)}
+                  style={({ pressed }) => [styles.start, pressed && styles.pressed]}
+                >
+                  <View className="min-h-11 justify-center">
+                    <Text className="text-label-md text-plum">{words.approval.showAll}</Text>
+                  </View>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
           {!calendar.begun ? (
             <Text className="text-body text-mauve">{begins}</Text>
           ) : (
@@ -815,7 +999,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
               <Text className="text-body text-mauve">{canSend ? words.group.threadFailed : words.group.threadOffline}</Text>
             )
           ) : roots.length === 0 ? (
-            <Text className="text-body text-mauve">{words.group.empty}</Text>
+            ownWaiting.length > 0 ? null : <Text className="text-body text-mauve">{words.group.empty}</Text>
           ) : (
             roots.map((post) => (
               <GroupPostCard
@@ -830,6 +1014,21 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
               />
             ))
           )}
+          {ownWaiting.map((post) => {
+            const writer = writerOf(post.userId);
+            return (
+              <OwnWaitingCard
+                key={post.id}
+                post={post}
+                writer={writer}
+                replyTo={repliedTo(post)}
+                now={now}
+                state={post.declinedAt !== null ? "declined" : stillWaits(post) ? "waiting" : "unanswered"}
+                onKeep={() => keepWaitingInJournal(post)}
+                onMenu={() => openMenu({ kind: "waiting", post, writer })}
+              />
+            );
+          })}
         </View>
       );
     } else {
@@ -974,7 +1173,13 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           onChange={setSegment}
           items={[
             { value: "today", label: words.group.today },
-            { value: "discussion", label: words.group.discussion },
+            {
+              value: "discussion",
+              label: words.group.discussion,
+              ...(forLeader.length > 0
+                ? { count: forLeader.length, accessibilityLabel: words.a11y.discussionWaiting(forLeader.length) }
+                : {}),
+            },
             { value: "members", label: words.group.members },
           ]}
         />
@@ -990,7 +1195,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       ? null
       : menu.kind === "group"
         ? groupName
-        : menu.kind === "post"
+        : menu.kind === "post" || menu.kind === "waiting"
           ? menu.writer.name
           : menu.member.displayName;
   const nameInitial = nameEdit === "rename" ? groupName : (myRow?.displayName ?? "");
@@ -1055,6 +1260,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
                 replyName={replyTo === null ? null : writerOf(replyTo.userId).name}
                 onCancelReply={() => setReplyTo(null)}
                 sending={sending}
+                note={approving && !leader ? words.approval.composer : null}
                 onSend={() => void send()}
               />
             </>
@@ -1065,7 +1271,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       <PrayerMenuSheet
         visible={menuOpen}
         caption={menuCaption}
-        items={menu === null ? [] : menuItems(menu, me, leader, discoverableOpen)}
+        items={menu === null ? [] : menuItems(menu, me, leader, discoverableOpen, approving)}
         onPick={pick}
         onClose={() => setMenuOpen(false)}
       />
@@ -1192,12 +1398,14 @@ type GroupComposerProps = {
   replyName: string | null;
   onCancelReply: () => void;
   sending: boolean;
+  // A line under it: that the leader reads posts before the group does (prompt 50c).
+  note: string | null;
   onSend: () => void;
 };
 
 // The Discussion's composer, pinned under the thread and riding on the keyboard as the Conversation's does: a white pill and
 // one plum Send circle. While a reply is written it says whom it answers, with the way back to a new post.
-function GroupComposer({ value, onChange, replyName, onCancelReply, sending, onSend }: GroupComposerProps) {
+function GroupComposer({ value, onChange, replyName, onCancelReply, sending, note, onSend }: GroupComposerProps) {
   const disabled = sending || value.trim().length === 0;
   const placeholder = replyName === null ? words.group.composer : words.group.replyComposer(replyName);
   return (
@@ -1253,6 +1461,7 @@ function GroupComposer({ value, onChange, replyName, onCancelReply, sending, onS
           </Pressable>
         </View>
       </View>
+      {note !== null ? <Text className="px-1 pt-1 text-body-sm text-mauve">{note}</Text> : null}
     </View>
   );
 }

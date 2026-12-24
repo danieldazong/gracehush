@@ -15,7 +15,8 @@ import { isTrialReminderTap } from "@/utils/trialReminder";
 // A tapped group notification (prompt 48, pushed by the server) opens its group, a reply's on that day's Discussion and
 // encouragement's on Today, only when the group is one of the signed-in account's groups (the push registration says, once the
 // account's database is open); otherwise nothing opens. Prompt 50: a request to join opens the leader's group on Members, and a
-// welcome opens the group on Today once the account's groups were read again (the phone does not keep the group yet).
+// welcome opens the group on Today once the account's groups were read again (the phone does not keep the group yet). Prompt 50c: a
+// post that waits opens the leader's group on the Discussion.
 
 let tapUser: string | null = null; // the signed-in account's hash (database.ts userHash), set by the scheduler
 let pending: AffirmationTapData | null = null;
@@ -78,9 +79,10 @@ export function setReadingTapLookup(lookup: ((journeyId: string) => Promise<bool
 
 // A group notification's data, as the server makes it (supabase/functions/_shared/groups/push.ts): { kind: "group_reply",
 // groupId, day }, { kind: "group_encouragement", groupId }, and since prompt 50 { kind: "group_request", groupId } (to the
-// leader) and { kind: "group_welcome", groupId } (`fresh`: the account's groups are read again first). Anything else is not one.
+// leader) and { kind: "group_welcome", groupId } (`fresh`: the account's groups are read again first), and since prompt 50c
+// { kind: "group_waiting", groupId } (to the leader: the posts that wait stand at the top of the Discussion). Anything else is not one.
 type GroupTap =
-  | { groupId: string; section: "discussion"; day: number }
+  | { groupId: string; section: "discussion"; day?: number }
   | { groupId: string; section: "today" }
   | { groupId: string; section: "today"; fresh: true }
   | { groupId: string; section: "members" };
@@ -92,6 +94,7 @@ export function readGroupTap(data: unknown): GroupTap | null {
   if (kind === "group_encouragement") return { groupId, section: "today" };
   if (kind === "group_welcome") return { groupId, section: "today", fresh: true };
   if (kind === "group_request") return { groupId, section: "members" };
+  if (kind === "group_waiting") return { groupId, section: "discussion" };
   if (kind !== "group_reply" || typeof day !== "number" || !Number.isInteger(day) || day < 1) return null;
   return { groupId, section: "discussion", day };
 }

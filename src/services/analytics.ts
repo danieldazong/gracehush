@@ -30,10 +30,10 @@ let started = false;
 // The route the last state change showed, tracked or not, so a return to the same tab after Reflection counts again.
 let lastRoute: { name: string; key: string } | null = null;
 // Prompt 54, the quiet stretch: a heavy group post or name is never published, and its private sheet can keep the words in the
-// person's own journal. That is the one way New Entry opens with `words`, so a group's screen followed by New Entry would say
-// what happened. From that moment nothing is sent, no screen and no event, the SDK's own included, until the person is back on
-// the screen they came from (whose key this holds; it is not counted again) or on a tab (counted as usual). It hangs on `words`
-// and never on a list of screens.
+// person's own journal: New Entry opens with `words` then, so a group's screen followed by New Entry would say what happened. (A
+// post the group's leader did not share offers the same way, prompt 50c, and is as quiet.) From that moment nothing is sent, no
+// screen and no event, the SDK's own included, until the person is back on the screen they came from (whose key this holds; it is
+// not counted again) or on a tab (counted as usual). It hangs on `words` and never on a list of screens.
 let quietFrom: string | null = null;
 // The entries saved from there, by the id this phone gave them: whatever the server answers about one, and whenever, nothing is
 // sent. Held in memory, and forgotten at sign-out.
@@ -127,7 +127,7 @@ export function track<N extends AnalyticsEventName>(name: N, props: AnalyticsPro
   client.capture(name, properties);
 }
 
-// New Entry gives the id of an entry whose words came from a group's private sheet, before it saves it.
+// New Entry gives the id of an entry whose words came from a group (`words`), before it saves it.
 export function keepOutOfAnalytics(clientEntryId: string): void {
   keptOut.add(clientEntryId);
 }

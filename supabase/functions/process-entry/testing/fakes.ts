@@ -278,7 +278,11 @@ const COLUMNS: Record<string, string[]> = {
     "last_post_at",
     // Prompt 50b (supabase/migrations/20261220180000_report_actions.sql): set when three people reported the group itself.
     "delisted_at",
+    // Prompt 50c (supabase/migrations/20261224180000_group_post_approval.sql): the leader reads posts before the group does.
+    "approve_posts",
   ],
+  // Prompt 50c: the posts that wait for a leader's answer.
+  reading_group_waiting_posts: ["id", "group_id", "user_id", "day", "parent_id", "body", "created_at", "declined_at"],
   // Prompt 50: a person's request to join a group, the server's alone.
   reading_group_requests: [
     "id",
@@ -545,6 +549,9 @@ export type World = {
   // Prompt 50: requests to join a group (written by ask_reading_group, answer_reading_group_request and
   // set_reading_group_listing, served as PostgREST serves an RPC, with the migration's rules: discoverRpc below).
   groupRequests: Row[];
+  // Prompt 50c: the posts that wait for a leader (written by group-post, answered by answer_waiting_post, served as PostgREST
+  // serves an RPC, with the migration's rules: waitingRpc below).
+  groupWaiting: Row[];
   // Expo's push service (prompt 48): POST /--/api/v2/push/send takes at most 100 messages and answers one ticket each, in order:
   // an error ticket with DeviceNotRegistered for a token in expoUnregistered, otherwise an ok ticket with a new id (each message
   // is kept in expoSent with its ticket's id). POST /--/api/v2/push/getReceipts answers, for at most 1,000 ids, the receipts in
@@ -805,6 +812,7 @@ const GROUP_TABLES = new Set([
   "group_encouragements",
   "push_tokens",
   "reading_group_requests",
+  "reading_group_waiting_posts",
 ]);
 const ENCOURAGEMENT_KEYS = ["keep_going", "praying", "together"];
 // Prompt 50: a group's listing, a request's answer, and the days and caps the migration holds.
@@ -929,14 +937,16 @@ function checkGroups(
       fail("23505", "reading_group_members_pkey");
     }
   }
-  if (table === "reading_group_posts") {
+  // Prompt 50c: a post that waits meets a post's checks, and a reply its rule (the same trigger).
+  if (table === "reading_group_posts" || table === "reading_group_waiting_posts") {
+    const stored = table === "reading_group_posts" ? world.groupPosts : world.groupWaiting;
     if (typeof row.day !== "number" || !Number.isInteger(row.day) || row.day < 1 || row.day > 1460) {
-      fail("23514", "reading_group_posts_day_check");
+      fail("23514", `${table}_day_check`);
     }
-    if (!text(row.body, 1, 1000)) fail("23514", "reading_group_posts_body_check");
-    if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", "reading_group_posts_group_id_fkey");
-    if (!isUser(row.user_id)) fail("23503", "reading_group_posts_user_id_fkey");
-    if (inserting && world.groupPosts.some((other) => other.id === row.id)) fail("23505", "reading_group_posts_pkey");
+    if (!text(row.body, 1, 1000)) fail("23514", `${table}_body_check`);
+    if (!world.groups.some((group) => group.id === row.group_id)) fail("23503", `${table}_group_id_fkey`);
+    if (!isUser(row.user_id)) fail("23503", `${table}_user_id_fkey`);
+    if (inserting && stored.some((other) => other.id === row.id)) fail("23505", `${table}_pkey`);
     if ((row.parent_id ?? null) !== null) {
       const parent = world.groupPosts.find((other) => other.id === row.parent_id);
       if (!parent) fail("23503", "reading_group_posts_parent_id_fkey");
@@ -1028,7 +1038,8 @@ function checkGroups(
   }
 }
 
-// What goes with deleted posts (each foreign key's on delete cascade): their hearts, their replies, and the reports of them.
+// What goes with deleted posts (each foreign key's on delete cascade): their hearts, their replies, the reports of them, and the
+// replies that wait for a leader (prompt 50c).
 function dropGroupPosts(world: World, posts: Row[]): void {
   const replies = world.groupPosts.filter((row) => posts.some((post) => post.id === row.parent_id));
   const gone = new Set([...posts, ...replies].map((row) => row.id));
@@ -1036,6 +1047,7 @@ function dropGroupPosts(world: World, posts: Row[]): void {
   keep(world.groupPosts, (row) => !gone.has(row.id));
   keep(world.groupHearts, (row) => !gone.has(row.post_id));
   keep(world.groupReports, (row) => !gone.has(row.post_id));
+  keep(world.groupWaiting, (row) => !gone.has(row.parent_id));
 }
 
 // What goes with deleted groups: their members, posts and reports; a journey that read with one keeps reading alone (its
@@ -1048,8 +1060,9 @@ function dropGroups(world: World, groups: Row[]): void {
   keep(world.encouragements, (row) => !gone.has(row.group_id));
   dropGroupPosts(world, world.groupPosts.filter((row) => gone.has(row.group_id)));
   keep(world.groupReports, (row) => !gone.has(row.group_id));
-  // Prompt 50: its requests to join.
+  // Prompt 50: its requests to join; prompt 50c: the posts that wait.
   keep(world.groupRequests, (row) => !gone.has(row.group_id));
+  keep(world.groupWaiting, (row) => !gone.has(row.group_id));
   for (const journey of world.journeys) if (gone.has(journey.group_id)) journey.group_id = null;
 }
 
@@ -1080,6 +1093,9 @@ function leaveGroup(world: World, userId: unknown, groupId: unknown, stop: boole
   // Prompt 48's trigger: a former member keeps no fact.
   member.finished_on = null;
   member.days_read = null;
+  // Prompt 50c's trigger: the posts that wait go with them.
+  const waiting = world.groupWaiting.filter((row) => row.group_id !== groupId || row.user_id !== userId);
+  world.groupWaiting.splice(0, world.groupWaiting.length, ...waiting);
   if (stop) {
     const open = world.journeys.filter((row) =>
       row.user_id === userId && row.group_id === groupId && (row.finished_at ?? null) === null
@@ -1106,6 +1122,8 @@ function leaveGroup(world: World, userId: unknown, groupId: unknown, stop: boole
       return "deleted";
     }
     group.leader_id = next.user_id;
+    // Prompt 50c's trigger: a new leader decides anew.
+    group.approve_posts = false;
   }
   return "ok";
 }
@@ -1282,6 +1300,8 @@ export const GROUP_LISTING_DEFAULTS = {
   last_post_at: null,
   // Prompt 50b: not delisted.
   delisted_at: null,
+  // Prompt 50c: posts show at once.
+  approve_posts: false,
 };
 
 // The migration's join_reading_group (prompt 47, with prompt 50's two caps: 50 current members in a private group, 200 in a
@@ -1684,6 +1704,46 @@ function reportRpc(world: World, request: Recorded): Response {
   return jsonResponse(200, said);
 }
 
+// Prompt 50c's answer_waiting_post, as PostgREST serves an RPC: 'approved' (the post joins its day under its own id, with the time
+// of the approval), 'declined', or 'gone' (nothing waits, it was declined, 7 days are over, not this leader's group, a block).
+function waitingRpc(world: World, request: Recorded): Response {
+  if (request.method !== "POST") throw new PgError(405, "PGRST105", "method not allowed");
+  const args = (request.json ?? {}) as Row;
+  world.rpcCalls.push({ name: "answer_waiting_post", args: { ...args } });
+  if (world.fail.groupRpc > 0) {
+    world.fail.groupRpc -= 1;
+    throw new PgError(500, "XX000", "answer_waiting_post failed");
+  }
+  const { p_leader: leader, p_post: postId, p_approve: approve } = args;
+  if (typeof leader !== "string" || typeof postId !== "string" || typeof approve !== "boolean") {
+    throw new PgError(400, "22023", "leader, post and answer are required");
+  }
+  const row = world.groupWaiting.find((candidate) => candidate.id === postId);
+  const led = row !== undefined &&
+    world.groups.some((group) => group.id === row.group_id && group.leader_id === leader);
+  const over = row !== undefined && Date.parse(String(row.created_at)) <= Date.now() - 7 * DAY_MS;
+  const blocked = row !== undefined &&
+    world.userBlocks.some((block) =>
+      (block.blocker_id === leader && block.blocked_id === row.user_id) ||
+      (block.blocker_id === row.user_id && block.blocked_id === leader)
+    );
+  if (row === undefined || !led || over || blocked || (row.declined_at ?? null) !== null) {
+    return jsonResponse(200, "gone");
+  }
+  if (!approve) {
+    row.declined_at = world.now();
+    return jsonResponse(200, "declined");
+  }
+  const { id, group_id, user_id, day, parent_id, body } = row;
+  const post: Row = { id, group_id, user_id, day, parent_id, body, created_at: world.now(), hidden_at: null };
+  check("reading_group_posts", post, world);
+  world.groupPosts.push(post);
+  world.groupWaiting.splice(world.groupWaiting.indexOf(row), 1);
+  const group = world.groups.find((candidate) => candidate.id === group_id);
+  if (group && String(group.last_post_at ?? "") < String(post.created_at)) group.last_post_at = post.created_at;
+  return jsonResponse(200, "approved");
+}
+
 // Prompt 50's five functions, as PostgREST serves an RPC: one word each, and find_reading_groups its rows.
 function discoverRpc(world: World, name: string, request: Recorded): Response {
   if (request.method !== "POST") throw new PgError(405, "PGRST105", "method not allowed");
@@ -1969,6 +2029,8 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.pushTokens
     : table === "reading_group_requests"
     ? world.groupRequests
+    : table === "reading_group_waiting_posts"
+    ? world.groupWaiting
     : world.affirmations;
   const filters = filtersOf(request.url);
   const wants = prefer(request);
@@ -2094,6 +2156,8 @@ function rest(world: World, table: string, request: Recorded): Response {
         row = { platform: "ios", updated_at: now, last_ticket_id: null, last_ticket_at: null, ...record };
       } else if (table === "reading_group_posts") {
         row = { id: crypto.randomUUID(), parent_id: null, created_at: now, hidden_at: null, ...record };
+      } else if (table === "reading_group_waiting_posts") {
+        row = { id: crypto.randomUUID(), parent_id: null, created_at: now, declined_at: null, ...record };
       } else if (table === "reading_group_hearts" || table === "user_blocks") {
         row = { created_at: now, ...record };
       } else if (table === "reading_group_reports") {
@@ -2176,7 +2240,13 @@ function rest(world: World, table: string, request: Recorded): Response {
     unknownColumns(request.json as Row);
     const targets = rows.filter((row) => matches(row, filters));
     const stamp = table.startsWith("scholar_") || GROUP_TABLES.has(table) ? {} : { updated_at: world.now() };
-    const updated = targets.map((row) => ({ ...row, ...(request.json as Row), ...stamp }));
+    const updated: Row[] = targets.map((row) => ({ ...row, ...(request.json as Row), ...stamp }));
+    // Prompt 50c's trigger: a new leader decides anew.
+    if (table === "reading_groups") {
+      updated.forEach((next, index) => {
+        if (next.leader_id !== targets[index].leader_id) next.approve_posts = false;
+      });
+    }
     for (const next of updated) check(table, next, world, false);
     targets.forEach((row, index) => Object.assign(row, updated[index]));
     return representation ? jsonResponse(200, updated.map((row) => ({ ...row }))) : new Response(null, { status: 204 });
@@ -2255,8 +2325,9 @@ function rest(world: World, table: string, request: Recorded): Response {
       // Prompt 48: encouragements sent or received, and the account's push tokens.
       keep(world.encouragements, (row) => !gone.has(row.sender_id) && !gone.has(row.recipient_id));
       keep(world.pushTokens, (row) => !gone.has(row.user_id));
-      // Prompt 50: the requests to join they sent.
+      // Prompt 50: the requests to join they sent; prompt 50c: their posts that wait.
       keep(world.groupRequests, (row) => !gone.has(row.user_id));
+      keep(world.groupWaiting, (row) => !gone.has(row.user_id));
     }
     // Like PostgREST: the deleted rows come back when the request asks for them.
     return representation ? jsonResponse(200, removed.map((row) => ({ ...row }))) : new Response(null, { status: 204 });
@@ -2999,6 +3070,7 @@ export function installWorld(): World {
     encouragements: [],
     pushTokens: [],
     groupRequests: [],
+    groupWaiting: [],
     expoCalls: [],
     expoQueue: [],
     expoSent: [],
@@ -3238,6 +3310,7 @@ export function installWorld(): World {
             .exec(url.pathname);
         if (discoverCall) return discoverRpc(world, discoverCall[1], recorded);
         if (url.pathname === "/rest/v1/rpc/report_in_group") return reportRpc(world, recorded);
+        if (url.pathname === "/rest/v1/rpc/answer_waiting_post") return waitingRpc(world, recorded);
         if (url.pathname.startsWith("/rest/v1/")) {
           const table = url.pathname.slice("/rest/v1/".length);
           const slow = world.slowInsert;
@@ -3499,6 +3572,8 @@ export function unscopedRequests(world: World, userId: string): string[] {
       "reading_group_hearts",
       // Prompt 50: the requests to join they sent.
       "reading_group_requests",
+      // Prompt 50c: their posts that wait for a leader.
+      "reading_group_waiting_posts",
       // Prompt 52: the verses they highlighted or saved.
       "bible_marks",
     ];

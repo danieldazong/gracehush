@@ -52,7 +52,8 @@ export type RootStackParamList = {
   // where the person lands again; with `editId`, the saved entry it edits (its entry id). Without `origin` it is New Reflection.
   // `title` (prompt 45, "Write about this reading"; prompt 51, "Write about this verse") fills the name field, and `returnTo:
   // "back"` sends Save back to the screen that opened New Entry in place of the tab. `words` (prompt 47, a heavy group post's
-  // "Keep it in my journal") fills the text box; New Entry's own path screens them again.
+  // "Keep it in my journal"; prompt 50c, a post the group's leader did not share) fills the text box; New Entry's own path
+  // screens them again.
   NewEntry: {
     mode: "speak" | "write";
     resend?: string;

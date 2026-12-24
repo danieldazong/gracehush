@@ -715,7 +715,7 @@ async function groupChecks() {
     setOnline(w, true);
     const opened = await g.openGroup(GROUP);
     assert.equal(opened.kind, "ready");
-    assert.deepEqual(opened.group, { id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", leaderId: "user_a", inviteCode: CODE });
+    assert.deepEqual(opened.group, { id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", leaderId: "user_a", inviteCode: CODE, approvePosts: false });
     assert.deepEqual(
       opened.members.map((member) => [member.userId, member.displayName, member.leftAt]),
       [
