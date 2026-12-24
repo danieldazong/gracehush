@@ -2,7 +2,9 @@ import { timing } from "../process-entry/gemini.ts";
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import { installWorld, post, type World } from "../process-entry/testing/fakes.ts";
 import type { GroupPost, GroupPostError, GroupPostRequest } from "../process-entry/contracts.ts";
+import { groupTiming } from "../_shared/groups/constants.ts";
 import { blankLogLine } from "../_shared/log.ts";
+import { screenTiming } from "../_shared/safety/screen.ts";
 import {
   ageAccount,
   hoursAgo,
@@ -123,6 +125,34 @@ Deno.test(
     assertEquals(await failure(response), "AI_UNAVAILABLE");
     assertEquals([mine(world).length, world.kindnessCalls.length], [0, 0]);
     assertEquals(lastLog(world).screen, "failed");
+  }),
+);
+
+// 2026-12-24 (the owner's yes): a person waits at the composer, so a model that does not answer hands over to the next attempt after 8
+// seconds, not 20. An entry's screening keeps its own time, and no answer at all still publishes nothing (the test above).
+Deno.test(
+  "post: a check whose model never answers is asked again after the groups' own 8 seconds, and the post is saved",
+  flow(async (world, group) => {
+    assertEquals([groupTiming.screenAttemptMs, groupTiming.kindnessAttemptMs], [8_000, 8_000]);
+    assertEquals(screenTiming.attemptTimeoutMs, 20_000, "an entry's own");
+    const saved = { ...groupTiming };
+    Object.assign(groupTiming, { screenAttemptMs: 30, kindnessAttemptMs: 30 });
+    try {
+      world.screenQueue.push({ kind: "hang" });
+      world.kindnessQueue.push({ kind: "hang" });
+      const started = Date.now();
+      const response = await send(world, share(group, "Some words."));
+      assertEquals([response.status, mine(world).length], [200, 1]);
+      assertEquals(world.callOrder, ["screening", "screening", "kindness", "kindness"]);
+      assert(Date.now() - started < 5_000, "neither check waited 20 seconds");
+      assertEquals([lastLog(world).screen, lastLog(world).kindness, lastLog(world).screenAttempts], [
+        "clear",
+        "clear",
+        2,
+      ]);
+    } finally {
+      Object.assign(groupTiming, saved);
+    }
   }),
 );
 

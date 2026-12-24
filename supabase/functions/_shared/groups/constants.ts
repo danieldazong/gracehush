@@ -63,8 +63,14 @@ export const INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const INVITE_LENGTH = 8;
 
 // A request ends within requestMs (the app waits 90 s): the screening has its own 60 s (screenTiming), and the kindness check
-// two attempts of 20 s at most, within what is left.
-export const groupTiming = { requestMs: 80_000, kindnessAttemptMs: 20_000, kindnessAttempts: 2 };
+// two attempts at most, within what is left. One attempt of either ends after 8 s, not an entry's 20 (2026-12-24): a person waits at
+// the composer, and a model that does not answer hands over to the second one sooner. No answer at all still publishes nothing.
+export const groupTiming = {
+  requestMs: 80_000,
+  screenAttemptMs: 8_000,
+  kindnessAttemptMs: 8_000,
+  kindnessAttempts: 2,
+};
 
 // The server's switch (Decision 16): READING_GROUPS_ENABLED, exactly "true". Anything else, or nothing, is off, and every
 // action but `status` (and `leave`, so a plan read with a group can always be stopped) answers GROUPS_OFF.

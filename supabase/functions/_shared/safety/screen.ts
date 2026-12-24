@@ -43,6 +43,8 @@ export type ScreenConfig = {
   thinkingLevel: string;
   // Date.now() at which the last attempt must have ended: the request's start plus screenTiming.deadlineMs.
   deadlineAt: number;
+  // How long one attempt may take, in place of screenTiming.attemptTimeoutMs (a group's words: _shared/groups/constants.ts).
+  attemptTimeoutMs?: number;
   stats: GeminiStats;
 };
 
@@ -171,7 +173,7 @@ export async function askModel(input: ScreenInput, config: ScreenConfig): Promis
       schema: buildScreenSchema(),
       deadlineAt: config.deadlineAt,
       validate: (text) => parseScreening(text, input.kind),
-      attemptTimeoutMs: screenTiming.attemptTimeoutMs,
+      attemptTimeoutMs: config.attemptTimeoutMs ?? screenTiming.attemptTimeoutMs,
       safetySettings: SCREEN_SAFETY_SETTINGS,
     }, config.stats);
     return { kind: "verdict", verdict };

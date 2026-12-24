@@ -97,6 +97,7 @@ async function judge(text: string, stats: GeminiStats): Promise<Outcome> {
       fallbackModel: config.fallbackModel,
       thinkingLevel: config.thinkingLevel,
       deadlineAt: Math.min(requestDeadline, startedAt + screenTiming.deadlineMs),
+      attemptTimeoutMs: groupTiming.screenAttemptMs,
       stats,
     });
     if (screened.status === "crisis") return { kind: "heavy", source: screened.source, help: screened.help };

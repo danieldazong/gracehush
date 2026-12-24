@@ -142,9 +142,10 @@ export function serverDay(): number {
 // ---- the two checks of a group's words ---------------------------------------------------------------------------------
 export type Heavy = { heavy: true; helpKind: HelpKind };
 
-// The screening, exactly as process-entry runs it: the entry's model, fallback and thinking level, screenTiming, and a deadline
-// that is the earlier of the request's and the screening's own. A heavy result (a phrase, the model's "crisis", "uncertain" or a
-// blocked request) answers heavy; a screening that gives no answer is AI_UNAVAILABLE. null: the words are clear.
+// The screening, as process-entry runs it: the entry's model, fallback and thinking level, the groups' own time for one attempt
+// (groupTiming.screenAttemptMs), and a deadline that is the earlier of the request's and the screening's own. A heavy result (a
+// phrase, the model's "crisis", "uncertain" or a blocked request) answers heavy; a screening that gives no answer is
+// AI_UNAVAILABLE. null: the words are clear.
 export async function screenWords(context: GroupContext, config: ScreeningConfig, text: string): Promise<Heavy | null> {
   const before = context.stats.attempts;
   const started = Date.now();
@@ -156,6 +157,7 @@ export async function screenWords(context: GroupContext, config: ScreeningConfig
       fallbackModel: config.fallbackModel,
       thinkingLevel: config.thinkingLevel,
       deadlineAt: Math.min(context.deadlineAt, context.startedAt + screenTiming.deadlineMs),
+      attemptTimeoutMs: groupTiming.screenAttemptMs,
       stats: context.stats,
     });
   } finally {

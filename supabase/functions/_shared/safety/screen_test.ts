@@ -575,6 +575,17 @@ Deno.test(
   }),
 );
 
+// The groups' posts and names give their own (prompt 50c's walk-through, 2026-12-24): a person waits for the answer there.
+Deno.test(
+  "screenEntry: a caller's own attempt limit is used in place of the screening's, and the next attempt answers",
+  withWorld([{ kind: "hang" }, geminiOk(screenOutput())], async (world) => {
+    const started = Date.now();
+    const result = await screenEntry(text, config({ attemptTimeoutMs: 30 }));
+    assertEquals([result.status, world.screenCalls.length], ["clear", 2]);
+    assert(Date.now() - started < 5_000, "ended by the caller's limit, not the screening's 20 s");
+  }),
+);
+
 Deno.test(
   "askModel: sends the settings, the key in a header and the screening model, never stored",
   withWorld([geminiOk(screenOutput())], async (world) => {
