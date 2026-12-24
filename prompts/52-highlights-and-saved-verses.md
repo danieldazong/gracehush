@@ -7,10 +7,7 @@ The third of the nine prompts from the Bible.com comparison, in the owner's orde
 - a verse, or several in a row, can be shared as a painted picture;
 - nothing anyone marks is ever counted, or shown to anyone else.
 
-Status: built 2026-12-24, on development and walked through the same day, B0 to B8 PASS (its entries in `docs/build-log.md` say what was decided on the way); drafted 2026-12-21, reviewed 2026-12-23. It waits on:
-- the owner's part A of "What you do yourself", then the walk-through;
-- the owner's look at the four colors on the iPhone (Decision 6), at B1 of the walk-through: the build uses these four until then;
-- the owner's yes to the copy (step 8) and to the privacy policy's words (step 9), before the 1.6 build.
+Status: built 2026-12-24, on development and walked through the same day, B0 to B8 PASS (its entries in `docs/build-log.md` say what was decided on the way); drafted 2026-12-21, reviewed 2026-12-23. The owner kept the four colors (Decision 6) and approved the copy (step 8) and the privacy policy's words (step 9) the same day. Production waits for the 1.6 release.
 
 ## What is there today
 

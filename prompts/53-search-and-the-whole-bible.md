@@ -4,10 +4,14 @@ Read AGENTS.md first and follow it strictly.
 
 The fourth of the nine prompts from the Bible.com comparison, in the owner's order 51, 54, 52, 53 (the frame of the Bible tab is in prompt 51, "The Bible tab through 1.8", item 2). On Bible.com a person types a word or a reference and finds it at once, and can keep a version to read offline. GraceHush reads a chapter from its server and keeps the 300 read last, so it cannot search, and a chapter never opened does not open offline. This prompt keeps the whole Bible on the phone, in the person's translation, from the same book files the server reads, and adds a search that runs on the phone.
 
-Status: drafted 2026-12-21; reviewed 2026-12-23 against the app as prompts 43b and 51 and the text repairs left it. It builds on 54 (the plan catalog, `useOpenPlan`) and 52 (`BibleMarks`): implement both first. Where the rest stands:
-- the quiet help line in the search (Decision 9): the owner's yes, 2026-12-23;
-- the copy (step 7) and the privacy policy's words (step 8): the owner's yes, before the 1.6 build;
-- the deploy of `read-bible` on development, and the walk-through: the owner's, after the implementation.
+Status: built 2026-12-24, on development and walked through the same day, B0 to B7 PASS (its entries in `docs/build-log.md` say what was decided on the way); drafted 2026-12-21, reviewed 2026-12-23. The quiet help line in the search (Decision 9) has the owner's yes of 2026-12-23, and the copy (step 7, with the changes below) and the privacy policy's words (step 8) that of 2026-12-24. Production waits for the 1.6 release.
+
+**Changed on the owner's word at B1 of the walk-through (2026-12-24); where the text below differs, this wins.** The first download was too slow beside Bible.com's search, and a recorder of the test's own had stopped it for four minutes.
+- **Earlier** (Decision 4): the whole Bible comes when the Bible tab opens, not only when Search does. The privacy policy's sentence (step 8) begins "When you open the Bible tab, the whole Bible in your translation is downloaded to your phone…".
+- **Faster** (Decision 4, step 4): 33 books at a time, not six: 2 seconds for all 66 on the owner's iPhone where six at a time took 13. Psalms and the New Testament come first. The missing ones are asked for in four rounds at most, and 15 seconds without a word from the server end a round, in place of 20 seconds a book.
+- **From what is there** (step 6): while it comes, the search answers from the books that have arrived, under the progress.
+- **Never stuck:** no "0%"; and a session token is waited for ten seconds, for every request of the app (Clerk itself asks again for 162).
+- **The words** (step 7): `offline` "Connect to the internet to search the whole Bible."; `failed` "We couldn’t get the whole Bible ready."; before the first book `progress` is "Getting the Bible ready…".
 
 ## What is there today
 
