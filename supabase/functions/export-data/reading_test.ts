@@ -39,6 +39,7 @@ const data: UserData = {
   conversations: [],
   readingGroups: [],
   groupRequests: [],
+  bibleMarks: [],
   planBookmarks: [],
   readingPlans: [
     journey({ ticks: [tick(73, 0), tick(73, 1), tick(74, 0)] }),
@@ -55,7 +56,7 @@ const data: UserData = {
 
 Deno.test("json: a reading plan is every column but user_id, with its ticks as day, position and time", () => {
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
-  assertEquals(json.schemaVersion, 9);
+  assertEquals(json.schemaVersion, 10);
   assertEquals(json.readingPlans.length, 2);
   assertEquals(Object.keys(json.readingPlans[0]), [
     "plan",

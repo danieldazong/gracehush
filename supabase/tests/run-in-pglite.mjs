@@ -10,7 +10,9 @@
 //   npm install @electric-sql/pglite@0.5.11            (run in the scratch folder)
 //   PGLITE=<scratch>/node_modules/@electric-sql/pglite/dist/index.js node supabase/tests/run-in-pglite.mjs
 //   add --negative to also run deliberately broken variants and prove that the tests catch them
-//   (--negative --only=<text>: only the variants whose label or migration name contains the text).
+//   (--negative --only=<text>: only the variants whose label or migration name contains the text;
+//   --negative --shard=2/3: the second third of them, and the first shard also runs everything else, so the whole list can run
+//   as several processes side by side: about 500 MB of memory each).
 //
 // Exit code 0 only when every check passes (and, with --negative, when every broken variant is caught).
 
@@ -24,9 +26,12 @@ if (!entry) {
   process.exit(2);
 }
 const { PGlite } = await import(pathToFileURL(path.resolve(entry)).href);
+const option = (name, otherwise) => process.argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? otherwise;
+const [SHARD, SHARDS] = option("--shard", "1/1").split("/").map(Number);
 
 const supabaseDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const read = (relative) => fs.readFileSync(path.join(supabaseDir, relative), "utf8");
+// Always with LF line ends: a Windows checkout has CRLF, and the broken variants below look for whole lines of the SQL.
+const read = (relative) => fs.readFileSync(path.join(supabaseDir, relative), "utf8").replace(/\r\n/g, "\n");
 
 const migrations = fs
   .readdirSync(path.join(supabaseDir, "migrations"))
@@ -58,10 +63,10 @@ const DISCOVER = migrations.find((name) => name.includes("discoverable_groups"))
 const REPORTS = migrations.find((name) => name.includes("report_actions"));
 const BIBLE = migrations.find((name) => name.includes("bible_translations"));
 const SHORT = migrations.find((name) => name.includes("short_plans"));
+const MARKS = migrations.find((name) => name.includes("bible_marks"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
-const lf = (text) => text.replace(/\r\n/g, "\n");
-if (!lf(read(`migrations/${BASELINE}`)).endsWith(lf(read("schema.sql")))) {
+if (!read(`migrations/${BASELINE}`).endsWith(read("schema.sql"))) {
   console.error(`migrations/${BASELINE} is no longer a copy of supabase/schema.sql`);
   process.exit(1);
 }
@@ -185,13 +190,28 @@ async function freshDatabase(model, extraStub = "") {
 }
 
 // `transforms` maps a migration's file name to a function that changes its SQL (the broken variants below).
-async function applyMigrations(db, { transforms = {}, twice = false } = {}) {
-  for (const name of migrations) {
+// `from` and `until` (not included) take a part of them, by file name.
+async function applyMigrations(db, { transforms = {}, twice = false, from = "", until = "~" } = {}) {
+  for (const name of migrations.filter((file) => file >= from && file < until)) {
     const transform = transforms[name];
     const sql = transform ? transform(read(`migrations/${name}`)) : read(`migrations/${name}`);
     await db.exec(sql);
     if (twice) await db.exec(sql);
   }
+}
+
+// A database as it is before `file` is applied: every variant of that migration starts from it, in place of a new database and all
+// the earlier migrations again. Only the latest is kept (about 40 MB), so the variants run in the migrations' order.
+let snapshot = { key: "", data: null };
+async function databaseBefore(model, stub, file) {
+  const key = [model.id, file, stub].join("|");
+  if (snapshot.key !== key) {
+    const db = await freshDatabase(model, stub);
+    await applyMigrations(db, { until: file });
+    snapshot = { key, data: await db.dumpDataDir("none") };
+    await db.close();
+  }
+  return new PGlite({ loadDataDir: snapshot.data });
 }
 
 async function runSqlFile(db, file) {
@@ -211,7 +231,7 @@ function printRows(rows) {
 let failures = 0;
 
 // ---- 1. the real thing: each migration twice, then both self-tests twice each, for both settings of the option
-for (const model of MODELS) {
+for (const model of SHARD === 1 ? MODELS : []) {
   console.log(`\n===== ${model.label} =====`);
   const db = await freshDatabase(model);
   await applyMigrations(db, { twice: true });
@@ -247,6 +267,7 @@ for (const model of MODELS) {
             (select count(*) from public.reading_journeys)::int as reading_journeys,
             (select count(*) from public.reading_progress)::int as reading_progress,
             (select count(*) from public.plan_bookmarks)::int as plan_bookmarks,
+            (select count(*) from public.bible_marks)::int as bible_marks,
             (select count(*) from public.reading_groups)::int as reading_groups,
             (select count(*) from public.reading_group_members)::int as reading_group_members,
             (select count(*) from public.reading_group_posts)::int as reading_group_posts,
@@ -284,7 +305,7 @@ for (const model of MODELS) {
 }
 
 // ---- 2. a bare database: the preflight must work before anything is applied (no tables, no bucket)
-{
+if (SHARD === 1) {
   const db = await freshDatabase(MODELS[0]);
   const preflight = await db.exec(read("tests/preflight.sql"));
   console.log(`\ntests/preflight.sql ran on a bare database: ${preflight[preflight.length - 1].rows.length} rows`);
@@ -326,7 +347,7 @@ async function membersBeforeSharing(transform = (sql) => sql) {
     after.notifications_on === true
   );
 }
-{
+if (SHARD === 1) {
   const right = await membersBeforeSharing();
   console.log(`a member from before group_sharing starts with sharing off and notifications on, a later one with all on: ${right ? "PASS" : "FAIL"}`);
   if (!right) failures += 1;
@@ -385,7 +406,7 @@ async function reportsBeforeActions(transform = (sql) => sql) {
     await db.close();
   }
 }
-{
+if (SHARD === 1) {
   const right = await reportsBeforeActions();
   console.log(`reports from before report_actions are answered 'noted', an answered one keeps its time, the earliest is kept per reporter and target, and nothing is acted on: ${right ? "PASS" : "FAIL"}`);
   if (!right) failures += 1;
@@ -506,7 +527,7 @@ async function appealsTool(transform = (text) => text) {
     await db.close();
   }
 }
-{
+if (SHARD === 1) {
   const right = await appealsTool();
   console.log(`supabase/moderation.sql: every undo holds, lifting a bar reopens only the groups it closed, the by-hand statements and the list run: ${right === true ? "PASS" : `FAIL (${right})`}`);
   if (right !== true) failures += 1;
@@ -968,16 +989,44 @@ if (process.argv.includes("--negative")) {
     ["ON: the saved plans keep the API roles' default grants", "on", dropLine("revoke all on public.plan_bookmarks from public, anon, authenticated;"), [182], SHORT],
     ["the server may not read the saved plans", "off", dropLine("grant select, insert, update, delete on public.plan_bookmarks to service_role;"), [183], SHORT],
     ["saved plans do not go with the account (no cascade)", "off", (sql) => sql.replace("references public.users_profile (id) on delete cascade,", "references public.users_profile (id),"), [183], SHORT],
+    // Highlights and saved verses (prompt 52, its own migration), checks 184 to 188.
+    ["the update policy on marks has no with check", "off", (sql) => sql.replace(/(create policy bible_marks_update_own [^;]+?)\s+with check [^;]+;/, "$1;"), [188], MARKS],
+    ["the insert policy on marks does not name the person", "off", (sql) => sql.replace(/(create policy bible_marks_insert_own [^;]+? with check )[^;]+;/, "$1(true);"), [187, 188], MARKS],
+    ["a person sees everyone's marks", "off", (sql) => sql.replace(/(create policy bible_marks_select_own [^;]+? using )[^;]+;/, "$1(true);"), [186, 188], MARKS],
+    ["the update policy on marks does not name the person", "off", (sql) => sql.replace(/(create policy bible_marks_update_own [^;]+? using )[^;]+;/, "$1(true) with check (true);"), [186, 188], MARKS],
+    ["the delete policy on marks does not name the person", "off", (sql) => sql.replace(/(create policy bible_marks_delete_own [^;]+? using )[^;]+;/, "$1(true);"), [186, 188], MARKS],
+    ["the update grant on marks without the key's columns", "off", (sql) => sql.replace("grant update (book, chapter, verse, color, saved_at) on public.bible_marks to authenticated;", "grant update (color, saved_at) on public.bible_marks to authenticated;"), [184, 188], MARKS],
+    ["the update grant on marks without the color", "off", (sql) => sql.replace("grant update (book, chapter, verse, color, saved_at) on public.bible_marks to authenticated;", "grant update (book, chapter, verse, saved_at) on public.bible_marks to authenticated;"), [184, 188], MARKS],
+    ["the app may name the person of a new mark", "off", (sql) => sql.replace("grant insert (book, chapter, verse, color, saved_at) on public.bible_marks to authenticated;", "grant insert (user_id, book, chapter, verse, color, saved_at) on public.bible_marks to authenticated;"), [187, 188], MARKS],
+    ["the app may change whose a mark is", "off", (sql) => sql.replace("grant update (book, chapter, verse, color, saved_at) on public.bible_marks to authenticated;", "grant update (user_id, book, chapter, verse, color, saved_at) on public.bible_marks to authenticated;"), [187, 188], MARKS],
+    ["a mark of any color", "off", (sql) => sql.replace("check (color in ('rose', 'gold', 'sage', 'lavender'))", "check (true)"), [185], MARKS],
+    ["a mark in any book", "off", (sql) => sql.replace("check (book ~ '^[1-3A-Z][A-Z]{2}$')", "check (true)"), [185], MARKS],
+    ["a mark in any chapter", "off", (sql) => sql.replace("check (chapter between 1 and 150)", "check (true)"), [185], MARKS],
+    ["a mark on any verse", "off", (sql) => sql.replace("check (verse between 1 and 176)", "check (true)"), [185], MARKS],
+    ["a mark with neither a color nor a save", "off", (sql) => sql.replace("check (color is not null or saved_at is not null)", "check (true)"), [185], MARKS],
+    ["one mark for a whole chapter (the key without the verse)", "off", (sql) => sql.replace("primary key (user_id, book, chapter, verse),", "primary key (user_id, book, chapter),"), [184], MARKS],
+    ["marks do not go with the account (no cascade)", "off", (sql) => sql.replace("references public.users_profile (id) on delete cascade,", "references public.users_profile (id),"), [188], MARKS],
+    ["row level security off on the marks", "off", (sql) => sql.replace("alter table public.bible_marks enable row level security;", "alter table public.bible_marks disable row level security;"), [186, 188], MARKS],
+    ["a visitor may read the marks", "off", (sql) => sql + "\ngrant select on public.bible_marks to anon;", [187, 188], MARKS],
+    ["the server may not read the marks", "off", dropLine("grant select, insert, update, delete on public.bible_marks to service_role;"), [188], MARKS],
+    ["ON: the marks keep the API roles' default grants", "on", dropLine("revoke all on public.bible_marks from public, anon, authenticated;"), [187, 188], MARKS],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],
   ];
   // --only=<text> runs the variants whose label or migration name contains the text (a fix's quick re-run); the whole
   // list runs before a push.
-  const only = (process.argv.find((arg) => arg.startsWith("--only=")) || "").slice("--only=".length);
+  const only = option("--only", "");
   console.log(`\n===== broken variants (every one must be caught)${only ? ` whose label or migration contains "${only}"` : ""} =====`);
-  for (const [label, modelId, transform, expected, file = V1, options = {}] of variants) {
-    if (only && !label.includes(only) && !file.includes(only)) continue;
+  // The first migration a variant changes: the database before it is where the variant starts.
+  const firstOf = ([, , , , file = V1, options = {}]) => [file, ...Object.keys(options.also ?? {})].sort()[0];
+  const chosen = variants
+    .filter(([label, , , , file = V1]) => !only || label.includes(only) || file.includes(only))
+    .sort((a, b) => a[1].localeCompare(b[1]) || firstOf(a).localeCompare(firstOf(b)));
+  const mine = chosen.slice(Math.floor((chosen.length * (SHARD - 1)) / SHARDS), Math.floor((chosen.length * SHARD) / SHARDS));
+  if (SHARDS > 1) console.log(`shard ${SHARD} of ${SHARDS}: ${mine.length} of ${chosen.length} variants`);
+  for (const variant of mine) {
+    const [label, modelId, transform, expected, file = V1, options = {}] = variant;
     const model = MODELS.find((item) => item.id === modelId);
     const original = read(`migrations/${file}`);
     // options.also: the same break in another migration too, for a rule that two migrations state (breaking one alone
@@ -989,10 +1038,10 @@ if (process.argv.includes("--negative")) {
       failures += 1;
       continue;
     }
-    const db = await freshDatabase(model, options.stub);
+    const db = await databaseBefore(model, options.stub ?? "", firstOf(variant));
     let outcome;
     try {
-      await applyMigrations(db, { transforms: transform === null ? {} : { ...also, [file]: transform } });
+      await applyMigrations(db, { transforms: transform === null ? {} : { ...also, [file]: transform }, from: firstOf(variant) });
       const rows = await runSqlFile(db, "tests/rls_selftest.sql");
       const failed = rows.filter((row) => row.passed === false).map((row) => row.position);
       const skipped = rows.filter((row) => row.passed === null).map((row) => row.position);
@@ -1018,7 +1067,7 @@ if (process.argv.includes("--negative")) {
   }
   // Prompt 48: the members already there must start with sharing off. A migration that adds the three switches on is caught by
   // section 2b's own check.
-  {
+  if (SHARD === 1) {
     const label = "existing members start with sharing on";
     const broken = (sql) => sql.replace(/(share_finished_days|share_progress|welcome_encouragement) boolean not null default false/g, "$1 boolean not null default true");
     const original = read(`migrations/${SHARING}`);
@@ -1034,7 +1083,7 @@ if (process.argv.includes("--negative")) {
 }
 
 // Prompt 50b: a migration that mishandles the reports already kept is caught by section 2c's own check.
-if (process.argv.includes("--negative")) {
+if (process.argv.includes("--negative") && SHARD === 1) {
   const earlier = [
     ["the checks are added before old reports are answered", (sql) => {
       const backfill = sql.slice(sql.indexOf("update public.reading_group_reports\n   set resolution = 'noted'"), sql.indexOf("alter table public.reading_group_reports drop constraint if exists reading_group_reports_resolution_check;"));

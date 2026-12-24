@@ -1,10 +1,10 @@
 import type { SymbolViewProps } from "expo-symbols";
-import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
-import { VerseSheet } from "@/components/bible/VerseSheet";
+import { SelectionBar } from "@/components/bible/SelectionBar";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ProgressBar } from "@/components/reading/ProgressBar";
@@ -12,8 +12,9 @@ import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import { useChapterMarks } from "@/hooks/useChapterMarks";
 import { useReadingDay, type ReadingView } from "@/hooks/useReadingPlans";
-import { useVerseSheet } from "@/hooks/useVerseSheet";
+import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayLong } from "@/utils/format";
@@ -28,18 +29,17 @@ const icons = {
 } satisfies Record<string, SymbolViewProps["name"]>;
 const BOTTOM_AIR = 36;
 
-// One day of a reading plan (prompt 45): the date, the day's title, and each reading with its tick and its passage from the
-// Bible as the server read it (the chapter, or the verses of a range with "Read the whole chapter" under it), in the person's
-// translation since prompt 43b, named under the title. A verse opens the verse sheet, as in the Bible. "Mark as
-// complete" ticks every reading; a finished plan's days are read only. Opening a day of a running plan makes it the plan opened
-// last (a finished plan's never does, prompt 49). Nothing here is sent anywhere but the ticks, which say a day and a position,
-// never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard to its end
-// is ticked as a tap would tick it.
+// One day of a reading plan (prompt 45): the date, the day's title, and each reading with its tick and its passage from the Bible
+// as the server read it (the chapter, or the verses of a range with "Read the whole chapter" under it), in the person's
+// translation since prompt 43b, named under the title. A tap on a verse selects it, with the same bar as in the Bible (prompt
+// 52). "Mark as complete" ticks every reading; a finished plan's days are read only. Opening a day of a running plan makes it the
+// plan opened last (a finished plan's never does, prompt 49). Nothing here is sent anywhere but the ticks, which say a day and a
+// position, never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard to
+// its end is ticked as a tap would tick it.
 export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"ReadingDay">) {
   const { journeyId, day } = route.params;
   const state = useReadingDay(journeyId, day);
   const setLead = useReadingStore((state) => state.setLead);
-  const sheet = useVerseSheet();
   const insets = useSafeAreaInsets();
   // The finger is on the player's scrubber: the list holds still until it lifts.
   const [touching, setTouching] = useState(false);
@@ -55,6 +55,8 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   useEffect(() => {
     if (running) setLead(journeyId);
   }, [running, journeyId, setLead]);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const selection = useVerseSelection(view === null ? "" : `${view.translation}/${journeyId}/${day}`, scrollRef);
   const total = view?.plan.totalDays ?? null;
   // The days read of those that have come round (2026-12-18), shown with the bar once a day is read.
   const readLine = view === null ? null : planReadLine(view);
@@ -95,9 +97,12 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
     };
     body = (
       <ScrollView
+        ref={scrollRef}
+        onScroll={selection.onScroll}
+        scrollEventThrottle={16}
         scrollEnabled={!touching}
-        scrollIndicatorInsets={{ bottom: insets.bottom }}
-        contentContainerStyle={{ paddingBottom: insets.bottom + BOTTOM_AIR }}
+        scrollIndicatorInsets={{ bottom: Math.max(insets.bottom, selection.footRoom) }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + BOTTOM_AIR + selection.footRoom }}
       >
         <View className="screen__content pt-5">
           {eyebrow !== "" ? <Text className="eyebrow">{eyebrow}</Text> : null}
@@ -114,9 +119,9 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
             <Reading
               key={reading.position}
               reading={reading}
+              selection={selection}
               readOnly={shown.finished}
               onToggle={() => setRead(reading.position, !reading.read)}
-              onVerse={(verse) => sheet.openVerse(reading.reading.book, reading.reading.chapter, verse)}
               onWholeChapter={() =>
                 navigation.navigate("BibleChapter", { bookId: reading.reading.book, chapter: reading.reading.chapter })
               }
@@ -187,30 +192,25 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         </View>
       </View>
       {body}
-      <VerseSheet
-        visible={sheet.visible}
-        content={sheet.content}
-        onClose={sheet.close}
-        onAskScholar={sheet.askScholar}
-        onWrite={sheet.writeAbout}
-      />
+      <SelectionBar selection={selection} />
     </SafeAreaView>
   );
 }
 
 type ReadingProps = {
   reading: ReadingView;
+  selection: VerseSelection;
   readOnly: boolean;
   onToggle: () => void;
-  onVerse: (verse: number) => void;
   onWholeChapter: () => void;
   onRetry: () => void;
 };
 
 // One reading of the day: its label as a heading with the tick beside it, then its passage.
-function Reading({ reading, readOnly, onToggle, onVerse, onWholeChapter, onRetry }: ReadingProps) {
-  const { label, verses } = reading.reading;
+function Reading({ reading, selection, readOnly, onToggle, onWholeChapter, onRetry }: ReadingProps) {
+  const { label, verses, book, chapter } = reading.reading;
   const { passage } = reading;
+  const marks = useChapterMarks(book, chapter);
   return (
     <View className="mt-6">
       <View className="flex-row items-center gap-2">
@@ -232,7 +232,15 @@ function Reading({ reading, readOnly, onToggle, onVerse, onWholeChapter, onRetry
       </View>
       {passage.status === "ready" ? (
         <View className="mt-2">
-          <ChapterBlocks blocks={passage.blocks} highlight={null} onVerse={onVerse} />
+          <ChapterBlocks
+            blocks={passage.blocks}
+            highlight={null}
+            marks={marks}
+            selected={selection.rangeIn(book, chapter)}
+            onVerse={(verse, pageY) =>
+              selection.tap({ book, chapter, blocks: passage.blocks, translation: passage.translation }, verse, pageY)
+            }
+          />
           {verses !== null ? (
             <Pressable
               accessibilityRole="button"

@@ -25,9 +25,9 @@ export type RemoteResult<T> = { ok: true; data: T } | RemoteFailure;
 export type RemoteFailure = { ok: false; status: number; code: string; message: string };
 export type ReadingWriteResult = { ok: true } | RemoteFailure;
 
-const NO_SESSION: RemoteFailure = { ok: false, status: 0, code: NO_SESSION_CODE, message: "" };
+export const NO_SESSION: RemoteFailure = { ok: false, status: 0, code: NO_SESSION_CODE, message: "" };
 
-function failed(table: string, status: number, error: { message?: string | null; code?: string | null }): RemoteFailure {
+export function failed(table: string, status: number, error: { message?: string | null; code?: string | null }): RemoteFailure {
   if (__DEV__) {
     // Only the table and the code, never a message, a row, a token or an id.
     console.warn(`[supabase] ${describeFailure(table, status, error)}`);
@@ -59,7 +59,7 @@ const toBookmark = (row: BookmarkRow): PlanBookmark => ({
   savedAt: normalizeTimestamp(row.created_at),
 });
 
-function session(): { supabase: NonNullable<ReturnType<typeof getSupabase>>; userId: string } | null {
+export function session(): { supabase: NonNullable<ReturnType<typeof getSupabase>>; userId: string } | null {
   const supabase = getSupabase();
   const userId = getSupabaseUserId();
   return supabase === null || userId === null ? null : { supabase, userId };

@@ -422,6 +422,8 @@ function makeReact() {
     return {
       result: c.result,
       renders: () => c.renders,
+      // Drawn again at once, as React draws a component whose parent gave it new props (prompt 52).
+      rerender: () => render(),
       unmount() {
         c.unmounted = true;
         for (const effect of c.effects) effect?.cleanup?.();

@@ -13,6 +13,11 @@ export function bibleBook(bookId: string): BibleBookInfo | null {
   return BY_ID.get(bookId)?.book ?? null;
 }
 
+// The book's place among the 66, from 0. A book that is not one of them comes after the last.
+export function bookIndex(bookId: string): number {
+  return BY_ID.get(bookId)?.index ?? BIBLE_BOOKS.length;
+}
+
 // The books whose name starts with what was typed, or has a word that does (2026-12-18, the books' search): case, spaces and
 // dots aside, so "john" finds John and 1 to 3 John, and "1jo" finds 1 John. In the Bible's order; every book for an empty
 // search. On the phone alone: nothing typed here is sent anywhere.
@@ -68,18 +73,29 @@ export function passageReference(bookId: string, chapter: number, first: number,
   return last > first ? `${start}–${last}` : start;
 }
 
-// The words of a passage from its chapter's blocks, joined as the server joins a passage's: a line of poetry keeps its own line
-// and prose runs on. Null when a verse of it is not there: a passage is shown whole or not at all.
+export type VerseBlock = Extract<BibleBlock, { type: "verse" }>;
+
+// The verses of a chapter from `first` to `last` that are there, in order. A number a translation leaves out, or prints with no
+// words, is not.
+export function versesIn(blocks: readonly BibleBlock[], first: number, last: number): VerseBlock[] {
+  return blocks.filter(
+    (block): block is VerseBlock =>
+      block.type === "verse" && block.number >= first && block.number <= last && block.text.trim() !== "",
+  );
+}
+
+// Verses in a row as one text, joined as the server joins a passage's: a line of poetry keeps its own line and prose runs on.
+export function joinVerses(verses: readonly VerseBlock[]): string {
+  return verses.reduce((text, verse, index) => {
+    if (index === 0) return verse.text;
+    return `${text}${verses[index - 1].poetic || verse.poetic ? "\n" : " "}${verse.text}`;
+  }, "");
+}
+
+// The words of a passage from its chapter's blocks. Null when a verse of it is not there: a passage is shown whole or not at all.
 export function passageText(blocks: readonly BibleBlock[], first: number, last: number): string | null {
-  let text = "";
-  let previousPoetic = false;
-  for (let number = first; number <= last; number += 1) {
-    const verse = blocks.find((block) => block.type === "verse" && block.number === number);
-    if (verse === undefined || verse.type !== "verse" || verse.text.trim() === "") return null;
-    text += number === first ? verse.text : `${previousPoetic || verse.poetic ? "\n" : " "}${verse.text}`;
-    previousPoetic = verse.poetic;
-  }
-  return text;
+  const verses = versesIn(blocks, first, last);
+  return verses.length === last - first + 1 ? joinVerses(verses) : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

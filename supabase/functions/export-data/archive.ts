@@ -8,6 +8,8 @@ import type {
   UserJourney,
   UserRow,
 } from "../_shared/account/userData.ts";
+import type { UsfmBookId } from "../_shared/bible/books.ts";
+import { formatReference } from "../_shared/bible/reference.ts";
 import { isBibleTranslation } from "../_shared/bible/translations.ts";
 import { DAY_MS, LISTING } from "../_shared/groups/constants.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
@@ -51,12 +53,17 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // Prompt 54: each reading plan carries `plan`, its name, because a short plan's id ("short-02") tells the person nothing; and
 // `planBookmarks` holds the plans they saved for later, oldest first, as the name, the id and when (in the Markdown, a list by
 // name). Schema version 9.
+//
+// Prompt 52: `bibleMarks` holds the verses the person highlighted or saved, in the Bible's order: each as its place (book,
+// chapter and verse), its color and when it was saved, null for the one it does not have. In the Markdown they are the last
+// section, one line a verse, by its reference. Never the words of a verse: a mark belongs to a place, in every translation.
+// Schema version 10.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -94,8 +101,14 @@ export function zoneOrUtc(zone: unknown): string {
 
 // Intl writes a narrow no-break space before AM and PM; the files use a plain one.
 const plain = (text: string) => text.replace(/[  ]/g, " ");
-const format = (date: Date, zone: string, options: Intl.DateTimeFormatOptions) =>
-  plain(new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options }).format(date));
+// Each formatter is kept once made: making one costs far more than using it, and a person may have saved thousands of verses.
+const formatters = new Map<string, Intl.DateTimeFormat>();
+const format = (date: Date, zone: string, options: Intl.DateTimeFormatOptions) => {
+  const key = `${zone} ${JSON.stringify(options)}`;
+  const formatter = formatters.get(key) ?? new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options });
+  formatters.set(key, formatter);
+  return plain(formatter.format(date));
+};
 
 // "2026-10-29": the calendar day of `iso` on the clock of `zone`.
 export function calendarDay(iso: string, zone: string): string {
@@ -250,6 +263,14 @@ export function buildJson(
     answer: row.decision ??
       (exportedMs - Date.parse(String(row.created_at)) >= LISTING.requestDays * DAY_MS ? "lapsed" : "waiting"),
   }));
+  // Prompt 52: the verses highlighted or saved, in the Bible's order as read. Every field is named, so nothing else gets through.
+  const bibleMarks = data.bibleMarks.map((row) => ({
+    book: row.book,
+    chapter: row.chapter,
+    verse: row.verse,
+    color: row.color,
+    saved_at: row.saved_at,
+  }));
   const document = {
     exportedAt: options.exportedAt,
     schemaVersion: SCHEMA_VERSION,
@@ -261,6 +282,7 @@ export function buildJson(
     planBookmarks,
     readingGroups,
     groupRequests,
+    bibleMarks,
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -492,6 +514,25 @@ function groupSection(row: UserGroup, zone: string): string[] {
   return out;
 }
 
+// ---- highlights and saved verses (prompt 52) ---------------------------------------------------------------------------
+// One marked verse: its reference as the app writes it (a psalm is "Psalm 46:10"; a book the list does not know keeps its id),
+// then its color, the day it was saved, or both.
+function markLine(row: UserRow, zone: string): string {
+  const verse = Number(row.verse);
+  const reference = formatReference({
+    bookId: row.book as UsfmBookId,
+    chapter: Number(row.chapter),
+    verseStart: verse,
+    verseEnd: verse,
+  });
+  const saved = momentOf(row.saved_at);
+  const marked = [
+    row.color === null ? null : `highlighted in ${row.color}`,
+    saved === null ? null : `saved on ${longDay(saved, zone)}`,
+  ].filter((part) => part !== null).join(", ");
+  return `- ${reference}: ${marked}`;
+}
+
 export function buildMarkdown(data: UserData, options: { exportedAt: string; zone: string }): string {
   const lines = [
     "# Your GraceHush journal",
@@ -528,6 +569,10 @@ export function buildMarkdown(data: UserData, options: { exportedAt: string; zon
     );
     for (const row of newest) lines.push("", ...groupSection(row, options.zone));
   }
+  if (data.bibleMarks.length > 0) {
+    lines.push("", "# Highlights and saved verses", "");
+    for (const row of data.bibleMarks) lines.push(markLine(row, options.zone));
+  }
   return `${lines.join("\n")}\n`;
 }
 
@@ -559,6 +604,7 @@ export function buildReadme(options: {
     "- Plans saved for later: the reading plans you saved, and when, at the end of journal.md and in journal.json.",
     "- Reading groups: the reading groups you are or were in, the description of each group you lead, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
     "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
+    "- Highlights and saved verses: the place of each Bible verse you highlighted or saved, its color and when you saved it, at the end of journal.md and in journal.json.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${
       count(options.included, "audio file", "audio files")

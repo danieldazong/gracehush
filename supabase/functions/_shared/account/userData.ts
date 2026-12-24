@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { bookById, BSB_BOOKS } from "../bible/books.ts";
 import { AppError } from "../errors.ts";
 
 // Everything one person has in the database, for the export (step 31): their profile row, every entry oldest first, and each
@@ -13,7 +14,8 @@ import { AppError } from "../errors.ts";
 // share, and each group gains the encouragements the person sent and received there, as which way it went, the line and the
 // time: never the other person's id or name. Prompt 50: a group the person leads carries its description (no other group's),
 // and `groupRequests` holds the requests to join they sent, oldest first: the group's name, when and the answer (null while
-// waiting), never another person's name. Prompt 54: the plans they saved for later, oldest first.
+// waiting), never another person's name. Prompt 54: the plans they saved for later, oldest first. Prompt 52: the verses they
+// highlighted or saved, in the Bible's order, each as its place, its color and when it was saved.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -35,6 +37,7 @@ export type UserData = {
   planBookmarks: UserRow[];
   readingGroups: UserGroup[];
   groupRequests: UserGroupRequest[];
+  bibleMarks: UserRow[];
 };
 
 // How many groups one read names.
@@ -42,8 +45,8 @@ const GROUP_PAGE_SIZE = 100;
 
 // Every row of the person in one table, in pages of ROW_PAGE_SIZE, ordered by `order` (each column ascending), so no row is
 // read twice or skipped between pages. The default order fits the tables with a creation time and an id; a tick of a reading
-// plan has neither, so it is ordered by its own key. `columns`: every column, unless the export keeps fewer (prompt 50's
-// requests).
+// plan and a marked verse have neither, so each is ordered by its own key. `columns`: every column, unless the export keeps
+// fewer (prompt 50's requests, prompt 52's marks).
 async function readAll(
   admin: SupabaseClient,
   table: string,
@@ -99,6 +102,9 @@ async function readEncouragements(
   }
 }
 
+// A book's place in the Bible, 1 to 66; a book the list does not know comes after them all.
+const bookPlace = (id: unknown): number => bookById(String(id))?.order ?? BSB_BOOKS.length + 1;
+
 export async function collectUserData(admin: SupabaseClient, userId: string): Promise<UserData> {
   const { data: profile, error } = await admin.from("users_profile").select("*").eq("id", userId).maybeSingle();
   if (error) throw new AppError("INTERNAL", "db:export_read");
@@ -109,6 +115,13 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
   const journeys = await readAll(admin, "reading_journeys", userId);
   const ticks = await readAll(admin, "reading_progress", userId, ["journey_id", "day", "position"]);
   const planBookmarks = await readAll(admin, "plan_bookmarks", userId, ["created_at", "plan_id"]);
+  const marks = await readAll(
+    admin,
+    "bible_marks",
+    userId,
+    ["book", "chapter", "verse"],
+    "book, chapter, verse, color, saved_at",
+  );
   const memberships = await readAll(admin, "reading_group_members", userId, ["joined_at", "group_id"]);
   const posts = await readAll(admin, "reading_group_posts", userId);
   const sent = await readEncouragements(admin, userId, "sender_id");
@@ -188,5 +201,8 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
     groupRequests: requests.flatMap(({ group_id, created_at, decision }) =>
       asked.has(group_id) ? [{ group: asked.get(group_id), created_at, decision }] : []
     ),
+    // The marks were read by book, chapter and verse, so each book's are in order; the books themselves came in the alphabet's
+    // order, which has 1 John before Genesis.
+    bibleMarks: marks.sort((a, b) => bookPlace(a.book) - bookPlace(b.book)),
   };
 }

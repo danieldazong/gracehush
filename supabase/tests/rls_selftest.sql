@@ -102,6 +102,13 @@
 -- while an unknown plan stays the foreign key's to refuse; a person saves a plan once, sees and takes off their own alone; the
 -- app writes the plan of a saved plan and nothing else; and saved plans go with the account. Check 106 counts 49 plans since.
 -- Run it after that migration.
+--
+-- 2026-12-24 (prompt 52, supabase/migrations/20261224120000_bible_marks.sql): checks 184 to 188 prove highlights and saved
+-- verses: a mark is made and changed by the one upsert the app sends, its color alone, its save alone or both, and the last
+-- state is the one kept; a mark with neither, a color outside the four and a place no Bible has are refused; another account
+-- sees, changes and deletes nothing of it, and marks the same verse for itself; the app never writes whose a mark is, and
+-- neither a visitor nor a session with no claims touches one; the server reads and deletes marks, they go with the account,
+-- and no app role may do more than the migration grants. Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -387,6 +394,21 @@ declare
   -- Prompt 54: a saved one plan for later, and b another.
   two_bookmarks constant text := $q$insert into public.plan_bookmarks (user_id, plan_id)
     values ('selftest_a', 'short-01'), ('selftest_b', 'short-02')$q$;
+  -- Prompt 52: mark_verse is the app's one write of a mark, an upsert of the verse's whole state (with format: the book, the
+  -- chapter, the verse, the color and the time it was saved, null for none). The API sets every column it was sent, the key's
+  -- too. in_app (with format: a user's claims) makes what follows it in a setup run as that person in the app. two_marks: a
+  -- highlighted a verse, and b highlighted and saved the same one. marks_seen lists the self-test's marks its reader can see:
+  -- whose, the place, the color and the time it was saved (- for none).
+  mark_verse constant text := $q$insert into public.bible_marks (book, chapter, verse, color, saved_at)
+    values (%L, %s, %s, %L, %L)
+    on conflict (user_id, book, chapter, verse) do update set book = excluded.book, chapter = excluded.chapter,
+      verse = excluded.verse, color = excluded.color, saved_at = excluded.saved_at$q$;
+  in_app constant text := $q$set local role authenticated; select set_config('request.jwt.claims', %L, true)$q$;
+  two_marks constant text := $q$insert into public.bible_marks (user_id, book, chapter, verse, color, saved_at)
+    values ('selftest_a', 'JHN', 3, 16, 'rose', null), ('selftest_b', 'JHN', 3, 16, 'gold', '2026-12-24T10:00Z')$q$;
+  marks_seen constant text := $q$select coalesce(string_agg(concat_ws(' ', user_id, book, chapter || ':' || verse,
+      coalesce(color, '-'), coalesce(to_char(saved_at at time zone 'UTC', 'HH24:MI'), '-')), ', ' order by user_id), 'none')
+    from public.bible_marks where user_id like 'selftest\_%'$q$;
   block_a_b constant text := $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name)
     values ('selftest_a', 'selftest_b', 'B')$q$;
   report_p2_by_c constant text := $q$insert into public.reading_group_reports (reporter_id, group_id, post_id, reason)
@@ -4040,6 +4062,119 @@ begin
                     where schemaname = 'public' and tablename = 'plan_bookmarks'
                       and ((cmd in ('SELECT', 'DELETE') and coalesce(qual, '') not like '%requesting_user_id%')
                         or (cmd = 'INSERT' and coalesce(with_check, '') not like '%requesting_user_id%'))));
+
+  -- ===== Highlights and saved verses (prompt 52) =====
+
+  -- The app writes a mark in one way only, an upsert of the verse's whole state: the first makes the row, the next finds it
+  -- there. The update's grant must name every column it sets, the key's too, or every such upsert is refused, the first as well.
+  insert into rls_results values (184, 'a person marks a verse and changes its color, its save or both with the app''s one upsert, the last state is kept, and they take it off',
+    pg_temp.value_as('authenticated', claims_a, array[format(in_app, claims_a),
+      format(mark_verse, 'JHN', 3, 16, 'rose', null)], marks_seen) = 'ok:selftest_a JHN 3:16 rose -'
+    and pg_temp.value_as('authenticated', claims_a, array[format(in_app, claims_a),
+      format(mark_verse, 'JHN', 3, 16, 'rose', null),
+      format(mark_verse, 'JHN', 3, 16, 'gold', null)], marks_seen) = 'ok:selftest_a JHN 3:16 gold -'
+    and pg_temp.value_as('authenticated', claims_a, array[format(in_app, claims_a),
+      format(mark_verse, 'JHN', 3, 16, 'rose', null),
+      format(mark_verse, 'JHN', 3, 16, 'rose', '2026-12-24T10:00Z')], marks_seen) = 'ok:selftest_a JHN 3:16 rose 10:00'
+    and pg_temp.value_as('authenticated', claims_a, array[format(in_app, claims_a),
+      format(mark_verse, 'JHN', 3, 16, null, '2026-12-24T10:00Z'),
+      format(mark_verse, 'JHN', 3, 16, 'sage', '2026-12-24T11:00Z')], marks_seen) = 'ok:selftest_a JHN 3:16 sage 11:00'
+    and pg_temp.value_as('authenticated', claims_a, array[format(in_app, claims_a),
+      format(mark_verse, 'JHN', 3, 16, 'rose', '2026-12-24T10:00Z'),
+      format(mark_verse, 'JHN', 3, 16, 'lavender', null),
+      format(mark_verse, 'JHN', 3, 16, null, '2026-12-24T11:00Z')], marks_seen) = 'ok:selftest_a JHN 3:16 - 11:00'
+    and pg_temp.try_as('authenticated', claims_a, two_marks,
+      $q$delete from public.bible_marks
+         where user_id = 'selftest_a' and book = 'JHN' and chapter = 3 and verse = 16$q$) = 'ok:1');
+
+  -- A row is there only while the verse has a color or a save. The last insert has the four colors, on the widest places there
+  -- are: the 150th psalm, the 176th verse of another, and a numbered book.
+  all_ok := true;
+  foreach stmt in array array[
+    format(mark_verse, 'JHN', 3, 16, null, null), format(mark_verse, 'JHN', 3, 16, 'blue', null),
+    format(mark_verse, 'JOHN', 3, 16, 'rose', null), format(mark_verse, 'jhn', 3, 16, 'rose', null),
+    format(mark_verse, '4JN', 1, 1, 'rose', null),
+    format(mark_verse, 'JHN', 0, 16, 'rose', null), format(mark_verse, 'JHN', 151, 16, 'rose', null),
+    format(mark_verse, 'JHN', 3, 0, 'rose', null), format(mark_verse, 'JHN', 3, 177, 'rose', null)]
+  loop
+    all_ok := all_ok and pg_temp.try_as('authenticated', claims_a, null, stmt) = '23514';
+  end loop;
+  insert into rls_results values (185, 'a mark with neither a color nor a save, an unknown color and a place no Bible has are refused, and the widest places are taken',
+    all_ok
+    and pg_temp.try_as('authenticated', claims_a, two_marks, 'update public.bible_marks set color = null') = '23514'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.bible_marks (book, chapter, verse, color) values
+         ('GEN', 1, 1, 'rose'), ('PSA', 119, 176, 'gold'), ('PSA', 150, 6, 'sage'), ('1JN', 5, 21, 'lavender')$q$) = 'ok:4');
+
+  -- b's update and delete have no filter, so they show what their own policies allow (with one, the select policy alone would
+  -- hide a's row). The server then reads what is left.
+  insert into rls_results values (186, 'another account sees, changes and deletes nothing of a person''s marks, and marks the same verse for itself',
+    pg_temp.value_as('authenticated', claims_b, array[two_marks], marks_seen) = 'ok:selftest_b JHN 3:16 gold 10:00'
+    and pg_temp.value_as('service_role', no_claims, array[two_marks, format(in_app, claims_b),
+      $q$update public.bible_marks set color = 'sage'$q$], marks_seen)
+      = 'ok:selftest_a JHN 3:16 rose -, selftest_b JHN 3:16 sage 10:00'
+    and pg_temp.value_as('service_role', no_claims, array[two_marks, format(in_app, claims_b),
+      'delete from public.bible_marks'], marks_seen) = 'ok:selftest_a JHN 3:16 rose -'
+    and pg_temp.value_as('service_role', no_claims, array[
+      format(in_app, claims_a), format(mark_verse, 'JHN', 3, 16, 'rose', null),
+      format(in_app, claims_b), format(mark_verse, 'JHN', 3, 16, 'gold', null)], marks_seen)
+      = 'ok:selftest_a JHN 3:16 rose -, selftest_b JHN 3:16 gold -');
+
+  -- Naming oneself is refused like naming another: the column is granted to nobody, and the token alone says whose a mark is.
+  -- A session with no claims is nobody: it sees no mark, reaches none and makes none.
+  insert into rls_results values (187, 'the app never writes whose a mark is, by insert or by update, and a visitor or a session with no claims touches none',
+    pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.bible_marks (user_id, book, chapter, verse, color)
+         values ('selftest_a', 'JHN', 3, 16, 'rose')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.bible_marks (user_id, book, chapter, verse, color)
+         values ('selftest_b', 'JHN', 3, 16, 'rose')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, two_marks,
+      $q$update public.bible_marks set user_id = 'selftest_a'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, two_marks,
+      $q$update public.bible_marks set user_id = 'selftest_b'$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, two_marks, 'select * from public.bible_marks') = '42501'
+    and pg_temp.try_as('anon', no_claims, null, format(mark_verse, 'JHN', 3, 16, 'rose', null)) = '42501'
+    and pg_temp.try_as('anon', no_claims, two_marks, $q$update public.bible_marks set color = 'sage'$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, two_marks, 'delete from public.bible_marks') = '42501'
+    and pg_temp.value_as('authenticated', no_claims, array[two_marks], marks_seen) = 'ok:none'
+    and pg_temp.try_as('authenticated', no_claims, null,
+      $q$insert into public.bible_marks (book, chapter, verse, color) values ('JHN', 3, 16, 'rose')$q$) = '42501'
+    and pg_temp.try_as('authenticated', no_claims, two_marks, $q$update public.bible_marks set color = 'sage'$q$) = 'ok:0'
+    and pg_temp.try_as('authenticated', no_claims, two_marks, 'delete from public.bible_marks') = 'ok:0');
+
+  -- The last two clauses list every right that a visitor, the app or everyone ('-') holds on the table, and every right anyone
+  -- holds on a single column: a grant beyond the migration's shows there, whatever it is for.
+  insert into rls_results values (188, 'the server reads and deletes marks, they go with the account, each of the four policies names the person, and no app role holds any other right',
+    pg_temp.value_as('service_role', no_claims, array[two_marks], marks_seen)
+      = 'ok:selftest_a JHN 3:16 rose -, selftest_b JHN 3:16 gold 10:00'
+    and pg_temp.try_as('service_role', no_claims, two_marks,
+      $q$delete from public.bible_marks where user_id = 'selftest_a'$q$) = 'ok:1'
+    and pg_temp.value_as('service_role', no_claims, array[
+      $q$insert into public.users_profile (id) values ('selftest_rp')$q$,
+      $q$insert into public.bible_marks (user_id, book, chapter, verse, color)
+         values ('selftest_rp', 'JHN', 3, 16, 'rose')$q$,
+      $q$delete from public.users_profile where id = 'selftest_rp'$q$],
+      $q$select count(*)::text from public.bible_marks where user_id = 'selftest_rp'$q$) = 'ok:0'
+    and (select relrowsecurity from pg_class where oid = 'public.bible_marks'::regclass)
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'bible_marks') = 4
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'public' and tablename = 'bible_marks'
+                      and (roles <> '{authenticated}'::name[]
+                        or (cmd in ('SELECT', 'DELETE', 'UPDATE', 'ALL') and coalesce(qual, '') not like '%requesting_user_id%')
+                        or (cmd in ('INSERT', 'UPDATE', 'ALL') and coalesce(with_check, '') not like '%requesting_user_id%')))
+    and coalesce((select string_agg(x.grantee::regrole || ' ' || x.privilege_type, ', ' order by x.grantee, x.privilege_type)
+                    from pg_class c cross join lateral aclexplode(c.relacl) x
+                   where c.oid = 'public.bible_marks'::regclass
+                     and x.grantee::regrole::text in ('-', 'anon', 'authenticated')), 'none')
+      = 'authenticated DELETE, authenticated SELECT'
+    and coalesce((select string_agg(g.held, ', ' order by g.held)
+                    from (select x.grantee::regrole || ' ' || x.privilege_type || ' '
+                                 || string_agg(a.attname, ' ' order by a.attnum) as held
+                            from pg_attribute a cross join lateral aclexplode(a.attacl) x
+                           where a.attrelid = 'public.bible_marks'::regclass
+                           group by x.grantee, x.privilege_type) g), 'none')
+      = 'authenticated INSERT book chapter verse color saved_at, authenticated UPDATE book chapter verse color saved_at');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

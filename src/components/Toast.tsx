@@ -19,12 +19,14 @@ type ToastProps = {
   // "done" confirms something, in sage with a check. "note" (prompt 51) says plainly that something could not be done: white,
   // with no check, which would read as done.
   tone?: "done" | "note";
+  // How far above the foot of the screen it floats, on a screen with no tab bar and no dock (the Bible's chapter, prompt 52).
+  bottom?: number;
 };
 
 // A short line that floats above the input dock, a confirmation most often. The screen owns the timer that keeps
 // `visible` true. It disappears on its own, so it announces itself: a live region on Android and
 // announceForAccessibility on iOS.
-export function Toast({ message, visible, tone = "done" }: ToastProps) {
+export function Toast({ message, visible, tone = "done", bottom }: ToastProps) {
   const [opacity] = useState(() => new Animated.Value(0));
   // Mounted from the moment `visible` turns true until the fade-out ends. An Android live region
   // announces content that appears, not an opacity change, so nothing is rendered the rest of the time.
@@ -60,7 +62,7 @@ export function Toast({ message, visible, tone = "done" }: ToastProps) {
   return (
     <View
       pointerEvents="none"
-      style={[styles.anchor, { bottom: barClearance + layout.dockOffset + layout.dockHeight + 12 }]}
+      style={[styles.anchor, { bottom: bottom ?? barClearance + layout.dockOffset + layout.dockHeight + 12 }]}
     >
       <Animated.View
         accessible

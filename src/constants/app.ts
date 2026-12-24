@@ -1,4 +1,4 @@
-import type { AcquisitionSource, AmbientSound, BibleTranslation, PlaybackRate, TimeSlot } from "@/types";
+import type { AcquisitionSource, AmbientSound, BibleTranslation, MarkColor, PlaybackRate, TimeSlot } from "@/types";
 
 // Keep in sync with supabase/functions/_shared/limits/constants.ts (step 22).
 export const FREE_DEVOTIONALS_PER_WEEK = 3;
@@ -113,6 +113,11 @@ export const READ_BIBLE_TIMEOUT_MS = 15_000;
 // The Bible chapters kept on the phone (prompt 43): past this many, the one read longest ago goes, across every translation
 // (prompt 43b).
 export const BIBLE_CHAPTERS_KEPT = 300;
+// The highlights' four colors (prompt 52), in the order the selection's bar and the list of highlights show them.
+export const MARK_COLORS: readonly MarkColor[] = ["rose", "gold", "sage", "lavender"];
+// The longest passage that is shared as a picture (prompt 52), in characters: every single verse but one, and four in five
+// passages of three. A longer one is shared as text.
+export const VERSE_PICTURE_MAX_CHARS = 500;
 // The four public-domain translations GraceHush keeps on its own server (prompt 43b), in the order the Bible tab's sheet lists
 // them: the Berean Standard Bible (the default), the King James Version, the World English Bible and the American Standard
 // Version of 1901. Which of them the server offers now comes with every chapter (bibleStore's `offered`).

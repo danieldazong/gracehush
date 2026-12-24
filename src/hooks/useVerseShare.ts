@@ -1,37 +1,60 @@
 import { useWindowDimensions } from "react-native";
 
+import { VERSE_PICTURE_MAX_CHARS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { playerScenes } from "@/constants/images";
 import { layout } from "@/constants/theme";
 import { useShareSheet } from "@/hooks/useShareSheet";
-import type { VerseOfDay } from "@/hooks/useVerseOfDay";
 import { useWordShare } from "@/hooks/useWordShare";
+import type { BibleTranslation } from "@/types";
 import { flowVerse, quoteVerse } from "@/utils/format";
-import { dayOfYear } from "@/utils/verseOfDay";
 
-// Share on the verse of the day's card (prompt 51): the verse goes out as the word card's picture, on the painted scene of its date
-// and with its reference and translation at the foot; where no picture can be made it goes as text, in GraceHush's share panel
-// (`panel`, for the screen's ShareSheet). The picture is made on the phone, and nothing is sent or counted.
-export function useVerseShare(verse: VerseOfDay | null) {
+export type VerseToShare = {
+  // The picture's headline: "Verse of the day", "A verse for you".
+  headline: string;
+  text: string;
+  reference: string;
+  translation: BibleTranslation;
+  // An index into images.playerScenes: the painting behind the words.
+  scene: number;
+};
+
+// Past this many characters the picture's words are drawn at text size 1 at most, so it stays a card and does not become a page.
+const LONG_PASSAGE_CHARS = 320;
+
+// Sharing words of the Bible: the verse of the day (prompt 51) and a selection (prompt 52). They go out as the word card's picture,
+// with their reference and translation at the foot; a passage longer than VERSE_PICTURE_MAX_CHARS, and every passage where no
+// picture can be made, goes as text in GraceHush's share panel (`panel`, for the screen's ShareSheet). The picture is made on
+// the phone, and nothing is sent or counted.
+export function useVerseShare() {
   const { preparing, share } = useWordShare();
   const panel = useShareSheet();
   const { width, fontScale } = useWindowDimensions();
 
-  function shareVerse() {
-    if (verse === null) return;
-    const { text, reference, translation } = verse;
+  // Answers true once the iPhone's share menu has closed, and false when the passage went to the panel, which is then open.
+  async function shareVerse({ headline, text, reference, translation, scene }: VerseToShare): Promise<boolean> {
+    let menuClosed = true;
+    const asText = () => {
+      menuClosed = false;
+      panel.share(copy.reflection.share.message(quoteVerse(text), reference, translation));
+    };
+    const words = flowVerse(text);
+    if (words.length > VERSE_PICTURE_MAX_CHARS) {
+      asText();
+      return menuClosed;
+    }
     const sidePadding = width < layout.narrowBreakpoint ? layout.screenPaddingNarrow : layout.screenPadding;
-    void share(
+    await share(
       {
-        headline: copy.bible.verseOfDay.pictureHeadline,
-        detail: quoteVerse(flowVerse(text)),
+        headline,
+        detail: quoteVerse(words),
         reference: copy.affirmationVerse.reference(reference, translation),
-        scene: dayOfYear(verse.date) % playerScenes.length,
+        scene,
         width: width - 2 * sidePadding,
-        fontScale,
+        fontScale: words.length > LONG_PASSAGE_CHARS ? Math.min(fontScale, 1) : fontScale,
       },
-      () => panel.share(copy.reflection.share.message(quoteVerse(text), reference, translation)),
+      asText,
     );
+    return menuClosed;
   }
 
   return { share: shareVerse, preparing, panel };

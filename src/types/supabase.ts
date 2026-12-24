@@ -39,6 +39,42 @@ export type Database = {
   }
   public: {
     Tables: {
+      bible_marks: {
+        Row: {
+          book: string
+          chapter: number
+          color: string | null
+          saved_at: string | null
+          user_id: string
+          verse: number
+        }
+        ComputedFields: never
+        Insert: {
+          book: string
+          chapter: number
+          color?: string | null
+          saved_at?: string | null
+          user_id?: string
+          verse: number
+        }
+        Update: {
+          book?: string
+          chapter?: number
+          color?: string | null
+          saved_at?: string | null
+          user_id?: string
+          verse?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bible_marks_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       daily_affirmations: {
         Row: {
           affirmation_text: string

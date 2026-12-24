@@ -7,7 +7,8 @@
 // never plain text. Everything else is bookkeeping: ids, statuses,
 // counts, flags and times (word_calendar holds ids, a slot and times, and no words). bible_chapters (version 6, kept per
 // translation since version 10) holds the Bible as the server read it: public text, so it is not sealed; nor are the reading
-// plans' tables (version 8, and the saved plans' since version 11), which hold plan ids, days, positions and dates.
+// plans' tables (version 8, and the saved plans' since version 11), which hold plan ids, days, positions and dates, and the
+// highlighted and saved verses (version 12), which are places in the Bible and times.
 export const MIGRATIONS: readonly (readonly string[])[] = [
   // Version 1.
   [
@@ -213,5 +214,18 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     "DROP TABLE reading_changes",
     "ALTER TABLE reading_changes_new RENAME TO reading_changes",
     "CREATE INDEX reading_changes_journey ON reading_changes (journey_id, kind)",
+  ],
+  // Version 12 (prompt 52, highlights and saved verses). bible_marks: one row for each verse the person highlighted or saved, with
+  // its color (or none) and when it was saved (or null), as the server has them with this phone's unsent changes on top
+  // (db/readingChanges.ts, the kind "mark"). A place, a color and a time, never a word of scripture: nothing sealed.
+  [
+    `CREATE TABLE bible_marks (
+      book TEXT NOT NULL,
+      chapter INTEGER NOT NULL,
+      verse INTEGER NOT NULL,
+      color TEXT,
+      saved_at TEXT,
+      PRIMARY KEY (book, chapter, verse)
+    )`,
   ],
 ];

@@ -1,7 +1,7 @@
 import { StyleSheet } from "react-native";
 
 import type { PlanGroup, PlanSeason } from "@/constants/readingPlans";
-import type { EmotionKey } from "@/types";
+import type { EmotionKey, MarkColor } from "@/types";
 
 export const colors = {
   plum: "#5B3A5E",
@@ -41,6 +41,15 @@ export function getEmotionColors(emotion: string): EmotionColors {
   const key = emotion.toLowerCase();
   return isEmotionKey(key) ? emotionColors[key] : emotionColors.weary;
 }
+
+// The background of a highlighted verse, by its color (prompt 52; the colors themselves are global.css's --color-mark-*). Each class
+// is written whole: Tailwind finds a class by its text.
+export const markClasses: Readonly<Record<MarkColor, string>> = {
+  rose: "bg-mark-rose",
+  gold: "bg-mark-gold",
+  sage: "bg-mark-sage",
+  lavender: "bg-mark-lavender",
+};
 
 // A plan's cover (2026-12-23, PlanCover): the deep colour its painting melts into under its words, one for each group Find lists
 // and one for each season, after the colours the seasons have in church (violet for Advent, green for Christmas, ash for Lent, red

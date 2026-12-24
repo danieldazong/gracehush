@@ -30,6 +30,12 @@
   --color-crisis: #B4443A;
   /* The floating tab bar's glass tint (step 08b follow-up): the Hopeful badge's background under the name of its role. */
   --color-glass: #F7E9DF;
+  /* The Bible's highlights (prompt 52). Ink on them is 9.4:1 or better and the plum verse number 6.4:1; they stay apart from each
+     other, from blush and from the page in every kind of color vision. */
+  --color-mark-rose: #F5CCDA;
+  --color-mark-gold: #F8E3AB;
+  --color-mark-sage: #CDE0C2;
+  --color-mark-lavender: #DACFF0;
 
   --color-anxious-bg: #F3E6EE;
   --color-anxious-fg: #5B3A5E;

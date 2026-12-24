@@ -10,6 +10,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { colors } from "@/constants/theme";
 import { SignInScreen } from "@/screens/auth/SignInScreen";
 import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
+import { BibleMarksScreen } from "@/screens/bible/BibleMarksScreen";
 import { ReadingDayScreen } from "@/screens/reading/ReadingDayScreen";
 import { ReadingGroupCreateScreen } from "@/screens/reading/ReadingGroupCreateScreen";
 import { ReadingGroupFindScreen } from "@/screens/reading/ReadingGroupFindScreen";
@@ -113,6 +114,7 @@ export function RootNavigator() {
           <Stack.Screen name="ScholarHistory" component={ScholarHistoryScreen} />
           <Stack.Screen name="Entries" component={EntriesScreen} />
           <Stack.Screen name="ReadingHistory" component={ReadingHistoryScreen} />
+          <Stack.Screen name="BibleMarks" component={BibleMarksScreen} />
           <Stack.Screen name="Profile" component={ProfileScreen} />
           {/* The Bible's chapter reader and the reading plans (prompt 45): pushed over the tabs, each with a back chevron. */}
           <Stack.Screen name="BibleChapter" component={BibleChapterScreen} />

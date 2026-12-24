@@ -15,6 +15,7 @@ export type ScholarFreeUseRow = GeneratedTables["scholar_free_use"]["Row"];
 export type ReadingJourneyRow = GeneratedTables["reading_journeys"]["Row"];
 export type ReadingProgressRow = GeneratedTables["reading_progress"]["Row"];
 export type PlanBookmarkRow = GeneratedTables["plan_bookmarks"]["Row"];
+export type BibleMarkRow = GeneratedTables["bible_marks"]["Row"];
 export type ReadingGroupRow = GeneratedTables["reading_groups"]["Row"];
 export type ReadingGroupMemberRow = GeneratedTables["reading_group_members"]["Row"];
 export type ReadingGroupPostRow = GeneratedTables["reading_group_posts"]["Row"];
@@ -63,6 +64,11 @@ export type ReadingProgressInsert = Pick<
 // A plan saved for later (prompt 54, supabase/migrations/20261223180000_short_plans.sql): the app inserts the plan alone (user_id is
 // the token’s, created_at the server’s), deletes it, and never updates one.
 export type PlanBookmarkInsert = Pick<GeneratedTables["plan_bookmarks"]["Insert"], "plan_id">;
+// A highlighted or saved verse (prompt 52, supabase/migrations/20261224120000_bible_marks.sql): the app writes a verse’s whole state
+// with an upsert, always all five columns (user_id is the token’s), and deletes a row that has neither a color nor a save.
+export type BibleMarkWrite = Required<
+  Pick<GeneratedTables["bible_marks"]["Insert"], "book" | "chapter" | "verse" | "color" | "saved_at">
+>;
 
 // The shape supabase-js wants: the generated database with the app's five tables narrowed. `Insert: never` makes
 // `.insert()` and `.upsert()` on a table the app may not insert into a type error. Scholar's two tables (step 38) are the
@@ -111,6 +117,10 @@ export type Database = Omit<GeneratedDatabase, "public"> & {
       };
       plan_bookmarks: Omit<GeneratedTables["plan_bookmarks"], "Insert" | "Update"> & {
         Insert: PlanBookmarkInsert;
+        Update: never;
+      };
+      bible_marks: Omit<GeneratedTables["bible_marks"], "Insert" | "Update"> & {
+        Insert: BibleMarkWrite;
         Update: never;
       };
       // Reading groups (prompt 47): the app reads its groups, their members, posts and hearts under row level security, inserts

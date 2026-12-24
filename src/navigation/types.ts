@@ -84,6 +84,8 @@ export type RootStackParamList = {
   Entries: undefined;
   // Earlier journeys (prompt 49): every finished reading plan, the latest finish first, each opening its plan's screen.
   ReadingHistory: undefined;
+  // "Highlights and saved verses" (prompt 52), behind the Bible home's row.
+  BibleMarks: undefined;
   // Scholar's live talk (step 39): a full-screen page over the conversation it belongs to. `entryId` only when that
   // conversation was opened from a reflection.
   ScholarTalk: { conversationId: string; entryId?: string };

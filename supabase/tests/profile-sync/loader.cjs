@@ -21,6 +21,26 @@ function resolveFile(base) {
   return null;
 }
 
+// A suite makes a new environment for every check, and each loads the same files: a file is transpiled once a run, and again only
+// when its text has changed.
+const transpiled = new Map();
+function transpile(file) {
+  const source = fs.readFileSync(file, "utf8");
+  const kept = transpiled.get(file);
+  if (kept?.source === source) return kept.output;
+  const { outputText } = ts.transpileModule(source, {
+    fileName: file,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  });
+  transpiled.set(file, { source, output: outputText });
+  return outputText;
+}
+
 function makeEnv({ stored = {}, fakes = {} } = {}) {
   const storage = new Map(Object.entries(stored));
   const asyncStorage = {
@@ -34,16 +54,6 @@ function makeEnv({ stored = {}, fakes = {} } = {}) {
 
   function load(file) {
     if (cache.has(file)) return cache.get(file).exports;
-    const source = fs.readFileSync(file, "utf8");
-    const { outputText } = ts.transpileModule(source, {
-      fileName: file,
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.ReactJSX,
-        esModuleInterop: true,
-      },
-    });
     const module = { exports: {} };
     cache.set(file, module);
     const dir = path.dirname(file);
@@ -61,7 +71,7 @@ function makeEnv({ stored = {}, fakes = {} } = {}) {
       }
       return nodeRequire(spec);
     };
-    new Function("exports", "require", "module", "__filename", "__dirname", outputText)(
+    new Function("exports", "require", "module", "__filename", "__dirname", transpile(file))(
       module.exports,
       localRequire,
       module,

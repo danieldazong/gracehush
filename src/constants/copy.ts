@@ -1,5 +1,5 @@
 import type { ShortPlanId } from "@/constants/readingPlans";
-import type { AmbientSound, BibleTranslation, OutboxStatus, PlaybackError, PlaybackRate, TimeSlot } from "@/types";
+import type { AmbientSound, BibleTranslation, MarkColor, OutboxStatus, PlaybackError, PlaybackRate, TimeSlot } from "@/types";
 import type { CoverWords } from "@/utils/coverLayout";
 
 // "1 day", "7 days". The paywall's trial lines and disclosures share it.
@@ -1233,13 +1233,13 @@ export const copy = {
     offline: "Connect to the internet to read this chapter.",
     unavailable: "We couldn’t open this chapter. Try again.",
     tryAgain: "Try again",
-    // The verse sheet: the tapped verse's reference and one action, with "Pro" where Scholar's own button shows it. The
-    // question is put in a new conversation's composer and sent only when the person taps Send.
+    // The verse of the day's sheet, and the selection's bar (prompt 52), whose Scholar cell says the first in full to a screen
+    // reader: with "Pro" where Scholar's own button shows it. The question is put in a new conversation's composer and sent only
+    // when the person taps Send.
     askScholar: "Ask Scholar about this",
     askPrefill: (reference: string) => `What does ${reference} mean?`,
     pro: "Pro",
-    // Prompt 51: the sheet's two other actions. "Read the whole chapter" is the verse of the day's alone; "Write about this
-    // verse" opens New Entry with the reference as its name, from any verse.
+    // Prompt 51: the sheet's two other actions. "Write about this verse" opens New Entry with the reference as its name.
     readChapter: "Read the whole chapter",
     writeAbout: "Write about this verse",
     // The verse of the day (prompt 51): the card under the Bible home's hero. The verse and its reference are the server's.
@@ -1258,15 +1258,56 @@ export const copy = {
       audioUnavailable: "This verse can’t be read aloud right now.",
       audioOffline: "Connect to the internet to hear this verse.",
     },
+    // Highlights and saved verses (prompt 52): the selection's bar, its toasts, the picture and the list. For the owner's approval.
+    marks: {
+      colors: { rose: "Rose", gold: "Gold", sage: "Sage", lavender: "Lavender" } satisfies Record<MarkColor, string>,
+      save: "Save",
+      saved: "Saved",
+      scholar: "Scholar",
+      write: "Write",
+      share: "Share",
+      copy: "Copy",
+      removed: "Removed from saved",
+      copied: "Copied",
+      failed: "We couldn’t save that. Please try again.",
+      // The headline of the picture Share sends.
+      pictureHeadline: "A verse for you",
+      clipboard: (quoted: string, reference: string, translation: BibleTranslation) => `${quoted}\n${reference} (${translation})`,
+      // The Bible home's row and the screen it opens.
+      title: "Highlights and saved verses",
+      views: { saved: "Saved", highlights: "Highlights" },
+      empty: "Verses you highlight or save will be here.",
+      emptySaved: "Verses you save will be here.",
+      emptyHighlights: "Verses you highlight will be here.",
+      offline: "Connect to the internet to read the verses that aren’t on this phone yet.",
+      notIn: (translationName: string) => `Not in the ${translationName}.`,
+      removeSaved: "Remove from saved",
+      removeHighlight: "Remove highlight",
+      a11y: {
+        selected: (reference: string) => `${reference} selected. The actions are at the bottom of the screen.`,
+        color: (name: string, chosen: boolean) => (chosen ? `${name}, chosen` : `Highlight ${name.toLowerCase()}`),
+        clear: "Clear selection",
+        views: "Highlights and saved verses",
+        more: (reference: string) => `More for ${reference}`,
+        openHint: "Opens the chapter at this passage",
+        saveDay: (saved: boolean) => (saved ? "Saved, the verse of the day" : "Save the verse of the day"),
+      },
+    },
     a11y: {
       pickerHint: "Opens the books and chapters",
       findBook: "Find a book by its name",
       clearSearch: "Clear search",
       book: (name: string, chapters: number) => `${name}, ${chapters} ${chapters === 1 ? "chapter" : "chapters"}`,
       chapter: (n: number) => `Chapter ${n}`,
-      verse: (n: number, text: string) => `Verse ${n}. ${text}`,
-      markedVerse: (n: number, text: string) => `Verse ${n}, marked. ${text}`,
-      verseHint: "Shows Ask Scholar about this",
+      // "Verse 16, marked, highlighted rose, saved. {words}": a reflection's passage, then the person's own marks (prompt 52).
+      verse: (n: number, text: string, state: { marked: boolean; color: MarkColor | null; saved: boolean }) =>
+        `${[
+          `Verse ${n}`,
+          ...(state.marked ? ["marked"] : []),
+          ...(state.color !== null ? [`highlighted ${state.color}`] : []),
+          ...(state.saved ? ["saved"] : []),
+        ].join(", ")}. ${text}`,
+      verseHint: "Selects this verse",
       backToReading: (place: string) => `Back to ${place}`,
       backToBooks: "Back to the books",
       loading: "Opening the chapter",

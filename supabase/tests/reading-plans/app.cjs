@@ -1774,14 +1774,24 @@ async function sourceChecks() {
       "src/components/reading/JourneyRow.tsx",
       "src/components/today/ReadingCard.tsx",
       "src/components/bible/ChapterBlocks.tsx",
+      "src/components/bible/SelectionBar.tsx",
       "src/components/bible/VerseSheet.tsx",
       "src/screens/bible/BibleScreen.tsx",
       "src/screens/bible/BibleChapterScreen.tsx",
+      "src/screens/bible/BibleMarksScreen.tsx",
       "src/screens/reading/ReadingPlanStartScreen.tsx",
       "src/screens/reading/ReadingPlanScreen.tsx",
       "src/screens/reading/ReadingDayScreen.tsx",
       "src/hooks/useReadingPlans.ts",
       "src/hooks/useVerseSheet.ts",
+      "src/hooks/useAskScholar.ts",
+      "src/hooks/useChapterMarks.ts",
+      "src/hooks/useMarkedWords.ts",
+      "src/hooks/useVerseSelection.ts",
+      "src/data/marksRepository.ts",
+      "src/data/marksRemote.ts",
+      "src/db/bibleMarks.ts",
+      "src/utils/marks.ts",
       "src/data/readingRepository.ts",
       "src/data/readingRemote.ts",
       "src/db/readingDb.ts",
@@ -1800,7 +1810,7 @@ async function sourceChecks() {
     has(images, "export const readingPictures", "the pictures");
     has(images, 'export type ReadingPictureKey =', "their keys");
     const sql = read("src/db/schema.ts");
-    for (const table of ["reading_plans", "reading_journeys", "reading_progress", "reading_changes"]) has(sql, `CREATE TABLE ${table} (`, "the phone's table");
+    for (const table of ["reading_plans", "reading_journeys", "reading_progress", "reading_changes", "bible_marks"]) has(sql, `CREATE TABLE ${table} (`, "the phone's table");
   });
 
   await ntest("files: the reading plans' twelve pictures (and the finish's key, prompt 49) and the lock screen's square are in the app: each imported and set under its key in a whole map, a progressive JPEG with no metadata at its size (the hero the whole painting, a banner for each order, the three orders and five paces small squares, the hero's square for the lock screen)", async () => {

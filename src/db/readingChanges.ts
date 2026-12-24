@@ -1,22 +1,25 @@
+import { MARK_COLORS } from "@/constants/app";
 import { getDb } from "@/db/database";
+import type { BibleMark, MarkColor } from "@/types";
 
 // The reading-plan changes made on this phone that the server has not confirmed yet (prompt 45, schema version 8), on the model
 // of db/mutations.ts. One row per journey for its start or stop (key "journey:{id}") and for its finish ("finish:{id}"), and one
 // per reading for its tick or untick ("tick:{journeyId}:{day}:{position}"). A later change to the same key replaces the earlier
 // one and counts a revision, so the engine removes a row only when nothing was merged into it while it was on its way: a tick
-// taken back while the tick was being sent goes next, as an untick. A change of a journey waits for the journey's own start, so
-// a tick never reaches the server before the journey it belongs to; a stop takes the journey's other waiting changes with it.
-// Since version 9 (prompt 47) a start can also wait for another journey's finish (after_journey_id): the next journey of a group
+// taken back while the tick was being sent goes next, as an untick. A change of a journey waits for the journey's own start, so a
+// tick never reaches the server before the journey it belongs to; a stop takes the journey's other waiting changes with it. Since
+// version 9 (prompt 47) a start can also wait for another journey's finish (after_journey_id): the next journey of a group
 // journey's finish starts behind it, because the server allows one unfinished journey of a plan. Since version 11 (prompt 54) the
 // table has no list of kinds and a change may have no journey: a plan saved for later, or taken off, is one row per plan
-// ("bookmark:{planId}"), held behind nothing. Plan ids, days and dates only:
-// nothing sealed. The sync engine sends due rows before the prayer changes and the outbox, and
-// never holds them for the AI permission: they go to no AI (services/syncEngine.ts).
+// ("bookmark:{planId}"), held behind nothing. Since prompt 52 a highlighted or saved verse is one too: one row per verse
+// ("mark:{book}:{chapter}:{verse}") with the verse's whole state, so the last change made to it is the one that is sent. Plan
+// ids, places in the Bible, days and dates only: nothing sealed. The sync engine sends due rows before the prayer changes and the
+// outbox, and never holds them for the AI permission: they go to no AI (services/syncEngine.ts).
 
-export type ReadingChangeKind = "start" | "finish" | "stop" | "tick" | "untick" | "bookmark";
+export type ReadingChangeKind = "start" | "finish" | "stop" | "tick" | "untick" | "bookmark" | "mark";
 
 // What a change carries besides its key: a start's plan and first day (and its group and year one, prompt 47), a finish's time,
-// a tick's time, a bookmark's plan and whether it is saved. A stop and an untick carry nothing.
+// a tick's time, a bookmark's plan and whether it is saved, a mark's place, color and save. A stop and an untick carry nothing.
 export type ReadingChangeValue = {
   planId?: string;
   startsOn?: string;
@@ -25,11 +28,12 @@ export type ReadingChangeValue = {
   finishedAt?: string;
   readAt?: string;
   saved?: boolean;
+  mark?: BibleMark;
 };
 
 export type PendingReadingChange = {
   key: string;
-  // Null for a change that has no journey (a bookmark).
+  // Null for a change that has no journey (a bookmark, a mark).
   journeyId: string | null;
   kind: ReadingChangeKind;
   day: number | null;
@@ -73,9 +77,21 @@ export const finishKey = (journeyId: string): string => `finish:${journeyId}`;
 export const tickKey = (journeyId: string, day: number, position: number): string =>
   `tick:${journeyId}:${day}:${position}`;
 export const bookmarkKey = (planId: string): string => `bookmark:${planId}`;
+export const markKey = ({ book, chapter, verse }: Pick<BibleMark, "book" | "chapter" | "verse">): string =>
+  `mark:${book}:${chapter}:${verse}`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const isMarkColor = (value: unknown): value is MarkColor => MARK_COLORS.some((color) => color === value);
+
+function readMark(value: unknown): BibleMark | null {
+  if (!isRecord(value)) return null;
+  const { book, chapter, verse, color, savedAt } = value;
+  if (typeof book !== "string" || !Number.isInteger(chapter) || !Number.isInteger(verse)) return null;
+  if ((color !== null && !isMarkColor(color)) || (savedAt !== null && typeof savedAt !== "string")) return null;
+  return { book, chapter: Number(chapter), verse: Number(verse), color, savedAt };
 }
 
 function readValue(json: string): ReadingChangeValue {
@@ -90,6 +106,8 @@ function readValue(json: string): ReadingChangeValue {
     if (typeof parsed.finishedAt === "string") value.finishedAt = parsed.finishedAt;
     if (typeof parsed.readAt === "string") value.readAt = parsed.readAt;
     if (typeof parsed.saved === "boolean") value.saved = parsed.saved;
+    const mark = readMark(parsed.mark);
+    if (mark !== null) value.mark = mark;
     return value;
   } catch {
     return {};
@@ -195,6 +213,11 @@ export function enqueueUntick(journeyId: string, day: number, position: number, 
 // A plan saved for later, or taken off again (prompt 54): one row per plan, so saved and taken off while offline is one request.
 export function enqueueBookmark(planId: string, saved: boolean, now: number = Date.now()): Promise<void> {
   return serial(() => upsert(bookmarkKey(planId), null, "bookmark", null, null, { planId, saved }, now));
+}
+
+// A verse as it is now (prompt 52): its color and its save together. A verse with neither is a delete.
+export function enqueueMark(mark: BibleMark, now: number = Date.now()): Promise<void> {
+  return serial(() => upsert(markKey(mark), null, "mark", null, null, { mark }, now));
 }
 
 // The change that has waited longest among the ones that are due: not paused, and not a change of a journey whose start still

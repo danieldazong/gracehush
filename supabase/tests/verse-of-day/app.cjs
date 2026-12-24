@@ -256,7 +256,7 @@ function openHome(w) {
   const handle = w.renderHook(() => {
     const { state, retry } = useVerseOfDay();
     const verse = state.status === "ready" ? state.verse : null;
-    return { state, retry, verse, listen: useVerseListen(verse), share: useVerseShare(verse), sheet: useVerseSheet() };
+    return { state, retry, verse, listen: useVerseListen(verse), share: useVerseShare(), sheet: useVerseSheet() };
   });
   return { get now() { return handle.result.current; }, unmount: handle.unmount };
 }
@@ -297,7 +297,9 @@ function drawCard(w, home, extra = {}) {
       onRetry: retry,
       listening: listen.listening,
       onListen: listen.toggle,
-      onShare: share.share,
+      saved: false,
+      onSave: () => undefined,
+      onShare: () => undefined,
       sharing: share.preparing,
       onMore: () => undefined,
       ...extra,
@@ -317,7 +319,8 @@ async function textChecks() {
     const card = drawCard(w, home);
     assert.deepEqual(textOf(card), ["Verse of the day", `“${spoken}”`, "John 3:16 · BSB"]);
     assert.equal(labels(card)[0], `Verse of the day. “${spoken}” John 3:16, Berean Standard Bible.`);
-    assert.deepEqual(labels(card).slice(1), ["Listen to the verse of the day", "Share the verse of the day", "More for this verse"]);
+    assert.deepEqual(labels(card).slice(1), ["Listen to the verse of the day", "Save the verse of the day", "Share the verse of the day", "More for this verse"]);
+    assert.equal(labels(drawCard(w, home, { saved: true }))[2], "Saved, the verse of the day");
     assert.deepEqual(bodies(w, "read-bible")[0], { bookId: "JHN", chapter: 3, translation: "BSB" });
   });
 
@@ -410,9 +413,8 @@ async function textChecks() {
     assert.equal(words(w).offline, "Connect to the internet to read today’s verse.");
     assert.equal(countOf(card, "Pressable") + countOf(card, "PrimaryButton"), 0, "nothing to listen to, share or open");
     home.now.listen.toggle();
-    home.now.share.share();
     await W.settle();
-    assert.deepEqual([w.rig.audio.players.length, w.rig.picture.made.length, home.now.share.panel.text], [0, 0, null]);
+    assert.deepEqual([w.rig.audio.players.length, w.rig.picture.made.length], [0, 0]);
     setOnline(w, true);
     await until(() => home.now.state.status === "ready", "the verse, once connected");
   });
@@ -654,14 +656,20 @@ async function actionChecks() {
     chooseTranslation(w, "KJV");
     const home = await openReady(w);
     const quoted = `“${wordsOf("KJV", "JHN", 3, 16)}”`;
-    home.now.share.share();
-    await until(() => w.rig.picture.opened.length === 1, "the share menu");
+    // What BibleScreen hands over: the verse as it is, its own headline and its date's scene.
+    const share = () => {
+      const { text, reference, translation, date } = home.now.verse;
+      const scene = w.use("@/utils/verseOfDay").dayOfYear(date) % 20;
+      return home.now.share.share({ headline: "Verse of the day", text, reference, translation, scene });
+    };
+    assert.equal(await share(), true, "the share menu has closed");
+    assert.equal(w.rig.picture.opened.length, 1);
     // February 3 is the year's 34th day: scene 34 - 20.
     assert.deepEqual(w.rig.picture.made, [
       { headline: "Verse of the day", detail: quoted, reference: "John 3:16 · KJV", scene: 14, width: 350, fontScale: 1.2 },
     ]);
     w.rig.picture.can = false;
-    home.now.share.share();
+    assert.equal(await share(), false, "the panel is open");
     await until(() => home.now.share.panel.text !== null, "the panel");
     const { message } = w.use("@/constants/copy").copy.reflection.share;
     assert.equal(home.now.share.panel.text, message(quoted, "John 3:16", "KJV"));
@@ -678,7 +686,6 @@ async function actionChecks() {
     const drawSheet = (props) => draw(VerseSheet({ visible: true, content: { reference: "John 3:16", showPro: false }, onClose() {}, onAskScholar() {}, ...props }));
     const actions = drawSheet({ onReadChapter() {}, onWrite() {} });
     assert.deepEqual(textOf(actions), ["John 3:16", "Read the whole chapter", "Ask Scholar about this", "Write about this verse"]);
-    assert.deepEqual(textOf(drawSheet({ onWrite() {} })), ["John 3:16", "Ask Scholar about this", "Write about this verse"], "the chapter's own sheet");
     assert.deepEqual(labels(drawSheet({ content: { reference: "John 3:16", showPro: true } })), ["Ask Scholar about this, Pro"]);
     for (const [action, expected] of [
       ["readChapter", ["BibleChapter", { reference: "Philippians 4:6–7" }]],
@@ -691,9 +698,7 @@ async function actionChecks() {
       await until(() => !home.now.sheet.visible, `${action} closes the sheet`);
       assert.deepEqual(w.rig.navigated.at(-1), expected, action);
     }
-    home.now.sheet.openVerse("PSA", 23, 4);
-    await until(() => home.now.sheet.visible, "a tapped verse");
-    assert.equal(home.now.sheet.content.reference, "Psalm 23:4");
+    assert.equal(home.now.sheet.openVerse, undefined, "a tapped verse opens no sheet (prompt 52)");
   });
 
   await test("write: an entry opened with the passage as its name has nothing to lose until the person writes, records or changes the name, so leaving it asks nothing before that", async () => {
@@ -734,25 +739,22 @@ async function actionChecks() {
 
 // ================================================================== the shipped files
 async function sourceChecks() {
-  await test("source: the card sits under the hero in every state it has, before the plans, and nowhere but the Bible home; the chapter's and the day's sheets can write and do not offer the chapter; nothing holds a color, a call or a log of its own", async (w) => {
+  await test("source: the card sits under the hero in every state it has, before the plans, and nowhere but the Bible home; the sheet is the card's More alone; nothing holds a color, a call or a log of its own", async (w) => {
     const home = read("src/screens/bible/BibleScreen.tsx");
     has(home, "          {hero}\n          <VerseOfDayCard\n", "right under the hero, whatever the hero shows");
     assert.ok(home.indexOf("<VerseOfDayCard") < home.indexOf("{words.home.yourPlans}"), "before the plans");
     has(home, "sheet.openPassage(verse.place)", "More");
+    has(home, "scene = dayOfYear(date) % playerScenes.length", "its date's scene");
+    has(home, "headline: copy.bible.verseOfDay.pictureHeadline", "its own headline");
     has(home, 'tone="note"', "a toast that does not say done");
-    const everywhere = [];
-    const walk = (dir) => {
-      for (const entry of fs.readdirSync(path.join(REPO, dir), { withFileTypes: true })) {
-        if (entry.isDirectory()) walk(`${dir}/${entry.name}`);
-        else if (/\.tsx$/.test(entry.name) && read(`${dir}/${entry.name}`).includes("<VerseOfDayCard")) everywhere.push(entry.name);
-      }
-    };
-    walk("src");
-    assert.deepEqual(everywhere, ["BibleScreen.tsx"]);
-    for (const screen of ["src/screens/bible/BibleChapterScreen.tsx", "src/screens/reading/ReadingDayScreen.tsx"]) {
-      has(read(screen), "onWrite={sheet.writeAbout}", screen);
-      assert.ok(!read(screen).includes("onReadChapter"), `${screen}: already the chapter's own`);
-    }
+    const drawnIn = (element, dir = "src") =>
+      fs.readdirSync(path.join(REPO, dir), { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+          ? drawnIn(element, `${dir}/${entry.name}`)
+          : /\.tsx$/.test(entry.name) && read(`${dir}/${entry.name}`).includes(element) ? [entry.name] : [],
+      );
+    assert.deepEqual(drawnIn("<VerseOfDayCard"), ["BibleScreen.tsx"]);
+    assert.deepEqual(drawnIn("<VerseSheet"), ["BibleScreen.tsx"], "a tapped verse opens no sheet since prompt 52");
     for (const file of [
       "src/components/bible/VerseOfDayCard.tsx",
       "src/components/bible/VerseSheet.tsx",

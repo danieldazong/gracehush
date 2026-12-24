@@ -356,6 +356,37 @@ from (
                                                    to_regprocedure('public.report_in_group(text, uuid, uuid, text, text)'),
                                                    'execute')
                        then 'yes' else 'NO' end
+        end),
+    -- Prompt 52: the app itself reads and writes a person's marks, so the row names the columns it may insert and update: the
+    -- place, the color and the save, never user_id. Catalog reads only, so it parses on a database without the table.
+    (31, 'highlights and saved verses (prompt 52)',
+        case
+          when to_regclass('public.bible_marks') is null then 'absent'
+          else 'exists, row level security '
+               || case when (select relrowsecurity from pg_class where oid = to_regclass('public.bible_marks'))
+                       then 'on' else 'OFF' end
+               || ', policies: '
+               || (select count(*) from pg_policies where schemaname = 'public' and tablename = 'bible_marks')::text
+               || ' of 4, the app may read and delete: '
+               || case when has_table_privilege('authenticated', 'public.bible_marks', 'select')
+                        and has_table_privilege('authenticated', 'public.bible_marks', 'delete')
+                       then 'yes' else 'NO' end
+               || ', insert: '
+               || coalesce((select string_agg(a.attname::text, ' ' order by a.attnum) from pg_attribute a
+                             where a.attrelid = to_regclass('public.bible_marks') and a.attnum > 0 and not a.attisdropped
+                               and has_column_privilege('authenticated', a.attrelid, a.attnum, 'insert')), 'NOTHING')
+               || ', update: '
+               || coalesce((select string_agg(a.attname::text, ' ' order by a.attnum) from pg_attribute a
+                             where a.attrelid = to_regclass('public.bible_marks') and a.attnum > 0 and not a.attisdropped
+                               and has_column_privilege('authenticated', a.attrelid, a.attnum, 'update')), 'NOTHING')
+               || ', visitors may touch it: '
+               || case when has_any_column_privilege('anon', 'public.bible_marks', 'select, insert, update')
+                         or has_table_privilege('anon', 'public.bible_marks', 'delete')
+                       then 'YES' else 'no' end
+               || ', the server may read and delete: '
+               || case when has_table_privilege('service_role', 'public.bible_marks', 'select')
+                        and has_table_privilege('service_role', 'public.bible_marks', 'delete')
+                       then 'yes' else 'NO' end
         end)
 ) as checks (position, item, found)
 order by position;

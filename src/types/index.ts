@@ -1038,6 +1038,16 @@ export interface PlanBookmark {
   planId: string;
   savedAt: string;
 }
+// A verse the person highlighted or saved (prompt 52): its place alone, never its words. A place is the same in all four
+// translations. Verses saved together have the same savedAt, so they are one passage in the list.
+export type MarkColor = "rose" | "gold" | "sage" | "lavender";
+export interface BibleMark {
+  book: string;
+  chapter: number;
+  verse: number;
+  color: MarkColor | null;
+  savedAt: string | null;
+}
 export interface ReadingTick {
   journeyId: string;
   day: number;

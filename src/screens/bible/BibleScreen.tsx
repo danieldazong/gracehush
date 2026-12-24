@@ -18,7 +18,10 @@ import { ScreenHeader } from "@/components/ScreenHeader";
 import { ShareSheet } from "@/components/ShareSheet";
 import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
+import { playerScenes } from "@/constants/images";
 import { colors } from "@/constants/theme";
+import { saveVerses } from "@/data/marksRepository";
+import { useChapterMarks, useMarks } from "@/hooks/useChapterMarks";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
@@ -30,12 +33,15 @@ import type { MainTabScreenProps } from "@/navigation/types";
 import { useBibleStore } from "@/store/bibleStore";
 import { useNoticeStore } from "@/store/noticeStore";
 import { bibleBook } from "@/utils/bible";
+import { passageMark } from "@/utils/marks";
 import { planName } from "@/utils/planName";
 import { planShelf } from "@/utils/planShelf";
+import { dayOfYear } from "@/utils/verseOfDay";
 
 const words = copy.reading;
 const icons = {
   book: { android: "menu_book", ios: "book" },
+  saved: { android: "bookmark_added", ios: "bookmark.fill" },
   chevron: { android: "chevron_right", ios: "chevron.right" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 // The air under the last control, as on Today: the Bible has no dock, so its content clears the tab bar alone.
@@ -44,14 +50,15 @@ const BOTTOM_AIR = 36;
 // The Bible tab's home (prompt 45; prompt 43's chapter reader moved to BibleChapter, a screen pushed over the tabs; redrawn
 // 2026-12-18, art first). The plan opened last as the hero, every plan the person follows (up to three at a time), "Find a plan"
 // (prompt 54: one shelf of at most twelve cards, and Find behind "See all"), and the Bible itself, which continues at the last
-// chapter read. The header names the tab, so the hero comes first,
-// with no second title. Without a plan the hero gives way to an invitation in the same card; a start the server refused for good
-// is said here (the notice store) until it is dismissed. No floating pen or mic here, and no event says what anyone reads. The
-// hero's play button (prompt 46) starts the day's readings aloud from the first not yet read and opens the day, where the
-// player is. A finished plan that leads is celebrated in the hero's place (prompt 49) until another plan leads; "Your reading
-// plans" lists the running plans, and the finished ones are a row away, on Earlier journeys. While reading groups are open
-// (prompt 47), "Join a group" sits under the invitation's button and at the end of the plans, even when three plans run, and a
-// plan read with a group says "With {group name}". Under the hero, whatever it shows, is the verse of the day (prompt 51).
+// chapter read. The header names the tab, so the hero comes first, with no second title. Without a plan the hero gives way to an
+// invitation in the same card; a start the server refused for good is said here (the notice store) until it is dismissed. No
+// floating pen or mic here, and no event says what anyone reads. The hero's play button (prompt 46) starts the day's readings
+// aloud from the first not yet read and opens the day, where the player is. A finished plan that leads is celebrated in the
+// hero's place (prompt 49) until another plan leads; "Your reading plans" lists the running plans, and the finished ones are a
+// row away, on Earlier journeys. While reading groups are open (prompt 47), "Join a group" sits under the invitation's button and
+// at the end of the plans, even when three plans run, and a plan read with a group says "With {group name}". Under the hero,
+// whatever it shows, is the verse of the day (prompt 51). What the person highlighted or saved in the Bible is one row above
+// "Browse the Bible", there only while there is some (prompt 52).
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   const plans = useReadingPlans();
   const { loading, journeys, lead, canStart, retryFile, saved, today } = plans;
@@ -77,8 +84,19 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   const { state: verseState, retry: retryVerse } = useVerseOfDay();
   const verse = verseState.status === "ready" ? verseState.verse : null;
   const listen = useVerseListen(verse);
-  const share = useVerseShare(verse);
+  const share = useVerseShare();
   const sheet = useVerseSheet();
+  // The person's highlights and saved verses (prompt 52): whether there are any, and whether today's verse is one of them.
+  const marks = useMarks();
+  const dayMarks = useChapterMarks(verse?.place.book ?? null, verse?.place.chapter ?? null);
+  const daySaved = verse !== null && passageMark(dayMarks, verse.place).saved;
+
+  function shareVerse() {
+    if (verse === null) return;
+    const { text, reference, translation, date } = verse;
+    const scene = dayOfYear(date) % playerScenes.length;
+    void share.share({ headline: copy.bible.verseOfDay.pictureHeadline, text, reference, translation, scene });
+  }
 
   const findPlan = () => navigation.navigate("ReadingPlanFind");
   const openEarlier = () => navigation.navigate("ReadingHistory");
@@ -155,7 +173,11 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
             onRetry={retryVerse}
             listening={listen.listening}
             onListen={listen.toggle}
-            onShare={share.share}
+            saved={daySaved}
+            onSave={() => {
+              if (verse !== null) void saveVerses(verse.place, !daySaved);
+            }}
+            onShare={shareVerse}
             sharing={share.preparing}
             onMore={() => {
               if (verse !== null) sheet.openPassage(verse.place);
@@ -212,25 +234,23 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
                   ),
                 )}
           </PlanShelf>
+          {marks !== null && marks.length > 0 ? (
+            <HomeRow
+              icon={icons.saved}
+              label={copy.bible.marks.title}
+              onPress={() => navigation.navigate("BibleMarks")}
+            />
+          ) : null}
           <View className="gap-3">
             <Text accessibilityRole="header" className="text-section text-plum-deep">
               {words.home.browse}
             </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={browseLabel}
-              accessibilityHint={copy.bible.a11y.pickerHint}
+            <HomeRow
+              icon={icons.book}
+              label={browseLabel}
+              hint={copy.bible.a11y.pickerHint}
               onPress={() => navigation.navigate("BibleChapter", last === null ? undefined : { ...last })}
-              style={({ pressed }) => pressed && styles.pressed}
-            >
-              <View className="card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5">
-                <View className="size-10 items-center justify-center rounded-full bg-blush">
-                  <Icon name={icons.book} size={20} color={colors.plum} />
-                </View>
-                <Text className="flex-1 text-label-lg text-ink">{browseLabel}</Text>
-                <Icon name={icons.chevron} size={18} color={colors.mauve} />
-              </View>
-            </Pressable>
+            />
           </View>
         </View>
       </ScrollView>
@@ -245,6 +265,29 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
       />
       <ShareSheet text={share.panel.text} whatsApp={share.panel.whatsApp} onClose={share.panel.close} />
     </SafeAreaView>
+  );
+}
+
+type HomeRowProps = { icon: SymbolViewProps["name"]; label: string; hint?: string; onPress: () => void };
+
+// One row of the home that opens a screen: the Bible itself, and what the person marked in it (prompt 52).
+function HomeRow({ icon, label, hint, onPress }: HomeRowProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      onPress={onPress}
+      style={({ pressed }) => pressed && styles.pressed}
+    >
+      <View className="card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5">
+        <View className="size-10 items-center justify-center rounded-full bg-blush">
+          <Icon name={icon} size={20} color={colors.plum} />
+        </View>
+        <Text className="flex-1 text-label-lg text-ink">{label}</Text>
+        <Icon name={icons.chevron} size={18} color={colors.mauve} />
+      </View>
+    </Pressable>
   );
 }
 

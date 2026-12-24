@@ -260,6 +260,8 @@ const COLUMNS: Record<string, string[]> = {
   reading_progress: ["journey_id", "user_id", "day", "position", "read_at"],
   // Prompt 54 (supabase/migrations/20261223180000_short_plans.sql): the plans saved for later.
   plan_bookmarks: ["user_id", "plan_id", "created_at"],
+  // Prompt 52 (supabase/migrations/20261224120000_bible_marks.sql): the verses highlighted or saved, one row a verse.
+  bible_marks: ["user_id", "book", "chapter", "verse", "color", "saved_at"],
   // Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): reading groups, as the migration shapes them.
   reading_groups: [
     "id",
@@ -521,6 +523,9 @@ export type World = {
   readingTicks: Row[];
   // Prompt 54: the plans a person saved for later (export-data reads them, delete-account deletes them, gone with the account).
   planBookmarks: Row[];
+  // Prompt 52: the verses a person highlighted or saved (export-data reads them, delete-account deletes them, gone with the
+  // account).
+  bibleMarks: Row[];
   // Prompt 47: reading groups, their members, posts, hearts and reports, and the people's blocks. The five functions of the
   // migration (create_reading_group, join_reading_group, leave_reading_group, release_reading_groups and
   // bar_from_reading_groups) are served as PostgREST serves an RPC, with the migration's rules (groupRpc below).
@@ -1940,6 +1945,8 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.readingTicks
     : table === "plan_bookmarks"
     ? world.planBookmarks
+    : table === "bible_marks"
+    ? world.bibleMarks
     : table === "reading_groups"
     ? world.groups
     : table === "reading_group_members"
@@ -2227,6 +2234,7 @@ function rest(world: World, table: string, request: Recorded): Response {
           world.journeys,
           world.readingTicks,
           world.planBookmarks,
+          world.bibleMarks,
         ]
       ) {
         const kept = list.filter((row) => !gone.has(row.user_id));
@@ -2908,6 +2916,7 @@ export function installWorld(): World {
     journeys: [],
     readingTicks: [],
     planBookmarks: [],
+    bibleMarks: [],
     groups: [],
     groupMembers: [],
     groupPosts: [],
@@ -3411,6 +3420,8 @@ export function unscopedRequests(world: World, userId: string): string[] {
       "reading_group_hearts",
       // Prompt 50: the requests to join they sent.
       "reading_group_requests",
+      // Prompt 52: the verses they highlighted or saved.
+      "bible_marks",
     ];
     // Prompt 48: an encouragement is read only as the person's own, sent or received.
     if (

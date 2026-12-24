@@ -1,6 +1,7 @@
 import { createAdmin } from "../admin.ts";
 import { assert, assertEquals, expectAppError } from "../../process-entry/testing/assert.ts";
 import { installWorld, seedDevotional, unscopedRequests, type World } from "../../process-entry/testing/fakes.ts";
+import { BSB_BOOKS } from "../bible/books.ts";
 import { hoursAgo, seedGroup, seedMember, seedPost } from "../groups/testing.ts";
 import { collectUserData } from "./userData.ts";
 
@@ -79,11 +80,12 @@ Deno.test(
       planBookmarks: [],
       readingGroups: [],
       groupRequests: [],
+      bibleMarks: [],
     });
     // Prompt 47: the memberships and the posts are read too; with no membership, no group is. Prompt 48: and the encouragements
     // sent and received. Prompt 50: and the requests to join sent; with none, no group is read for them.
-    // Prompt 54: and the plans saved for later.
-    assertEquals(world.requests.length, 13);
+    // Prompt 54: and the plans saved for later. Prompt 52: and the verses highlighted or saved.
+    assertEquals(world.requests.length, 14);
   }),
 );
 
@@ -201,6 +203,80 @@ Deno.test(
     assertEquals(data.planBookmarks.map((row) => row.plan_id), ["short-02", "short-07"]);
     const reads = world.requests.filter((request) => request.url.pathname === "/rest/v1/plan_bookmarks");
     assertEquals(reads.map((request) => request.url.searchParams.get("order")), ["created_at.asc,plan_id.asc"]);
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+// One verse a person marked (prompt 52), as the table holds it: highlighted in rose, unless the test says otherwise.
+const mark = (userId: string, book: string, chapter: number, verse: number, over: Record<string, unknown> = {}) => ({
+  user_id: userId,
+  book,
+  chapter,
+  verse,
+  color: "rose",
+  saved_at: null,
+  ...over,
+});
+
+Deno.test(
+  "collect (prompt 52): the verses the person highlighted or saved, in the Bible's order and not the alphabet's, and nobody else's",
+  flow(async (world) => {
+    world.seedUser(USER);
+    world.seedUser("user_other");
+    const saved = hoursAgo(3);
+    // The alphabet has 1 John before Genesis and John before the Psalms, and as text chapter 23 comes before chapter 9. "ABC" is
+    // no book of the list: it comes last, so nothing the person marked is lost.
+    world.bibleMarks.push(
+      mark(USER, "1JN", 4, 18),
+      mark(USER, "ABC", 1, 1),
+      mark(USER, "JHN", 3, 17, { color: "gold" }),
+      mark("user_other", "GEN", 1, 1),
+      mark(USER, "PSA", 23, 1, { color: null, saved_at: saved }),
+      mark("user_other", "JHN", 3, 16, { color: "lavender" }),
+      mark(USER, "PSA", 9, 10),
+      mark(USER, "JHN", 3, 16, { saved_at: saved }),
+      mark(USER, "GEN", 28, 15),
+      mark(USER, "PSA", 9, 9),
+    );
+    const data = await collectUserData(createAdmin(), USER);
+    assertEquals(data.bibleMarks.map((row) => [`${row.book} ${row.chapter}:${row.verse}`, row.color, row.saved_at]), [
+      ["GEN 28:15", "rose", null],
+      ["PSA 9:9", "rose", null],
+      ["PSA 9:10", "rose", null],
+      ["PSA 23:1", null, saved],
+      ["JHN 3:16", "rose", saved],
+      ["JHN 3:17", "gold", null],
+      ["1JN 4:18", "rose", null],
+      ["ABC 1:1", "rose", null],
+    ]);
+    const reads = world.requests.filter((request) => request.url.pathname === "/rest/v1/bible_marks");
+    assertEquals(reads.map((request) => request.url.searchParams.get("select")), ["book,chapter,verse,color,saved_at"]);
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 52): marks over more than one page, every one once, in pages of 500 and in the Bible's order",
+  flow(async (world) => {
+    world.seedUser(USER);
+    world.seedUser("user_other");
+    // The first verse of every chapter of the Bible, marked from Revelation back to Genesis, and each next verse by another person.
+    const places = BSB_BOOKS.flatMap((book) =>
+      Array.from({ length: book.chapters }, (_, index) => `${book.id} ${index + 1}:1`)
+    );
+    for (const place of [...places].reverse()) {
+      const [book, chapter] = place.split(/[ :]/);
+      world.bibleMarks.push(mark(USER, book, Number(chapter), 1), mark("user_other", book, Number(chapter), 2));
+    }
+    const data = await collectUserData(createAdmin(), USER);
+    assertEquals(data.bibleMarks.length, 1189);
+    assertEquals(data.bibleMarks.map((row) => `${row.book} ${row.chapter}:${row.verse}`), places);
+
+    // The three columns name one row of the person, so no page repeats a verse or misses one.
+    const pages = world.requests.filter((request) => request.url.pathname === "/rest/v1/bible_marks");
+    assertEquals(pages.map((request) => request.url.searchParams.get("offset")), ["0", "500", "1000"]);
+    assert(pages.every((request) => request.url.searchParams.get("limit") === "500"));
+    assert(pages.every((request) => request.url.searchParams.get("order") === "book.asc,chapter.asc,verse.asc"));
     assertEquals(unscopedRequests(world, USER), []);
   }),
 );

@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { Pressable, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SelectionBar } from "@/components/bible/SelectionBar";
 import { TranslationSheet } from "@/components/bible/TranslationSheet";
-import { VerseSheet } from "@/components/bible/VerseSheet";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
@@ -12,7 +12,8 @@ import { colors } from "@/constants/theme";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
 import { getKnownBibleTranslation, updateProfile } from "@/data/journalRepository";
 import { useBibleChapter } from "@/hooks/useBibleChapter";
-import { useVerseSheet } from "@/hooks/useVerseSheet";
+import { useChapterMarks } from "@/hooks/useChapterMarks";
+import { useVerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
 import { useBibleStore } from "@/store/bibleStore";
@@ -37,14 +38,15 @@ function placeIn(params: RootStackParamList["BibleChapter"]): ChapterPlace | nul
   return bookId !== undefined && chapter !== undefined && isChapterPlace(bookId, chapter) ? { bookId, chapter } : null;
 }
 
-// The Bible, chapter by chapter (prompt 43; a screen pushed on the root stack since prompt 45, with a back
-// chevron and no tab bar). It opens the chapter a reflection sent ("Read the whole chapter", by its reference, with the passage
-// marked), otherwise the chapter in its params, otherwise the last chapter read, otherwise the books. The header's book and
-// chapter open the picker; a tapped verse offers "Ask Scholar about this" and "Write about this verse". Every word of scripture comes from the server
-// (read-bible) or from the chapters kept on the phone, which the server sent. No event says what anyone reads. One chevron: in
-// the picker's chapters it goes back to the books, in the books with a chapter open it goes back to the chapter, and otherwise
-// it closes the screen. Since prompt 43b a chip at the header's right end, shown while the server offers a choice, names the
-// translation and opens the sheet that chooses another: the open chapter is read again in it.
+// The Bible, chapter by chapter (prompt 43; a screen pushed on the root stack since prompt 45, with a back chevron and no tab
+// bar). It opens the chapter a reflection sent ("Read the whole chapter", by its reference, with the passage marked), otherwise
+// the chapter in its params, otherwise the last chapter read, otherwise the books. The header's book and chapter open the picker;
+// a tap on a verse selects it, and the bar at the foot acts on the selection (prompt 52: highlight, save, ask Scholar, write,
+// share, copy). Every word of scripture comes from the server (read-bible) or from the chapters kept on the phone, which the
+// server sent. No event says what anyone reads. One chevron: in the picker's chapters it goes back to the books, in the books
+// with a chapter open it goes back to the chapter, and otherwise it closes the screen. Since prompt 43b a chip at the header's
+// right end, shown while the server offers a choice, names the translation and opens the sheet that chooses another: the open
+// chapter is read again in it.
 export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"BibleChapter">) {
   const params = route.params;
   const last = useBibleStore((state) => state.last);
@@ -56,10 +58,8 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
   const [choosing, setChoosing] = useState(false);
   const { state, retry } = useBibleChapter(place?.bookId ?? null, place?.chapter ?? null, reference, chosen);
   const [picker, setPicker] = useState<PickerStep | null>(null);
-  const sheet = useVerseSheet();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const insets = useSafeAreaInsets();
-  const paddingBottom = insets.bottom + BOTTOM_AIR;
 
   const ready = state.phase === "ready" ? state.chapter : null;
   // The chapter that is open: the one shown, or the one asked for while it loads.
@@ -67,6 +67,13 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
   // The books show the first time (nothing read yet), for a chapter the Bible does not have, and while the picker is open.
   const nothingOpen = state.phase === "idle" || state.phase === "notFound";
   const step: PickerStep | null = picker ?? (nothingOpen ? { step: "books" } : null);
+  const marks = useChapterMarks(ready?.bookId ?? null, ready?.chapter ?? null);
+  // Another chapter, another translation or the books end the selection.
+  const selection = useVerseSelection(
+    ready === null || step !== null ? "" : `${ready.translation}/${ready.bookId}/${ready.chapter}`,
+    scrollRef,
+  );
+  const paddingBottom = insets.bottom + BOTTOM_AIR + selection.footRoom;
   const bookName = ready?.bookName ?? (current !== null ? bibleBook(current.bookId)?.name : undefined);
   const placeName = current !== null && bookName !== undefined ? words.place(bookName, current.chapter) : null;
 
@@ -130,10 +137,11 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
         // A new chapter, or the same one sent again with a passage to mark, starts at its top.
         key={`${state.chapter.bookId}/${state.chapter.chapter}/${reference ?? ""}`}
         chapter={state.chapter}
+        marks={marks}
+        selection={selection}
         scrollRef={scrollRef}
         paddingBottom={paddingBottom}
-        indicatorBottom={insets.bottom}
-        onVerse={(verse) => sheet.openVerse(state.chapter.bookId, state.chapter.chapter, verse)}
+        indicatorBottom={Math.max(insets.bottom, selection.footRoom)}
         onMove={open}
       />
     );
@@ -201,13 +209,7 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
         </View>
       </View>
       {body}
-      <VerseSheet
-        visible={sheet.visible}
-        content={sheet.content}
-        onClose={sheet.close}
-        onAskScholar={sheet.askScholar}
-        onWrite={sheet.writeAbout}
-      />
+      <SelectionBar selection={selection} />
       <TranslationSheet
         visible={choosing}
         offered={offered}

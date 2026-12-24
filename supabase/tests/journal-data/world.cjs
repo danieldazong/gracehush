@@ -514,6 +514,10 @@ function makeServer() {
     // Prompt 54 (supabase/migrations/20261223180000_short_plans.sql): the plans saved for later, in database shape. The app inserts
     // plan_id alone and deletes; the key is the person and the plan.
     planBookmarks: [],
+    // Prompt 52 (supabase/migrations/20261224120000_bible_marks.sql): the highlighted and saved verses, in database shape. The app
+    // writes the five columns with an upsert on the key (the person and the place) and deletes. `markWrites` keeps what was sent.
+    bibleMarks: [],
+    markWrites: [],
     // 2026-11-18: Scholar is for Pro alone. The free plan and a free trial are refused by their plan, a trial with the day its
     // plan begins (serverPlanEnds: the server's subscription_expires_at). A Pro account spends credits (scholar_credits in
     // database shape, supabase/migrations/20261118120000_scholar_credits.sql) from a window that renews scholarWindowMs after
@@ -557,6 +561,7 @@ function makeServer() {
       reading_journeys: [],
       reading_progress: [],
       plan_bookmarks: [],
+      bible_marks: [],
     },
     // What a process-entry call with no scripted answer makes of the entry.
     makeEntry: readyResult,
@@ -658,10 +663,35 @@ function makeServer() {
     reading_journeys: "readingJourneys",
     reading_progress: "readingProgress",
     plan_bookmarks: "planBookmarks",
+    bible_marks: "bibleMarks",
   };
 
   // A PostgREST error body, as supabase-js hands it to the app (the status is the response's).
   const pgError = (status, code, message) => json(status, { code, message, details: null, hint: null });
+
+  // Prompt 52: the app's one write of a mark, an upsert of all five columns, as the migration's grants and checks answer it.
+  function upsertMark(url, body, headers, sub) {
+    const refuse = (why) => {
+      state.violations.push(`bible_marks: ${why}`);
+      return pgError(403, "42501", "permission denied for table bible_marks");
+    };
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return refuse("not one row");
+    const granted = ["book", "chapter", "color", "saved_at", "verse"];
+    if (JSON.stringify(Object.keys(body).sort()) !== JSON.stringify(granted)) return refuse(`the columns ${Object.keys(body).join(", ")}`);
+    if (!(headers.prefer ?? "").includes("resolution=merge-duplicates")) return refuse("an insert that is no upsert");
+    if (url.searchParams.get("on_conflict") !== "user_id,book,chapter,verse") return refuse("another key");
+    const { book, chapter, verse, color, saved_at: savedAt } = body;
+    const broken =
+      !/^[1-3A-Z][A-Z]{2}$/.test(book) ? "book" : !(chapter >= 1 && chapter <= 150) ? "chapter" : !(verse >= 1 && verse <= 176) ? "verse"
+        : color !== null && !["rose", "gold", "sage", "lavender"].includes(color) ? "color" : color === null && savedAt === null ? "not_empty" : null;
+    if (broken !== null) return pgError(400, "23514", `new row for relation "bible_marks" violates check constraint "bible_marks_${broken}_check"`);
+    state.markWrites.push({ ...body });
+    // Postgres answers a time in its own form, with microseconds.
+    const row = { user_id: sub, book, chapter, verse, color, saved_at: savedAt === null ? null : `${savedAt.slice(0, -1)}000+00:00` };
+    const same = (kept) => kept.user_id === sub && kept.book === book && kept.chapter === chapter && kept.verse === verse;
+    state.bibleMarks = [...state.bibleMarks.filter((kept) => !same(kept)), row];
+    return new Response(null, { status: 201 });
+  }
 
   // Prompt 45: an insert into a reading table, as the migration's grants, defaults and constraints answer it.
   function insertReading(table, body, headers, sub) {
@@ -874,6 +904,7 @@ function makeServer() {
     if (method !== "POST" && !params.some(([k, v]) => k === "user_id" && v === `eq.${sub}`)) {
       state.violations.push(`no user filter on ${table}`);
     }
+    if (method === "POST" && table === "bible_marks") return upsertMark(url, body, headers, sub);
     if (method === "POST") {
       if (table !== "reading_journeys" && table !== "reading_progress" && table !== "plan_bookmarks") {
         state.violations.push(`${method} ${table}`);
@@ -987,6 +1018,13 @@ function makeServer() {
     }
     if (method === "DELETE" && table === "plan_bookmarks") {
       state.planBookmarks = state.planBookmarks.filter((row) => !matched.includes(row));
+      return new Response(null, { status: 204 });
+    }
+    if (method === "DELETE" && table === "bible_marks") {
+      const { book, chapter, verse } = Object.fromEntries(params.map(([key, value]) => [key, value.replace(/^eq\./, "")]));
+      if (book === undefined || chapter === undefined || verse === undefined) state.violations.push("bible_marks: a delete of more than one verse");
+      state.markWrites.push({ book, chapter: Number(chapter), verse: Number(verse), gone: true });
+      state.bibleMarks = state.bibleMarks.filter((row) => !matched.includes(row));
       return new Response(null, { status: 204 });
     }
     state.violations.push(`${method} ${table}`);
@@ -1530,6 +1568,7 @@ function makeServer() {
       "reading_journeys",
       "reading_progress",
       "plan_bookmarks",
+      "bible_marks",
     ];
     for (const table of GROUP_TABLES) {
       if (url.pathname === `/rest/v1/${table}`) return groupRest(table, method, url, headers, body, sub);
