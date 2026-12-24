@@ -981,6 +981,33 @@ async function signOutChecks() {
     assert.deepEqual([w.server.state.requests.length, await rowsOnPhone(w)], [0, 0]);
   });
 
+  // Clerk itself would ask again for 162 seconds (found on the owner's iPhone, 2026-12-24).
+  await test("client: a session token that does not come is waited for ten seconds and no longer: a read and a function then fail as with no connection and nothing is sent; the next request uses the token that came since", async (w) => {
+    seedServer(w, 2);
+    let open;
+    const gate = new Promise((resolve) => (open = resolve));
+    await w.signIn({
+      getToken: async () => {
+        await gate;
+        return "tokA";
+      },
+    });
+    const asked = [live(w).loadEntriesPage(null, 30), w.use("@/api/journalApi").readBible({ bookId: "JHN", chapter: 3 })];
+    let answered = 0;
+    for (const one of asked) void one.then(() => (answered += 1));
+    await advance(9_999);
+    assert.equal(answered, 0, "a slow token is still waited for");
+    await advance(1);
+    await settle(5);
+    assert.equal(answered, 2);
+    assert.deepEqual((await Promise.all(asked)).map(({ ok, code }) => [ok, code]), [[false, "NETWORK"], [false, "NETWORK"]]);
+    assert.equal(w.server.state.requests.length, 0);
+    open();
+    await settle(5);
+    assert.equal((await live(w).loadEntriesPage(null, 30)).data.entries.length, 2);
+    assert.equal([...clock.timers.values()].filter((timer) => timer.at === clock.now + 10_000).length, 0, "nothing waits for a token that came");
+  });
+
   await test("sign-out: the same person signed in again has their own answer", async (w) => {
     seedServer(w, 2);
     let open;

@@ -136,6 +136,8 @@ async function test(name, run, options = {}) {
         limit = realSetTimeout(() => reject(new Error("the check never finished")), CHECK_LIMIT_MS);
       }),
     ]);
+    // What the check's last step set going (a talk's end) is sent inside it, and judged with the rest.
+    await settle(2);
     assert.deepEqual(w.server.state.violations, [], "the app sent something the database or AGENTS.md refuses");
     for (const line of w.logs) {
       for (const word of FORBIDDEN_IN_LOGS) {

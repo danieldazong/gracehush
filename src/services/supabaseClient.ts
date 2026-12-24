@@ -24,6 +24,21 @@ export function getSupabaseUserId(): string | null {
   return session?.userId ?? null;
 }
 
+// Clerk asks again for a token it could not get, from 3 to 50 seconds apart and for 162 seconds in all, and every request of the app
+// would wait with it, its own timeout included. After this long the request fails as one with no connection does (NETWORK), so its
+// screen says so and can try again. Clerk goes on asking, and a request made later finds the token it got.
+const TOKEN_TIMEOUT_MS = 10_000;
+
+function tokenInTime(asked: SupabaseSession): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("no session token in time")), TOKEN_TIMEOUT_MS);
+    asked
+      .getToken()
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer));
+  });
+}
+
 // Every answer of the client below comes through here, and an answer belongs to the person who asked. When they have signed out
 // before it is whole, it is no answer (NoSessionError, as for a request with no session), so no caller can write it on the phone
 // of whoever has signed in since. Expo's fetch hands an answer over at its first bytes: its words are read to the end first.
@@ -47,7 +62,7 @@ export function getSupabase(): SupabaseClient<Database> | null {
   client ??= createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     accessToken: async () => {
       const asked = session;
-      const token = asked === null ? null : await asked.getToken();
+      const token = asked === null ? null : await tokenInTime(asked);
       // A token that comes after its person has signed out is not used either.
       if (!token || getSupabaseUserId() !== asked?.userId) throw new NoSessionError();
       return token;
