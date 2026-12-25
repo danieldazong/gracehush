@@ -9,10 +9,7 @@ The first of the three prompts of release 1.7: friends (55), praying for each ot
 
 It needs one migration, one new Edge Function (`friends`), changes to `register-push`, `export-data` and `delete-account`, and app code. No dependency, no native change and **no new development build**: the app already claims `gracehush.com` (`app.json`, `applinks:gracehush.com`). A new path under it lives in the website's association file, which an iPhone reads when the app is installed or updated, and again about once a week (Apple, "Supporting associated domains" and TN3155).
 
-Status: drafted 2026-12-21; reviewed 2026-12-23 against the app as prompts 43b and 51 and the text repairs left it, and written to be built after 54, 52 and 53. It waits on:
-- the owner's yes to three choices (Decisions 2, 6 and 9), each built as written until they say otherwise;
-- the owner's yes to the migration, then their part A below;
-- the walk-through.
+Status: built 2026-12-24, on the owner's yes to the migration and to the three choices (Decisions 2, 6 and 9) as written; its entry in `docs/build-log.md` says what was decided on the way and holds the words for the Terms and the policy. Drafted 2026-12-21, reviewed 2026-12-23. Part A is done and the walk-through B0 to B8 passed on development on 2026-12-25 (the entry after it in the log). The owner approved the words the same day. Its part B is in prompt 57.
 
 It is built behind a new server switch, `FRIENDS_ENABLED`, off in production. 55, 56 and 57 go to production together, after 57: its part B holds the order, the website, the readers' look at every word, and the switch.
 
