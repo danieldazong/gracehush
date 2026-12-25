@@ -40,3 +40,13 @@ export function welcomeWords(group: string): string {
 export function waitingWords(group: string): string {
   return `A post is waiting for you in ${group}.`;
 }
+
+// Prompt 55 (Decision 12): to a person someone asked, and to the one who had asked when the other says yes. The name the friend goes
+// by, screened when it was set, and nothing else.
+export function friendRequestWords(name: string): string {
+  return `${name} would like to be friends.`;
+}
+
+export function friendAcceptedWords(name: string): string {
+  return `${name} is now your friend.`;
+}

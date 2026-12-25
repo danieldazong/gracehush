@@ -26,6 +26,9 @@
 // person (one answer for a private group, a report, a block either way, a removal or a recent decline), ACCOUNT_TOO_NEW (403)
 // to a leader whose account is under a week old and LISTING_REFUSED (403) to one against whom a report was upheld, when they
 // make a group discoverable; GROUP_FULL is now also a discoverable group of 200, and RATE_LIMITED the day's ten requests.
+// friends (prompt 55) answers FRIENDS_OFF (503) while its own switch is off, FRIENDS_CLOSED (403) to a person whose way to new
+// friends reports closed, FRIENDS_FULL (409) when one of the two has all the friends allowed, INVITE_INVALID for a friend's code
+// (a block and a bar included, so neither is told), and RATE_LIMITED for twenty requests that wait.
 
 export type ErrorCode =
   | "INVALID_REQUEST"
@@ -63,7 +66,10 @@ export type ErrorCode =
   | "NOT_WELCOME"
   | "NOT_TAKING_MEMBERS"
   | "ACCOUNT_TOO_NEW"
-  | "LISTING_REFUSED";
+  | "LISTING_REFUSED"
+  | "FRIENDS_OFF"
+  | "FRIENDS_CLOSED"
+  | "FRIENDS_FULL";
 
 export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   INVALID_REQUEST: 400,
@@ -102,6 +108,9 @@ export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   NOT_TAKING_MEMBERS: 409,
   ACCOUNT_TOO_NEW: 403,
   LISTING_REFUSED: 403,
+  FRIENDS_OFF: 503,
+  FRIENDS_CLOSED: 403,
+  FRIENDS_FULL: 409,
 };
 
 // The only text a response ever carries about a failure: calm, user-safe, and never built from a provider's words.
@@ -144,6 +153,9 @@ export const MESSAGE_BY_CODE: Record<ErrorCode, string> = {
   NOT_TAKING_MEMBERS: "This group isn’t taking new members right now.",
   ACCOUNT_TOO_NEW: "You can make a group discoverable once your account is a week old.",
   LISTING_REFUSED: "This group can’t be made discoverable.",
+  FRIENDS_OFF: "Friends isn’t open yet.",
+  FRIENDS_CLOSED: "You can’t add friends right now. If you think this is a mistake, write to support@nouvrix.com.",
+  FRIENDS_FULL: "One of you already has all the friends GraceHush allows.",
 };
 
 export class AppError extends Error {

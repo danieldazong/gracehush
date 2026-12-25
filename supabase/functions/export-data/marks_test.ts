@@ -42,6 +42,7 @@ const data: UserData = {
     mark("1JN", 4, 18, "lavender", SAVED_LATE),
     mark("JUD", 1, 24, null, SAVED_LATE),
   ],
+  friends: null,
 };
 
 // The words of a verse, as the Bible's store in the test world has them.
@@ -71,8 +72,8 @@ Deno.test("json: schema version 10, each marked verse as its place, its color an
   const rows = data.bibleMarks.map((row) => ({ user_id: USER, text: wordsOf("JHN_3", 16), ...row }));
   const text = buildJson({ ...data, bibleMarks: rows }, { exportedAt: EXPORTED, zone: "UTC", included: new Map() });
   const json = JSON.parse(text);
-  assertEquals(json.schemaVersion, 10);
-  assertEquals(Object.keys(json).at(-1), "bibleMarks");
+  assertEquals(json.schemaVersion, 11);
+  assertEquals(Object.keys(json).at(-2), "bibleMarks");
   assertEquals(Object.keys(json.bibleMarks[0]), ["book", "chapter", "verse", "color", "saved_at"]);
   assertEquals(json.bibleMarks, [
     { book: "GEN", chapter: 28, verse: 15, color: "sage", saved_at: null },

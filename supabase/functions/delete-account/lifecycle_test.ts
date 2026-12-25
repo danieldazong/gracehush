@@ -8,6 +8,7 @@ import {
   unscopedStorage,
   type World,
 } from "../process-entry/testing/fakes.ts";
+import { befriend, seedAsked, seedFriend } from "../_shared/friends/testing.ts";
 import { hoursAgo, seedGroup, seedMember, seedPost, seedRequest, seedWaiting } from "../_shared/groups/testing.ts";
 import { deleteUserRows, removeUserFiles } from "./lifecycle.ts";
 
@@ -296,6 +297,43 @@ Deno.test(
 );
 
 Deno.test(
+  "rows (prompt 55): the person's place among friends goes, the requests and reports either way too, and other people's friends stay",
+  flow(async (world) => {
+    const others = ["user_anna", "user_zoe"];
+    for (const id of [USER, ...others]) seedFriend(world, id);
+    befriend(world, USER, "user_anna");
+    befriend(world, "user_zoe", USER);
+    befriend(world, "user_anna", "user_zoe");
+    seedAsked(world, USER, "user_ben");
+    seedAsked(world, "user_anna", USER);
+    seedAsked(world, "user_anna", "user_ben");
+    const report = (reporter_id: string, reported_user_id: string) =>
+      world.friendReports.push({
+        id: crypto.randomUUID(),
+        reporter_id,
+        reported_user_id,
+        reason: "spam",
+        created_at: world.now(),
+        resolution: "noted",
+        overturned_at: null,
+      });
+    report(USER, "user_zoe");
+    report("user_zoe", USER);
+    report("user_anna", "user_zoe");
+    // Without the profile's cascade, so what is gone went by the function's own deletes.
+    world.cascade = false;
+    await deleteUserRows(createAdmin(), USER);
+    assertEquals(world.friendProfiles.map((row) => row.user_id), others);
+    assertEquals(world.friendships.map((row) => [row.user_low, row.user_high]), [["user_anna", "user_zoe"]]);
+    assertEquals(world.friendRequests.map((row) => [row.from_id, row.to_id]), [["user_anna", "user_ben"]]);
+    assertEquals(world.friendReports.map((row) => [row.reporter_id, row.reported_user_id]), [[
+      "user_anna",
+      "user_zoe",
+    ]]);
+  }),
+);
+
+Deno.test(
   "rows: when the cascade did not happen, the rows left behind are counted and deleted; a refused delete is db:delete_profile",
   flow(async (world) => {
     const entry = seedDevotional(world, USER);
@@ -323,8 +361,8 @@ Deno.test(
     assertEquals([world.journeys.length, world.readingTicks.length, world.planBookmarks.length], [0, 0, 0]);
     assertEquals(world.bibleMarks.length, 0);
     // Reading groups (prompt 47) are cleared before the profile goes: hearts, posts, the reports the person made and the
-    // reports of them, the blocks either way, the requests to join (prompt 50), then the memberships. They were not left
-    // behind, so they are no leftover.
+    // reports of them, the blocks either way, the requests to join (prompt 50), then the memberships, and since prompt 55 their
+    // place among friends. They were not left behind, so they are no leftover.
     // A message goes before its conversation, a plan's ticks before the plan, and an affirmation before its entry.
     assertEquals(world.groupMembers.filter((row) => row.user_id === USER).length, 0);
     assertEquals(world.groupRequests.filter((row) => row.user_id === USER).length, 0);
@@ -344,6 +382,10 @@ Deno.test(
       "user_blocks:blocked_id",
       "reading_group_requests:user_id",
       "reading_group_members:user_id",
+      "friend_requests:to_id",
+      "friend_reports:reporter_id",
+      "friend_reports:reported_user_id",
+      "friend_profiles:user_id",
       "users_profile",
       "scholar_messages:user_id",
       "scholar_conversations:user_id",

@@ -1097,7 +1097,7 @@ const DENIED = { granted: false, status: "denied", canAskAgain: false, ios: { st
 const UNDETERMINED = { granted: false, status: "undetermined", canAskAgain: true, ios: { status: 0 } };
 const TOKEN_ONE = "ExponentPushToken[phone-one]";
 function pushWorld(options = {}) {
-  const state = { groups: (options.groups ?? [{ id: "g-one" }]).map((group) => ({ ...group })), answers: [], sent: [] };
+  const state = { groups: (options.groups ?? [{ id: "g-one" }]).map((group) => ({ ...group })), answers: [], sent: [], open: true };
   const w = W.world({
     ...options,
     extraFakes: {
@@ -1111,6 +1111,7 @@ function pushWorld(options = {}) {
         },
       },
       "@/db/groupDb": { __esModule: true, listGroups: async () => state.groups.map((group) => ({ ...group })) },
+      "@/db/database": { __esModule: true, isDatabaseOpen: () => state.open },
     },
   });
   W.clock.now = T0;
@@ -1119,6 +1120,9 @@ function pushWorld(options = {}) {
     state,
     push: () => w.use("@/services/pushRegistration"),
     store: () => w.use("@/store/groupStore").useGroupStore,
+    // Prompt 55: whether the account is in Friends, as the server last said.
+    friends: () => w.use("@/store/friendStore").useFriendStore,
+    inFriends: (joined) => w.use("@/store/friendStore").useFriendStore.getState().setPlace({ joined, waiting: 0 }),
   };
 }
 
@@ -1225,25 +1229,29 @@ async function pushChecks() {
     const p = first.push();
     const stop = p.startPushRegistration();
     first.w.notifications.state.permission = { ...UNDETERMINED };
-    await p.pushAfterJoin();
+    const askFirst = () => first.store().getState().setAskNotifications(true);
+    await p.pushAfterJoin(askFirst);
     assert.equal(first.store().getState().askNotifications, true, "the question waits for the group's screen");
     assert.deepEqual(first.state.sent, []);
     assert.deepEqual(first.w.notifications.calls.requests, [], "the system's question is not asked by itself");
     first.w.notifications.state.requestAnswer = { ...GRANTED };
-    await p.allowGroupNotifications();
+    first.friends().getState().setAskNotifications(true);
+    await p.allowPushNotifications();
+    assert.equal(first.friends().getState().askNotifications, false, "answered once, for the groups and for Friends");
     assert.equal(first.store().getState().askNotifications, false);
     assert.equal(first.w.notifications.calls.requests.length, 1);
     assert.deepEqual(first.state.sent, [{ token: TOKEN_ONE, platform: "ios" }]);
-    await p.pushAfterJoin();
+    await p.pushAfterJoin(askFirst);
     assert.equal(first.state.sent.length, 1, "this session sent it already");
     stop();
     const second = pushWorld();
     const stopSecond = second.push().startPushRegistration();
     second.w.notifications.state.permission = { ...UNDETERMINED };
     second.w.notifications.state.requestAnswer = { ...DENIED };
-    await second.push().pushAfterJoin();
-    await second.push().allowGroupNotifications();
-    await second.push().pushAfterJoin();
+    const askSecond = () => second.store().getState().setAskNotifications(true);
+    await second.push().pushAfterJoin(askSecond);
+    await second.push().allowPushNotifications();
+    await second.push().pushAfterJoin(askSecond);
     assert.equal(second.store().getState().askNotifications, false, "a no is never asked again");
     assert.deepEqual(second.state.sent, []);
     stopSecond();
@@ -1251,10 +1259,11 @@ async function pushChecks() {
       const other = pushWorld(options);
       const stopOther = other.push().startPushRegistration();
       other.w.notifications.state.permission = { ...UNDETERMINED };
-      await other.push().pushAfterJoin();
+      const askOther = () => other.store().getState().setAskNotifications(true);
+      await other.push().pushAfterJoin(askOther);
       assert.equal(other.store().getState().askNotifications, false, JSON.stringify(options));
       other.w.notifications.state.permission = { ...GRANTED };
-      await other.push().pushAfterJoin();
+      await other.push().pushAfterJoin(askOther);
       other.push().pushGroupsRead(1);
       await W.settle();
       assert.deepEqual(other.state.sent, [], JSON.stringify(options));
@@ -1310,6 +1319,73 @@ async function pushChecks() {
     await p.removePushTokenAtSignOut();
     assert.equal(world.state.sent.length, 1, "nothing is sent when there is nothing to take back");
     stop();
+  });
+
+  await test("push token and Friends (prompt 55): someone in Friends and in no group keeps the token, and the last group's end leaves it; it goes when they are in neither; nobody's is taken back while the database, which knows the groups, is not open yet", async () => {
+    const { w, state, push, store, inFriends } = pushWorld({ groups: [] });
+    const p = push();
+    p.pushFriendsRead();
+    await W.settle();
+    assert.deepEqual(state.sent, [], "before the session starts");
+    const stop = p.startPushRegistration();
+    p.pushFriendsRead();
+    await W.settle();
+    assert.deepEqual(state.sent, [], "in neither, and nothing to take back");
+    inFriends(true);
+    p.pushFriendsRead();
+    p.pushFriendsRead();
+    await W.settle();
+    assert.deepEqual(state.sent, [{ token: TOKEN_ONE, platform: "ios" }], "sent once a session");
+    p.pushGroupsRead(0);
+    await W.settle();
+    assert.equal(state.sent.length, 1, "in no group any more, and still in Friends");
+    w.notifications.newDeviceToken("device-token-2", "ExponentPushToken[phone-two]");
+    await W.settle();
+    assert.deepEqual(state.sent.at(-1), { token: "ExponentPushToken[phone-two]", platform: "ios" }, "a new token from Apple goes too");
+    inFriends(false);
+    state.open = false;
+    p.pushFriendsRead();
+    await W.settle();
+    assert.equal(state.sent.length, 2, "the groups are not known yet");
+    state.open = true;
+    state.groups = [{ id: "g-one" }];
+    p.pushFriendsRead();
+    await W.settle();
+    assert.equal(state.sent.length, 2, "in a group");
+    state.groups = [];
+    p.pushFriendsRead();
+    await W.settle();
+    assert.deepEqual(state.sent.at(-1), { token: "ExponentPushToken[phone-two]", remove: true }, "in neither: taken back");
+    assert.equal(store().getState().pushSent, false);
+    stop();
+  });
+
+  await test("friend tap (prompt 55): each of the two notifications opens the Bible tab on “Friends” in place of whatever is in front, and has the friends read again at once; it waits for the session and the signed-in screens, and names nobody", async () => {
+    const { w, friends } = pushWorld();
+    const routing = w.routing();
+    for (const kind of ["friend_request", "friend_accepted"]) assert.equal(routing.isFriendTap({ kind }), true, kind);
+    for (const other of [null, "friend_request", {}, { kind: "friend" }, { kind: "group_request", groupId: "g-one" }]) {
+      assert.equal(routing.isFriendTap(other), false, JSON.stringify(other));
+    }
+    let reads = 0;
+    w.notifications.coldTap("push-1", { kind: "friend_request" });
+    const stopRouting = routing.startNotificationRouting();
+    routing.setFriendTapRefresh(() => void (reads += 1));
+    await W.settle();
+    assert.deepEqual([w.navigation.navigations, reads], [[], 0], "the signed-in screens are not up");
+    w.navigation.signedIn();
+    routing.setFriendTapRefresh(null);
+    routing.openPendingTap();
+    assert.deepEqual(w.navigation.navigations, [], "no session");
+    routing.setFriendTapRefresh(() => void (reads += 1));
+    const bible = { name: "MainTabs", params: { screen: "Bible" }, options: { pop: true } };
+    assert.deepEqual([w.navigation.navigations, reads, friends().getState().chip], [[bible], 1, "friends"]);
+    friends().getState().setChip("forYou");
+    w.notifications.tap("push-2", { data: { kind: "friend_accepted" } });
+    await W.settle();
+    assert.deepEqual([w.navigation.navigations, reads, friends().getState().chip], [[bible, bible], 2, "friends"]);
+    assert.deepEqual(w.analyticsCalls, [], "a friend tap sends no event");
+    stopRouting();
   });
 
   await test("group tap: a reply's notification opens its group's Discussion on the day and encouragement its Today, with pop: true, only for a group of this account's; a tap before the session's lookup waits for it; anything else is not a group tap", async () => {

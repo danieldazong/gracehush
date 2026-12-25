@@ -11,8 +11,8 @@ import { readJsonBody } from "../process-entry/validate.ts";
 // register-push (prompt 48, Decision 10): the phone's Expo push token, POST only, the Clerk token. Not behind the reading groups'
 // switch, so a phone can always take its token back.
 //
-// `{ token, platform: "ios" }` saves it. An account in no reading group keeps nothing: the token is this phone's, so it is also
-// taken from an account that held it before. Otherwise the token is upserted (one account a token: it moves to the account
+// `{ token, platform: "ios" }` saves it. An account in no reading group and not in Friends (prompt 55) keeps nothing: the token is
+// this phone's, so it is also taken from an account that held it before. Otherwise the token is upserted (one account a token: it moves to the account
 // registering it) and the account keeps its newest five. `{ token, remove: true }` deletes the row only when it is this
 // account's. Both answer { ok: true }. The service role bypasses row level security, so every query filters by the verified
 // user id or by the token itself. The log line holds the action and how it went, never the token.
@@ -65,13 +65,24 @@ async function readRequest(req: Request): Promise<{ token: string; action: PushA
   throw new AppError("INVALID_REQUEST", "push_shape");
 }
 
-async function save(admin: SupabaseClient, context: Context, me: string, token: string): Promise<void> {
+// Whether anything could be pushed to the person: they are in a reading group now, or in Friends.
+async function hasSomethingToHear(admin: SupabaseClient, context: Context, me: string): Promise<boolean> {
   const { data: groups, error } = await timedDb(
     context,
     () => admin.from("reading_group_members").select("group_id").eq("user_id", me).is("left_at", null).limit(1),
   );
   if (error || !Array.isArray(groups)) throw new AppError("INTERNAL", "db:read_groups");
-  if (groups.length === 0) {
+  if (groups.length > 0) return true;
+  const { data: friends, error: friendsError } = await timedDb(
+    context,
+    () => admin.from("friend_profiles").select("user_id").eq("user_id", me).limit(1),
+  );
+  if (friendsError || !Array.isArray(friends)) throw new AppError("INTERNAL", "db:read_friends");
+  return friends.length > 0;
+}
+
+async function save(admin: SupabaseClient, context: Context, me: string, token: string): Promise<void> {
+  if (!(await hasSomethingToHear(admin, context, me))) {
     const { error: dropError } = await timedDb(context, () => admin.from("push_tokens").delete().eq("token", token));
     if (dropError) throw new AppError("INTERNAL", "db:drop_token");
     return;

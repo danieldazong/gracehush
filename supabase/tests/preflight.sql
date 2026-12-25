@@ -421,6 +421,43 @@ from (
                         and not has_function_privilege('anon',
                                                        to_regprocedure('public.answer_waiting_post(text, uuid, boolean)'), 'execute')
                        then 'yes' else 'NO' end
+        end),
+    -- Prompt 55: friends are the server's alone, so the app and visitors hold nothing on any of the four tables.
+    (33, 'friends (prompt 55)',
+        case
+          when to_regclass('public.friend_profiles') is null then 'absent'
+          else 'tables: '
+               || (select count(*) from pg_class
+                    where oid in (to_regclass('public.friend_profiles'), to_regclass('public.friendships'),
+                                  to_regclass('public.friend_requests'), to_regclass('public.friend_reports')))::text
+               || ' of 4, row level security on: '
+               || (select count(*) filter (where relrowsecurity) from pg_class
+                    where oid in (to_regclass('public.friend_profiles'), to_regclass('public.friendships'),
+                                  to_regclass('public.friend_requests'), to_regclass('public.friend_reports')))::text
+               || ' of 4, policies: '
+               || (select count(*) from pg_policies
+                    where schemaname = 'public'
+                      and tablename in ('friend_profiles', 'friendships', 'friend_requests', 'friend_reports'))::text
+               || ', the app or a visitor may touch them: '
+               || case when exists (select 1 from pg_class c cross join lateral aclexplode(c.relacl) x
+                                     where c.oid in (to_regclass('public.friend_profiles'), to_regclass('public.friendships'),
+                                                     to_regclass('public.friend_requests'), to_regclass('public.friend_reports'))
+                                       and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+                       then 'YES' else 'no' end
+               || ', only the server runs their functions: '
+               || (select count(*) from pg_proc p
+                    where p.pronamespace = 'public'::regnamespace
+                      and p.proname in ('lock_friend_pair', 'friend_count', 'ask_friend', 'answer_friend_request', 'strike_friend',
+                                        'report_friend', 'friends_home')
+                      and has_function_privilege('service_role', p.oid, 'execute')
+                      and not has_function_privilege('authenticated', p.oid, 'execute')
+                      and not has_function_privilege('anon', p.oid, 'execute'))::text
+               || ' of 7, triggers: '
+               || (select count(*) from pg_trigger where tgname in ('friend_block_ends', 'friend_bar_ends') and not tgisinternal)::text
+               || ' of 2, closed to new friends: '
+               || case when exists (select 1 from information_schema.columns
+                                     where table_schema = 'public' and table_name = 'users_profile'
+                                       and column_name = 'friends_closed_at') then 'there' else 'MISSING' end
         end)
 ) as checks (position, item, found)
 order by position;

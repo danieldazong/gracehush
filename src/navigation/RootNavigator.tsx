@@ -12,6 +12,8 @@ import { SignInScreen } from "@/screens/auth/SignInScreen";
 import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
 import { BibleMarksScreen } from "@/screens/bible/BibleMarksScreen";
 import { BibleSearchScreen } from "@/screens/bible/BibleSearchScreen";
+import { FriendInviteScreen } from "@/screens/friends/FriendInviteScreen";
+import { FriendSetupScreen } from "@/screens/friends/FriendSetupScreen";
 import { ReadingDayScreen } from "@/screens/reading/ReadingDayScreen";
 import { ReadingGroupCreateScreen } from "@/screens/reading/ReadingGroupCreateScreen";
 import { ReadingGroupFindScreen } from "@/screens/reading/ReadingGroupFindScreen";
@@ -138,6 +140,9 @@ export function RootNavigator() {
           <Stack.Screen name="ReadingGroupFind" component={ReadingGroupFindScreen} />
           <Stack.Screen name="ReadingGroup" component={ReadingGroupScreen} getId={({ params }) => params.groupId} />
           <Stack.Screen name="GroupSharing" component={GroupSharingScreen} />
+          {/* Friends (prompt 55): the name friends will see, and adding someone; an invitation link opens it as a group's opens Join. */}
+          <Stack.Screen name="FriendSetup" component={FriendSetupScreen} />
+          <Stack.Screen name="FriendInvite" component={FriendInviteScreen} getId={({ params }) => params?.code} />
           <Stack.Screen name="ScholarTalk" getComponent={loadTalkScreen} options={talkOptions} layout={modalLayout} />
           <Stack.Screen
             name="NowPlaying"

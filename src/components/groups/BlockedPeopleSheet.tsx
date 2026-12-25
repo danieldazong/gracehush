@@ -15,8 +15,8 @@ type BlockedPeopleSheetProps = {
   onClose: () => void;
 };
 
-// Profile's "Blocked people" (prompt 47, Decision 12): everyone the person blocked, by the name they had in groups when they
-// were blocked, each with "Unblock". Read from the server when the sheet opens; nothing of it is kept on the phone.
+// Profile's "Blocked people" (prompt 47, Decision 12): everyone the person blocked, by the name they had when they were blocked, in
+// groups or among friends (prompt 55), each with "Unblock". Read from the server when the sheet opens; nothing of it is kept on the phone.
 export function BlockedPeopleSheet({ visible, onClose }: BlockedPeopleSheetProps) {
   // Null while the list is read; "offline" when it cannot be.
   const [blocks, setBlocks] = useState<UserBlock[] | "offline" | null>(null);

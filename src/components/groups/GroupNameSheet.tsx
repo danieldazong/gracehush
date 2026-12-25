@@ -22,9 +22,12 @@ type GroupNameSheetProps = {
   // The name carried a heavy moment: nothing was saved, and the caller opens the private sheet once this one has gone.
   onHeavy: (helpKind: HelpKind, words: string) => void;
   onClose: () => void;
+  // What a refused name says, in place of the groups' own line (prompt 55: a name for friends).
+  refused?: string;
 };
 
-// "Change my name in groups" and the leader's "Rename" (prompt 47): one field, Save and Cancel. A name is screened and checked
+// "Change my name in groups", the leader's "Rename" (prompt 47) and Friends' "Change my name" (prompt 55): one field, Save and
+// Cancel. A name is screened and checked
 // like a post (Decision 6): a refused one stays in the field with the line that says so; a heavy one closes this sheet and
 // hands its words to the caller, which opens the private sheet after this one has gone (iOS presents one Modal at a time).
 export function GroupNameSheet({
@@ -37,6 +40,7 @@ export function GroupNameSheet({
   onSaved,
   onHeavy,
   onClose,
+  refused = copy.groups.post.refused,
 }: GroupNameSheetProps) {
   const [value, setValue] = useState(initial);
   const [saving, setSaving] = useState(false);
@@ -81,7 +85,7 @@ export function GroupNameSheet({
         closeThen(() => onHeavy(outcome.helpKind, name));
         return;
       case "refused":
-        setError(copy.groups.post.refused);
+        setError(refused);
         return;
       case "error":
         setError(outcome.message);

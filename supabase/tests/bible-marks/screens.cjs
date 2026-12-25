@@ -100,6 +100,7 @@ function makeRig() {
     "@/components/reading/ReadingHeroFrame": host("HeroPill", "ReadingHeroFrame", "ReadingHeroLoading"),
     "@/components/reading/ReadingPlayerCard": host("ReadingPlayerCard"),
     "@/components/reading/ProgressBar": host("ProgressBar"),
+    "@/components/friends/FriendsView": host("FriendsView"),
     "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => false, useMyGroups: () => new Map() },
     "@/hooks/useVerseListen": {
       __esModule: true,

@@ -2,6 +2,7 @@ import { navigationRef } from "@/navigation/navigationRef";
 import { readTapData, type AffirmationTapData } from "@/services/affirmationPlanner";
 import { track } from "@/services/analytics";
 import { addTapListener, showNotificationsQuietly, takeLastTap, type NotificationTap } from "@/services/notifications";
+import { useFriendStore } from "@/store/friendStore";
 import { readReadingTap } from "@/utils/readingReminder";
 import { isTrialReminderTap } from "@/utils/trialReminder";
 
@@ -17,6 +18,7 @@ import { isTrialReminderTap } from "@/utils/trialReminder";
 // account's database is open); otherwise nothing opens. Prompt 50: a request to join opens the leader's group on Members, and a
 // welcome opens the group on Today once the account's groups were read again (the phone does not keep the group yet). Prompt 50c: a
 // post that waits opens the leader's group on the Discussion.
+// A tapped notification of Friends (prompt 55) opens the Bible tab on "Friends", read again at once: its data names nobody.
 
 let tapUser: string | null = null; // the signed-in account's hash (database.ts userHash), set by the scheduler
 let pending: AffirmationTapData | null = null;
@@ -26,6 +28,8 @@ let readingLookup: ((journeyId: string) => Promise<boolean>) | null = null;
 let pendingGroup: GroupTap | null = null; // a group notification was tapped
 let groupLookup: ((groupId: string) => Promise<boolean>) | null = null;
 let groupRefresh: (() => Promise<void>) | null = null; // reads the account's groups again, for a welcome
+let pendingFriends = false; // a notification of Friends was tapped
+let friendRefresh: (() => void) | null = null; // reads the account's friends again
 const handled: string[] = []; // the listener and the last response can both report one tap: it is acted on once
 
 // Once, when the app starts (App.tsx). The tap that opened the app is read here; later taps come through the listener.
@@ -55,6 +59,11 @@ function receive(tap: NotificationTap): void {
   const group = readGroupTap(tap.data);
   if (group !== null) {
     pendingGroup = group;
+    openPendingTap();
+    return;
+  }
+  if (isFriendTap(tap.data)) {
+    pendingFriends = true;
     openPendingTap();
     return;
   }
@@ -110,6 +119,20 @@ export function setGroupTapLookup(lookup: ((groupId: string) => Promise<boolean>
 // session ends. A welcome's tap waits until it is known.
 export function setGroupTapRefresh(refresh: (() => Promise<void>) | null): void {
   groupRefresh = refresh;
+  openPendingTap();
+}
+
+// The two notifications of Friends, as the server makes them (supabase/functions/_shared/friends/push.ts): { kind: "friend_request" }
+// and { kind: "friend_accepted" }, and nothing more.
+export function isFriendTap(data: unknown): boolean {
+  const kind = typeof data === "object" && data !== null ? (data as Record<string, unknown>).kind : undefined;
+  return kind === "friend_request" || kind === "friend_accepted";
+}
+
+// The friend data (prompt 55) says how to read the account's friends again, and takes it back when the session ends. A tap waits
+// until it is known.
+export function setFriendTapRefresh(refresh: (() => void) | null): void {
+  friendRefresh = refresh;
   openPendingTap();
 }
 
@@ -178,6 +201,12 @@ export function openPendingTap(): void {
       pendingGroup = null;
       void openGroupTap(tap, groupLookup, fresh ? groupRefresh : null);
     }
+  }
+  if (pendingFriends && friendRefresh !== null && routeNames?.includes("MainTabs")) {
+    pendingFriends = false;
+    useFriendStore.getState().setChip("friends");
+    navigationRef.navigate("MainTabs", { screen: "Bible" }, { pop: true });
+    friendRefresh();
   }
   if (pending === null || tapUser === null || !routeNames?.includes("Reflection")) return;
   const tap = pending;

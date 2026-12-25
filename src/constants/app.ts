@@ -300,6 +300,14 @@ export const GROUP_ENCOURAGEMENT_SHOWN_MS = 24 * 60 * 60 * 1000;
 // "7. Reading groups"; the id is the one docs/site/build.cjs makes from the heading).
 export const GROUP_INVITE_URL = "https://gracehush.com/join/";
 export const GROUP_RULES_URL = "https://gracehush.com/terms/#7-reading-groups";
+// Friends (prompt 55). A name for friends is screened and checked as a name in groups is, so the call waits as theirs do. A list of
+// the Friends view shows FRIENDS_SHOWN rows before "Show all", and at most FRIEND_PEOPLE_MAX member rows of the person's groups are
+// read for "People you may know". The server keeps every limit (friends, requests, how long one waits): none is written here. The
+// link is a universal link beside the groups'.
+export const FRIENDS_TIMEOUT_MS = 90_000;
+export const FRIENDS_SHOWN = 5;
+export const FRIEND_PEOPLE_MAX = 200;
+export const FRIEND_INVITE_URL = "https://gracehush.com/friend/";
 // The App Store page, for the website’s join page (docs/site/build.cjs reads it): the App Store number the owner gave on
 // 2026-12-19 (prompt 47, A2).
 export const APP_STORE_URL = "https://apps.apple.com/app/id6831751449";

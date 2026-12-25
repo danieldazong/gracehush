@@ -40,6 +40,7 @@ import { useAnnounce } from "@/hooks/useAnnounce";
 import { useEntitlement } from "@/hooks/useEntitlement";
 import { useProfileSettings } from "@/hooks/useProfileSettings";
 import { usePulse } from "@/hooks/usePulse";
+import { useFriendsOpen } from "@/hooks/useFriends";
 import { useGroupsOpen } from "@/hooks/useReadingGroups";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { countPendingPrayerChanges, countUnsentItems } from "@/data/journalRepository";
@@ -374,8 +375,9 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
   // Screen state, reset when the screen unmounts. Both accordion rows start closed.
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [ambientOpen, setAmbientOpen] = useState(false);
-  // Reading groups (prompt 47): the section shows while groups are open, and "Blocked people" opens its sheet.
+  // Reading groups (prompt 47) and Friends (prompt 55): the section shows while either is open, and "Blocked people" opens its sheet.
   const groupsOpen = useGroupsOpen();
+  const friendsOpen = useFriendsOpen();
   const [blockedOpen, setBlockedOpen] = useState(false);
   // iOS only: the slot shown in the time sheet. Android uses its native dialog.
   const [editingSlot, setEditingSlot] = useState<TimeSlot | null>(null);
@@ -978,9 +980,9 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
             </>
           ) : null}
 
-          {groupsOpen ? (
+          {groupsOpen || friendsOpen ? (
             <View className="gap-2">
-              <SettingsGroup title={copy.groups.profile.group}>
+              <SettingsGroup title={friendsOpen ? copy.friends.profile : copy.groups.profile.group}>
                 <SettingsRow
                   icon={icons.blocked}
                   title={copy.groups.block.blockedPeople}
@@ -989,9 +991,11 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
                   accessibilityLabel={copy.groups.block.blockedPeople}
                 />
               </SettingsGroup>
-              <Text selectable className="px-4 text-body-sm text-mauve">
-                {copy.groups.profile.support(SUPPORT_EMAIL)}
-              </Text>
+              {groupsOpen ? (
+                <Text selectable className="px-4 text-body-sm text-mauve">
+                  {copy.groups.profile.support(SUPPORT_EMAIL)}
+                </Text>
+              ) : null}
             </View>
           ) : null}
 

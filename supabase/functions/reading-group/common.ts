@@ -1,8 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { getClerkPicture, readClerkSecret } from "../_shared/account/clerk.ts";
-import { corsHeaders } from "../_shared/cors.ts";
-import { AppError, jsonResponse } from "../_shared/errors.ts";
+import { AppError } from "../_shared/errors.ts";
 import { DAY_MS, GROUP_LIMITS, LISTING, memberCap, PLANS_AT_ONCE } from "../_shared/groups/constants.ts";
 import {
   type Body,
@@ -12,6 +10,7 @@ import {
   serverDay,
   timedDb,
 } from "../_shared/groups/request.ts";
+import { ok, pictureOrNone, rpcWord, word } from "../_shared/groups/rpc.ts";
 import { type GroupRow, readGroup, windowStart } from "../_shared/groups/store.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
 import type {
@@ -26,7 +25,8 @@ import { type GroupRpc, refusalFor, ruleRefusal } from "./words.ts";
 // discover.ts use them as they are), and what a group's listing adds (Decisions 2, 5 and 10): the listing's fields, who may list
 // a group, the preview's new fields.
 
-export const ok = (body: unknown) => jsonResponse(200, body, corsHeaders);
+// The answer of an action, a person's picture and the database's words are shared with friends since prompt 55.
+export { ok, pictureOrNone, rpcWord, word };
 
 // A field the request gave (null counts as not given).
 export const given = (value: unknown) => value !== undefined && value !== null;
@@ -155,40 +155,6 @@ export function joinRule(group: GroupRow, open: JourneyRow[]): "other_group" | "
   if ((journey.group_id ?? null) !== null) return "other_group";
   const own = journey.year_one ?? yearOf(journey.starts_on);
   return (own - yearOf(group.starts_on)) % planYears(group.plan_id) === 0 ? null : "other_year";
-}
-
-// ---- the picture ------------------------------------------------------------------------------------------------------
-// A person's own picture from Clerk for a new membership or request, or none (initials are shown then): a failure never stops
-// a group from being made or joined.
-export async function pictureOrNone(userId: string): Promise<string | null> {
-  const clerk = readClerkSecret((name) => Deno.env.get(name));
-  if (!clerk.ok) return null;
-  const picture = await getClerkPicture(clerk.secretKey, userId);
-  return picture.ok ? picture.url : null;
-}
-
-// ---- the database's words -----------------------------------------------------------------------------------------------
-export async function rpcWord(
-  admin: SupabaseClient,
-  context: GroupContext,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<{ word: string } | { pgCode: string }> {
-  const { data, error } = await timedDb(context, () => admin.rpc(name, args));
-  if (error) return { pgCode: typeof error.code === "string" ? error.code : "unknown" };
-  if (typeof data !== "string") throw new AppError("INTERNAL", `rpc:${name}:shape`);
-  return { word: data };
-}
-
-export async function word(
-  admin: SupabaseClient,
-  context: GroupContext,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<string> {
-  const answer = await rpcWord(admin, context, name, args);
-  if ("pgCode" in answer) throw new AppError("INTERNAL", `db:${name}`);
-  return answer.word;
 }
 
 // ---- a join -------------------------------------------------------------------------------------------------------------

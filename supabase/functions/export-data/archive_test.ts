@@ -153,6 +153,7 @@ Deno.test("json: every column but user_id, the audio paths replaced by the files
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
     profile: profile("Africa/Lagos"),
     entries: [
       entry({
@@ -176,8 +177,9 @@ Deno.test("json: every column but user_id, the audio paths replaced by the files
     "readingGroups",
     "groupRequests",
     "bibleMarks",
+    "friends",
   ]);
-  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 10, "Africa/Lagos"]);
+  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 11, "Africa/Lagos"]);
   assertEquals(json.profile, profile("Africa/Lagos"));
   assertEquals(json.entries.map((row: { id: string }) => row.id), [ID_1, ID_2], "oldest first, as read");
   const [first, second] = json.entries;
@@ -213,6 +215,7 @@ Deno.test("markdown: newest first, the day in the profile's zone, a finished ref
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
     profile: profile("Africa/Lagos"),
     entries: [
       entry({
@@ -259,6 +262,7 @@ Deno.test("markdown and json: the validation line (step 36) sits under the title
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
     profile: profile("UTC"),
     entries: [
       entry({ id: ID_2, created_at: "2026-10-28T08:00:00.000Z", devotional_title: "Older", validation_line: null }),
@@ -282,6 +286,7 @@ Deno.test("markdown: an unverified passage shows its reference and never a text;
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
     profile: profile("UTC"),
     entries: [
       entry({ scripture_verified: false, scripture_text: null }),
@@ -303,6 +308,7 @@ Deno.test("markdown: an answered prayer shows the stored calendar day in every z
       readingGroups: [],
       groupRequests: [],
       bibleMarks: [],
+      friends: null,
       profile: profile(zone),
       entries: [entry({
         is_active_prayer: true,
@@ -368,6 +374,7 @@ Deno.test("markdown and json: a saved prayer is its name, the day it was saved, 
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
     profile: profile("Africa/Lagos"),
     entries: [saved, unnamed, reflected],
   };
@@ -395,7 +402,7 @@ Deno.test("markdown and json: a saved prayer is its name, the day it was saved, 
       md.indexOf("## My new job") < md.indexOf("## Entry\n"),
   );
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
-  assertEquals(json.schemaVersion, 10);
+  assertEquals(json.schemaVersion, 11);
   assertEquals(
     json.entries.map((
       row: { prayed_at: string | null; processing_status: string },
@@ -428,6 +435,7 @@ Deno.test("markdown: a heavy moment saved before 2026-11-08 is its day and the p
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
   }, {
     exportedAt: EXPORTED,
     zone: "UTC",
@@ -447,6 +455,7 @@ Deno.test("markdown: a heavy moment saved before 2026-11-08 is its day and the p
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
   }, {
     exportedAt: EXPORTED,
     zone: "UTC",
@@ -466,6 +475,7 @@ Deno.test("markdown: a heavy moment since 2026-11-08 is a whole reflection, expo
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
   }, {
     exportedAt: EXPORTED,
     zone: "UTC",
@@ -479,6 +489,7 @@ Deno.test("markdown: a heavy moment since 2026-11-08 is a whole reflection, expo
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
   }, {
     exportedAt: EXPORTED,
     zone: "UTC",
@@ -636,6 +647,7 @@ Deno.test("markdown and json: an affirmation's verse (step 37) follows its text 
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
     profile: profile("UTC"),
     entries: [
       entry({
@@ -738,10 +750,11 @@ Deno.test("json and markdown: Scholar conversations, every column but user_id; i
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
   };
 
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
-  assertEquals(json.schemaVersion, 10);
+  assertEquals(json.schemaVersion, 11);
   assertEquals(json.conversations.map((row: { id: string }) => row.id), [ID_3, ID_4], "oldest first, as read");
   assertEquals(json.conversations[0].messages.length, 3);
   assert(!JSON.stringify(json.conversations).includes("user_id"));
@@ -823,6 +836,7 @@ Deno.test("translations (prompt 43b): each passage, verse and card names the tra
     readingGroups: [],
     groupRequests: [],
     bibleMarks: [],
+    friends: null,
   };
   const md = buildMarkdown(data, { exportedAt: EXPORTED, zone: "UTC" });
   assert(md.includes("**Psalm 23:1–3 (KJV)**"), md);
@@ -831,7 +845,7 @@ Deno.test("translations (prompt 43b): each passage, verse and card names the tra
   assert(md.includes("**Psalm 23:1 (ASV)**"), md);
   assert(md.includes("**Psalm 46:1 (BSB)**"), "a card saved before 1.6 is the BSB");
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
-  assertEquals(json.schemaVersion, 10);
+  assertEquals(json.schemaVersion, 11);
   assertEquals(json.profile.bible_translation, "KJV");
   const made = json.entries.find((row: { id: string }) => row.id === ID_1);
   assertEquals(made.scripture_translation, "KJV");

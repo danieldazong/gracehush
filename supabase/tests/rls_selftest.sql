@@ -117,6 +117,15 @@
 -- the day's newest post under its own id, and nothing is answered twice; nobody but the group's leader of the moment answers; a
 -- member who leaves, is removed or is barred takes theirs with them, and a deleted post the replies that wait for it; and they go
 -- with the account and with the group. Run it after that migration.
+--
+-- 2026-12-24 (prompt 55, supabase/migrations/20261224210000_friends.sql): checks 197 to 214 prove friends: the four tables and
+-- their functions are the server's alone, and a person reads whether they are closed to new friends and never writes it; a code
+-- asks once, a yes makes one friendship in both lists, two who ask each other are friends at once, and "Not now" is never told; a
+-- request ends after 30 days; only a member of a group both are in now is asked without a code, and one who is not in Friends yet
+-- learns only that someone waits; a block or a bar, whichever path made it, ends everything between the two and is never told;
+-- 20 requests and 150 friends; a report ends the reporter's friendship and blocks, two week-old accounts close the way to new
+-- friends, two others bar, the same two never do, and an overturned report counts no more; and everything goes with the account.
+-- Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -432,6 +441,82 @@ declare
                          where id = '9f000000-0000-4000-8000-000000000001'), 'gone')$q$;
   wait_as_b constant text := $q$insert into public.reading_group_waiting_posts (group_id, user_id, day, parent_id, body)
     values ('9a000000-0000-4000-8000-000000000001', 'selftest_b', %s, %L, %L)$q$;
+  -- Prompt 55: friends. friends_setup (after groups_setup where a check needs the groups) makes c, d, e, f and Z, turns every
+  -- self-test account 30 days old, and gives a, b, c, d, e and Z a name for friends and a code; f has neither. friends_of_a: b, c,
+  -- d and e are a's friends. The calls (with format): ask_code (who, a code), ask_member (who, whom), answer_friend (who, whom,
+  -- true or false), report_person (who, whom, a reason). friends_state lists every friendship ("a-b:a", who asked last) and every
+  -- request ("a>b", with "passed" after "Not now"); home_of (with format: who) what that person's Friends view holds: their name,
+  -- their friends, who asked them, how many wait, and whom they asked; about_a: closed, barred, in Friends, and the reports about a.
+  friends_setup constant text := $q$
+    insert into public.users_profile (id) values ('selftest_c'), ('selftest_d'), ('selftest_e'), ('selftest_f'), ('selftest_Z')
+      on conflict do nothing;
+    update public.users_profile set created_at = now() - interval '30 days' where id like 'selftest\_%';
+    insert into public.friend_profiles (user_id, display_name, code) values
+      ('selftest_a', 'Ann', 'FRNDAAA2'), ('selftest_b', 'Ben', 'FRNDBBB3'), ('selftest_c', 'Cal', 'FRNDCCC4'),
+      ('selftest_d', 'Dan', 'FRNDDDD5'), ('selftest_e', 'Eve', 'FRNDEEE6'), ('selftest_Z', 'Zed', 'FRNDZZZ7')$q$;
+  friends_of_a constant text := $q$insert into public.friendships (user_low, user_high, asked_by) values
+    ('selftest_a', 'selftest_b', 'selftest_b'), ('selftest_a', 'selftest_c', 'selftest_c'),
+    ('selftest_a', 'selftest_d', 'selftest_d'), ('selftest_a', 'selftest_e', 'selftest_e')$q$;
+  ask_code constant text := $q$select public.ask_friend(%L, %L, null)$q$;
+  ask_member constant text := $q$select public.ask_friend(%L, null, %L)$q$;
+  answer_friend constant text := $q$select public.answer_friend_request(%L, %L, %L)$q$;
+  report_person constant text := $q$select public.report_friend(%L, %L, %L)$q$;
+  a_asks_b constant text := format(ask_code, 'selftest_a', 'FRNDBBB3');
+  friends_state constant text := $q$select
+      coalesce((select string_agg(substr(user_low, 10) || '-' || substr(user_high, 10) || ':' || substr(asked_by, 10), ' '
+                                  order by user_low collate "C", user_high collate "C")
+                  from public.friendships where user_low like 'selftest\_%'), 'none')
+      || ' / '
+      || coalesce((select string_agg(substr(from_id, 10) || '>' || substr(to_id, 10)
+                                       || case when passed_at is null then '' else ' passed' end, ' '
+                                     order by from_id collate "C", to_id collate "C")
+                     from public.friend_requests where from_id like 'selftest\_%'), 'none')$q$;
+  home_of constant text := $q$select concat_ws(' | ', coalesce(h -> 'me' ->> 'displayName', 'not in'),
+      coalesce((select string_agg(x.f ->> 'displayName', ' ' order by x.n)
+                  from jsonb_array_elements(h -> 'friends') with ordinality x(f, n)), 'none'),
+      coalesce((select string_agg(x.f ->> 'displayName', ' ' order by x.n)
+                  from jsonb_array_elements(h -> 'requests') with ordinality x(f, n)), 'none'),
+      h ->> 'waiting',
+      coalesce((select string_agg(substr(x.f, 10), ' ' order by x.n)
+                  from jsonb_array_elements_text(h -> 'asked') with ordinality x(f, n)), 'none'))
+    from (select public.friends_home(%L) as h) s$q$;
+  about_a constant text := $q$select concat_ws(',', friends_closed_at is not null, groups_barred_at is not null,
+      (select count(*) from public.friend_profiles where user_id = 'selftest_a'),
+      coalesce((select string_agg(resolution, ' ' order by reporter_id) from public.friend_reports
+                 where reported_user_id = 'selftest_a'), 'none'))
+    from public.users_profile where id = 'selftest_a'$q$;
+  -- More of the same: old_request ends a's request to b; b_not_in takes b's name for friends away; block_b_a is the block the other
+  -- way round; a_asked_many and a_has_many (with format: how many) are requests a sent and friends a has; a_struck_by_b_c is a's
+  -- strike in group one; reports_and_blocks counts the reports about a and the blocks of a, with the name each block keeps.
+  old_request constant text := $q$update public.friend_requests set created_at = now() - interval '30 days'
+    where from_id = 'selftest_a' and to_id = 'selftest_b'$q$;
+  b_not_in constant text := $q$delete from public.friend_profiles where user_id = 'selftest_b'$q$;
+  block_b_a constant text := $q$insert into public.user_blocks (blocker_id, blocked_id, blocked_name)
+    values ('selftest_b', 'selftest_a', 'A')$q$;
+  a_asked_many constant text := $q$
+    insert into public.users_profile (id) select 'selftest_m' || n from generate_series(1, %1$s) n;
+    insert into public.friend_requests (from_id, to_id) select 'selftest_a', 'selftest_m' || n from generate_series(1, %1$s) n$q$;
+  a_has_many constant text := $q$
+    insert into public.users_profile (id) select 'selftest_m' || n from generate_series(1, %1$s) n;
+    insert into public.friend_profiles (user_id, display_name, code)
+      select 'selftest_m' || n, 'M' || n, 'MANY' || translate(lpad(n::text, 4, '0'), '01', 'XY') from generate_series(1, %1$s) n;
+    insert into public.friendships (user_low, user_high, asked_by)
+      select 'selftest_a', 'selftest_m' || n, 'selftest_a' from generate_series(1, %1$s) n$q$;
+  a_struck_by_b_c constant text := $q$
+    insert into public.reading_group_reports (reporter_id, group_id, reported_user_id, reason, resolution, resolved_at) values
+      ('selftest_b', '9a000000-0000-4000-8000-000000000001', 'selftest_a', 'unkind', 'noted', now()),
+      ('selftest_c', '9a000000-0000-4000-8000-000000000001', 'selftest_a', 'unkind', 'leader_struck', now());
+    update public.users_profile set groups_upheld_at = now(), groups_upheld_group = '9a000000-0000-4000-8000-000000000001'
+      where id = 'selftest_a'$q$;
+  reports_and_blocks constant text := $q$select (select count(*) from public.friend_reports where reported_user_id = 'selftest_a')
+    || ',' || (select count(*) || coalesce(':' || string_agg(blocked_name, ' '), '') from public.user_blocks
+                where blocked_id = 'selftest_a')$q$;
+  a_closed constant text[] := array[friends_setup, friends_of_a, format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
+    format(report_person, 'selftest_c', 'selftest_a', 'unkind')];
+  -- Everything in one check has one now(): what came before is put two days back, and what closed a one day back.
+  days_later constant text := $q$
+    update public.friend_reports set created_at = now() - interval '2 days' where reported_user_id = 'selftest_a';
+    update public.users_profile set friends_closed_at = now() - interval '1 day' where id = 'selftest_a'$q$;
   marks_seen constant text := $q$select coalesce(string_agg(concat_ws(' ', user_id, book, chapter || ':' || verse,
       coalesce(color, '-'), coalesce(to_char(saved_at at time zone 'UTC', 'HH24:MI'), '-')), ', ' order by user_id), 'none')
     from public.bible_marks where user_id like 'selftest\_%'$q$;
@@ -4359,6 +4444,310 @@ begin
     and pg_temp.call_then(array[groups_setup, two_wait],
       $q$delete from public.reading_groups where id = '9a000000-0000-4000-8000-000000000001' returning name$q$, waiting_seen)
       = 'Group one|none');
+
+  -- Prompt 55. The last clauses list every right a visitor, the app or everyone ('-') holds on the four tables or on one of their
+  -- columns, and every function of friends one of them may run.
+  all_ok := true;
+  foreach stmt in array array['friend_profiles', 'friendships', 'friend_requests', 'friend_reports'] loop
+    all_ok := all_ok
+      and pg_temp.try_as('authenticated', claims_a, friends_setup, format('select * from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('anon', no_claims, friends_setup, format('select * from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('authenticated', claims_a, friends_setup, format('delete from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('service_role', no_claims, friends_setup, format('select * from public.%I', stmt)) like 'ok:%'
+      and (select relrowsecurity from pg_class where oid = ('public.' || stmt)::regclass);
+  end loop;
+  insert into rls_results values (197, 'friends are the server''s alone: row level security on, no policy, and neither the app nor a visitor touches a table or runs a function',
+    all_ok
+    and pg_temp.try_as('authenticated', claims_a, friends_setup,
+      $q$insert into public.friend_requests (from_id, to_id) values ('selftest_a', 'selftest_b')$q$) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, array[friends_setup], a_asks_b) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, array[friends_setup], format(home_of, 'selftest_a')) = '42501'
+    and pg_temp.value_as('anon', no_claims, array[friends_setup], format(home_of, 'selftest_a')) = '42501'
+    and not exists (select 1 from pg_policies where schemaname = 'public'
+                      and tablename in ('friend_profiles', 'friendships', 'friend_requests', 'friend_reports'))
+    and not exists (select 1 from pg_class c cross join lateral aclexplode(c.relacl) x
+                     where c.oid in ('public.friend_profiles'::regclass, 'public.friendships'::regclass,
+                                     'public.friend_requests'::regclass, 'public.friend_reports'::regclass)
+                       and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+    and not exists (select 1 from pg_attribute t cross join lateral aclexplode(t.attacl) x
+                     where t.attrelid in ('public.friend_profiles'::regclass, 'public.friendships'::regclass,
+                                          'public.friend_requests'::regclass, 'public.friend_reports'::regclass))
+    and (select count(*) = 9
+                and bool_and(not has_function_privilege('authenticated', p.oid, 'execute')
+                             and not has_function_privilege('anon', p.oid, 'execute'))
+                and count(*) filter (where p.prorettype <> 'trigger'::regtype
+                                       and has_function_privilege('service_role', p.oid, 'execute')) = 7
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('lock_friend_pair', 'friend_count', 'ask_friend', 'answer_friend_request', 'strike_friend',
+                              'report_friend', 'friends_home', 'friend_block_ends', 'friend_bar_ends')));
+
+  insert into rls_results values (198, 'a person reads on their own row whether they are closed to new friends, never another''s, and the app never writes it',
+    pg_temp.value_as('authenticated', claims_a, array[
+        $q$update public.users_profile set friends_closed_at = now() where id in ('selftest_a', 'selftest_b')$q$],
+      $q$select string_agg(id || ':' || (friends_closed_at is not null), ',' order by id) from public.users_profile$q$)
+      = 'ok:selftest_a:true'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$update public.users_profile set friends_closed_at = null where id = 'selftest_a'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_n, null,
+      $q$insert into public.users_profile (id, friends_closed_at) values ('selftest_new', null)$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, null, 'select friends_closed_at from public.users_profile') = '42501'
+    and pg_temp.try_as('service_role', no_claims, null,
+      $q$update public.users_profile set friends_closed_at = now() where id = 'selftest_b'$q$) = 'ok:1');
+
+  insert into rls_results values (199, 'a code asks once; the person asked sees the name and how many wait, the asker only whom they asked, and nobody else anything',
+    pg_temp.call_then(array[friends_setup], a_asks_b, friends_state) = 'asked|none / a>b'
+    and pg_temp.call_then(array[friends_setup, a_asks_b], a_asks_b, friends_state) = 'waiting|none / a>b'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b], format(home_of, 'selftest_b'))
+      = 'ok:Ben | none | Ann | 1 | none'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b], format(home_of, 'selftest_a'))
+      = 'ok:Ann | none | none | 0 | b'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b], format(home_of, 'selftest_c'))
+      = 'ok:Cal | none | none | 0 | none'
+    and pg_temp.call_then(array[friends_setup], format(ask_code, 'selftest_a', 'FRNDAAA2'), friends_state) = 'self|none / none'
+    and pg_temp.call_then(array[friends_setup], format(ask_code, 'selftest_a', 'FRNDXXX9'), friends_state) = 'invalid|none / none'
+    and pg_temp.call_then(array[friends_setup], format(ask_code, 'selftest_f', 'FRNDBBB3'), friends_state) = 'no_profile|none / none'
+    and pg_temp.call_then(array[friends_setup], $q$select public.ask_friend('selftest_a', 'FRNDBBB3', 'selftest_b')$q$, 'select 1')
+      = '22023'
+    and pg_temp.call_then(array[friends_setup], $q$select public.ask_friend('selftest_a', null, null)$q$, 'select 1') = '22023');
+
+  -- Z's id is an upper-case one: the pair is ordered by its bytes, so it comes before a on every database.
+  insert into rls_results values (200, 'a yes makes one friendship, in both lists, with who asked, and leaves no request; a second yes and a second ask change nothing',
+    pg_temp.call_then(array[friends_setup, a_asks_b], format(answer_friend, 'selftest_b', 'selftest_a', true), friends_state)
+      = 'made|a-b:a / none'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, format(answer_friend, 'selftest_b', 'selftest_a', true)],
+      format(answer_friend, 'selftest_b', 'selftest_a', true), friends_state) = 'friends|a-b:a / none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], a_asks_b, friends_state) = 'friends|a-b:b a-c:c a-d:d a-e:e / none'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, friends_of_a], format(home_of, 'selftest_a'))
+      = 'ok:Ann | Ben Cal Dan Eve | none | 0 | none'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, friends_of_a], format(home_of, 'selftest_c'))
+      = 'ok:Cal | Ann | none | 0 | none'
+    and pg_temp.call_then(array[friends_setup, format(ask_code, 'selftest_Z', 'FRNDAAA2')],
+      format(answer_friend, 'selftest_a', 'selftest_Z', true), friends_state) = 'made|Z-a:Z / none'
+    and pg_temp.call_then(array[friends_setup], format(answer_friend, 'selftest_b', 'selftest_a', true), friends_state)
+      = 'gone|none / none');
+
+  insert into rls_results values (201, 'two people who ask each other are friends at once, and the first is the one who asked',
+    pg_temp.call_then(array[friends_setup, format(ask_code, 'selftest_c', 'FRNDDDD5')],
+      format(ask_code, 'selftest_d', 'FRNDCCC4'), friends_state) = 'made|c-d:c / none'
+    and pg_temp.call_then(array[friends_setup, format(ask_code, 'selftest_d', 'FRNDCCC4')],
+      format(ask_code, 'selftest_c', 'FRNDDDD5'), friends_state) = 'made|c-d:d / none');
+
+  insert into rls_results values (202, '"Not now" hides the request from the person asked and is never told to the asker; asking back later is a yes',
+    pg_temp.call_then(array[friends_setup, a_asks_b], format(answer_friend, 'selftest_b', 'selftest_a', false), friends_state)
+      = 'passed|none / a>b passed'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b,
+        format(answer_friend, 'selftest_b', 'selftest_a', false)], format(home_of, 'selftest_b')) = 'ok:Ben | none | none | 0 | none'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b,
+        format(answer_friend, 'selftest_b', 'selftest_a', false)], format(home_of, 'selftest_a')) = 'ok:Ann | none | none | 0 | b'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, format(answer_friend, 'selftest_b', 'selftest_a', false)], a_asks_b,
+      friends_state) = 'waiting|none / a>b passed'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, format(answer_friend, 'selftest_b', 'selftest_a', false)],
+      format(answer_friend, 'selftest_b', 'selftest_a', true), friends_state) = 'gone|none / a>b passed'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, format(answer_friend, 'selftest_b', 'selftest_a', false)],
+      format(ask_code, 'selftest_b', 'FRNDAAA2'), friends_state) = 'made|a-b:a / none');
+
+  -- A minute before the 30 days are over it still waits. Over, it is nobody's: the other's ask starts anew, and so may the asker's.
+  insert into rls_results values (203, 'a request ends quietly after 30 days and can then be sent again',
+    pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b,
+        $q$update public.friend_requests set created_at = now() - interval '29 days 23 hours 59 minutes' where from_id = 'selftest_a'$q$],
+      format(home_of, 'selftest_b')) = 'ok:Ben | none | Ann | 1 | none'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b, old_request], format(home_of, 'selftest_b'))
+      = 'ok:Ben | none | none | 0 | none'
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_asks_b, old_request], format(home_of, 'selftest_a'))
+      = 'ok:Ann | none | none | 0 | none'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, old_request], format(answer_friend, 'selftest_b', 'selftest_a', true),
+      friends_state) = 'gone|none / a>b'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, old_request], format(ask_code, 'selftest_b', 'FRNDAAA2'), friends_state)
+      = 'asked|none / a>b b>a'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, old_request], a_asks_b,
+      $q$select (created_at = now())::text from public.friend_requests where from_id = 'selftest_a'$q$) = 'asked|true');
+
+  -- a, b and c are in group one, d alone in group two. b without a name for friends learns only that someone waits.
+  insert into rls_results values (204, 'only a member of a group both are in now is asked without a code, and one who is not in Friends yet sees only that someone waits',
+    pg_temp.call_then(array[groups_setup, friends_setup], format(ask_member, 'selftest_a', 'selftest_b'), friends_state)
+      = 'asked|none / a>b'
+    and pg_temp.call_then(array[groups_setup, friends_setup], format(ask_member, 'selftest_a', 'selftest_d'), friends_state)
+      = 'invalid|none / none'
+    and pg_temp.call_then(array[groups_setup, friends_setup, c_left], format(ask_member, 'selftest_a', 'selftest_c'), friends_state)
+      = 'invalid|none / none'
+    and pg_temp.call_then(array[groups_setup, friends_setup, c_left], format(ask_member, 'selftest_c', 'selftest_a'), friends_state)
+      = 'invalid|none / none'
+    and pg_temp.call_then(array[groups_setup, friends_setup], format(ask_member, 'selftest_a', 'selftest_a'), friends_state)
+      = 'self|none / none'
+    and pg_temp.call_then(array[groups_setup, friends_setup], format(ask_member, 'selftest_a', 'nobody'), friends_state)
+      = 'invalid|none / none'
+    and pg_temp.call_then(array[groups_setup, friends_setup, b_not_in], format(ask_member, 'selftest_a', 'selftest_b'),
+      format(home_of, 'selftest_b')) = 'asked|not in | none | none | 1 | none'
+    and pg_temp.call_then(array[groups_setup, friends_setup, b_not_in, format(ask_member, 'selftest_a', 'selftest_b')],
+      format(answer_friend, 'selftest_b', 'selftest_a', true), friends_state) = 'no_profile|none / a>b'
+    and pg_temp.call_then(array[groups_setup, friends_setup, b_not_in, format(ask_member, 'selftest_a', 'selftest_b')],
+      format(answer_friend, 'selftest_b', 'selftest_a', false), friends_state) = 'passed|none / a>b passed');
+
+  -- The block of a reading group is a row of user_blocks as well: the trigger is on the table, so its path makes no difference.
+  insert into rls_results values (205, 'a block either way ends the friendship and every request between the two, and a blocked person''s code is as if there were none',
+    pg_temp.call_then(array[friends_setup, friends_of_a], block_a_b || ' returning blocked_id', friends_state)
+      = 'selftest_b|a-c:c a-d:d a-e:e / none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], block_b_a || ' returning blocked_id', friends_state)
+      = 'selftest_a|a-c:c a-d:d a-e:e / none'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, format(ask_code, 'selftest_a', 'FRNDCCC4')],
+      block_b_a || ' returning blocked_id', friends_state) = 'selftest_a|none / a>c'
+    and pg_temp.call_then(array[friends_setup, a_asks_b], block_a_b || ' returning blocked_id', friends_state)
+      = 'selftest_b|none / none'
+    and pg_temp.call_then(array[friends_setup, block_a_b], a_asks_b, friends_state) = 'invalid|none / none'
+    and pg_temp.call_then(array[friends_setup, block_b_a], a_asks_b, friends_state) = 'invalid|none / none'
+    and pg_temp.call_then(array[groups_setup, friends_setup, block_b_a], format(ask_member, 'selftest_a', 'selftest_b'), friends_state)
+      = 'invalid|none / none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a, block_a_b, $q$delete from public.user_blocks where blocker_id = 'selftest_a'$q$],
+      'select 1::text', friends_state) = '1|a-c:c a-d:d a-e:e / none');
+
+  -- The codes of the many keep the alphabet: the digits 0 and 1 become X and Y.
+  insert into rls_results values (206, '20 requests wait at a time and nobody has more than 150 friends, asking, answering or asking back',
+    pg_temp.call_then(array[friends_setup, format(a_asked_many, 20)], a_asks_b, 'select 1') = 'limit|1'
+    and pg_temp.call_then(array[friends_setup, format(a_asked_many, 19)], a_asks_b, 'select 1') = 'asked|1'
+    and pg_temp.call_then(array[friends_setup, format(a_asked_many, 20),
+        $q$update public.friend_requests set created_at = now() - interval '30 days' where to_id = 'selftest_m7'$q$], a_asks_b, 'select 1')
+      = 'asked|1'
+    and pg_temp.call_then(array[friends_setup, format(a_has_many, 150)], a_asks_b, 'select 1') = 'full|1'
+    and pg_temp.call_then(array[friends_setup, format(a_has_many, 149)], a_asks_b, 'select 1') = 'asked|1'
+    and pg_temp.call_then(array[friends_setup, format(a_has_many, 150), format(ask_code, 'selftest_b', 'FRNDAAA2')],
+      format(answer_friend, 'selftest_a', 'selftest_b', true), 'select 1') = 'full|1'
+    and pg_temp.call_then(array[friends_setup, format(a_has_many, 150), format(ask_code, 'selftest_b', 'FRNDAAA2')], a_asks_b, 'select 1')
+      = 'full|1'
+    and pg_temp.call_then(array[friends_setup, a_asks_b, format(a_has_many, 150)],
+      format(answer_friend, 'selftest_b', 'selftest_a', true), 'select 1') = 'full|1'
+    and pg_temp.call_then(array[friends_setup, format(a_has_many, 149), format(ask_code, 'selftest_b', 'FRNDAAA2')],
+      format(answer_friend, 'selftest_a', 'selftest_b', true), $q$select public.friend_count('selftest_a')::text$q$) = 'made|150');
+
+  insert into rls_results values (207, 'a report is about a friend or a person who asked, ends what is between the two with a block, and is kept once',
+    pg_temp.call_then(array[friends_setup], format(report_person, 'selftest_b', 'selftest_a', 'unkind'), reports_and_blocks)
+      = 'invalid|0,0'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
+      reports_and_blocks) = 'noted|1,1:Ann'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(report_person, 'selftest_b', 'selftest_a', 'spam'), friends_state)
+      = 'noted|a-c:c a-d:d a-e:e / none'
+    and pg_temp.call_then(array[friends_setup, a_asks_b], format(report_person, 'selftest_b', 'selftest_a', 'inappropriate'),
+      friends_state) = 'noted|none / none'
+    and pg_temp.call_then(array[friends_setup, a_asks_b], format(report_person, 'selftest_a', 'selftest_b', 'unkind'), friends_state)
+      = 'invalid|none / a>b'
+    and pg_temp.call_then(array[friends_setup, friends_of_a, format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
+        $q$delete from public.user_blocks where blocker_id = 'selftest_b'$q$, a_asks_b],
+      format(report_person, 'selftest_b', 'selftest_a', 'spam'), reports_and_blocks) = 'already|1,1:Ann'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(report_person, 'selftest_b', 'selftest_a', 'worried'), 'select 1')
+      = '23514'
+    and pg_temp.call_then(array[friends_setup], format(report_person, 'selftest_a', 'selftest_a', 'unkind'), 'select 1') = '22023');
+
+  -- b's report was made in setup, c's is the call. A new account's report is kept and does not count.
+  insert into rls_results values (208, 'two reporters whose accounts are a week old close a person''s way to new friends: their requests end, they ask nobody, and their other friends stay',
+    pg_temp.call_then(array[friends_setup, friends_of_a, format(ask_code, 'selftest_a', 'FRNDZZZ7'),
+        format(report_person, 'selftest_b', 'selftest_a', 'unkind')], format(report_person, 'selftest_c', 'selftest_a', 'spam'), about_a)
+      = 'closed|t,f,1,noted closed'
+    and pg_temp.call_then(array[friends_setup, friends_of_a, format(ask_code, 'selftest_a', 'FRNDZZZ7'),
+        format(report_person, 'selftest_b', 'selftest_a', 'unkind')], format(report_person, 'selftest_c', 'selftest_a', 'spam'),
+      friends_state) = 'closed|a-d:d a-e:e / none'
+    and pg_temp.call_then(a_closed, format(ask_code, 'selftest_a', 'FRNDZZZ7'), friends_state) = 'closed|a-d:d a-e:e / none'
+    and pg_temp.call_then(a_closed || format(ask_code, 'selftest_Z', 'FRNDAAA2'),
+      format(answer_friend, 'selftest_a', 'selftest_Z', true), friends_state) = 'made|Z-a:Z a-d:d a-e:e / none'
+    and pg_temp.call_then(a_closed || format(ask_code, 'selftest_Z', 'FRNDAAA2'), format(ask_code, 'selftest_a', 'FRNDZZZ7'),
+      friends_state) = 'made|Z-a:Z a-d:d a-e:e / none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a,
+        $q$update public.users_profile set created_at = now() - interval '6 days 23 hours' where id = 'selftest_b'$q$,
+        format(report_person, 'selftest_b', 'selftest_a', 'unkind')], format(report_person, 'selftest_c', 'selftest_a', 'spam'), about_a)
+      = 'noted|f,f,1,noted noted');
+
+  -- b and c closed it; d is the third, e the fourth. d and e had reported nothing before a was closed. When d had, e is one new
+  -- voice alone, and nothing more happens.
+  insert into rls_results values (209, 'two others bar a person who was closed, from Friends and from every group, and the people who closed it never can',
+    pg_temp.call_then(a_closed || days_later, format(report_person, 'selftest_d', 'selftest_a', 'unkind'), about_a)
+      = 'noted|t,f,1,noted closed noted'
+    and pg_temp.call_then(a_closed || days_later || format(report_person, 'selftest_d', 'selftest_a', 'unkind'),
+      format(report_person, 'selftest_e', 'selftest_a', 'unkind'), about_a) = 'barred|t,t,0,noted closed noted barred'
+    and pg_temp.call_then(array[groups_setup] || a_closed || days_later || format(report_person, 'selftest_d', 'selftest_a', 'unkind'),
+      format(report_person, 'selftest_e', 'selftest_a', 'unkind'),
+      $q$select count(*)::text from public.reading_group_members where user_id = 'selftest_a' and left_at is null$q$) = 'barred|0'
+    and pg_temp.call_then(a_closed || days_later, $q$select public.strike_friend('selftest_a', array['selftest_b', 'selftest_c'])$q$,
+      about_a) = 'noted|t,f,1,noted closed'
+    and pg_temp.call_then(a_closed || days_later || format(report_person, 'selftest_d', 'selftest_a', 'unkind')
+        || $q$update public.friend_reports set created_at = now() - interval '2 days' where reporter_id = 'selftest_d'$q$::text,
+      format(report_person, 'selftest_e', 'selftest_a', 'unkind'), about_a) = 'noted|t,f,1,noted closed noted noted');
+
+  -- a was struck in group one, on the reports of b and c.
+  insert into rls_results values (210, 'a person already struck in a group is barred by the first two reports among friends when both people reported nothing in that group',
+    pg_temp.call_then(array[groups_setup, friends_setup, friends_of_a, a_struck_by_b_c,
+        format(report_person, 'selftest_b', 'selftest_a', 'unkind')], format(report_person, 'selftest_c', 'selftest_a', 'unkind'), about_a)
+      = 'closed|t,f,1,noted closed'
+    and pg_temp.call_then(array[groups_setup, friends_setup, friends_of_a, a_struck_by_b_c,
+        format(report_person, 'selftest_c', 'selftest_a', 'unkind')], format(report_person, 'selftest_d', 'selftest_a', 'unkind'), about_a)
+      = 'closed|t,f,1,noted closed'
+    and pg_temp.call_then(array[groups_setup, friends_setup, friends_of_a, a_struck_by_b_c,
+        format(report_person, 'selftest_d', 'selftest_a', 'unkind')], format(report_person, 'selftest_e', 'selftest_a', 'unkind'), about_a)
+      = 'barred|t,t,0,noted barred');
+
+  insert into rls_results values (211, 'a bar from the groups takes a person out of Friends whichever path set it, and lifting it brings nothing back',
+    pg_temp.call_then(array[friends_setup, friends_of_a, format(ask_code, 'selftest_Z', 'FRNDAAA2')],
+      $q$select 'x' from (select public.bar_from_reading_groups('selftest_a')) s$q$, friends_state) = 'x|none / none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a],
+      $q$update public.users_profile set groups_barred_at = now() where id = 'selftest_a' returning 'x'$q$, about_a) = 'x|f,t,0,none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a,
+        $q$update public.users_profile set groups_barred_at = now() where id = 'selftest_a'$q$],
+      $q$update public.users_profile set groups_barred_at = null where id = 'selftest_a' returning 'x'$q$, friends_state) = 'x|none / none'
+    and pg_temp.call_then(array[groups_setup, friends_setup,
+        $q$update public.users_profile set groups_barred_at = now() where id = 'selftest_b'$q$],
+      format(ask_member, 'selftest_a', 'selftest_b'), friends_state) = 'invalid|none / none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a],
+      $q$update public.users_profile set group_name = 'Ann B' where id = 'selftest_a' returning 'x'$q$, about_a) = 'x|f,f,1,none');
+
+  insert into rls_results values (212, 'a report undone on appeal counts no more',
+    pg_temp.call_then(array[friends_setup, friends_of_a, format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
+        $q$update public.friend_reports set overturned_at = now() where reported_user_id = 'selftest_a'$q$],
+      format(report_person, 'selftest_c', 'selftest_a', 'unkind'), about_a) = 'noted|f,f,1,noted noted'
+    and pg_temp.call_then(array[friends_setup, friends_of_a, format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
+        $q$update public.friend_reports set overturned_at = now() where reported_user_id = 'selftest_a'$q$,
+        format(report_person, 'selftest_c', 'selftest_a', 'unkind')],
+      format(report_person, 'selftest_d', 'selftest_a', 'unkind'), about_a) = 'closed|t,f,1,noted noted closed');
+
+  -- Leaving is the end of the row in friend_profiles: the friendships and the person's own requests go with it, reports and blocks stay.
+  insert into rls_results values (213, 'everything of a person among friends goes with their account, and leaving takes their friendships and their requests',
+    pg_temp.call_then(array[friends_setup, friends_of_a, format(ask_code, 'selftest_Z', 'FRNDAAA2'),
+        format(ask_code, 'selftest_b', 'FRNDCCC4'), format(report_person, 'selftest_e', 'selftest_a', 'unkind')],
+      $q$delete from public.users_profile where id = 'selftest_a' returning 'x'$q$,
+      'select (' || friends_state || $q$) || ' / ' || (select count(*) from public.friend_reports where 'selftest_a' in (reporter_id, reported_user_id))$q$)
+      = 'x|none / b>c / 0'
+    and pg_temp.call_then(array[friends_setup, friends_of_a, format(ask_code, 'selftest_a', 'FRNDZZZ7'),
+        format(report_person, 'selftest_e', 'selftest_a', 'unkind')],
+      $q$delete from public.friend_profiles where user_id = 'selftest_a' returning 'x'$q$, reports_and_blocks) = 'x|1,1:Ann'
+    and pg_temp.call_then(array[friends_setup, friends_of_a, format(ask_code, 'selftest_a', 'FRNDZZZ7')],
+      $q$delete from public.friend_profiles where user_id = 'selftest_a' returning 'x'$q$, friends_state) = 'x|none / none');
+
+  -- Each statement breaks one rule: a name of 0 and of 41 characters, a picture from another host, a code with a letter the
+  -- alphabet leaves out, a pair in the wrong order, an asker who is neither of the two, a request to oneself, an unknown reason and
+  -- an unknown resolution. A code is one person's, and a report by one person about another is kept once.
+  all_ok := true;
+  foreach stmt in array array[
+    $q$update public.friend_profiles set display_name = '' where user_id = 'selftest_a'$q$,
+    $q$update public.friend_profiles set display_name = repeat('x', 41) where user_id = 'selftest_a'$q$,
+    $q$update public.friend_profiles set picture_url = 'https://example.com/a.jpg' where user_id = 'selftest_a'$q$,
+    $q$update public.friend_profiles set code = 'FRNDAAO2' where user_id = 'selftest_a'$q$,
+    $q$insert into public.friendships (user_low, user_high, asked_by) values ('selftest_b', 'selftest_a', 'selftest_a')$q$,
+    $q$insert into public.friendships (user_low, user_high, asked_by) values ('selftest_a', 'selftest_b', 'selftest_c')$q$,
+    $q$insert into public.friend_requests (from_id, to_id) values ('selftest_a', 'selftest_a')$q$,
+    $q$insert into public.friend_reports (reporter_id, reported_user_id, reason) values ('selftest_a', 'selftest_b', 'worried')$q$,
+    $q$insert into public.friend_reports (reporter_id, reported_user_id, reason) values ('selftest_a', 'selftest_a', 'spam')$q$,
+    $q$insert into public.friend_reports (reporter_id, reported_user_id, reason, resolution)
+       values ('selftest_a', 'selftest_b', 'spam', 'removed')$q$]
+  loop
+    all_ok := all_ok and pg_temp.try_as('service_role', no_claims, friends_setup, stmt) = '23514';
+  end loop;
+  insert into rls_results values (214, 'a name for friends, a picture, a code, a pair, a request and a report each keep their rules',
+    all_ok
+    and pg_temp.try_as('service_role', no_claims, friends_setup,
+      $q$update public.friend_profiles set display_name = repeat('x', 40), picture_url = 'https://img.clerk.com/a', code = 'FRNDAAA3'
+         where user_id = 'selftest_a'$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, friends_setup,
+      $q$update public.friend_profiles set code = 'FRNDBBB3' where user_id = 'selftest_a'$q$) = '23505'
+    and pg_temp.try_as('service_role', no_claims, friends_setup,
+      $q$insert into public.friend_reports (reporter_id, reported_user_id, reason) values
+           ('selftest_a', 'selftest_b', 'spam'), ('selftest_a', 'selftest_b', 'unkind')$q$) = '23505');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

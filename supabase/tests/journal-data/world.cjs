@@ -488,6 +488,8 @@ function makeServer() {
       "group-post": [],
       // Prompt 48: the push token's function answers only what a check queues (the services/pushRegistration stand-in calls none).
       "register-push": [],
+      // Prompt 55: friends answers only what a check queues (supabase/tests/friends keeps a model of the real one).
+      friends: [],
       "delete-entry": [],
       "sync-subscription": [],
       "export-data": [],
@@ -644,8 +646,8 @@ function makeServer() {
         );
         continue;
       }
-      const m = /^(eq|neq|lt|lte|gt|gte|in|ilike)\.(.*)$/s.exec(value);
-      if (!m) throw new Error(`the fake server does not know the filter ${key}=${value}`);
+      const m = /^(eq|neq|lt|lte|gt|gte|in|ilike|is)\.(.*)$/s.exec(value);
+      if (!m || (m[1] === "is" && m[2] !== "null")) throw new Error(`the fake server does not know the filter ${key}=${value}`);
       const [, op, operand] = m;
       // ilike (the Conversations screen's search, 2026-11-16): case-insensitive, % any run, _ any one character, and a
       // backslash makes the next character literal, as Postgres reads it; a null cell never matches.
@@ -653,6 +655,7 @@ function makeServer() {
       out = out.filter((row) => {
         const cell = row[key];
         if (ilike !== null) return typeof cell === "string" && ilike.test(cell);
+        if (op === "is") return cell === null || cell === undefined;
         if (op === "eq") return String(cell) === operand;
         if (op === "neq") return String(cell) !== operand;
         if (op === "in") return operand.replace(/^\(|\)$/g, "").split(",").includes(String(cell));
@@ -1902,9 +1905,14 @@ function makeLiveWorld({
         pushCalls.push("start");
         return () => void pushCalls.push("stop");
       },
-      pushAfterJoin: async () => void pushCalls.push("after join"),
-      allowGroupNotifications: async () => void pushCalls.push("allow"),
+      // `world.neverAnswered` is a phone that never answered the notification question: the screen is told to ask it.
+      pushAfterJoin: async (ask) => {
+        pushCalls.push("after join");
+        if (world.neverAnswered) ask();
+      },
+      allowPushNotifications: async () => void pushCalls.push("allow"),
       pushGroupsRead: (count) => void pushCalls.push(`groups read ${count}`),
+      pushFriendsRead: () => void pushCalls.push("friends read"),
       removePushTokenAtSignOut: async () => void pushCalls.push("sign out"),
     };
   }

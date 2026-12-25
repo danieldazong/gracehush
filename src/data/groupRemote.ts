@@ -1,4 +1,4 @@
-import { GROUP_POSTS_PAGE_SIZE } from "@/constants/app";
+import { FRIEND_PEOPLE_MAX, GROUP_POSTS_PAGE_SIZE } from "@/constants/app";
 import { getSupabase, getSupabaseUserId } from "@/services/supabaseClient";
 import type {
   GroupEncouragement,
@@ -149,6 +149,34 @@ export async function selectMembers(groupId: string): Promise<RemoteResult<Group
       welcomesEncouragement: row.welcome_encouragement,
       finishedOn: row.finished_on,
       daysRead: row.days_read,
+    })),
+  };
+}
+
+// Who is in these groups now, but for the person themselves (prompt 55, "People you may know"): one read, the first to join first.
+// Row level security leaves out whoever either of the two blocked.
+export type GroupPerson = { userId: string; displayName: string; pictureUrl: string | null; groupId: string };
+
+export async function selectGroupPeople(groupIds: readonly string[]): Promise<RemoteResult<GroupPerson[]>> {
+  const live = session();
+  if (live === null) return NO_SESSION;
+  if (groupIds.length === 0) return { ok: true, data: [] };
+  const { data, error, status } = await live.supabase
+    .from("reading_group_members")
+    .select("user_id, display_name, picture_url, group_id")
+    .in("group_id", [...groupIds])
+    .is("left_at", null)
+    .neq("user_id", live.userId)
+    .order("joined_at", { ascending: true })
+    .limit(FRIEND_PEOPLE_MAX);
+  if (error !== null) return failed("reading_group_members", status, error);
+  return {
+    ok: true,
+    data: data.map((row) => ({
+      userId: row.user_id,
+      displayName: row.display_name,
+      pictureUrl: row.picture_url,
+      groupId: row.group_id,
     })),
   };
 }

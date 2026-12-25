@@ -4,6 +4,7 @@ import type {
   UserConversation,
   UserData,
   UserEntry,
+  UserFriends,
   UserGroup,
   UserJourney,
   UserRow,
@@ -58,12 +59,16 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // chapter and verse), its color and when it was saved, null for the one it does not have. In the Markdown they are the last
 // section, one line a verse, by its reference. Never the words of a verse: a mark belongs to a place, in every translation.
 // Schema version 10.
+//
+// Prompt 55: `friends` holds the person's name for friends, the day they joined, the date each friendship began and the date of each
+// request they sent, or null when they are not in Friends: never another person's name. In the Markdown it is a short section after
+// the reading groups. Schema version 11.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -271,6 +276,13 @@ export function buildJson(
     color: row.color,
     saved_at: row.saved_at,
   }));
+  // Prompt 55: the person among friends, each field named, so nothing of anyone else gets through.
+  const friends = data.friends === null ? null : {
+    name: data.friends.name,
+    joined_at: data.friends.joined_at,
+    friendships: data.friends.friendships.map((since) => ({ since })),
+    requests: data.friends.requests.map((sent_at) => ({ sent_at })),
+  };
   const document = {
     exportedAt: options.exportedAt,
     schemaVersion: SCHEMA_VERSION,
@@ -283,6 +295,7 @@ export function buildJson(
     readingGroups,
     groupRequests,
     bibleMarks,
+    friends,
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -514,6 +527,24 @@ function groupSection(row: UserGroup, zone: string): string[] {
   return out;
 }
 
+// ---- friends (prompt 55) -----------------------------------------------------------------------------------------------
+// The name friends see and the day the person joined, then one line for each friendship and each request that waits, by its day.
+function friendsSection(friends: UserFriends, zone: string): string[] {
+  const name = words(friends.name);
+  const joined = momentOf(friends.joined_at);
+  const out = [`Friends see you as ${name ?? "you"}${joined === null ? "" : `, since ${longDay(joined, zone)}`}.`];
+  const days = (dates: unknown[], line: (day: string) => string) =>
+    dates.flatMap((date) => {
+      const at = momentOf(date);
+      return at === null ? [] : [line(longDay(at, zone))];
+    });
+  const lines = [
+    ...days(friends.friendships, (day) => `- Friends since ${day}`),
+    ...days(friends.requests, (day) => `- A request you sent on ${day}`),
+  ];
+  return lines.length === 0 ? out : [...out, "", ...lines];
+}
+
 // ---- highlights and saved verses (prompt 52) ---------------------------------------------------------------------------
 // One marked verse: its reference as the app writes it (a psalm is "Psalm 46:10"; a book the list does not know keeps its id),
 // then its color, the day it was saved, or both.
@@ -569,6 +600,7 @@ export function buildMarkdown(data: UserData, options: { exportedAt: string; zon
     );
     for (const row of newest) lines.push("", ...groupSection(row, options.zone));
   }
+  if (data.friends !== null) lines.push("", "# Friends", "", ...friendsSection(data.friends, options.zone));
   if (data.bibleMarks.length > 0) {
     lines.push("", "# Highlights and saved verses", "");
     for (const row of data.bibleMarks) lines.push(markLine(row, options.zone));
@@ -604,6 +636,7 @@ export function buildReadme(options: {
     "- Plans saved for later: the reading plans you saved, and when, at the end of journal.md and in journal.json.",
     "- Reading groups: the reading groups you are or were in, the description of each group you lead, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
     "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
+    "- Friends: the name your friends see, and when each friendship began and each request you sent, at the end of journal.md and in journal.json. Your friends’ names are not in it.",
     "- Highlights and saved verses: the place of each Bible verse you highlighted or saved, its color and when you saved it, at the end of journal.md and in journal.json.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${

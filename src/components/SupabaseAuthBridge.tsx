@@ -2,10 +2,11 @@ import { useAuth } from "@clerk/expo";
 import { useEffect, useLayoutEffect } from "react";
 import { AppState } from "react-native";
 
+import { refreshFriends, refreshFriendStatus } from "@/data/friendRepository";
 import { readGroupsAtSessionStart, refreshGroupsForTap } from "@/data/groupRepository";
 import { startAffirmationSchedule, stopAffirmationSchedule } from "@/services/affirmationScheduler";
 import { startGroupFacts } from "@/services/groupFacts";
-import { setGroupTapRefresh } from "@/services/notificationRouting";
+import { setFriendTapRefresh, setGroupTapRefresh } from "@/services/notificationRouting";
 import { startPushRegistration } from "@/services/pushRegistration";
 import { startReadingReminder } from "@/services/readingReminder";
 import { startConnectivity, stopConnectivity } from "@/services/connectivity";
@@ -72,6 +73,10 @@ export function SupabaseAuthBridge() {
     // Prompt 50: a tapped "You’re in {group}." names a group the phone does not keep yet, so its tap reads the account's groups
     // again first.
     setGroupTapRefresh(refreshGroupsForTap);
+    // Prompt 55: whether Friends is open and the account is in it, once a session, so the token follows that too; and a tapped
+    // notification of Friends reads them again.
+    void refreshFriendStatus(true);
+    setFriendTapRefresh(() => void refreshFriends(true));
     // Each reflection made on this phone starts with Gentle Piano at 100% under its devotional (2026-11-20).
     startNewReflectionAmbient();
     // Realtime follows this account's entries while the app is in front (step 33): it waits for its own conditions.
@@ -90,6 +95,7 @@ export function SupabaseAuthBridge() {
       stopGroupsRead();
       stopGroupFacts();
       setGroupTapRefresh(null);
+      setFriendTapRefresh(null);
       stopNewReflectionAmbient();
       void stopRealtime();
     };

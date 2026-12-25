@@ -2,6 +2,8 @@ import { assertEquals } from "../../process-entry/testing/assert.ts";
 import {
   ENCOURAGEMENT_LINES,
   encouragementWords,
+  friendAcceptedWords,
+  friendRequestWords,
   isEncouragementLine,
   replyWords,
   requestWords,
@@ -39,6 +41,11 @@ Deno.test("words: the three lines by key, and nothing else is a line", () => {
 
 Deno.test("words (prompt 50c): a post that waits, to the leader: the group alone, no name and no words", () => {
   assertEquals(waitingWords("Evening readers"), "A post is waiting for you in Evening readers.");
+});
+
+Deno.test("words (prompt 55): a person who asks and one who said yes, by the name friends see and nothing else", () => {
+  assertEquals(friendRequestWords("Dana R."), "Dana R. would like to be friends.");
+  assertEquals(friendAcceptedWords("Dana R."), "Dana R. is now your friend.");
 });
 
 Deno.test("words (prompt 50): a request to the leader and a welcome, as Decision 13 writes them", () => {

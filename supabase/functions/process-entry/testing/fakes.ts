@@ -231,6 +231,8 @@ const COLUMNS: Record<string, string[]> = {
     // Prompt 50 and 50b: the person's first strike (an automatic action against them, report_in_group) and its group.
     "groups_upheld_at",
     "groups_upheld_group",
+    // Prompt 55: when reports closed the person's way to new friends. Only the server writes it.
+    "friends_closed_at",
     // Prompt 43b: the Bible translation the person chose in the Bible tab, one of four codes.
     "bible_translation",
   ],
@@ -327,6 +329,11 @@ const COLUMNS: Record<string, string[]> = {
     "overturned_at",
   ],
   user_blocks: ["blocker_id", "blocked_id", "blocked_name", "created_at"],
+  // Prompt 55: friends, the server's alone.
+  friend_profiles: ["user_id", "display_name", "picture_url", "code", "notifications_on", "created_at"],
+  friendships: ["user_low", "user_high", "asked_by", "created_at"],
+  friend_requests: ["from_id", "to_id", "created_at", "passed_at"],
+  friend_reports: ["id", "reporter_id", "reported_user_id", "reason", "created_at", "resolution", "overturned_at"],
   // Prompt 48: encouragement between members, and the phones' push tokens.
   group_encouragements: ["id", "group_id", "sender_id", "recipient_id", "line", "sent_at"],
   push_tokens: ["token", "user_id", "platform", "updated_at", "last_ticket_id", "last_ticket_at"],
@@ -552,6 +559,13 @@ export type World = {
   // Prompt 50c: the posts that wait for a leader (written by group-post, answered by answer_waiting_post, served as PostgREST
   // serves an RPC, with the migration's rules: waitingRpc below).
   groupWaiting: Row[];
+  // Prompt 55: friends (written by the friends function and by ask_friend, answer_friend_request and report_friend, served as
+  // PostgREST serves an RPC, with the migration's rules: friendRpc below). A block and a bar end what they end there, whoever made
+  // them (blockEndsFriends, barEndsFriends).
+  friendProfiles: Row[];
+  friendships: Row[];
+  friendRequests: Row[];
+  friendReports: Row[];
   // Expo's push service (prompt 48): POST /--/api/v2/push/send takes at most 100 messages and answers one ticket each, in order:
   // an error ticket with DeviceNotRegistered for a token in expoUnregistered, otherwise an ok ticket with a new id (each message
   // is kept in expoSent with its ticket's id). POST /--/api/v2/push/getReceipts answers, for at most 1,000 ids, the receipts in
@@ -813,6 +827,10 @@ const GROUP_TABLES = new Set([
   "push_tokens",
   "reading_group_requests",
   "reading_group_waiting_posts",
+  "friend_profiles",
+  "friendships",
+  "friend_requests",
+  "friend_reports",
 ]);
 const ENCOURAGEMENT_KEYS = ["keep_going", "praying", "together"];
 // Prompt 50: a group's listing, a request's answer, and the days and caps the migration holds.
@@ -1024,6 +1042,44 @@ function checkGroups(
       fail("23505", "push_tokens_pkey");
     }
   }
+  // Prompt 55 (supabase/migrations/20261224210000_friends.sql): the checks, keys and foreign keys of friends.
+  const inFriends = (id: unknown) => world.friendProfiles.some((other) => other.user_id === id);
+  if (table === "friend_profiles") {
+    if (!text(row.display_name, 1, 40)) fail("23514", "friend_profiles_name_check");
+    if ((row.picture_url ?? null) !== null && !CLERK_IMAGE.test(String(row.picture_url))) {
+      fail("23514", "friend_profiles_picture_check");
+    }
+    if (!INVITE_CODE.test(String(row.code))) fail("23514", "friend_profiles_code_check");
+    if (!isUser(row.user_id)) fail("23503", "friend_profiles_user_id_fkey");
+    if (inserting && inFriends(row.user_id)) fail("23505", "friend_profiles_pkey");
+    if (world.friendProfiles.some((other) => other.user_id !== row.user_id && other.code === row.code)) {
+      fail("23505", "friend_profiles_code_key");
+    }
+  }
+  if (table === "friendships") {
+    if (!(String(row.user_low) < String(row.user_high))) fail("23514", "friendships_order_check");
+    if (![row.user_low, row.user_high].includes(row.asked_by)) fail("23514", "friendships_asked_check");
+    if (!inFriends(row.user_low) || !inFriends(row.user_high)) fail("23503", "friendships_user_fkey");
+    if (
+      inserting &&
+      world.friendships.some((other) => other.user_low === row.user_low && other.user_high === row.user_high)
+    ) {
+      fail("23505", "friendships_pkey");
+    }
+  }
+  if (table === "friend_requests") {
+    if (row.from_id === row.to_id) fail("23514", "friend_requests_not_self_check");
+    if (!inFriends(row.from_id)) fail("23503", "friend_requests_from_id_fkey");
+    if (!isUser(row.to_id)) fail("23503", "friend_requests_to_id_fkey");
+    if (inserting && world.friendRequests.some((other) => other.from_id === row.from_id && other.to_id === row.to_id)) {
+      fail("23505", "friend_requests_pkey");
+    }
+  }
+  if (table === "friend_reports") {
+    if (!["unkind", "inappropriate", "spam"].includes(String(row.reason))) fail("23514", "friend_reports_reason_check");
+    if (row.reporter_id === row.reported_user_id) fail("23514", "friend_reports_not_self_check");
+    if (!isUser(row.reporter_id) || !isUser(row.reported_user_id)) fail("23503", "friend_reports_user_fkey");
+  }
   if (table === "user_blocks") {
     if (row.blocker_id === row.blocked_id) fail("23514", "user_blocks_not_self");
     if (!text(row.blocked_name, 1, 40)) fail("23514", "user_blocks_blocked_name_check");
@@ -1036,6 +1092,216 @@ function checkGroups(
       fail("23505", "user_blocks_pkey");
     }
   }
+}
+
+// Prompt 55: what goes with a name for friends (on delete cascade): every friendship, and every request the person sent.
+function dropFromFriends(world: World, users: ReadonlySet<unknown>): void {
+  const keep = (list: Row[], kept: (row: Row) => boolean) => list.splice(0, list.length, ...list.filter(kept));
+  keep(world.friendProfiles, (row) => !users.has(row.user_id));
+  keep(world.friendships, (row) => !users.has(row.user_low) && !users.has(row.user_high));
+  keep(world.friendRequests, (row) => !users.has(row.from_id));
+}
+
+// The migration's two triggers: a block ends what is between the two, and a bar takes the person out of Friends.
+function blockEndsFriends(world: World, a: unknown, b: unknown): void {
+  const between = (one: unknown, other: unknown) => (one === a && other === b) || (one === b && other === a);
+  const keep = (list: Row[], kept: (row: Row) => boolean) => list.splice(0, list.length, ...list.filter(kept));
+  keep(world.friendships, (row) => !between(row.user_low, row.user_high));
+  keep(world.friendRequests, (row) => !between(row.from_id, row.to_id));
+}
+function barEndsFriends(world: World, user: unknown): void {
+  const kept = world.friendRequests.filter((row) => row.to_id !== user);
+  world.friendRequests.splice(0, world.friendRequests.length, ...kept);
+  dropFromFriends(world, new Set([user]));
+}
+
+const FRIENDS_MAX = 150;
+const REQUESTS_MAX = 20;
+const REQUEST_DAYS = 30;
+const standsStill = (row: Row) => Date.parse(String(row.created_at)) > Date.now() - REQUEST_DAYS * DAY_MS;
+const friendPair = (a: unknown, b: unknown) => {
+  const [user_low, user_high] = [String(a), String(b)].sort((x, y) => (x < y ? -1 : 1));
+  return { user_low, user_high };
+};
+
+// ask_friend, answer_friend_request and report_friend (with strike_friend), one word each, and friends_home, as the migration writes
+// them, rule for rule and in its order. What the database alone can prove is proven by rls_selftest.sql (checks 197 to 214).
+function friendRpc(world: World, name: string, request: Recorded): Response {
+  if (request.method !== "POST") throw new PgError(405, "PGRST105", "method not allowed");
+  const args = (request.json ?? {}) as Row;
+  world.rpcCalls.push({ name, args: { ...args } });
+  if (world.fail.groupRpc > 0) {
+    world.fail.groupRpc -= 1;
+    throw new PgError(500, "XX000", `${name} failed`);
+  }
+  if (name === "friends_home") return jsonResponse(200, friendsHome(world, args.p_user));
+  const word = name === "ask_friend"
+    ? askFriend(world, args)
+    : name === "answer_friend_request"
+    ? answerFriend(world, args)
+    : reportFriend(world, args);
+  return jsonResponse(200, word);
+}
+
+const friendCount = (world: World, user: unknown) =>
+  world.friendships.filter((row) => row.user_low === user || row.user_high === user).length;
+const isFriend = (world: World, a: unknown, b: unknown) => {
+  const { user_low, user_high } = friendPair(a, b);
+  return world.friendships.some((row) => row.user_low === user_low && row.user_high === user_high);
+};
+const requestBetween = (world: World, from: unknown, to: unknown) =>
+  world.friendRequests.find((row) => row.from_id === from && row.to_id === to);
+const dropRequest = (world: World, row: Row | undefined) => {
+  if (row !== undefined) world.friendRequests.splice(world.friendRequests.indexOf(row), 1);
+};
+function makeFriends(world: World, a: unknown, b: unknown, askedBy: unknown): string {
+  dropRequest(world, requestBetween(world, a, b));
+  dropRequest(world, requestBetween(world, b, a));
+  world.friendships.push({ ...friendPair(a, b), asked_by: askedBy, created_at: world.now() });
+  return "made";
+}
+
+function askFriend(world: World, { p_user: me, p_code: code, p_to: member }: Row): string {
+  const given = [code, member].filter((value) => (value ?? null) !== null);
+  if (typeof me !== "string" || given.length !== 1) {
+    throw new PgError(400, "22023", "a person, and a code or a member, are required");
+  }
+  const to = (member ?? null) !== null ? member : world.friendProfiles.find((row) => row.code === code)?.user_id;
+  if (to === undefined) return "invalid";
+  if (to === me) return "self";
+  const user = (id: unknown) => world.users.find((row) => row.id === id);
+  if (!user(me) || !user(to)) return "invalid";
+  if (!world.friendProfiles.some((row) => row.user_id === me)) return "no_profile";
+  const blocked = world.userBlocks.some((row) =>
+    (row.blocker_id === me && row.blocked_id === to) || (row.blocker_id === to && row.blocked_id === me)
+  );
+  if (blocked || (user(to)?.groups_barred_at ?? null) !== null) return "invalid";
+  if (isFriend(world, me, to)) return "friends";
+  const theirs = requestBetween(world, to, me);
+  if (theirs !== undefined && standsStill(theirs)) {
+    if (friendCount(world, me) >= FRIENDS_MAX || friendCount(world, to) >= FRIENDS_MAX) return "full";
+    return makeFriends(world, me, to, to);
+  }
+  if ((code ?? null) === null) {
+    const groupsOf = (id: unknown) =>
+      world.groupMembers.filter((row) => row.user_id === id && (row.left_at ?? null) === null).map((row) =>
+        row.group_id
+      );
+    const shared = new Set(groupsOf(to));
+    if (!groupsOf(me).some((id) => shared.has(id))) return "invalid";
+  }
+  if ((user(me)?.friends_closed_at ?? null) !== null) return "closed";
+  const old = world.friendRequests.filter((row) => row.from_id === me && !standsStill(row));
+  for (const row of old) dropRequest(world, row);
+  if (requestBetween(world, me, to) !== undefined) return "waiting";
+  if (friendCount(world, me) >= FRIENDS_MAX) return "full";
+  if (world.friendRequests.filter((row) => row.from_id === me).length >= REQUESTS_MAX) return "limit";
+  world.friendRequests.push({ from_id: me, to_id: to, created_at: world.now(), passed_at: null });
+  return "asked";
+}
+
+function answerFriend(world: World, { p_user: me, p_from: from, p_accept: accept }: Row): string {
+  if (typeof me !== "string" || typeof from !== "string" || typeof accept !== "boolean") {
+    throw new PgError(400, "22023", "two people and an answer are required");
+  }
+  if (isFriend(world, me, from)) return "friends";
+  const asked = requestBetween(world, from, me);
+  if (asked === undefined || (asked.passed_at ?? null) !== null || !standsStill(asked)) return "gone";
+  if (!accept) {
+    asked.passed_at = world.now();
+    return "passed";
+  }
+  if (!world.friendProfiles.some((row) => row.user_id === me)) return "no_profile";
+  if (friendCount(world, me) >= FRIENDS_MAX || friendCount(world, from) >= FRIENDS_MAX) return "full";
+  return makeFriends(world, me, from, from);
+}
+
+function reportFriend(world: World, { p_user: me, p_reported: person, p_reason: reason }: Row): string {
+  if (typeof me !== "string" || typeof person !== "string" || typeof reason !== "string" || me === person) {
+    throw new PgError(400, "22023", "two people and a reason are required");
+  }
+  if (!isFriend(world, me, person) && requestBetween(world, person, me) === undefined) return "invalid";
+  const name = world.friendProfiles.find((row) => row.user_id === person)?.display_name;
+  const had = world.friendReports.some((row) => row.reporter_id === me && row.reported_user_id === person);
+  if (!world.userBlocks.some((row) => row.blocker_id === me && row.blocked_id === person)) {
+    world.userBlocks.push({ blocker_id: me, blocked_id: person, blocked_name: name, created_at: world.now() });
+  }
+  blockEndsFriends(world, me, person);
+  if (had) return "already";
+  const report: Row = {
+    id: crypto.randomUUID(),
+    reporter_id: me,
+    reported_user_id: person,
+    reason,
+    created_at: world.now(),
+    resolution: null,
+    overturned_at: null,
+  };
+  check("friend_reports", report, world);
+  world.friendReports.push(report);
+  const weekOld = (id: unknown) =>
+    Date.parse(String(world.users.find((row) => row.id === id)?.created_at)) <= Date.now() - 7 * DAY_MS;
+  const voices = [
+    ...new Set(
+      world.friendReports.filter((row) =>
+        row.reported_user_id === person && (row.overturned_at ?? null) === null && weekOld(row.reporter_id)
+      ).map((row) => row.reporter_id),
+    ),
+  ];
+  report.resolution = voices.length >= 2 ? strikeFriend(world, person, voices) : "noted";
+  return String(report.resolution);
+}
+
+function strikeFriend(world: World, person: string, voices: unknown[]): string {
+  const profile = world.users.find((row) => row.id === person);
+  if (profile === undefined || (profile.groups_barred_at ?? null) !== null) return "noted";
+  const closedAt = profile.friends_closed_at ?? null;
+  if (closedAt === null) {
+    profile.friends_closed_at = world.now();
+    for (const row of world.friendRequests.filter((asked) => asked.from_id === person)) dropRequest(world, row);
+    if ((profile.groups_upheld_at ?? null) === null) return "closed";
+    const fresh = voices.filter((id) =>
+      !world.groupReports.some((row) => row.group_id === profile.groups_upheld_group && row.reporter_id === id)
+    );
+    if (fresh.length < 2) return "closed";
+  } else {
+    const fresh = voices.filter((id) =>
+      !world.friendReports.some((row) =>
+        row.reported_user_id === person && row.reporter_id === id && String(row.created_at) <= String(closedAt)
+      )
+    );
+    if (fresh.length < 2) return "noted";
+  }
+  barFromGroups(world, person);
+  return "barred";
+}
+
+function friendsHome(world: World, me: unknown): Row {
+  const profileOf = (id: unknown) => world.friendProfiles.find((row) => row.user_id === id);
+  const mine = profileOf(me);
+  const waiting = world.friendRequests.filter((row) =>
+    row.to_id === me && (row.passed_at ?? null) === null && standsStill(row)
+  ).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  const person = (id: unknown) => {
+    const row = profileOf(id) as Row;
+    return { userId: row.user_id, displayName: row.display_name, pictureUrl: row.picture_url ?? null };
+  };
+  return {
+    me: mine === undefined ? null : {
+      displayName: mine.display_name,
+      pictureUrl: mine.picture_url ?? null,
+      code: mine.code,
+      notificationsOn: mine.notifications_on,
+    },
+    friends: world.friendships.filter((row) => row.user_low === me || row.user_high === me)
+      .map((row) => ({ ...person(row.user_low === me ? row.user_high : row.user_low), since: row.created_at }))
+      .sort((a, b) => String(a.displayName).toLowerCase().localeCompare(String(b.displayName).toLowerCase())),
+    requests: mine === undefined
+      ? []
+      : waiting.slice(0, 50).map((row) => ({ ...person(row.from_id), askedAt: row.created_at })),
+    waiting: waiting.length,
+    asked: world.friendRequests.filter((row) => row.from_id === me && standsStill(row)).map((row) => row.to_id),
+  };
 }
 
 // What goes with deleted posts (each foreign key's on delete cascade): their hearts, their replies, the reports of them, and the
@@ -1289,6 +1555,7 @@ const currentGroupsOf = (world: World, user: unknown) =>
 function barFromGroups(world: World, user: unknown): void {
   const profile = world.users.find((row) => row.id === user);
   if (profile) profile.groups_barred_at ??= world.now();
+  barEndsFriends(world, user);
   for (const groupId of currentGroupsOf(world, user)) leaveGroup(world, user, groupId, false, true);
 }
 
@@ -2031,6 +2298,14 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.groupRequests
     : table === "reading_group_waiting_posts"
     ? world.groupWaiting
+    : table === "friend_profiles"
+    ? world.friendProfiles
+    : table === "friendships"
+    ? world.friendships
+    : table === "friend_requests"
+    ? world.friendRequests
+    : table === "friend_reports"
+    ? world.friendReports
     : world.affirmations;
   const filters = filtersOf(request.url);
   const wants = prefer(request);
@@ -2126,6 +2401,7 @@ function rest(world: World, table: string, request: Recorded): Response {
           groups_barred_at: null,
           groups_upheld_at: null,
           groups_upheld_group: null,
+          friends_closed_at: null,
           bible_translation: "BSB",
           ...record,
         };
@@ -2160,6 +2436,14 @@ function rest(world: World, table: string, request: Recorded): Response {
         row = { id: crypto.randomUUID(), parent_id: null, created_at: now, declined_at: null, ...record };
       } else if (table === "reading_group_hearts" || table === "user_blocks") {
         row = { created_at: now, ...record };
+      } else if (table === "friend_profiles") {
+        row = { picture_url: null, notifications_on: true, created_at: now, ...record };
+      } else if (table === "friendships") {
+        row = { created_at: now, ...record };
+      } else if (table === "friend_requests") {
+        row = { created_at: now, passed_at: null, ...record };
+      } else if (table === "friend_reports") {
+        row = { id: crypto.randomUUID(), created_at: now, resolution: null, overturned_at: null, ...record };
       } else if (table === "reading_group_reports") {
         row = {
           id: crypto.randomUUID(),
@@ -2223,6 +2507,8 @@ function rest(world: World, table: string, request: Recorded): Response {
       check(table, row, world);
       rows.push(row);
       created.push(row);
+      // Prompt 55's trigger: a block ends the friendship and the requests between the two.
+      if (table === "user_blocks") blockEndsFriends(world, row.blocker_id, row.blocked_id);
       // Prompt 50's trigger: every published post (a reply too) moves its group's last post forward.
       if (table === "reading_group_posts") {
         const group = world.groups.find((candidate) => candidate.id === row.group_id);
@@ -2270,6 +2556,8 @@ function rest(world: World, table: string, request: Recorded): Response {
     }
     const removed = rows.filter((candidate) => matches(candidate, filters));
     for (const row of removed) rows.splice(rows.indexOf(row), 1);
+    // Prompt 55: what goes with a name for friends.
+    if (table === "friend_profiles") dropFromFriends(world, new Set(removed.map((row) => row.user_id)));
     // Prompt 47: what goes with a group, and with a post.
     if (table === "reading_groups") dropGroups(world, removed);
     if (table === "reading_group_posts") dropGroupPosts(world, removed);
@@ -2328,6 +2616,10 @@ function rest(world: World, table: string, request: Recorded): Response {
       // Prompt 50: the requests to join they sent; prompt 50c: their posts that wait.
       keep(world.groupRequests, (row) => !gone.has(row.user_id));
       keep(world.groupWaiting, (row) => !gone.has(row.user_id));
+      // Prompt 55: their place among friends, the requests sent to them, and the reports either way.
+      dropFromFriends(world, gone);
+      keep(world.friendRequests, (row) => !gone.has(row.to_id));
+      keep(world.friendReports, (row) => !gone.has(row.reporter_id) && !gone.has(row.reported_user_id));
     }
     // Like PostgREST: the deleted rows come back when the request asks for them.
     return representation ? jsonResponse(200, removed.map((row) => ({ ...row }))) : new Response(null, { status: 204 });
@@ -3071,6 +3363,10 @@ export function installWorld(): World {
     pushTokens: [],
     groupRequests: [],
     groupWaiting: [],
+    friendProfiles: [],
+    friendships: [],
+    friendRequests: [],
+    friendReports: [],
     expoCalls: [],
     expoQueue: [],
     expoSent: [],
@@ -3131,6 +3427,7 @@ export function installWorld(): World {
           groups_barred_at: null,
           groups_upheld_at: null,
           groups_upheld_group: null,
+          friends_closed_at: null,
           bible_translation: "BSB",
         });
       }
@@ -3311,6 +3608,10 @@ export function installWorld(): World {
         if (discoverCall) return discoverRpc(world, discoverCall[1], recorded);
         if (url.pathname === "/rest/v1/rpc/report_in_group") return reportRpc(world, recorded);
         if (url.pathname === "/rest/v1/rpc/answer_waiting_post") return waitingRpc(world, recorded);
+        const friendCall = /^\/rest\/v1\/rpc\/(ask_friend|answer_friend_request|report_friend|friends_home)$/.exec(
+          url.pathname,
+        );
+        if (friendCall) return friendRpc(world, friendCall[1], recorded);
         if (url.pathname.startsWith("/rest/v1/")) {
           const table = url.pathname.slice("/rest/v1/".length);
           const slow = world.slowInsert;
@@ -3576,7 +3877,18 @@ export function unscopedRequests(world: World, userId: string): string[] {
       "reading_group_waiting_posts",
       // Prompt 52: the verses they highlighted or saved.
       "bible_marks",
+      // Prompt 55: their name for friends.
+      "friend_profiles",
     ];
+    // Prompt 55: a friendship, a request and a report only as the person's own, on either side of it.
+    const sides = {
+      friendships: ["user_low", "user_high"],
+      friend_requests: ["from_id", "to_id"],
+      friend_reports: ["reporter_id", "reported_user_id"],
+    }[table];
+    if (sides !== undefined && !sides.some((side) => request.url.searchParams.get(side) === `eq.${userId}`)) {
+      offenders.push(`${request.method} ${table}${request.url.search}`);
+    }
     // Prompt 48: an encouragement is read only as the person's own, sent or received.
     if (
       table === "group_encouragements" && request.url.searchParams.get("sender_id") !== `eq.${userId}` &&

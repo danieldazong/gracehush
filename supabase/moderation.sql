@@ -1,8 +1,11 @@
--- Reading groups: the appeals tool (prompt 47, Decision 13; prompt 50; prompt 50b, 2026-12-20). Since prompt 50b the database
+-- Reading groups and friends: the appeals tool (prompt 47, Decision 13; prompt 50; prompt 50b, 2026-12-20; prompt 55). Since prompt
+-- 50b the database
 -- answers every report the moment it arrives (report_in_group: a post two week-old reporters named is hidden from everyone, a
 -- member two reporters named is removed, a leader is struck, a group three reporters named is delisted for good, and the
 -- person concerned gets a strike: the first stamps them, a second in another group bars them when two of its reporters
 -- reported nothing in the first). No report waits for a person.
+-- Friends are answered the same way (report_friend, 11 and 12 below): two week-old accounts close a person's way to new friends,
+-- and two others bar them from Friends and from every group.
 -- This file is for the one case that still needs one: someone writes to support@nouvrix.com to ask that an action be undone,
 -- or a legal demand asks for more than the rules did.
 --
@@ -85,7 +88,9 @@ update public.users_profile set groups_upheld_at = null, groups_upheld_group = n
 -- 7. Lift a bar (reported_user_id): they may create, join and post again, and rejoin, by invitation or by finding them, the
 --    groups the bar removed them from (each membership the bar ended carries the bar's time). A group a leader or its reports
 --    removed them from stays closed to them, even when its reports removed them in the moment they were barred (3 lets them
---    back there). Lift the strike too (6) if the actions behind it were wrong, or their next one bars them again.
+--    back there). Lift the strike too (6) if the actions behind it were wrong, or their next one bars them again. A lifted bar
+--    brings no friends back: the person gives themselves a name in Friends again and asks. When reports among friends were behind
+--    the bar, run 12 as well, or they still cannot ask anyone.
 with lifted as (
   select id, groups_barred_at from public.users_profile where id = '<user id>' and groups_barred_at is not null),
 let_back as (
@@ -110,3 +115,31 @@ select public.bar_from_reading_groups('<user id>');
 -- 10. Close a group by hand (group_id): the group, its members, posts, hearts, reports and requests to join are deleted. Every
 --     member's journey goes on alone.
 delete from public.reading_groups where id = '<group id>';
+
+-- 11. The automatic actions among friends of the last 30 days (prompt 55), newest first: closed (no new friends) or barred, the reason
+--     the last reporter chose, the name friends see (empty when the person has left Friends or was barred), and whether the action
+--     was undone. It never says who reported.
+select
+  r.created_at             as acted_at,
+  r.resolution,
+  r.overturned_at          as undone_at,
+  r.reason,
+  f.display_name           as reported_name,
+  u.friends_closed_at      as closed_at,
+  u.groups_barred_at       as barred_at,
+  r.id                     as report_id,
+  r.reported_user_id
+from public.friend_reports r
+left join public.friend_profiles f on f.user_id = r.reported_user_id
+left join public.users_profile u on u.id = r.reported_user_id
+where r.resolution <> 'noted' and r.created_at > now() - interval '30 days'
+order by r.created_at desc;
+
+-- 12. Let a person add friends again (reported_user_id): they may ask people once more, and the reports about them among friends
+--     count no more. The friendships those reports ended, and the reporters' blocks, stay as they are.
+with open_again as (
+  update public.users_profile set friends_closed_at = null
+   where id = '<user id>' and friends_closed_at is not null
+  returning id)
+update public.friend_reports set overturned_at = now()
+ where reported_user_id in (select id from open_again) and overturned_at is null;

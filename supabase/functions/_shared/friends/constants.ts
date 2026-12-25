@@ -1,0 +1,21 @@
+// Friends (prompt 55): the numbers the server holds, and the server's switch. The app holds none of them. The migration holds the
+// same numbers (ask_friend, answer_friend_request and friends_home), kept equal by supabase/functions/friends/handler_test.ts.
+export const FRIENDS = {
+  // The name friends see, in characters (the migration's check counts the same way).
+  nameMax: 40,
+  // How many friends a person may have, how many of their requests may wait at a time, and for how long one waits.
+  friends: 150,
+  requests: 20,
+  requestDays: 30,
+  // How many of the people who ask are listed at once, the oldest first.
+  requestsShown: 50,
+  // How many times a code is drawn before giving up (one another person holds is drawn again).
+  codeDraws: 3,
+} as const;
+
+export const REQUEST_MS = FRIENDS.requestDays * 24 * 60 * 60 * 1000;
+
+// FRIENDS_ENABLED, exactly "true". Anything else, or nothing, is off, and every action but `status` answers FRIENDS_OFF.
+export function friendsEnabled(): boolean {
+  return Deno.env.get("FRIENDS_ENABLED") === "true";
+}

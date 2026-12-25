@@ -19,6 +19,7 @@ export function buildProfile(now: Date): UserProfileRow {
     groups_barred_at: null,
     groups_upheld_at: null,
     groups_upheld_group: null,
+    friends_closed_at: null,
     reminder_morning: "08:00:00",
     reminder_afternoon: "13:00:00",
     reminder_evening: "20:00:00",

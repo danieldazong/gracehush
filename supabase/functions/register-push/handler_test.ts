@@ -2,10 +2,12 @@ import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import { installWorld, post, type World } from "../process-entry/testing/fakes.ts";
 import type { RegisterPushError } from "../process-entry/contracts.ts";
 import { blankLogLine } from "../_shared/log.ts";
+import { seedFriend } from "../_shared/friends/testing.ts";
 import { hoursAgo, logLines, seedGroup, seedMember } from "../_shared/groups/testing.ts";
 import { handle, TOKENS_PER_ACCOUNT } from "./handler.ts";
 
-// register-push (prompt 48, Decision 10): a token is kept only for an account in a reading group, at most five an account (the
+// register-push (prompt 48, Decision 10): a token is kept only for an account in a reading group or in
+// Friends (prompt 55), at most five an account (the
 // oldest goes), one account a token (it moves); removing takes only the account's own token. Not behind the groups' switch.
 
 const ME = "user_push_me";
@@ -59,6 +61,18 @@ Deno.test(
     const group = seedGroup(world, "user_push_leader");
     seedMember(world, String(group.id), ME, { left_at: hoursAgo(1) });
     seedToken(world, TOKEN, OTHER);
+    assertEquals((await send(world, { token: TOKEN, platform: "ios" })).status, 200);
+    assertEquals(world.pushTokens.length, 0);
+  }),
+);
+
+Deno.test(
+  "save: an account in Friends and in no group keeps the token; once it has left Friends too, nothing is kept",
+  flow(async (world) => {
+    seedFriend(world, ME);
+    assertEquals((await send(world, { token: TOKEN, platform: "ios" })).status, 200);
+    assertEquals(world.pushTokens.map((row) => [row.token, row.user_id]), [[TOKEN, ME]]);
+    world.friendProfiles.length = 0;
     assertEquals((await send(world, { token: TOKEN, platform: "ios" })).status, 200);
     assertEquals(world.pushTokens.length, 0);
   }),

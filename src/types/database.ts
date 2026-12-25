@@ -76,7 +76,8 @@ export type BibleMarkWrite = Required<
 // server's to write: the app reads its own rows and deletes its own conversations, nothing else. A Pro account's credits
 // (2026-11-18) are read-only: the app reads its own row to show what is left and when it renews. So is the free
 // conversation (2026-11-20): the app reads which conversation is free and how many of its messages were answered. Scholar's
-// usage and safety tables are not here at all: the app cannot touch them.
+// usage and safety tables are not here at all: the app cannot touch them. Neither are the four tables of Friends (prompt 55):
+// the app reads and changes everything of theirs through the friends function.
 export type Database = Omit<GeneratedDatabase, "public"> & {
   public: Omit<GeneratedDatabase["public"], "Tables"> & {
     Tables: {

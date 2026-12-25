@@ -741,7 +741,7 @@ async function actionChecks() {
 async function sourceChecks() {
   await test("source: the card sits under the hero in every state it has, before the plans, and nowhere but the Bible home; the sheet is the card's More alone; nothing holds a color, a call or a log of its own", async (w) => {
     const home = read("src/screens/bible/BibleScreen.tsx");
-    has(home, "          {hero}\n          <VerseOfDayCard\n", "right under the hero, whatever the hero shows");
+    has(home, "            {hero}\n            <VerseOfDayCard\n", "right under the hero, whatever the hero shows");
     assert.ok(home.indexOf("<VerseOfDayCard") < home.indexOf("{words.home.yourPlans}"), "before the plans");
     has(home, "sheet.openPassage(verse.place)", "More");
     has(home, "scene = dayOfYear(date) % playerScenes.length", "its date's scene");

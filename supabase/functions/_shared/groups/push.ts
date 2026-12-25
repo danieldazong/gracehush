@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { GroupEncouragementLine } from "../../process-entry/contracts.ts";
-import { blankLogLine, type GroupAction, writeLog } from "../log.ts";
+import type { GroupAction } from "../log.ts";
+import { behindTheAnswer, nothingSent } from "../push/behind.ts";
 import {
   PUSH_TOKEN_COLUMNS,
   type PushCounts,
@@ -32,42 +33,40 @@ export type GroupPush =
 
 type Who = { user_id: string; display_name: string; left_at: string | null; notifications_on: boolean };
 
-const nothing = (): PushCounts => ({ sent: 0, failed: 0, removed: 0 });
-
 export async function pushToMember(admin: SupabaseClient, push: GroupPush): Promise<PushCounts> {
-  if (push.from === push.to) return nothing();
+  if (push.from === push.to) return nothingSent();
   const pair = [push.from, push.to];
 
   const { data: members, error: membersError } = await admin.from("reading_group_members")
     .select("user_id, display_name, left_at, notifications_on").eq("group_id", push.groupId).in("user_id", pair);
-  if (membersError || !Array.isArray(members)) return nothing();
+  if (membersError || !Array.isArray(members)) return nothingSent();
   const sender = (members as Who[]).find((row) => row.user_id === push.from);
   const receiver = (members as Who[]).find((row) => row.user_id === push.to);
   if (receiver === undefined || (receiver.left_at ?? null) !== null || receiver.notifications_on !== true) {
-    return nothing();
+    return nothingSent();
   }
   const senderIsMember = sender !== undefined && (sender.left_at ?? null) === null;
   // A request's sender is a waiting asker, not a member, named as they asked; every other push's sender is a member.
   const name = push.kind === "group_request"
     ? (senderIsMember ? null : await askerName(admin, push.groupId, push.from))
     : (senderIsMember ? sender.display_name : null);
-  if (name === null) return nothing();
-  if (push.kind === "group_waiting" && !(await leaderToldOf(admin, push.groupId, push.postId))) return nothing();
+  if (name === null) return nothingSent();
+  if (push.kind === "group_waiting" && !(await leaderToldOf(admin, push.groupId, push.postId))) return nothingSent();
 
   const { data: blocks, error: blocksError } = await admin.from("user_blocks").select("blocker_id, blocked_id")
     .in("blocker_id", pair).in("blocked_id", pair);
-  if (blocksError || !Array.isArray(blocks)) return nothing();
+  if (blocksError || !Array.isArray(blocks)) return nothingSent();
   if ((blocks as { blocker_id: string; blocked_id: string }[]).some((row) => row.blocker_id !== row.blocked_id)) {
-    return nothing();
+    return nothingSent();
   }
 
   const { data: group, error: groupError } = await admin.from("reading_groups").select("name").eq("id", push.groupId)
     .maybeSingle();
-  if (groupError || group === null) return nothing();
+  if (groupError || group === null) return nothingSent();
 
   const { data: tokens, error: tokensError } = await admin.from("push_tokens").select(PUSH_TOKEN_COLUMNS)
     .eq("user_id", push.to);
-  if (tokensError || !Array.isArray(tokens) || tokens.length === 0) return nothing();
+  if (tokensError || !Array.isArray(tokens) || tokens.length === 0) return nothingSent();
 
   return await pushToTokens(admin, tokens as PushTokenRow[], messageOf(push, name, (group as { name: string }).name));
 }
@@ -120,33 +119,11 @@ function messageOf(push: GroupPush, name: string, group: string): PushMessage {
   }
 }
 
-// Supabase's Edge Runtime keeps the instance alive for work handed to EdgeRuntime.waitUntil after the answer has gone out. Plain
-// Deno (the tests, a local run) has none: the work then runs detached, and a test awaits it through the fake it installs.
-type EdgeRuntimeLike = { waitUntil?: (promise: Promise<unknown>) => void };
-
-// The push behind the answer, and its own log line: the same requestId, the reason "push", the action that caused it, the
-// counts and the time, also when nothing was sent. Never a token, a name, a group, a line or an id.
+// The push behind the answer, with its own log line (_shared/push/behind.ts).
 export function pushBehind(
   admin: SupabaseClient,
   context: { requestId: string; userHash: string | null; action: GroupAction | null },
   push: GroupPush,
 ): void {
-  const started = Date.now();
-  const work = pushToMember(admin, push).catch(nothing).then((counts) => {
-    writeLog(blankLogLine({
-      requestId: context.requestId,
-      status: 200,
-      reason: "push",
-      user: context.userHash,
-      totalMs: Date.now() - started,
-      groupAction: context.action,
-      kindness: null,
-      reportOutcome: null,
-      pushSent: counts.sent,
-      pushFailed: counts.failed,
-      pushRemoved: counts.removed,
-      pushMs: Date.now() - started,
-    }));
-  }).catch(() => undefined);
-  (globalThis as { EdgeRuntime?: EdgeRuntimeLike }).EdgeRuntime?.waitUntil?.(work);
+  behindTheAnswer(context, () => pushToMember(admin, push));
 }

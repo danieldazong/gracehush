@@ -16,7 +16,9 @@ import { AppError } from "../errors.ts";
 // and `groupRequests` holds the requests to join they sent, oldest first: the group's name, when and the answer (null while
 // waiting), never another person's name. Prompt 54: the plans they saved for later, oldest first. Prompt 52: the verses they
 // highlighted or saved, in the Bible's order, each as its place, its color and when it was saved. Prompt 50c: a post that waits for
-// a group's leader, or that the leader did not share, is among the person's own posts, with a post's fields.
+// a group's leader, or that the leader did not share, is among the person's own posts, with a post's fields. Prompt 55: the person's
+// own name among friends and the day they joined, the date each friendship began and the date of each request they sent: never
+// another person's name or id.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -30,6 +32,7 @@ export type UserJourney = UserRow & { ticks: UserRow[] };
 export type UserGroup = UserRow & { posts: UserRow[]; encouragements: UserEncouragement[] };
 export type UserEncouragement = { direction: "sent" | "received"; line: unknown; sent_at: unknown };
 export type UserGroupRequest = { group: unknown; created_at: unknown; decision: unknown };
+export type UserFriends = { name: unknown; joined_at: unknown; friendships: unknown[]; requests: unknown[] };
 export type UserData = {
   profile: UserRow | null;
   entries: UserEntry[];
@@ -39,6 +42,7 @@ export type UserData = {
   readingGroups: UserGroup[];
   groupRequests: UserGroupRequest[];
   bibleMarks: UserRow[];
+  friends: UserFriends | null;
 };
 
 // How many groups one read names.
@@ -105,6 +109,33 @@ async function readEncouragements(
   }
 }
 
+// The person among friends, or null when they are not in Friends. The other person's id only finds the row: what is read of a
+// friendship or of a request is its date.
+async function readFriends(admin: SupabaseClient, userId: string): Promise<UserFriends | null> {
+  const { data: mine, error } = await admin.from("friend_profiles").select("display_name, created_at").eq(
+    "user_id",
+    userId,
+  ).maybeSingle();
+  if (error) throw new AppError("INTERNAL", "db:export_read");
+  if (mine === null) return null;
+  const datesOf = async (table: string, columns: readonly string[]): Promise<unknown[]> => {
+    const dates: unknown[] = [];
+    for (const column of columns) {
+      const { data, error: readError } = await admin.from(table).select("created_at").eq(column, userId)
+        .limit(ROW_PAGE_SIZE);
+      if (readError || !Array.isArray(data)) throw new AppError("INTERNAL", "db:export_read");
+      dates.push(...(data as UserRow[]).map((row) => row.created_at));
+    }
+    return dates.sort((a, b) => timeOf(a) - timeOf(b));
+  };
+  return {
+    name: (mine as UserRow).display_name,
+    joined_at: (mine as UserRow).created_at,
+    friendships: await datesOf("friendships", ["user_low", "user_high"]),
+    requests: await datesOf("friend_requests", ["from_id"]),
+  };
+}
+
 const timeOf = (moment: unknown): number => Date.parse(String(moment)) || 0;
 
 // A book's place in the Bible, 1 to 66; a book the list does not know comes after them all.
@@ -144,6 +175,7 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
   const requests = await readAll(admin, "reading_group_requests", userId, undefined, "group_id, created_at, decision");
   const askedGroups = await readGroups(admin, [...new Set(requests.map((row) => String(row.group_id)))], "id, name");
   const asked = new Map(askedGroups.map((row) => [row.id, row.name]));
+  const friends = await readFriends(admin, userId);
 
   const byEntry = new Map<unknown, UserRow[]>();
   for (const row of affirmations) {
@@ -215,5 +247,6 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
     // The marks were read by book, chapter and verse, so each book's are in order; the books themselves came in the alphabet's
     // order, which has 1 John before Genesis.
     bibleMarks: marks.sort((a, b) => bookPlace(a.book) - bookPlace(b.book)),
+    friends,
   };
 }

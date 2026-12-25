@@ -8,6 +8,7 @@ import {
   DELETE_ACCOUNT_TIMEOUT_MS,
   DELETE_ENTRY_TIMEOUT_MS,
   EXPORT_DATA_TIMEOUT_MS,
+  FRIENDS_TIMEOUT_MS,
   GROUP_POST_TIMEOUT_MS,
   PROCESS_ENTRY_TIMEOUT_MS,
   READ_BIBLE_TIMEOUT_MS,
@@ -38,6 +39,16 @@ import type {
   Devotional,
   ExportDataResponse,
   FoundGroup,
+  FriendAnswerResponse,
+  FriendAskResponse,
+  FriendCodeResponse,
+  FriendPictureResponse,
+  FriendPreviewResponse,
+  FriendsHomeResponse,
+  FriendSetProfileResponse,
+  FriendsOkResponse,
+  FriendsRequest,
+  FriendsStatusResponse,
   GroupJoinRequest,
   GroupJourney,
   GroupPostDoneResponse,
@@ -93,12 +104,13 @@ import { readBlocks } from "@/utils/bible";
 import { readInviteCode } from "@/utils/groupCode";
 import { readPlanResponse } from "@/utils/planFile";
 import { NO_SESSION_ERROR_NAME } from "@/utils/supabaseErrors";
+import { normalizeTimestamp } from "@/utils/timestamp";
 
 // The only code that calls the Edge Functions (step 25, delete-entry since step 29b, sync-subscription since step 30, export-data
 // and delete-account since step 31, add-affirmation since 2026-11-09, Scholar's scholar-turn and scholar-speak since step 38,
 // the live talk's scholar-voice-start and scholar-voice-end since step 39, the Bible tab's read-bible since prompt 43, the
 // reading plans' read-plan since prompt 45, the readings' read-bible-audio since prompt 46, the reading groups'
-// reading-group and group-post since prompt 47, and the push token's register-push since prompt 48).
+// reading-group and group-post since prompt 47, the push token's register-push since prompt 48, and friends since prompt 55).
 // supabase-js sends the Clerk session token as the bearer token by itself (the accessToken option of
 // src/services/supabaseClient.ts), so nothing here builds an Authorization
 // header or asks Clerk for a token. Every call answers with data or with a failure that carries the HTTP status and a
@@ -125,7 +137,8 @@ export type FunctionName =
   | "read-bible-audio"
   | "reading-group"
   | "group-post"
-  | "register-push";
+  | "register-push"
+  | "friends";
 
 export type FunctionResult<T> =
   | { ok: true; data: T }
@@ -509,6 +522,7 @@ async function callFunction<T>(
     | ReadingGroupRequest
     | GroupPostRequest
     | RegisterPushRequest
+    | FriendsRequest
     | Record<string, never>,
   timeout: number,
   isValid: (value: unknown) => value is T,
@@ -861,10 +875,107 @@ export function groupPost(request: GroupPostRequest): Promise<FunctionResult<unk
   return callFunction("group-post", request, GROUP_POST_TIMEOUT_MS, isValid);
 }
 
-// register-push (prompt 48): the phone's push token saved for the account (kept only while it is in a reading group) or removed.
+// register-push (prompt 48): the phone's push token saved for the account (kept only while it is in a reading group or, since prompt
+// 55, in Friends) or removed.
 // The token is never logged: the dev panel sees the name, the status and the code (getLastFunctionCall).
 export function registerPush(request: RegisterPushRequest): Promise<FunctionResult<RegisterPushResponse>> {
   return callFunction("register-push", request, REGISTER_PUSH_TIMEOUT_MS, isOk);
+}
+
+// ---- friends (prompt 55) -------------------------------------------------------------------------------------------------
+
+const isPicture = (value: unknown): value is string | null =>
+  value === null || (isString(value) && value.startsWith("https://"));
+const isCode = (value: unknown): value is string => isString(value) && readInviteCode(value) === value;
+
+const isFriendsStatus = (value: unknown): value is FriendsStatusResponse =>
+  isRecord(value) && typeof value.enabled === "boolean" && typeof value.joined === "boolean" && isCount(value.waiting);
+
+const isPerson = (value: unknown): value is Record<string, unknown> =>
+  isRecord(value) && isString(value.userId) && isString(value.displayName) && isPicture(value.pictureUrl);
+
+function isFriendsHome(value: unknown): value is FriendsHomeResponse {
+  if (!isRecord(value)) return false;
+  const { me, friends: people, requests, waiting, asked } = value;
+  return (
+    (me === null ||
+      (isRecord(me) &&
+        isString(me.displayName) &&
+        isPicture(me.pictureUrl) &&
+        isCode(me.code) &&
+        typeof me.notificationsOn === "boolean")) &&
+    Array.isArray(people) &&
+    people.every((person) => isPerson(person) && isString(person.since)) &&
+    Array.isArray(requests) &&
+    requests.every((person) => isPerson(person) && isString(person.askedAt)) &&
+    isCount(waiting) &&
+    Array.isArray(asked) &&
+    asked.every(isString)
+  );
+}
+
+const FRIEND_STATES: readonly unknown[] = ["self", "friends", "waiting", "none"];
+const isFriendPreview = (value: unknown): value is FriendPreviewResponse =>
+  isRecord(value) && isString(value.displayName) && isPicture(value.pictureUrl) && FRIEND_STATES.includes(value.state);
+
+const nowFriends = (value: Record<string, unknown>): boolean => value.state === "friends" && typeof value.made === "boolean";
+const isFriendAsked = (value: unknown): value is FriendAskResponse =>
+  isRecord(value) && (value.state === "asked" || nowFriends(value));
+const isFriendAnswered = (value: unknown): value is FriendAnswerResponse =>
+  isRecord(value) && (value.state === "passed" || nowFriends(value));
+const isFriendPicture = (value: unknown): value is FriendPictureResponse => isRecord(value) && isPicture(value.pictureUrl);
+const isFriendCode = (value: unknown): value is FriendCodeResponse => isRecord(value) && isCode(value.code);
+
+type FriendsAsking<A extends FriendsRequest["action"]> = Extract<FriendsRequest, { action: A }>;
+
+// friends (prompt 55): whether Friends is open and the person's place in it, everything the Friends view shows, the person's name,
+// picture, code and notifications, and what is asked, answered and ended between two people. A name can answer heavy or refused, as
+// a name in groups does. The times come from the database and are kept as every other server time is.
+export function friends(request: FriendsAsking<"status">): Promise<FunctionResult<FriendsStatusResponse>>;
+export function friends(request: FriendsAsking<"home">): Promise<FunctionResult<FriendsHomeResponse>>;
+export function friends(request: FriendsAsking<"set-profile">): Promise<FunctionResult<FriendSetProfileResponse>>;
+export function friends(request: FriendsAsking<"refresh-picture">): Promise<FunctionResult<FriendPictureResponse>>;
+export function friends(request: FriendsAsking<"new-code">): Promise<FunctionResult<FriendCodeResponse>>;
+export function friends(request: FriendsAsking<"preview">): Promise<FunctionResult<FriendPreviewResponse>>;
+export function friends(request: FriendsAsking<"ask">): Promise<FunctionResult<FriendAskResponse>>;
+export function friends(request: FriendsAsking<"answer">): Promise<FunctionResult<FriendAnswerResponse>>;
+export function friends(
+  request: FriendsAsking<"remove" | "block" | "report" | "set-notifications" | "leave">,
+): Promise<FunctionResult<FriendsOkResponse>>;
+export async function friends(request: FriendsRequest): Promise<FunctionResult<unknown>> {
+  const isValid = (value: unknown): value is unknown => {
+    switch (request.action) {
+      case "status":
+        return isFriendsStatus(value);
+      case "home":
+        return isFriendsHome(value);
+      case "set-profile":
+        return isGroupDone(value);
+      case "refresh-picture":
+        return isFriendPicture(value);
+      case "new-code":
+        return isFriendCode(value);
+      case "preview":
+        return isFriendPreview(value);
+      case "ask":
+        return isFriendAsked(value);
+      case "answer":
+        return isFriendAnswered(value);
+      default:
+        return isOk(value);
+    }
+  };
+  const result = await callFunction("friends", request, FRIENDS_TIMEOUT_MS, isValid);
+  if (!result.ok || request.action !== "home") return result;
+  const home = result.data as FriendsHomeResponse;
+  return {
+    ok: true,
+    data: {
+      ...home,
+      friends: home.friends.map((friend) => ({ ...friend, since: normalizeTimestamp(friend.since) })),
+      requests: home.requests.map((asker) => ({ ...asker, askedAt: normalizeTimestamp(asker.askedAt) })),
+    },
+  };
 }
 
 // confirm-scripture (step 20): the passage of one reflection, read again from the Bible.

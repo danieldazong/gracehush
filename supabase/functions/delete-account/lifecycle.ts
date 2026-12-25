@@ -12,7 +12,8 @@ const BUCKETS = ["journal_media", "exports"] as const;
 // them: their posts that wait for a leader (prompt 50c), their hearts, their posts (with the replies to them, and the hearts and
 // reports of both), the reports they made and the reports of them, the blocks either way, their requests to join (prompt 50), then
 // their memberships. The groups they lead were handed on or deleted first (release_reading_groups, Decision 14), so the profile's
-// delete is never refused for a group's leader.
+// delete is never refused for a group's leader. Prompt 55: their place among friends goes with it: the requests sent to them, the
+// reports either way, then their row in friend_profiles, which takes every friendship and every request they sent.
 const GROUP_TABLES = [
   ["reading_group_waiting_posts", "user_id"],
   ["reading_group_hearts", "user_id"],
@@ -23,6 +24,10 @@ const GROUP_TABLES = [
   ["user_blocks", "blocked_id"],
   ["reading_group_requests", "user_id"],
   ["reading_group_members", "user_id"],
+  ["friend_requests", "to_id"],
+  ["friend_reports", "reporter_id"],
+  ["friend_reports", "reported_user_id"],
+  ["friend_profiles", "user_id"],
 ] as const;
 // Deleted one by one when the profile's cascade left rows behind. A Scholar message goes before its conversation (step 38), a
 // reading plan's ticks before the plan itself (prompt 45), and an affirmation before its entry. The credits (2026-11-18), the

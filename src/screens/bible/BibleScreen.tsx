@@ -1,12 +1,13 @@
 import { useScrollToTop } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BibleRow } from "@/components/bible/BibleRow";
 import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
 import { VerseSheet } from "@/components/bible/VerseSheet";
+import { FriendsView } from "@/components/friends/FriendsView";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
@@ -16,6 +17,7 @@ import { PlanShelf } from "@/components/reading/PlanShelf";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
 import { HeroPill, ReadingHeroFrame, ReadingHeroLoading } from "@/components/reading/ReadingHeroFrame";
 import { ScreenHeader } from "@/components/ScreenHeader";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { ShareSheet } from "@/components/ShareSheet";
 import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
@@ -23,6 +25,7 @@ import { playerScenes } from "@/constants/images";
 import { colors } from "@/constants/theme";
 import { saveVerses } from "@/data/marksRepository";
 import { useChapterMarks, useMarks } from "@/hooks/useChapterMarks";
+import { useBibleChip } from "@/hooks/useFriends";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
@@ -32,7 +35,9 @@ import { useVerseShare } from "@/hooks/useVerseShare";
 import { useVerseSheet } from "@/hooks/useVerseSheet";
 import { useBringWholeBible } from "@/hooks/useWholeBible";
 import type { MainTabScreenProps } from "@/navigation/types";
+import { stopVerse } from "@/services/verseAudio";
 import { useBibleStore } from "@/store/bibleStore";
+import { useFriendStore } from "@/store/friendStore";
 import { useNoticeStore } from "@/store/noticeStore";
 import { bibleBook } from "@/utils/bible";
 import { passageMark } from "@/utils/marks";
@@ -61,9 +66,16 @@ const BOTTOM_AIR = 36;
 // at the end of the plans, even when three plans run, and a plan read with a group says "With {group name}". Under the hero,
 // whatever it shows, is the verse of the day (prompt 51). What the person highlighted or saved in the Bible is one row above
 // "Browse the Bible", there only while there is some (prompt 52). First of all, under the header, is the pill that opens the Bible's
-// search (prompt 53); the whole Bible comes to the phone from here, so that search is ready when it opens.
+// search (prompt 53); the whole Bible comes to the phone from here, so that search is ready when it opens. While Friends is open
+// (prompt 55), two chips stand over all of it: "For you", which is this home, and "Friends", with how many people wait for an answer.
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   useBringWholeBible();
+  const { open: friendsOpen, chip } = useBibleChip();
+  const waitingFriends = useFriendStore((state) => state.waiting);
+  // The verse of the day's card leaves the screen with "For you", and its voice with it.
+  useEffect(() => {
+    if (chip === "friends") stopVerse();
+  }, [chip]);
   const plans = useReadingPlans();
   const { loading, journeys, lead, canStart, retryFile, saved, today } = plans;
   const openPlan = useOpenPlan(journeys);
@@ -159,106 +171,129 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   return (
     <SafeAreaView edges={["top"]} style={styles.screen}>
       <ScreenHeader title={copy.tabs.bible} />
-      <ScrollView
-        ref={scrollRef}
-        scrollIndicatorInsets={{ bottom: barClearance }}
-        contentContainerStyle={{ paddingBottom }}
-      >
-        <View className="screen__content gap-6 pt-5">
-          <SearchPill onPress={() => navigation.navigate("BibleSearch")} />
-          {refused !== null ? (
-            <NoticeBanner
-              message={words.notice[refused]}
-              onDismiss={() => useNoticeStore.getState().setReadingRefused(null)}
-            />
-          ) : null}
-          {hero}
-          <VerseOfDayCard
-            state={verseState}
-            onRetry={retryVerse}
-            listening={listen.listening}
-            onListen={listen.toggle}
-            saved={daySaved}
-            onSave={() => {
-              if (verse !== null) void saveVerses(verse.place, !daySaved);
-            }}
-            onShare={shareVerse}
-            sharing={share.preparing}
-            onMore={() => {
-              if (verse !== null) sheet.openPassage(verse.place);
-            }}
+      {friendsOpen ? (
+        <View className="screen__content pt-3">
+          <SegmentedControl
+            accessibilityLabel={copy.friends.a11y.chips}
+            value={chip}
+            onChange={(next) => useFriendStore.getState().setChip(next)}
+            items={[
+              { value: "forYou", label: copy.friends.chips.forYou },
+              {
+                value: "friends",
+                label: copy.friends.chips.friends,
+                ...(waitingFriends > 0
+                  ? { count: waitingFriends, accessibilityLabel: copy.friends.a11y.waiting(waitingFriends) }
+                  : {}),
+              },
+            ]}
           />
-          {journeys.length > 0 ? (
+        </View>
+      ) : null}
+      {chip === "friends" ? (
+        <FriendsView />
+      ) : (
+        <ScrollView
+          ref={scrollRef}
+          scrollIndicatorInsets={{ bottom: barClearance }}
+          contentContainerStyle={{ paddingBottom }}
+        >
+          <View className="screen__content gap-6 pt-5">
+            <SearchPill onPress={() => navigation.navigate("BibleSearch")} />
+            {refused !== null ? (
+              <NoticeBanner
+                message={words.notice[refused]}
+                onDismiss={() => useNoticeStore.getState().setReadingRefused(null)}
+              />
+            ) : null}
+            {hero}
+            <VerseOfDayCard
+              state={verseState}
+              onRetry={retryVerse}
+              listening={listen.listening}
+              onListen={listen.toggle}
+              saved={daySaved}
+              onSave={() => {
+                if (verse !== null) void saveVerses(verse.place, !daySaved);
+              }}
+              onShare={shareVerse}
+              sharing={share.preparing}
+              onMore={() => {
+                if (verse !== null) sheet.openPassage(verse.place);
+              }}
+            />
+            {journeys.length > 0 ? (
+              <View className="gap-3">
+                <Text accessibilityRole="header" className="text-section text-plum-deep">
+                  {words.home.yourPlans}
+                </Text>
+                {running.map((view) => (
+                  <JourneyRow
+                    key={view.journey.id}
+                    view={view}
+                    groupName={groupNameOf(view.journey.groupId)}
+                    onOpen={() => navigation.navigate("ReadingPlan", { journeyId: view.journey.id })}
+                  />
+                ))}
+                {anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}
+                {canStart ? null : (
+                  <Text className="text-center text-body-sm text-mauve">{words.home.threePlans}</Text>
+                )}
+                {groupsOpen ? (
+                  <View className="items-center">
+                    <JoinGroupLink tone="plum" onPress={joinGroup} />
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+            {/* "Find a plan" (prompt 54, Decision 6). Which cards it holds today is utils/planShelf.ts's. */}
+            <PlanShelf title={words.find.title} seeAllLabel={words.find.a11y.seeAll} onSeeAll={findPlan}>
+              {shelf === null
+                ? null
+                : shelf.map((card) =>
+                    card.kind === "whole" ? (
+                      <PlanCard
+                        key="whole"
+                        plan="whole"
+                        title={words.find.wholeBible.title}
+                        line={words.find.wholeBible.body}
+                        width={SHELF_CARD_WIDTH}
+                        onPress={() => navigation.navigate("ReadingPlanStart")}
+                      />
+                    ) : (
+                      <PlanCard
+                        key={card.plan.id}
+                        plan={card.plan}
+                        title={planName(card.plan)}
+                        line={words.find.days(card.plan.totalDays)}
+                        saved={card.saved}
+                        width={SHELF_CARD_WIDTH}
+                        onPress={() => openPlan(card.plan.id)}
+                      />
+                    ),
+                  )}
+            </PlanShelf>
+            {marks !== null && marks.length > 0 ? (
+              <BibleRow
+                icon={icons.saved}
+                label={copy.bible.marks.title}
+                onPress={() => navigation.navigate("BibleMarks")}
+              />
+            ) : null}
             <View className="gap-3">
               <Text accessibilityRole="header" className="text-section text-plum-deep">
-                {words.home.yourPlans}
+                {words.home.browse}
               </Text>
-              {running.map((view) => (
-                <JourneyRow
-                  key={view.journey.id}
-                  view={view}
-                  groupName={groupNameOf(view.journey.groupId)}
-                  onOpen={() => navigation.navigate("ReadingPlan", { journeyId: view.journey.id })}
-                />
-              ))}
-              {anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}
-              {canStart ? null : (
-                <Text className="text-center text-body-sm text-mauve">{words.home.threePlans}</Text>
-              )}
-              {groupsOpen ? (
-                <View className="items-center">
-                  <JoinGroupLink tone="plum" onPress={joinGroup} />
-                </View>
-              ) : null}
+              <BibleRow
+                icon={icons.book}
+                label={browseLabel}
+                hint={copy.bible.a11y.pickerHint}
+                onPress={() => navigation.navigate("BibleChapter", last === null ? undefined : { ...last })}
+              />
             </View>
-          ) : null}
-          {/* "Find a plan" (prompt 54, Decision 6). Which cards it holds today is utils/planShelf.ts's. */}
-          <PlanShelf title={words.find.title} seeAllLabel={words.find.a11y.seeAll} onSeeAll={findPlan}>
-            {shelf === null
-              ? null
-              : shelf.map((card) =>
-                  card.kind === "whole" ? (
-                    <PlanCard
-                      key="whole"
-                      plan="whole"
-                      title={words.find.wholeBible.title}
-                      line={words.find.wholeBible.body}
-                      width={SHELF_CARD_WIDTH}
-                      onPress={() => navigation.navigate("ReadingPlanStart")}
-                    />
-                  ) : (
-                    <PlanCard
-                      key={card.plan.id}
-                      plan={card.plan}
-                      title={planName(card.plan)}
-                      line={words.find.days(card.plan.totalDays)}
-                      saved={card.saved}
-                      width={SHELF_CARD_WIDTH}
-                      onPress={() => openPlan(card.plan.id)}
-                    />
-                  ),
-                )}
-          </PlanShelf>
-          {marks !== null && marks.length > 0 ? (
-            <BibleRow
-              icon={icons.saved}
-              label={copy.bible.marks.title}
-              onPress={() => navigation.navigate("BibleMarks")}
-            />
-          ) : null}
-          <View className="gap-3">
-            <Text accessibilityRole="header" className="text-section text-plum-deep">
-              {words.home.browse}
-            </Text>
-            <BibleRow
-              icon={icons.book}
-              label={browseLabel}
-              hint={copy.bible.a11y.pickerHint}
-              onPress={() => navigation.navigate("BibleChapter", last === null ? undefined : { ...last })}
-            />
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      )}
       <Toast message={listen.notice.message} visible={listen.notice.visible} tone="note" />
       <VerseSheet
         visible={sheet.visible}

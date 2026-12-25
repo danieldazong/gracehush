@@ -46,6 +46,11 @@ export type RootStackParamList = {
   ReadingGroupFind: undefined;
   ReadingGroup: { groupId: string; section?: "today" | "discussion" | "members"; day?: number };
   GroupSharing: { groupId: string };
+  // Friends (prompt 55): the name friends will see, from the Friends view's "Get started"; and adding someone, from an invitation link
+  // (its code, one screen a code: getId) or from "Have a code?" (no code: a field takes it). The Friends view itself is the Bible
+  // tab's second chip, not a route.
+  FriendSetup: undefined;
+  FriendInvite: { code?: string } | undefined;
   // `resend` is the client entry id of a refused written reflection: New Entry opens with its words (Journal's
   // "Edit and resend") and sends them again under the same id. `origin` (prompt 44, in place of prompt 42's `purpose: "prayer"`)
   // is New Entry for an entry of the person's own, saved with nothing made from it, from the tab it names (Today or Prayers),

@@ -1930,6 +1930,117 @@ export const copy = {
       declinePost: (name: string) => `Decline the post by ${name}`,
     },
   },
+  // Friends (prompt 55): the Bible tab's second chip and its two screens. For the owner's approval, and the readers' (prompt 57's
+  // page). The two notifications' words are made on the server (supabase/functions/_shared/push/words.ts).
+  friends: {
+    chips: { forYou: "For you", friends: "Friends" },
+    // The one card of someone who is not in Friends yet.
+    start: {
+      title: "Pray and read with friends",
+      body: "Add the people you pray and read with. You both say yes before you are friends.",
+      waiting: (n: number) =>
+        n === 1 ? "1 person would like to be your friend." : `${n} people would like to be your friends.`,
+      begin: "Get started",
+    },
+    setup: {
+      title: "Your name for friends",
+      label: "Friends see you as",
+      sharing:
+        "Friends see this name and your profile picture, and nothing else unless you share it. Your journal, prayers and reflections are never shared.",
+      rules:
+        "By adding friends you agree to the group rules: kind words, and no harassment, hate, sexual content, threats, spam or anyone’s private details. GraceHush removes anyone who breaks them.",
+      start: "Start",
+      refused: "This name can’t be used.",
+    },
+    invite: {
+      title: "Invite a friend",
+      body: "Send your link to someone you pray or read with. When they ask, you say yes.",
+      share: "Share my link",
+      code: (code: string) => `Your code: ${code}`,
+      haveCode: "Have a code?",
+      message: (link: string, code: string) =>
+        `Let’s pray and read the Bible together on GraceHush: ${link} My friend code: ${code}`,
+    },
+    add: {
+      title: "Add a friend",
+      codeLabel: "Friend code",
+      find: "Find",
+      add: (name: string) => `Add ${name} as a friend`,
+      asked: (name: string) => `Your request was sent. You’ll be friends when ${name} says yes.`,
+      friends: (name: string) => `You and ${name} are friends.`,
+      own: "This is your own link. Share it with someone you pray or read with.",
+      // The same for a code nobody has, a block and a barred person, so a block is never told.
+      invalid: "This invitation isn’t valid anymore.",
+    },
+    requests: {
+      line: "Would like to be your friend",
+      accept: "Accept",
+      notNow: "Not now",
+      gone: "This request isn’t there anymore.",
+    },
+    people: {
+      title: "People you may know",
+      line: (group: string) => `Reads with you in ${group}`,
+      add: "Add",
+      asked: "Request sent",
+      showAll: "Show all",
+      cantAdd: "You can’t add them right now.",
+    },
+    list: {
+      title: "Your friends",
+      since: (monthYear: string) => `Friends since ${monthYear}`,
+      seenAs: (name: string) => `Friends see you as ${name}`,
+      options: "Friends options",
+      changeName: "Change my name",
+      newLink: "Make a new link",
+      notificationsOff: "Turn notifications off",
+      notificationsOn: "Turn notifications on",
+      leave: "Leave Friends",
+      remove: "Remove friend",
+      block: "Block",
+      report: "Report",
+    },
+    confirm: {
+      removeTitle: (name: string) => `Remove ${name}?`,
+      removeBody: "You won’t be friends anymore. They won’t be told.",
+      blockTitle: (name: string) => `Block ${name}?`,
+      blockBody: "You won’t be friends anymore, and you won’t see each other’s posts in any group. They won’t be told.",
+      newLinkTitle: "Make a new link? The old link and code will stop working.",
+      leaveTitle: "Leave Friends?",
+      leaveBody: "Your friends, your requests and your link go. Your journal stays as it is.",
+    },
+    report: {
+      line: (name: string) => `Reporting ${name} also ends your friendship and blocks them. They won’t be told.`,
+      // Beyond the prompt's list: with someone who only asked there is no friendship to end.
+      askerLine: (name: string) => `Reporting ${name} also blocks them. They won’t be told.`,
+    },
+    // The first line of the private sheet after a heavy name; the rest of it is the groups' own.
+    heavy: "What you wrote is safe here. It hasn’t been shared with anyone.",
+    notify: "Get a note when someone would like to be your friend.",
+    errors: {
+      offline: "Connect to the internet to see your friends.",
+      closed: "Friends isn’t open yet.",
+      barred: (email: string) => `You can’t take part in Friends. If you think this is a mistake, write to ${email}.`,
+      cantAdd: (email: string) => `You can’t add friends right now. If you think this is a mistake, write to ${email}.`,
+      full: "One of you already has all the friends GraceHush allows.",
+      limit: "You have many requests waiting. Try again when someone has answered.",
+      // Beyond the prompt's list: over "Try again", when the friends could not be loaded.
+      failed: "We couldn’t load your friends.",
+    },
+    profile: "Groups and friends",
+    a11y: {
+      chips: "Bible sections",
+      waiting: (n: number) => `Friends, ${n} ${n === 1 ? "person is" : "people are"} waiting for your answer`,
+      // A row read as one: "Anna, friends since December 2026".
+      person: (name: string, line: string) => `${name}, ${line.charAt(0).toLowerCase()}${line.slice(1)}`,
+      accept: (name: string) => `Accept ${name}`,
+      notNow: (name: string) => `Not now, ${name}`,
+      add: (name: string) => `Add ${name}`,
+      asked: (name: string) => `Request sent to ${name}`,
+      // A code is read letter by letter.
+      code: (code: string) => `Your code: ${[...code].join(" ")}`,
+    },
+  },
   // Profile & Settings (step 15). Row titles are Title Case as in the design, subtitles and dialog buttons are
   // sentence case, and the group labels are stored in sentence case (the eyebrow style uppercases them).
   profile: {

@@ -641,7 +641,7 @@ async function settleJoined(journey: ReadingJourney): Promise<void> {
   await keepServerJourney(journey);
   await refreshMyGroups(true);
   void refreshReading(true);
-  void pushAfterJoin();
+  void pushAfterJoin(() => useGroupStore.getState().setAskNotifications(true));
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the group's menu

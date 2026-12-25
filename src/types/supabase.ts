@@ -172,6 +172,162 @@ export type Database = {
           },
         ]
       }
+      friend_profiles: {
+        Row: {
+          code: string
+          created_at: string
+          display_name: string
+          notifications_on: boolean
+          picture_url: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          code: string
+          created_at?: string
+          display_name: string
+          notifications_on?: boolean
+          picture_url?: string | null
+          user_id: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          display_name?: string
+          notifications_on?: boolean
+          picture_url?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friend_profiles_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      friend_reports: {
+        Row: {
+          created_at: string
+          id: string
+          overturned_at: string | null
+          reason: string
+          reported_user_id: string
+          reporter_id: string
+          resolution: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          overturned_at?: string | null
+          reason: string
+          reported_user_id: string
+          reporter_id: string
+          resolution?: string | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          overturned_at?: string | null
+          reason?: string
+          reported_user_id?: string
+          reporter_id?: string
+          resolution?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friend_reports_reported_user_id_fkey"
+            columns: ["reported_user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "friend_reports_reporter_id_fkey"
+            columns: ["reporter_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      friend_requests: {
+        Row: {
+          created_at: string
+          from_id: string
+          passed_at: string | null
+          to_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          from_id: string
+          passed_at?: string | null
+          to_id: string
+        }
+        Update: {
+          created_at?: string
+          from_id?: string
+          passed_at?: string | null
+          to_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friend_requests_from_id_fkey"
+            columns: ["from_id"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+          {
+            foreignKeyName: "friend_requests_to_id_fkey"
+            columns: ["to_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      friendships: {
+        Row: {
+          asked_by: string
+          created_at: string
+          user_high: string
+          user_low: string
+        }
+        ComputedFields: never
+        Insert: {
+          asked_by: string
+          created_at?: string
+          user_high: string
+          user_low: string
+        }
+        Update: {
+          asked_by?: string
+          created_at?: string
+          user_high?: string
+          user_low?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friendships_user_high_fkey"
+            columns: ["user_high"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+          {
+            foreignKeyName: "friendships_user_low_fkey"
+            columns: ["user_low"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+        ]
+      }
       group_encouragements: {
         Row: {
           group_id: string
@@ -1251,6 +1407,7 @@ export type Database = {
           ambient_volume: number
           bible_translation: string
           created_at: string
+          friends_closed_at: string | null
           group_name: string | null
           groups_barred_at: string | null
           groups_upheld_at: string | null
@@ -1274,6 +1431,7 @@ export type Database = {
           ambient_volume?: number
           bible_translation?: string
           created_at?: string
+          friends_closed_at?: string | null
           group_name?: string | null
           groups_barred_at?: string | null
           groups_upheld_at?: string | null
@@ -1296,6 +1454,7 @@ export type Database = {
           ambient_volume?: number
           bible_translation?: string
           created_at?: string
+          friends_closed_at?: string | null
           group_name?: string | null
           groups_barred_at?: string | null
           groups_upheld_at?: string | null
@@ -1319,6 +1478,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      answer_friend_request: {
+        Args: { p_accept: boolean; p_from: string; p_user: string }
+        Returns: string
+      }
       answer_reading_group_request: {
         Args: {
           p_group: string
@@ -1333,6 +1496,10 @@ export type Database = {
       }
       answer_waiting_post: {
         Args: { p_approve: boolean; p_leader: string; p_post: string }
+        Returns: string
+      }
+      ask_friend: {
+        Args: { p_code: string; p_to: string; p_user: string }
         Returns: string
       }
       ask_reading_group: {
@@ -1398,6 +1565,8 @@ export type Database = {
           plan_id: string
         }[]
       }
+      friend_count: { Args: { p_user: string }; Returns: number }
+      friends_home: { Args: { p_user: string }; Returns: Json }
       join_reading_group: {
         Args: {
           p_display_name: string
@@ -1418,12 +1587,17 @@ export type Database = {
         }
         Returns: string
       }
+      lock_friend_pair: { Args: { p_a: string; p_b: string }; Returns: number }
       reading_group_door: {
         Args: { p_group: string; p_user: string }
         Returns: string
       }
       reflection_streak_days: { Args: { tz: string }; Returns: number }
       release_reading_groups: { Args: { p_user: string }; Returns: undefined }
+      report_friend: {
+        Args: { p_reason: string; p_reported: string; p_user: string }
+        Returns: string
+      }
       report_in_group: {
         Args: {
           p_group: string
@@ -1462,6 +1636,10 @@ export type Database = {
           p_window_seconds: number
         }
         Returns: undefined
+      }
+      strike_friend: {
+        Args: { p_person: string; p_voices: string[] }
+        Returns: string
       }
       use_scholar_free_message: {
         Args: { p_conversation: string; p_user: string }

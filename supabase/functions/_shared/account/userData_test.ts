@@ -2,6 +2,7 @@ import { createAdmin } from "../admin.ts";
 import { assert, assertEquals, expectAppError } from "../../process-entry/testing/assert.ts";
 import { installWorld, seedDevotional, unscopedRequests, type World } from "../../process-entry/testing/fakes.ts";
 import { BSB_BOOKS } from "../bible/books.ts";
+import { befriend, seedAsked, seedFriend } from "../friends/testing.ts";
 import { hoursAgo, seedGroup, seedMember, seedPost, seedWaiting } from "../groups/testing.ts";
 import { collectUserData } from "./userData.ts";
 
@@ -81,11 +82,53 @@ Deno.test(
       readingGroups: [],
       groupRequests: [],
       bibleMarks: [],
+      friends: null,
     });
     // Prompt 47: the memberships and the posts are read too; with no membership, no group is. Prompt 48: and the encouragements
     // sent and received. Prompt 50: and the requests to join sent; with none, no group is read for them.
     // Prompt 54: and the plans saved for later. Prompt 52: and the verses highlighted or saved. Prompt 50c: and the posts that wait.
-    assertEquals(world.requests.length, 15);
+    // Prompt 55: and the person's row in Friends; with none, no friendship and no request is.
+    assertEquals(world.requests.length, 16);
+  }),
+);
+
+Deno.test(
+  "collect (prompt 55): the person among friends is their own name, their day, and the dates alone, oldest first, with nobody's name or id",
+  flow(async (world) => {
+    seedFriend(world, USER, { display_name: "Dana R.", code: "FRNDMEM2", created_at: "2026-12-01T08:00:00.000Z" });
+    // One friend's id comes before the person's and one after, so the person is on either side of the pair.
+    for (
+      const [id, name, since] of [["user_anna", "Annabel", "2026-12-20T09:00:00.000Z"], [
+        "user_zoe",
+        "Zoe",
+        "2026-12-05T09:00:00.000Z",
+      ]]
+    ) {
+      seedFriend(world, id, { display_name: name });
+      befriend(world, USER, id, { created_at: since });
+    }
+    befriend(world, "user_anna", "user_zoe", { created_at: "2026-12-09T09:00:00.000Z" });
+    seedAsked(world, USER, "user_later", { created_at: "2026-12-22T09:00:00.000Z" });
+    seedAsked(world, USER, "user_first", {
+      created_at: "2026-12-21T09:00:00.000Z",
+      passed_at: "2026-12-21T10:00:00.000Z",
+    });
+    seedAsked(world, "user_anna", "user_first");
+    seedAsked(world, "user_zoe", USER);
+    const { friends } = await collectUserData(createAdmin(), USER);
+    assertEquals(friends, {
+      name: "Dana R.",
+      joined_at: "2026-12-01T08:00:00.000Z",
+      friendships: ["2026-12-05T09:00:00.000Z", "2026-12-20T09:00:00.000Z"],
+      requests: ["2026-12-21T09:00:00.000Z", "2026-12-22T09:00:00.000Z"],
+    });
+    assertEquals(unscopedRequests(world, USER), [], "every read names the person");
+    const reads = world.requests.filter((request) => /\/(friendships|friend_requests)$/.test(request.url.pathname));
+    assertEquals(
+      [...new Set(reads.map((request) => request.url.searchParams.get("select")))],
+      ["created_at"],
+      "no id is read",
+    );
   }),
 );
 

@@ -46,6 +46,7 @@ import {
 import { copy } from "@/constants/copy";
 import { calendarPlanById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
+import { mayBeFriend, personBlocked } from "@/data/friendRepository";
 import {
   answerJoinRequest,
   answerPost,
@@ -68,7 +69,7 @@ import { listenToDay, usePlanFile, useReadingPlans } from "@/hooks/useReadingPla
 import type { RootStackScreenProps } from "@/navigation/types";
 import { AiPermissionSheet } from "@/screens/journal/AiPermissionSheet";
 import { openLegalPage, openSystemShare } from "@/services/externalLinks";
-import { allowGroupNotifications } from "@/services/pushRegistration";
+import { allowPushNotifications } from "@/services/pushRegistration";
 import { useGroupStore } from "@/store/groupStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type { GroupJoinRequest, GroupMember, GroupThreadPost, GroupWaitingPost, HelpKind } from "@/types";
@@ -122,7 +123,8 @@ type Confirm =
   | { kind: "deletePost"; post: GroupThreadPost; own: boolean }
   | { kind: "deleteWaiting"; post: GroupWaitingPost }
   | { kind: "approval"; on: boolean }
-  | { kind: "block"; userId: string; name: string };
+  // Prompt 55: `friend` when the block may end a friendship too, and the question says so.
+  | { kind: "block"; userId: string; name: string; friend: boolean };
 type NameEdit = "set-name" | "rename";
 // What waits for the AI permission: a post, or a name (both are screened by Google's AI).
 type Asking = { kind: "post" } | { kind: "name"; edit: NameEdit };
@@ -609,6 +611,10 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     setConfirmOpen(true);
   }
 
+  function askBlock(personId: string, name: string) {
+    ask({ kind: "block", userId: personId, name, friend: mayBeFriend(personId) });
+  }
+
   function openReport(target: ReportTarget) {
     setReportTarget(target);
     setReportOpen(true);
@@ -666,8 +672,8 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         else if (menu.kind === "member") openReport({ groupId, userId: menu.member.userId });
         return;
       case "block":
-        if (menu.kind === "post") ask({ kind: "block", userId: menu.post.userId, name: menu.writer.name });
-        else if (menu.kind === "member") ask({ kind: "block", userId: menu.member.userId, name: menu.member.displayName });
+        if (menu.kind === "post") askBlock(menu.post.userId, menu.writer.name);
+        else if (menu.kind === "member") askBlock(menu.member.userId, menu.member.displayName);
         return;
       case "delete":
         if (menu.kind === "post") ask({ kind: "deletePost", post: menu.post, own: true });
@@ -722,6 +728,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         waiting.update((posts) => posts.filter((post) => post.id !== asked.post.id));
         return;
       case "block":
+        personBlocked(asked.userId);
         void reload();
         void thread.refresh();
         void waiting.refresh();
@@ -804,7 +811,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       case "block":
         return {
           title: words.block.title(confirm.name),
-          body: words.block.body,
+          body: confirm.friend ? copy.friends.confirm.blockBody : words.block.body,
           label: words.block.confirm,
           cancel,
           destructive: false,
@@ -1337,7 +1344,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           !encourageOpen &&
           !listingOpen
         }
-        onAllow={() => void allowGroupNotifications()}
+        onAllow={() => void allowPushNotifications()}
         onNotNow={() => useGroupStore.getState().setAskNotifications(false)}
       />
 

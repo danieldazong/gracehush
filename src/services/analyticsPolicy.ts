@@ -121,6 +121,9 @@ export type AnalyticsEvent =
   // Prompt 50: a request to join a discoverable group, once the server took it, with nothing of its own: never the group, a
   // search, a filter or the answer. Nothing for a heavy or refused name, a listing, a welcome, a decline or a report.
   | { name: "group_join_requested"; props: Record<string, never> }
+  // Prompt 55, Decision 15: two people became friends, sent by the phone whose tap did it, once the server had, with nothing of its
+  // own: never who, or by what way. Nothing for a request, "Not now", a friend removed, a block, a report or a name.
+  | { name: "friend_added"; props: Record<string, never> }
   // Prompt 43b: the Bible translation chosen in the Bible tab, one of the four codes. Never what is read.
   | { name: "bible_translation_changed"; props: { translation: BibleTranslation } };
 
@@ -135,6 +138,7 @@ export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEven
 // Prompt 54 adds Find a plan and a short plan's page before it starts: names alone, never which plan, group or saved plan.
 // Earlier journeys (prompt 49) is not one, like Your Entries. Reading groups (prompt 47) add a group, Create and Join, and
 // prompt 48 a group's Sharing and notifications, and prompt 50 Find a group: names alone, never which group, search or filter.
+// Friends' two screens (prompt 55) are not: the Bible tab is, whichever of its chips shows.
 export const TRACKED_SCREENS = [
   "Journal",
   "Scholar",
@@ -254,6 +258,7 @@ const EVENT_PROPS: {
   group_post_sent: {},
   encouragement_sent: {},
   group_join_requested: {},
+  friend_added: {},
   bible_translation_changed: { translation: oneOf(BIBLE_TRANSLATIONS) },
 };
 

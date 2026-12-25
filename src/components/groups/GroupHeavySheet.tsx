@@ -18,12 +18,14 @@ type GroupHeavySheetProps = {
   onKeep: () => void;
   // "Close": the words stay where they were written, as their draft.
   onClose: () => void;
+  // What it says first, in place of the groups' own line (prompt 55: a name for friends).
+  line?: string;
 };
 
 // A heavy post or name (prompt 47, Decision 8), for its writer alone: nothing was posted or kept, and this sheet says so in the
 // readers' words, with the one help line the screening chose for the phone's region. It never repeats or describes what was
 // written. Calm on purpose, as HelpLine is: no haptic, no sound, no event and no log line, here or in its caller.
-export function GroupHeavySheet({ helpKind, onKeep, onClose }: GroupHeavySheetProps) {
+export function GroupHeavySheet({ helpKind, onKeep, onClose, line = words.line }: GroupHeavySheetProps) {
   // The help line stays the one the screening chose while the sheet slides away.
   const [shownKind, setShownKind] = useState<HelpKind | null>(helpKind);
   if (helpKind !== null && helpKind !== shownKind) setShownKind(helpKind);
@@ -47,7 +49,7 @@ export function GroupHeavySheet({ helpKind, onKeep, onClose }: GroupHeavySheetPr
     <BottomSheet visible={helpKind !== null} onClose={onClose} onDismiss={runAfterClose}>
       <View className="gap-5 pb-2">
         <View className="gap-2">
-          <Text className="text-center text-body text-ink">{words.line}</Text>
+          <Text className="text-center text-body text-ink">{line}</Text>
           <Text className="text-center text-body text-ink">{words.second}</Text>
         </View>
         <HelpLine kind={shownKind} />

@@ -3,7 +3,7 @@
 //   node docs/site/build.cjs ["November 4, 2026"]      (the optional argument is the effective date, today's date if left out)
 //
 // - Sources: docs/privacy-policy.md, docs/terms-of-use.md and docs/site/{home,support,delete-account,scholar-safety,not-found}.md, and the
-//   reading groups' join page, whose few lines are JOIN_PAGE below.
+//   reading groups' join page and the friends' page, whose few lines are JOIN_PAGE and FRIEND_PAGE below.
 // - {{COMPANY_NAME}} and {{COMPANY_ADDRESS}} come from docs/site/facts.json, which is git-ignored: the company's details are on the published
 //   pages and stay out of the public repository, and out of the site/ folder too, so uploading site/ publishes nothing but the pages.
 //   {{SUPPORT_EMAIL}} and {{APP_STORE_URL}} come from src/constants/app.ts, so the app and the pages never disagree; the build stops while
@@ -17,6 +17,8 @@
 //   site/.well-known/apple-app-site-association and the same JSON as site/apple-app-site-association.json (in case an upload leaves out the
 //   dot folder), naming the app (the Team ID and app.json's bundle id) and the paths it opens (/join/*), and site/_headers (both copies served
 //   as application/json). Upload the site/ folder to Cloudflare Pages, which reads _redirects and _headers.
+// - Friends (prompt 55), all of it behind FRIENDS_ON_SITE below: site/friend/index.html, the rule for /friend/{code} and the same path in the
+//   association files.
 // - It writes nothing while a {{token}}, a TODO or an example.com address is left in a page.
 //
 // docs/site/facts.json: { "companyName": "...", "companyAddress": "...", "appleTeamId": "..." }
@@ -27,6 +29,9 @@ const { spawnSync } = require("node:child_process");
 const ROOT = path.resolve(__dirname, "..", "..");
 const OUT = path.join(ROOT, "site");
 const SITE = "https://gracehush.com";
+// An upload publishes every page, so nothing of Friends is built until it opens in production (prompt 57, part B, turns this on), in case
+// the site goes up for an earlier release first.
+const FRIENDS_ON_SITE = false;
 
 // Where a reading group's invitation link (https://gracehush.com/join/{code}) lands when GraceHush is not on the phone. No page
 // has a script, so this one cannot read the code from its address: the invitation message carries the code.
@@ -39,6 +44,14 @@ Someone invited you to a private reading group on GraceHush.
 Once GraceHush is on your iPhone, tap your invitation link again, or open GraceHush, tap Join a group on the Bible tab and enter the invitation code from your message.
 `;
 
+// Where a friend's link (https://gracehush.com/friend/{code}) lands, in the same way: its message carries the code too.
+const FRIEND_PAGE = `# A friend invited you to GraceHush
+
+**[Get GraceHush on the App Store]({{APP_STORE_URL}})**
+
+Once the newest GraceHush is on your iPhone, tap the invitation link again, or open GraceHush, choose Friends on the Bible tab, then Have a code?, and enter the code from the message.
+`;
+
 const PAGES = [
   { src: "docs/site/home.md", out: "index.html", title: "GraceHush", description: "A private audio prayer journal: speak or write what you are carrying and get a Bible passage, a short spoken devotional and three gentle affirmations.", home: true },
   { src: "docs/privacy-policy.md", out: "privacy/index.html", title: "Privacy Policy", description: "What information GraceHush handles, why, who helps us, how long we keep it, and your choices." },
@@ -47,6 +60,7 @@ const PAGES = [
   { src: "docs/site/delete-account.md", out: "delete-account/index.html", title: "Delete your account", description: "How to delete your GraceHush account, in the app or by email." },
   { src: "docs/site/scholar-safety.md", out: "scholar-safety/index.html", title: "Scholar and hard moments", description: "What Scholar, GraceHush’s AI Bible companion, does when a message shows you may be in danger, and what it does not do." },
   { source: JOIN_PAGE, name: "JOIN_PAGE (docs/site/build.cjs)", out: "join/index.html", title: "Join a reading group", description: "You’re invited to a private Bible reading group on GraceHush.", hidden: true },
+  ...(FRIENDS_ON_SITE ? [{ source: FRIEND_PAGE, name: "FRIEND_PAGE (docs/site/build.cjs)", out: "friend/index.html", title: "A friend invited you", description: "A friend would like to pray and read the Bible with you on GraceHush.", hidden: true }] : []),
   { src: "docs/site/not-found.md", out: "404.html", title: "Page not found", description: "This page does not exist.", hidden: true },
 ];
 
@@ -233,9 +247,11 @@ for (const { entry, html } of built) {
 // The invitation links (prompt 47). Apple reads the association file at /.well-known/apple-app-site-association (its own copy, from its
 // CDN), and GraceHush opens every https://gracehush.com/join/... link on an iPhone that has it; any other browser gets the join page.
 // The join rule serves /join/ in place: Pages sends /join/index.html on to /join/, so a rule aimed at it answered 404 (2026-12-19).
-const association = JSON.stringify({ applinks: { details: [{ appIDs: [`${teamId}.${bundleId}`], components: [{ "/": "/join/*" }] }] } });
+// A friend's link (prompt 55) is the same with /friend/.
+const components = [{ "/": "/join/*" }, ...(FRIENDS_ON_SITE ? [{ "/": "/friend/*" }] : [])];
+const association = JSON.stringify({ applinks: { details: [{ appIDs: [`${teamId}.${bundleId}`], components }] } });
 const files = [
-  ["_redirects", "/join/* /join/ 200\n/.well-known/apple-app-site-association /apple-app-site-association.json 200\n"],
+  ["_redirects", `/join/* /join/ 200\n${FRIENDS_ON_SITE ? "/friend/* /friend/ 200\n" : ""}/.well-known/apple-app-site-association /apple-app-site-association.json 200\n`],
   ["_headers", "/.well-known/apple-app-site-association\n  Content-Type: application/json\n/apple-app-site-association.json\n  Content-Type: application/json\n"],
   [".well-known/apple-app-site-association", association],
   ["apple-app-site-association.json", association],

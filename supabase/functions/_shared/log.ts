@@ -150,12 +150,17 @@ export type GroupAction =
   | "answer"
   // Prompt 50c: a leader reads posts before the group does. Never a word of a post, or its id.
   | "set-approval"
-  | "answer-post";
+  | "answer-post"
+  // Prompt 55: friends, which share the words above. Never a name, a code or whose friend anyone is.
+  | "home"
+  | "set-profile"
+  | "set-notifications";
 export type KindnessStatus = "clear" | "refused" | "failed";
 
 // What the database did with a report (prompt 50b), as report_in_group answered it: "already" (the person had reported this
 // target), "noted" (kept; no threshold reached, or "worried"), "post_removed", "member_removed", "leader_struck" or
-// "group_delisted"; "invalid" when nothing was kept. Never who reported whom, the reason or an id.
+// "group_delisted"; "invalid" when nothing was kept. Prompt 55, report_friend's words: "closed" (the person can no longer ask new
+// friends) and "barred". Never who reported whom, the reason or an id.
 export type ReportOutcome =
   | "invalid"
   | "already"
@@ -163,7 +168,9 @@ export type ReportOutcome =
   | "post_removed"
   | "member_removed"
   | "leader_struck"
-  | "group_delisted";
+  | "group_delisted"
+  | "closed"
+  | "barred";
 
 // Push (prompt 48): what a register-push request did, as one word (null for a request that named neither).
 export type PushAction = "save" | "remove";

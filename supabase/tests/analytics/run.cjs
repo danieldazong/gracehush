@@ -443,6 +443,7 @@ async function policyChecks() {
       ["group_post_sent", {}],
       ["encouragement_sent", {}],
       ["group_join_requested", {}],
+      ["friend_added", {}],
       ["bible_translation_changed", { translation: "BSB" }],
       ["bible_translation_changed", { translation: "KJV" }],
       ["bible_translation_changed", { translation: "WEB" }],
@@ -475,6 +476,10 @@ async function policyChecks() {
     for (const key of ["groupId", "query", "arrangement", "displayName", "answer"]) {
       assert.equal(key in asked.properties, false, `group_join_requested ${key}`);
     }
+    // Prompt 55: two people became friends, and nothing of who, how, or how many.
+    const added = sanitizeEvent(message("friend_added", { userId: "u", displayName: "Ruth", code: "ABCD2345", by: "link", friends: 3 }));
+    assert.notEqual(added, null);
+    for (const key of ["userId", "displayName", "code", "by", "friends"]) assert.equal(key in added.properties, false, `friend_added ${key}`);
     // Never an event for a heavy post, a refused post, a report or a block; nor for a push, a sharing switch or a notification
     // question (prompt 48).
     for (const name of [
@@ -491,6 +496,14 @@ async function policyChecks() {
       "group_request_welcomed",
       "group_request_declined",
       "group_reported",
+      // Prompt 55: nothing for a request, "Not now", a friend removed, a block, a report, a name or leaving.
+      "friend_requested",
+      "friend_request_passed",
+      "friend_removed",
+      "friend_blocked",
+      "friend_reported",
+      "friends_joined",
+      "friends_left",
     ]) {
       assert.equal(sanitizeEvent(message(name, {})), null, name);
     }
@@ -513,6 +526,7 @@ async function policyChecks() {
     // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day. Prompt 47: a
     // reading group, Create and Join, never which group; prompt 48 a group's Sharing and notifications; prompt 50 Find a group,
     // never its search or filter; prompt 54 Find a plan and a short plan’s page, never which plan, group or saved plan (19 in all).
+    // Friends' two screens (prompt 55) are not among them.
     assert.deepEqual(
       [...TRACKED_SCREENS],
       ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingPlanFind", "ReadingPlanPreview", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
@@ -1334,6 +1348,31 @@ async function quietChecks() {
     assert.deepEqual(screens(w).at(-1), "Profile");
   });
 
+  await test("quiet: a heavy name for friends (prompt 55) is as quiet, from either of its screens, which are never named, and from the Bible tab, which is not counted again", async () => {
+    for (const from of ["FriendSetup", "FriendInvite"]) {
+      const w = world({ consent: "granted" });
+      await w.start();
+      const go = moves(w);
+      go("Bible", undefined, "Bible-a");
+      go(from, {}, `${from}-a`);
+      const before = [w.queued().length, w.captures().length];
+      go("NewEntry", WORDS);
+      lifecycle(w);
+      w.analytics().track("affirmation_favorited", { favorited: true });
+      go(from, {}, `${from}-a`);
+      assert.deepEqual([w.queued().length, w.captures().length, screens(w)], [...before, ["Bible"]], from);
+      go("ReadingDay");
+      assert.deepEqual(screens(w), ["Bible", "ReadingDay"], from);
+    }
+    const w = world({ consent: "granted" });
+    await w.start();
+    const go = moves(w);
+    go("Bible", undefined, "Bible-a");
+    go("NewEntry", WORDS);
+    go("Bible", undefined, "Bible-a");
+    assert.deepEqual(screens(w), ["Bible"]);
+  });
+
   await test("quiet: New Entry hands its id over before it saves, whenever it opened with words; the rule names no screen a person came from", async () => {
     const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8").replace(/\r\n/g, "\n");
     const screen = read("src/screens/journal/NewEntryScreen.tsx");
@@ -1341,10 +1380,16 @@ async function quietChecks() {
     assert.ok(given > 0 && given < screen.indexOf("await outbox.enqueue(item);"), "before the outbox");
     assert.equal(screen.split("await outbox.enqueue(").length, 2, "the only place it saves");
     const analytics = read("src/services/analytics.ts");
-    for (const name of ["ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin"]) assert.ok(!analytics.includes(`"${name}"`), name);
-    // Every way into New Entry from the groups carries the words.
-    for (const rel of ["ReadingGroupScreen", "ReadingGroupCreateScreen", "ReadingGroupJoinScreen"]) {
-      const text = read(`src/screens/reading/${rel}.tsx`);
+    for (const name of ["ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "FriendSetup", "FriendInvite"]) assert.ok(!analytics.includes(`"${name}"`), name);
+    // Every way into New Entry from the groups and from Friends carries the words.
+    for (const rel of [
+      "screens/reading/ReadingGroupScreen.tsx",
+      "screens/reading/ReadingGroupCreateScreen.tsx",
+      "screens/reading/ReadingGroupJoinScreen.tsx",
+      "components/friends/FriendsView.tsx",
+      "hooks/useFriendName.ts",
+    ]) {
+      const text = read(`src/${rel}`);
       const ways = text.split('navigate("NewEntry", {').slice(1).map((part) => part.slice(0, part.indexOf("}")));
       assert.ok(ways.length > 0 && ways.every((part) => /\bwords: /.test(part)), rel);
     }
@@ -1450,8 +1495,8 @@ async function contractChecks() {
     // Step 39 added scholar_talk_started and scholar_talk_ended, 2026-11-20 acquisition_source_answered, prompt 42 prayer_saved
     // (entry_saved since prompt 44), prompt 45 reading_plan_started and reading_day_completed, prompt 46 reading_listen_started
     // and prompt 49 reading_plan_finished; prompt 47 reading_group_created, reading_group_joined and group_post_sent; prompt 48
-    // encouragement_sent; prompt 50 group_join_requested; prompt 43b bible_translation_changed (34 in all).
-    assert.equal(names.length, 34, names.join(","));
+    // encouragement_sent; prompt 50 group_join_requested; prompt 43b bible_translation_changed; prompt 55 friend_added (35 in all).
+    assert.equal(names.length, 35, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

@@ -7,19 +7,22 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { SUPPORT_EMAIL } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { colors, shadows } from "@/constants/theme";
-import { report } from "@/data/groupRepository";
+import { report, type GroupOutcome } from "@/data/groupRepository";
 import type { GroupReportReason } from "@/types";
 
 const words = copy.groups.report;
 const REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam", "worried"];
-// A group itself (prompt 50, Decision 11): its name, its description or what happens in it. "Worried" is about a person.
-const GROUP_REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam"];
+// A group itself (prompt 50, Decision 11): its name, its description or what happens in it. "Worried" is about a person's words, and
+// in Friends (prompt 55) nobody has written any.
+const THREE_REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam"];
 
-// A post or a member, in the group it was seen in, or (prompt 50) the group itself.
+// A post or a member, in the group it was seen in, or (prompt 50) the group itself. Or (prompt 55) someone in Friends: `line`, above
+// the reasons, says what else a report does there, and `send` sends it.
 export type ReportTarget =
   | { groupId: string; postId: string }
   | { groupId: string; userId: string }
-  | { groupId: string; about: "group" };
+  | { groupId: string; about: "group" }
+  | { line: string; send: (reason: GroupReportReason) => Promise<GroupOutcome<true>> };
 
 type GroupReportSheetProps = {
   visible: boolean;
@@ -34,7 +37,7 @@ type GroupReportSheetProps = {
 // since prompt 50b the thanks says reports are acted on automatically (the server answers each one at once) and promises no
 // reply. "I’m worried about this person" shows the help line for the phone's region and its own thanks. Nothing is tracked or
 // logged about a report.
-// A report of the group itself (prompt 50) offers the first three reasons.
+// A report of the group itself (prompt 50), or of someone in Friends (prompt 55), offers the first three reasons.
 export function GroupReportSheet({ visible, target, onReported, onClose }: GroupReportSheetProps) {
   // The thanks belongs to the target it was given for: a new target opens on the reasons again.
   const [shownFor, setShownFor] = useState<ReportTarget | null>(target);
@@ -52,7 +55,7 @@ export function GroupReportSheet({ visible, target, onReported, onClose }: Group
     if (target === null || sending !== null) return;
     setSending(reason);
     setError(null);
-    const outcome = await report(target, reason);
+    const outcome = await ("send" in target ? target.send(reason) : report(target, reason));
     setSending(null);
     if (outcome.kind === "ok") {
       setSent(reason);
@@ -61,6 +64,9 @@ export function GroupReportSheet({ visible, target, onReported, onClose }: Group
       setError(outcome.kind === "error" ? outcome.message : copy.groups.post.actionFailed);
     }
   }
+
+  const line = shownFor !== null && "line" in shownFor ? shownFor.line : null;
+  const reasons = line !== null || (shownFor !== null && "about" in shownFor) ? THREE_REASONS : REASONS;
 
   return (
     <BottomSheet visible={visible} onClose={onClose}>
@@ -77,6 +83,7 @@ export function GroupReportSheet({ visible, target, onReported, onClose }: Group
           <Text accessibilityRole="header" className="text-center text-section text-plum-deep">
             {words.title}
           </Text>
+          {line !== null ? <Text className="text-center text-body-sm text-ink">{line}</Text> : null}
           {error !== null ? (
             <Text accessibilityLiveRegion="polite" className="text-center text-body-sm text-ink">
               {error}
@@ -85,7 +92,7 @@ export function GroupReportSheet({ visible, target, onReported, onClose }: Group
           {/* The reasons in one white card with a hairline between them, as the menus' rows are. */}
           <View className="rounded-card border border-petal bg-card" style={shadows.card}>
             <View className="overflow-hidden rounded-card">
-              {(shownFor !== null && "about" in shownFor ? GROUP_REASONS : REASONS).map((reason, index) => (
+              {reasons.map((reason, index) => (
                 <View key={reason}>
                   {index > 0 ? <View className="divider mx-4" /> : null}
                   <Pressable

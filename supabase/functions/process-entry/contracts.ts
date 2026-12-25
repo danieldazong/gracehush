@@ -843,7 +843,7 @@ export interface GroupPostError {
 }
 
 // register-push (prompt 48): the phone's Expo push token, POST only. `{ token, platform: "ios" }` saves it for the account: kept
-// only while the account is in a reading group, at most five an account (the oldest goes), one account a token (it moves to the
+// only while the account is in a reading group or in Friends (prompt 55), at most five an account (the oldest goes), one account a token (it moves to the
 // account registering it). `{ token, remove: true }` removes it when it is this account's. Both answer { ok: true }.
 // INVALID_REQUEST: not a token of the shape Expo gives, or neither a platform nor remove.
 export type RegisterPushRequest = { token: string; platform: "ios" } | { token: string; remove: true };
@@ -858,4 +858,98 @@ export type RegisterPushErrorCode =
   | "INTERNAL";
 export interface RegisterPushError {
   error: { code: RegisterPushErrorCode; message: string; requestId: string };
+}
+
+// friends (prompt 55, 1.7): the people someone prays and reads with, in the Bible tab. POST only, the same Clerk token, behind the
+// server's switch FRIENDS_ENABLED (FRIENDS_OFF while it is off, for every action but `status`), then the bar (BARRED). Two people are
+// friends when one asks and the other says yes; a person is in Friends once they have a name there (`set-profile`, screened like a
+// name in groups). `status`: whether Friends is open, whether the person is in it, and how many people wait for their answer.
+// `home`: everything the Friends view shows. `preview` and `ask` by a code answer INVITE_INVALID for a code nobody has, a block
+// either way and a barred person alike, so a block is never told; `ask` by a person's id is for a member of a group both are in
+// (NOT_FOUND otherwise). When the other had asked first, `ask` makes them friends. `made`: this very request made the two
+// friends (the app sends its one event then); false when they were friends already. `answer`: NOT_FOUND when no request waits.
+// FRIENDS_CLOSED: reports closed the person's way to new friends. FRIENDS_FULL: one of the two has all the friends allowed.
+// RATE_LIMITED: too many requests wait. `remove`, `block` and `report` answer the same whatever was found, and are never told.
+export type FriendPreviewState = "self" | "friends" | "waiting" | "none";
+export type FriendReportReason = "unkind" | "inappropriate" | "spam";
+export type FriendsRequest =
+  | { action: "status" }
+  | { action: "home" }
+  | { action: "set-profile"; displayName: string }
+  | { action: "refresh-picture" }
+  | { action: "new-code" }
+  | { action: "preview"; code: string }
+  | { action: "ask"; code: string }
+  | { action: "ask"; userId: string }
+  | { action: "answer"; userId: string; accept: boolean }
+  | { action: "remove"; userId: string }
+  | { action: "block"; userId: string }
+  | { action: "report"; userId: string; reason: FriendReportReason }
+  | { action: "set-notifications"; on: boolean }
+  | { action: "leave" };
+export interface FriendsStatusResponse {
+  enabled: boolean;
+  joined: boolean;
+  waiting: number;
+}
+export interface FriendProfile {
+  displayName: string;
+  pictureUrl: string | null;
+  code: string;
+  notificationsOn: boolean;
+}
+export interface Friend {
+  userId: string;
+  displayName: string;
+  pictureUrl: string | null;
+  since: string;
+}
+export interface FriendAsker {
+  userId: string;
+  displayName: string;
+  pictureUrl: string | null;
+  askedAt: string;
+}
+// home: `me` is null for a person who is not in Friends; `requests` the oldest 50 that wait; `asked` the ids of the people asked.
+export interface FriendsHomeResponse {
+  me: FriendProfile | null;
+  friends: Friend[];
+  requests: FriendAsker[];
+  waiting: number;
+  asked: string[];
+}
+export interface FriendPreviewResponse {
+  displayName: string;
+  pictureUrl: string | null;
+  state: FriendPreviewState;
+}
+export type FriendAskResponse = { state: "asked" } | { state: "friends"; made: boolean };
+export type FriendAnswerResponse = { state: "friends"; made: boolean } | { state: "passed" };
+export interface FriendPictureResponse {
+  pictureUrl: string | null;
+}
+export interface FriendCodeResponse {
+  code: string;
+}
+export interface FriendsOkResponse {
+  ok: true;
+}
+// set-profile: saved, or heavy (kept nowhere; its writer alone sees the private sheet) or refused.
+export type FriendSetProfileResponse = FriendsOkResponse | ScreenedRefusal;
+export type FriendsErrorCode =
+  | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "METHOD_NOT_ALLOWED"
+  | "PAYLOAD_TOO_LARGE"
+  | "RATE_LIMITED"
+  | "AI_UNAVAILABLE"
+  | "FRIENDS_OFF"
+  | "BARRED"
+  | "INVITE_INVALID"
+  | "FRIENDS_CLOSED"
+  | "FRIENDS_FULL"
+  | "INTERNAL";
+export interface FriendsError {
+  error: { code: FriendsErrorCode; message: string; requestId: string };
 }
