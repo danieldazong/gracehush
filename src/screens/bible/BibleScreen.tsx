@@ -1,6 +1,6 @@
 import { useScrollToTop } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -8,6 +8,7 @@ import { BibleRow } from "@/components/bible/BibleRow";
 import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
 import { VerseSheet } from "@/components/bible/VerseSheet";
 import { FriendsView } from "@/components/friends/FriendsView";
+import { ShareWithFriendsDialog } from "@/components/friends/ShareWithFriendsDialog";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
@@ -22,6 +23,7 @@ import { ShareSheet } from "@/components/ShareSheet";
 import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
 import { playerScenes } from "@/constants/images";
+import { mayShareFinish, type ReadingPlanInfo } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { saveVerses } from "@/data/marksRepository";
 import { useChapterMarks, useMarks } from "@/hooks/useChapterMarks";
@@ -29,6 +31,7 @@ import { useBibleChip } from "@/hooks/useFriends";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
+import { useToast } from "@/hooks/useToast";
 import { useVerseListen } from "@/hooks/useVerseListen";
 import { useVerseOfDay } from "@/hooks/useVerseOfDay";
 import { useVerseShare } from "@/hooks/useVerseShare";
@@ -37,7 +40,7 @@ import { useBringWholeBible } from "@/hooks/useWholeBible";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { stopVerse } from "@/services/verseAudio";
 import { useBibleStore } from "@/store/bibleStore";
-import { useFriendStore } from "@/store/friendStore";
+import { selectInFriends, useFriendStore } from "@/store/friendStore";
 import { useNoticeStore } from "@/store/noticeStore";
 import { bibleBook } from "@/utils/bible";
 import { passageMark } from "@/utils/marks";
@@ -67,7 +70,8 @@ const BOTTOM_AIR = 36;
 // whatever it shows, is the verse of the day (prompt 51). What the person highlighted or saved in the Bible is one row above
 // "Browse the Bible", there only while there is some (prompt 52). First of all, under the header, is the pill that opens the Bible's
 // search (prompt 53); the whole Bible comes to the phone from here, so that search is ready when it opens. While Friends is open
-// (prompt 55), two chips stand over all of it: "For you", which is this home, and "Friends", with how many people wait for an answer.
+// (prompt 55), two chips stand over all of it: "For you", which is this home, and "Friends", with how many people wait for an answer. A
+// finished plan's hero offers to share it with them (prompt 57), after a question that names it.
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   useBringWholeBible();
   const { open: friendsOpen, chip } = useBibleChip();
@@ -82,6 +86,10 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   const groupsOpen = useGroupsOpen();
   const myGroups = useMyGroups();
   const joinGroup = () => navigation.navigate("ReadingGroupJoin");
+  const inFriends = useFriendStore(selectInFriends);
+  // The finished plan about to be shared with friends, while the question is open.
+  const [sharingPlan, setSharingPlan] = useState<ReadingPlanInfo | null>(null);
+  const { toast, say } = useToast();
   const groupNameOf = (groupId: string | null) =>
     groupsOpen && groupId !== null ? (myGroups.get(groupId)?.name ?? null) : null;
   const last = useBibleStore((state) => state.last);
@@ -133,6 +141,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         onAnother={findPlan}
         onEarlier={openEarlier}
         onOpenGroup={(groupId) => navigation.navigate("ReadingGroup", { groupId })}
+        onShare={inFriends && mayShareFinish(lead.plan) ? () => setSharingPlan(lead.plan) : undefined}
       />
     );
   } else if (lead !== null) {
@@ -191,7 +200,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         </View>
       ) : null}
       {chip === "friends" ? (
-        <FriendsView />
+        <FriendsView onOpenPlan={openPlan} />
       ) : (
         <ScrollView
           ref={scrollRef}
@@ -295,6 +304,12 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
         </ScrollView>
       )}
       <Toast message={listen.notice.message} visible={listen.notice.visible} tone="note" />
+      <Toast {...toast} />
+      <ShareWithFriendsDialog
+        what={sharingPlan === null ? null : { kind: "plan", plan: sharingPlan }}
+        onSay={say}
+        onClose={() => setSharingPlan(null)}
+      />
       <VerseSheet
         visible={sheet.visible}
         content={sheet.content}

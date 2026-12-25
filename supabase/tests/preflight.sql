@@ -493,6 +493,36 @@ from (
                || case when exists (select 1 from information_schema.columns
                                      where table_schema = 'public' and table_name = 'friend_reports'
                                        and column_name = 'request_id') then 'there' else 'MISSING' end
+        end),
+    -- Prompt 57: what friends share is the server's alone, as friends are.
+    (35, 'what friends share (prompt 57)',
+        case
+          when to_regclass('public.friend_shares') is null then 'absent'
+          else 'tables: '
+               || (select count(*) from pg_class
+                    where oid in (to_regclass('public.friend_shares'), to_regclass('public.friend_share_hearts')))::text
+               || ' of 2, row level security on: '
+               || (select count(*) filter (where relrowsecurity) from pg_class
+                    where oid in (to_regclass('public.friend_shares'), to_regclass('public.friend_share_hearts')))::text
+               || ' of 2, policies: '
+               || (select count(*) from pg_policies
+                    where schemaname = 'public' and tablename in ('friend_shares', 'friend_share_hearts'))::text
+               || ', the app or a visitor may touch them: '
+               || case when exists (select 1 from pg_class c cross join lateral aclexplode(c.relacl) x
+                                     where c.oid in (to_regclass('public.friend_shares'), to_regclass('public.friend_share_hearts'))
+                                       and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+                       then 'YES' else 'no' end
+               || ', only the server runs their functions: '
+               || (select count(*) from pg_proc p
+                    where p.pronamespace = 'public'::regnamespace
+                      and p.proname in ('share_with_friends', 'heart_share', 'friend_feed', 'friend_inbox')
+                      and has_function_privilege('service_role', p.oid, 'execute')
+                      and not has_function_privilege('authenticated', p.oid, 'execute')
+                      and not has_function_privilege('anon', p.oid, 'execute'))::text
+               || ' of 4, when the bell was last seen: '
+               || case when exists (select 1 from information_schema.columns
+                                     where table_schema = 'public' and table_name = 'friend_profiles'
+                                       and column_name = 'inbox_seen_at') then 'there' else 'MISSING' end
         end)
 ) as checks (position, item, found)
 order by position;

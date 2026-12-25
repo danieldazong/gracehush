@@ -919,11 +919,32 @@ const isPrayers = (value: unknown): value is FriendsHomeResponse["prayers"] =>
   Array.isArray(value.mine) &&
   value.mine.every(isOwnRequest);
 
+// Prompt 57: what friends share, a place or a plan, and the bell. A kind of line this app does not know is left out where it is shown.
+const isSharedVerse = (value: unknown): boolean =>
+  isRecord(value) && isString(value.book) && [value.chapter, value.first, value.last].every(isCount);
+const isShare = (value: unknown): boolean =>
+  isRecord(value) &&
+  isString(value.shareId) &&
+  isString(value.userId) &&
+  (value.verse === null ? isString(value.planId) : isSharedVerse(value.verse) && value.planId === null) &&
+  isString(value.sharedAt) &&
+  typeof value.hearted === "boolean" &&
+  (value.hearts === null || (Array.isArray(value.hearts) && value.hearts.every(isString))) &&
+  typeof value.referenceOnly === "boolean";
+const isInbox = (value: unknown): boolean =>
+  isRecord(value) &&
+  isMoment(value.seenAt) &&
+  Array.isArray(value.items) &&
+  value.items.every((item) => isRecord(item) && isString(item.kind) && isString(item.userId) && isString(item.at));
+
 function isFriendsHome(value: unknown): value is FriendsHomeResponse {
   if (!isRecord(value)) return false;
-  const { me, friends: people, requests, waiting, asked, prayers } = value;
+  const { me, friends: people, requests, waiting, asked, prayers, shares, inbox } = value;
   return (
     isPrayers(prayers) &&
+    Array.isArray(shares) &&
+    shares.every(isShare) &&
+    isInbox(inbox) &&
     (me === null ||
       (isRecord(me) &&
         isString(me.displayName) &&
@@ -957,7 +978,7 @@ type FriendsAsking<A extends FriendsRequest["action"]> = Extract<FriendsRequest,
 // friends (prompt 55): whether Friends is open and the person's place in it, everything the Friends view shows, the person's name,
 // picture, code and notifications, and what is asked, answered and ended between two people. A name can answer heavy or refused, as
 // a name in groups does. The times come from the database and are kept as every other server time is. Prompt 56: what friends ask each
-// other to pray for; a request and the line of its answer can answer heavy or refused too.
+// other to pray for; a request and the line of its answer can answer heavy or refused too. Prompt 57: what they share, and the bell.
 export function friends(request: FriendsAsking<"status">): Promise<FunctionResult<FriendsStatusResponse>>;
 export function friends(request: FriendsAsking<"home">): Promise<FunctionResult<FriendsHomeResponse>>;
 export function friends(request: FriendsAsking<"set-profile">): Promise<FunctionResult<FriendSetProfileResponse>>;
@@ -971,7 +992,18 @@ export function friends(
 ): Promise<FunctionResult<FriendSetProfileResponse>>;
 export function friends(
   request: FriendsAsking<
-    "remove" | "block" | "report" | "set-notifications" | "leave" | "pray" | "remove-request" | "report-request"
+    | "remove"
+    | "block"
+    | "report"
+    | "set-notifications"
+    | "leave"
+    | "pray"
+    | "remove-request"
+    | "report-request"
+    | "share"
+    | "remove-share"
+    | "heart"
+    | "see-inbox"
   >,
 ): Promise<FunctionResult<FriendsOkResponse>>;
 export async function friends(request: FriendsRequest): Promise<FunctionResult<unknown>> {
@@ -1009,6 +1041,11 @@ export async function friends(request: FriendsRequest): Promise<FunctionResult<u
       friends: home.friends.map((friend) => ({ ...friend, since: normalizeTimestamp(friend.since) })),
       requests: home.requests.map((asker) => ({ ...asker, askedAt: normalizeTimestamp(asker.askedAt) })),
       prayers: { asked: home.prayers.asked.map(inOurTime), mine: home.prayers.mine.map(inOurTime) },
+      shares: home.shares.map((share) => ({ ...share, sharedAt: normalizeTimestamp(share.sharedAt) })),
+      inbox: {
+        seenAt: home.inbox.seenAt === null ? null : normalizeTimestamp(home.inbox.seenAt),
+        items: home.inbox.items.map((item) => ({ ...item, at: normalizeTimestamp(item.at) })),
+      },
     },
   };
 }

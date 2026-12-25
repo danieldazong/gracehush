@@ -57,7 +57,7 @@ const data: UserData = {
 
 Deno.test("json: a reading plan is every column but user_id, with its ticks as day, position and time", () => {
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
-  assertEquals(json.schemaVersion, 12);
+  assertEquals(json.schemaVersion, 13);
   assertEquals(json.readingPlans.length, 2);
   assertEquals(Object.keys(json.readingPlans[0]), [
     "plan",

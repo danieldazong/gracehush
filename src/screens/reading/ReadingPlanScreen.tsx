@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BottomSheet } from "@/components/BottomSheet";
+import { ShareWithFriendsDialog } from "@/components/friends/ShareWithFriendsDialog";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
@@ -14,15 +15,19 @@ import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture"
 import { ReminderRow } from "@/components/reading/ReminderRow";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
 import { Skeleton } from "@/components/Skeleton";
+import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
+import { mayShareFinish } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { leaveGroup } from "@/data/groupRepository";
 import { stopReadingJourney } from "@/data/readingRepository";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
+import { useToast } from "@/hooks/useToast";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { haptics } from "@/services/haptics";
 import { enableReadingReminder } from "@/services/readingReminder";
+import { selectInFriends, useFriendStore } from "@/store/friendStore";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayShort } from "@/utils/format";
 import { cameRound, dayTitle, parseIsoDate } from "@/utils/planCalendar";
@@ -47,7 +52,8 @@ const BOTTOM_AIR = 36;
 // While reading groups are open (prompt 47), a plan read with a group says "With {group name}" and has "Open the group"; a
 // running plan read alone has "Read this plan with others". Stopping a plan read with a group leaves the group too, so it needs
 // the internet and says so. A short plan (prompt 54) has no dates and no group: after today's card come "All the days", each with
-// its title, its passages and a check once it is read, and every one opens; they stay under a finished one's card too.
+// its title, its passages and a check once it is read, and every one opens; they stay under a finished one's card too. That card offers to
+// share the plan with friends (prompt 57), after a question that names it.
 export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"ReadingPlan">) {
   const { journeyId } = route.params;
   const plans = useReadingPlans();
@@ -75,6 +81,9 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
   const setReminderOn = useReadingStore((state) => state.setReminderOn);
   const setReminderTime = useReadingStore((state) => state.setReminderTime);
   const insets = useSafeAreaInsets();
+  const inFriends = useFriendStore(selectInFriends);
+  const [sharing, setSharing] = useState(false);
+  const { toast, say } = useToast();
 
   // A running plan opened becomes the lead; a finished one never does (prompt 49, Decision 5).
   const running = view !== null && !view.finished;
@@ -217,6 +226,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
             onAgain={() => openPlan(view.plan.id)}
             onAnother={() => navigation.navigate("ReadingPlanFind")}
             onOpenGroup={(id) => navigation.navigate("ReadingGroup", { groupId: id })}
+            onShare={inFriends && mayShareFinish(view.plan) ? () => setSharing(true) : undefined}
           />
         ) : (
           <View className="gap-3">
@@ -363,6 +373,12 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
         </View>
       </BottomSheet>
       <ReminderTimePicker visible={timeOpen} value={reminderTime} onChange={setReminderTime} onClose={() => setTimeOpen(false)} />
+      <ShareWithFriendsDialog
+        what={sharing && view !== null ? { kind: "plan", plan: view.plan } : null}
+        onSay={say}
+        onClose={() => setSharing(false)}
+      />
+      <Toast {...toast} bottom={insets.bottom + 12} />
     </SafeAreaView>
   );
 }

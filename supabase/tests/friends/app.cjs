@@ -969,7 +969,7 @@ async function dataChecks() {
     const bridge = read("src/components/SupabaseAuthBridge.tsx");
     const start = bridge.indexOf("const stopPushRegistration = startPushRegistration();");
     assert.ok(start > 0 && bridge.indexOf("void refreshFriendStatus(true);") > start, "after the push registration has begun");
-    assert.match(bridge, /setFriendTapRefresh\(\(\) => void refreshFriends\(true\)\);/);
+    assert.match(bridge, /setFriendTapRefresh\(\(\) => refreshFriends\(true\)\);/, "and the tap knows when it has answered (prompt 57)");
     assert.match(bridge, /setFriendTapRefresh\(null\);/);
   });
 }
@@ -1003,7 +1003,10 @@ async function fileChecks() {
     // Prompt 56: how long friends see a prayer request is told to the person who asks, and is the server's all the same.
     const { days, ...prayer } = friends.prayer;
     assert.equal(days, "Your friends see this for 30 days, or until you remove it.");
-    const all = JSON.stringify({ ...friends, prayer }, (_, value) => (typeof value === "function" ? value("x", "y") : value));
+    // Prompt 57: and so is how long they see what the person shares.
+    const { verseBody, planBody, ...feed } = friends.feed;
+    for (const said of [verseBody(false), verseBody(true), planBody]) assert.match(said, /for 30 days,? or until you share three more things\.$/);
+    const all = JSON.stringify({ ...friends, prayer, feed }, (_, value) => (typeof value === "function" ? value("x", "y") : value));
     assert.doesNotMatch(all, /\b(150|20|30)\b/, "a limit is the server's");
     assert.doesNotMatch(all, /'|"[^"]*\\"/, "typographic marks");
     const same = groups.rules.line.slice(groups.rules.line.indexOf("you agree"));

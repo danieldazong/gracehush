@@ -13,6 +13,7 @@ import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
 import { BibleMarksScreen } from "@/screens/bible/BibleMarksScreen";
 import { BibleSearchScreen } from "@/screens/bible/BibleSearchScreen";
 import { AskPrayerScreen } from "@/screens/friends/AskPrayerScreen";
+import { FriendInboxScreen } from "@/screens/friends/FriendInboxScreen";
 import { FriendInviteScreen } from "@/screens/friends/FriendInviteScreen";
 import { FriendSetupScreen } from "@/screens/friends/FriendSetupScreen";
 import { ReadingDayScreen } from "@/screens/reading/ReadingDayScreen";
@@ -145,6 +146,7 @@ export function RootNavigator() {
           <Stack.Screen name="FriendSetup" component={FriendSetupScreen} />
           <Stack.Screen name="FriendInvite" component={FriendInviteScreen} getId={({ params }) => params?.code} />
           <Stack.Screen name="AskPrayer" component={AskPrayerScreen} />
+          <Stack.Screen name="FriendInbox" component={FriendInboxScreen} />
           <Stack.Screen name="ScholarTalk" getComponent={loadTalkScreen} options={talkOptions} layout={modalLayout} />
           <Stack.Screen
             name="NowPlaying"

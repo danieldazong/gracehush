@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getClerkPicture, readClerkSecret } from "../_shared/account/clerk.ts";
 import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
+import { bookById, type UsfmBookId } from "../_shared/bible/books.ts";
 import { AppError } from "../_shared/errors.ts";
 import { FRIENDS, friendsEnabled, PRAYERS, REQUEST_MS } from "../_shared/friends/constants.ts";
 import { type FriendPush, pushToFriends } from "../_shared/friends/push.ts";
@@ -23,8 +24,16 @@ import {
 import { ok, pictureOrNone, word } from "../_shared/groups/rpc.ts";
 import { windowStart } from "../_shared/groups/store.ts";
 import { type GroupAction, type ReportOutcome, shortHash } from "../_shared/log.ts";
+import { planInfo } from "../_shared/plans/catalog.ts";
 import { behindTheAnswer } from "../_shared/push/behind.ts";
-import type { FriendPreviewState, FriendReportReason, GroupReportReason } from "../process-entry/contracts.ts";
+import type {
+  FriendPreviewState,
+  FriendReportReason,
+  FriendShare,
+  GroupReportReason,
+  SharedVerse,
+} from "../process-entry/contracts.ts";
+import { isDeathPassage } from "../process-entry/heavy.ts";
 import { type FriendRpc, refusalFor } from "./words.ts";
 
 // friends (prompt 55): the people someone prays and reads with. POST only, the verified Clerk user, the groups' own door, body and
@@ -51,6 +60,11 @@ import { type FriendRpc, refusalFor } from "./words.ts";
 // only then is anything written and anyone told. So nothing heavy reaches the database, is counted, or meets another check. Who sees a
 // request, once a day for a prayer, and what reports lead to are the database's, by one rule. A prayer is told to the one who asked;
 // nobody else learns who prayed.
+//
+// What friends share (prompt 57) is a place in the Bible or a plan of the catalog, and never words: a body that holds anything else is
+// refused before anything is asked, so nothing a person wrote can reach their friends this way without being screened. That three stay at a
+// time, for 30 days, and who learns of a heart are the database's. Nothing is told to anyone: the bell is read with the rest (`home`),
+// from what is there already, and only the time of the newest line seen is kept.
 
 const ACTIONS: readonly GroupAction[] = [
   "status",
@@ -71,6 +85,10 @@ const ACTIONS: readonly GroupAction[] = [
   "answer-request",
   "remove-request",
   "report-request",
+  "share",
+  "remove-share",
+  "heart",
+  "see-inbox",
 ];
 const REPORT_REASONS: readonly FriendReportReason[] = ["unkind", "inappropriate", "spam"];
 // A request may also worry a friend: care for the person, which hides nothing and counts for nothing.
@@ -164,13 +182,32 @@ async function status(admin: SupabaseClient, context: GroupContext, me: string):
 
 async function home(admin: SupabaseClient, context: GroupContext, me: string): Promise<Response> {
   await refuseClosed(admin, context, me);
-  const read = async (name: "friends_home" | "friend_prayers") => {
+  const read = async (name: "friends_home" | "friend_prayers" | "friend_feed" | "friend_inbox") => {
     const { data, error } = await admin.rpc(name, { p_user: me });
     if (error || typeof data !== "object" || data === null) throw new AppError("INTERNAL", `db:${name}`);
     return data;
   };
-  const [friends, prayers] = await timedDb(context, () => Promise.all([read("friends_home"), read("friend_prayers")]));
-  return ok({ ...friends, prayers });
+  const [friends, prayers, feed, inbox] = await timedDb(
+    context,
+    () => Promise.all([read("friends_home"), read("friend_prayers"), read("friend_feed"), read("friend_inbox")]),
+  );
+  return ok({ ...friends, prayers, shares: (feed as SharedRow[]).map(shareOf), inbox });
+}
+
+type SharedRow = Omit<FriendShare, "verse" | "referenceOnly"> & (SharedVerse | Record<keyof SharedVerse, null>);
+
+// One share as the app reads it. A few places are marked to show their reference alone (heavy.ts, DEATH_PASSAGES).
+function shareOf(row: SharedRow): FriendShare {
+  const { shareId, userId, planId, sharedAt, hearted, hearts } = row;
+  const verse = row.book === null ? null : { book: row.book, chapter: row.chapter, first: row.first, last: row.last };
+  const referenceOnly = verse !== null &&
+    isDeathPassage({
+      bookId: verse.book as UsfmBookId,
+      chapter: verse.chapter,
+      verseStart: verse.first,
+      verseEnd: verse.last,
+    });
+  return { shareId, userId, verse, planId, sharedAt, hearted, hearts, referenceOnly };
 }
 
 // ---- the person's own row -------------------------------------------------------------------------------------------------
@@ -556,6 +593,86 @@ async function reportRequest(admin: SupabaseClient, context: GroupContext, me: s
   return ok({ ok: true });
 }
 
+// ---- what friends share, and the bell --------------------------------------------------------------------------------------------
+// The longest chapter's last verse. Which verses a chapter has is the translation's to say: a friend's phone reads them.
+const LAST_VERSE = 176;
+
+const holdsOnly = (value: object, keys: string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
+const wholeUpTo = (value: unknown, max: number): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max;
+
+// A place in the Bible, or a plan of the catalog, as share_with_friends takes them. Anything beside the two is refused, words above all.
+function sharedField(body: Body): Record<string, unknown> {
+  const { verse, planId } = body;
+  if ((verse === undefined) === (planId === undefined) || !holdsOnly(body, ["action", "verse", "planId"])) {
+    throw new AppError("INVALID_REQUEST", "share_shape");
+  }
+  if (planId !== undefined) {
+    if (typeof planId !== "string" || planInfo(planId) === null) throw new AppError("INVALID_REQUEST", "plan");
+    return { p_book: null, p_chapter: null, p_first: null, p_last: null, p_plan: planId };
+  }
+  if (typeof verse !== "object" || verse === null || !holdsOnly(verse, ["book", "chapter", "first", "last"])) {
+    throw new AppError("INVALID_REQUEST", "verse");
+  }
+  const { book: id, chapter, first, last } = verse as Body;
+  const book = typeof id === "string" ? bookById(id) : null;
+  if (
+    book === null || !wholeUpTo(chapter, book.chapters) || !wholeUpTo(last, LAST_VERSE) || !wholeUpTo(first, last)
+  ) {
+    throw new AppError("INVALID_REQUEST", "verse");
+  }
+  return { p_book: book.id, p_chapter: chapter, p_first: first, p_last: last, p_plan: null };
+}
+
+async function share(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const what = sharedField(body);
+  await refuseClosed(admin, context, me);
+  const said = await word(admin, context, "share_with_friends", { p_user: me, ...what });
+  if (said !== "shared") throw refusalFor("share", said);
+  return ok({ ok: true });
+}
+
+async function removeShare(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const shareId = uuidField(body, "shareId");
+  await refuseClosed(admin, context, me);
+  const { error } = await timedDb(
+    context,
+    () => admin.from("friend_shares").delete().eq("id", shareId).eq("user_id", me),
+  );
+  if (error) throw new AppError("INTERNAL", "db:delete_share");
+  return ok({ ok: true });
+}
+
+async function heart(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const shareId = uuidField(body, "shareId");
+  const on = body.on;
+  if (typeof on !== "boolean") throw new AppError("INVALID_REQUEST", "on");
+  await refuseClosed(admin, context, me);
+  const said = await word(admin, context, "heart_share", { p_user: me, p_share: shareId, p_on: on });
+  if (said !== "ok") throw refusalFor("heart", said);
+  return ok({ ok: true });
+}
+
+// A moment as the database writes one in an answer, to its last digit.
+const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|\+00:00)$/;
+
+// The bell was opened: everything up to its newest line is seen. Only ever forward, and never later than now, so a line that comes next
+// is new.
+async function seeInbox(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const at = body.at;
+  if (typeof at !== "string" || !MOMENT.test(at) || Number.isNaN(Date.parse(at))) {
+    throw new AppError("INVALID_REQUEST", "at");
+  }
+  await refuseClosed(admin, context, me);
+  const seen = Date.parse(at) > Date.now() ? new Date().toISOString() : at;
+  const { error } = await timedDb(
+    context,
+    () => admin.from("friend_profiles").update({ inbox_seen_at: seen }).eq("user_id", me).lt("inbox_seen_at", seen),
+  );
+  if (error) throw new AppError("INTERNAL", "db:see_inbox");
+  return ok({ ok: true });
+}
+
 async function run(req: Request, context: GroupContext, makeCode: () => string): Promise<Response> {
   if (req.method !== "POST") throw new AppError("METHOD_NOT_ALLOWED");
   const authStarted = Date.now();
@@ -607,6 +724,14 @@ async function run(req: Request, context: GroupContext, makeCode: () => string):
       return await removeRequest(admin, context, me, body);
     case "report-request":
       return await reportRequest(admin, context, me, body);
+    case "share":
+      return await share(admin, context, me, body);
+    case "remove-share":
+      return await removeShare(admin, context, me, body);
+    case "heart":
+      return await heart(admin, context, me, body);
+    case "see-inbox":
+      return await seeInbox(admin, context, me, body);
     default:
       throw new AppError("INVALID_REQUEST", "action");
   }

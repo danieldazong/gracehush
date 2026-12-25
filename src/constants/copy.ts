@@ -12,6 +12,13 @@ const greetingPrefix = (period: TimeSlot, withName: boolean) => (withName ? `Goo
 // Prompt 44: a day with any saved entry or finished reflection counts.
 const reflectionDaysText = (count: number) => (count === 1 ? "1 day in a row" : `${count} days in a row`);
 
+// "Anna, Ben and Carol", and after the ones named, "and 4 more": the friends who prayed (prompt 56) or put a heart (prompt 57).
+const namesAnd = (names: string[], more: number) => {
+  const last = more > 0 ? `${more} more` : names.at(-1);
+  const first = more > 0 ? names : names.slice(0, -1);
+  return `${first.length === 0 ? "" : `${first.join(", ")} and `}${last}`;
+};
+
 // A clock time ("8:00 AM") keeps its digits and its AM or PM on one line (step 34b: the Permissions card and the Sign In
 // subtitle name the three reminder times).
 const unbreakable = (time: string) => time.replace(" ", "\u00A0");
@@ -2046,11 +2053,7 @@ export const copy = {
       mineTitle: "Your requests",
       sharedWith: (n: number) => (n === 1 ? "Shared with 1 friend" : `Shared with ${n} friends`),
       // The friends who prayed, the latest first: "Anna, Ben and Carol prayed for you.", and after the ones named, "and 4 more".
-      prayedFor: (names: string[], more: number) => {
-        const last = more > 0 ? `${more} more` : names.at(-1);
-        const first = more > 0 ? names : names.slice(0, -1);
-        return `${first.length === 0 ? "" : `${first.join(", ")} and `}${last} prayed for you.`;
-      },
+      prayedFor: (names: string[], more: number) => `${namesAnd(names, more)} prayed for you.`,
       ended: "No longer shown to your friends.",
       markAnswered: "Mark as answered",
       remove: "Remove",
@@ -2075,6 +2078,56 @@ export const copy = {
         pray: (name: string) => `I prayed for ${name}`,
         prayedToday: (name: string) => `You prayed for ${name} today`,
         menu: "Options for your request",
+      },
+    },
+    // Prompt 57: what friends share, and the bell.
+    feed: {
+      // The cell under a chosen verse, and the button under a finished plan and in the question.
+      cell: "Friends",
+      share: "Share with friends",
+      verseBody: (several: boolean) =>
+        `Your friends will see ${several ? "these verses" : "this verse"} for 30 days, or until you share three more things.`,
+      planBody: "Your friends will see that you finished this plan, for 30 days or until you share three more things.",
+      notNow: "Not now",
+      shared: "Shared with your friends.",
+      title: "What friends shared",
+      you: "You",
+      verse: (several: boolean) => (several ? "Shared some verses" : "Shared a verse"),
+      plan: "Finished a reading plan",
+      // On one's own alone, the latest first, as on a prayer request.
+      hearts: (names: string[], more: number) => `${namesAnd(names, more)} put a heart on this.`,
+      remove: "Remove",
+      removeTitle: "Remove this?",
+      removeBody: "Your friends won’t see it anymore.",
+      // The bell's lines are the notifications' own words, where there is one (supabase/functions/_shared/push/words.ts).
+      bell: {
+        title: "From your friends",
+        lines: {
+          request: (name: string) => `${name} would like to be friends.`,
+          friend: (name: string) => `${name} is now your friend.`,
+          asked: (name: string) => `${name} asked you to pray.`,
+          prayed: (name: string) => `${name} prayed for you.`,
+          answered: (name: string) => `${name}’s prayer was answered.`,
+          hearted: (name: string) => `${name} put a heart on what you shared.`,
+        },
+        empty: "When a friend asks you to pray, prays for you or puts a heart on what you shared, it shows here.",
+      },
+      errors: {
+        offline: "Connect to the internet to share with your friends.",
+        failed: "We couldn’t share this just now. Try again.",
+        nobody: "Add a friend first, in Friends on the Bible tab.",
+        heart: "We couldn’t send your heart. Try again.",
+      },
+      a11y: {
+        // A card is read as one: "Anna shared a verse. Today, 3:12 PM."
+        card: (who: string, what: string, time: string) =>
+          `${who} ${what.charAt(0).toLowerCase()}${what.slice(1)}. ${time}.`,
+        verseHint: "Opens the chapter",
+        heart: (name: string, given: boolean) =>
+          given ? `Take back your heart from what ${name} shared` : `Put a heart on what ${name} shared`,
+        menu: "Options for what you shared",
+        bell: (something: boolean) => (something ? "From your friends, something new" : "From your friends"),
+        fresh: "New",
       },
     },
     profile: "Groups and friends",

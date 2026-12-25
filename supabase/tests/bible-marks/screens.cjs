@@ -197,7 +197,7 @@ function openScreen(w, component, props = {}) {
     for (const node of out) {
       if (node.props?.onLayout === undefined || laidOut.has(node.at)) continue;
       laidOut.add(node.at);
-      node.props.onLayout({ nativeEvent: { layout: { x: 0, y: 900, width: w.rig.window.width, height: w.rig.barHeight } } });
+      node.props.onLayout({ nativeEvent: { layout: { x: 0, y: w.rig.yOf?.(node) ?? 900, width: w.rig.window.width, height: w.rig.barHeight } } });
     }
     return out;
   }

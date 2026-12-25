@@ -177,6 +177,7 @@ export type Database = {
           code: string
           created_at: string
           display_name: string
+          inbox_seen_at: string
           notifications_on: boolean
           picture_url: string | null
           user_id: string
@@ -186,6 +187,7 @@ export type Database = {
           code: string
           created_at?: string
           display_name: string
+          inbox_seen_at?: string
           notifications_on?: boolean
           picture_url?: string | null
           user_id: string
@@ -194,6 +196,7 @@ export type Database = {
           code?: string
           created_at?: string
           display_name?: string
+          inbox_seen_at?: string
           notifications_on?: boolean
           picture_url?: string | null
           user_id?: string
@@ -291,6 +294,89 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "users_profile"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      friend_share_hearts: {
+        Row: {
+          created_at: string
+          share_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          share_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          share_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friend_share_hearts_share_id_fkey"
+            columns: ["share_id"]
+            isOneToOne: false
+            referencedRelation: "friend_shares"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "friend_share_hearts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+        ]
+      }
+      friend_shares: {
+        Row: {
+          book: string | null
+          chapter: number | null
+          created_at: string
+          first_verse: number | null
+          id: string
+          last_verse: number | null
+          plan_id: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          book?: string | null
+          chapter?: number | null
+          created_at?: string
+          first_verse?: number | null
+          id?: string
+          last_verse?: number | null
+          plan_id?: string | null
+          user_id: string
+        }
+        Update: {
+          book?: string | null
+          chapter?: number | null
+          created_at?: string
+          first_verse?: number | null
+          id?: string
+          last_verse?: number | null
+          plan_id?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friend_shares_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "reading_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "friend_shares_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
           },
         ]
       }
@@ -1676,8 +1762,14 @@ export type Database = {
         }[]
       }
       friend_count: { Args: { p_user: string }; Returns: number }
+      friend_feed: { Args: { p_user: string }; Returns: Json }
+      friend_inbox: { Args: { p_user: string }; Returns: Json }
       friend_prayers: { Args: { p_user: string }; Returns: Json }
       friends_home: { Args: { p_user: string }; Returns: Json }
+      heart_share: {
+        Args: { p_on: boolean; p_share: string; p_user: string }
+        Returns: string
+      }
       join_reading_group: {
         Args: {
           p_display_name: string
@@ -1761,6 +1853,17 @@ export type Database = {
           p_request: string
           p_user: string
           p_words: string
+        }
+        Returns: string
+      }
+      share_with_friends: {
+        Args: {
+          p_book: string
+          p_chapter: number
+          p_first: number
+          p_last: number
+          p_plan: string
+          p_user: string
         }
         Returns: string
       }

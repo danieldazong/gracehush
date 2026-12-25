@@ -447,6 +447,9 @@ async function policyChecks() {
       ["prayer_request_shared", {}],
       ["prayer_prayed", {}],
       ["prayer_request_answered", {}],
+      ["friend_share_sent", { kind: "verse" }],
+      ["friend_share_sent", { kind: "plan" }],
+      ["friend_reaction_sent", {}],
       ["bible_translation_changed", { translation: "BSB" }],
       ["bible_translation_changed", { translation: "KJV" }],
       ["bible_translation_changed", { translation: "WEB" }],
@@ -487,6 +490,13 @@ async function policyChecks() {
       const kept = sanitizeEvent(message(name, given));
       for (const key of Object.keys(given)) assert.equal(key in kept.properties, false, `${name} ${key}`);
     }
+    // Prompt 57: something shared with friends, by its kind alone, and a heart: never which verse or plan, or whose.
+    for (const [name, props] of [["friend_share_sent", { kind: "verse" }], ["friend_reaction_sent", {}]]) {
+      const given = { book: "JHN", chapter: 3, first: 16, reference: "John 3:16", planId: "short-01", shareId: "s", userId: "u", friends: 3 };
+      const kept = sanitizeEvent(message(name, { ...props, ...given }));
+      for (const key of Object.keys(given)) assert.equal(key in kept.properties, false, `${name} ${key}`);
+    }
+    for (const kind of ["heart", "John 3:16", "short-01", undefined]) assert.equal(sanitizeEvent(message("friend_share_sent", { kind })), null, String(kind));
     assert.notEqual(added, null);
     for (const key of ["userId", "displayName", "code", "by", "friends"]) assert.equal(key in added.properties, false, `friend_added ${key}`);
     // Never an event for a heavy post, a refused post, a report or a block; nor for a push, a sharing switch or a notification
@@ -1511,8 +1521,8 @@ async function contractChecks() {
     // (entry_saved since prompt 44), prompt 45 reading_plan_started and reading_day_completed, prompt 46 reading_listen_started
     // and prompt 49 reading_plan_finished; prompt 47 reading_group_created, reading_group_joined and group_post_sent; prompt 48
     // encouragement_sent; prompt 50 group_join_requested; prompt 43b bible_translation_changed; prompt 55 friend_added; prompt 56
-    // prayer_request_shared, prayer_prayed and prayer_request_answered (38 in all).
-    assert.equal(names.length, 38, names.join(","));
+    // prayer_request_shared, prayer_prayed and prayer_request_answered; prompt 57 friend_share_sent and friend_reaction_sent (40 in all).
+    assert.equal(names.length, 40, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

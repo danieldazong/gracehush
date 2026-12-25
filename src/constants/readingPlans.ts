@@ -128,6 +128,12 @@ export function calendarPlanById(id: string): CalendarPlan | null {
   return READING_PLANS.find((plan) => plan.id === id) ?? null;
 }
 
+// Whether finishing it may be offered for friends to see (prompt 57, Decision 1): never a plan on what a person carries. Its finish is quiet
+// on purpose, and one tap there could tell everyone about a grief. "Psalms for hard days" stands among the Bible's books and is one too.
+export function mayShareFinish(plan: ReadingPlanInfo): boolean {
+  return plan.kind === "calendar" || (plan.group !== "feelings" && plan.id !== "short-28");
+}
+
 // Any plan of the catalog.
 export function planById(id: string): ReadingPlanInfo | null {
   return calendarPlanById(id) ?? SHORT_PLANS.find((plan) => plan.id === id) ?? null;

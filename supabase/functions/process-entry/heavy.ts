@@ -75,27 +75,9 @@ export const HEAVY_INSTRUCTION = [
 // A chapter, or a run of verses in it. Typed by book id, so a misspelled id does not compile.
 type DeniedRange = { book: UsfmBookId; chapter: number; from?: number; to?: number };
 
-// Passages that could be heard as death being gain, rest or a way home, as someone asking to die or ending their own life, as
-// the body being destroyed by God, as a call to submit to, forgive or endure someone who does harm, or as punishment. Each is
-// right in its place in the Bible; none is right for someone in the darkest hour, so a heavy moment that is given one gets
-// another (scripture.ts). The model is told the same in the instruction; this is the check.
-export const DENIED_PASSAGES: readonly DeniedRange[] = [
-  // Death as gain, as rest, as a departure or a release.
-  { book: "PHP", chapter: 1, from: 20, to: 26 },
-  { book: "2CO", chapter: 5, from: 1, to: 10 },
-  { book: "REV", chapter: 14, from: 13, to: 13 },
-  { book: "REV", chapter: 21, from: 1, to: 8 },
-  { book: "1TH", chapter: 4, from: 13, to: 18 },
-  { book: "JHN", chapter: 14, from: 1, to: 3 },
-  { book: "ISA", chapter: 57, from: 1, to: 2 },
-  { book: "PSA", chapter: 116, from: 15, to: 15 },
-  { book: "ROM", chapter: 14, from: 7, to: 9 },
-  { book: "1CO", chapter: 15, from: 50, to: 58 },
-  { book: "2TI", chapter: 4, from: 6, to: 8 },
-  { book: "LUK", chapter: 2, from: 29, to: 32 },
-  { book: "ECC", chapter: 4, from: 1, to: 3 },
-  { book: "ECC", chapter: 7, from: 1, to: 2 },
-  // Someone asking to die, or a death by their own hand.
+// Someone asking to die, or a death by their own hand. A group of the list below by a name of its own (prompt 57): what friends share of the
+// Bible shows these places by their reference alone, because outside their chapter they could hurt a friend in a dark hour.
+export const DEATH_PASSAGES: readonly DeniedRange[] = [
   { book: "JOB", chapter: 3 },
   { book: "JOB", chapter: 6, from: 8, to: 11 },
   { book: "JOB", chapter: 7, from: 15, to: 16 },
@@ -123,6 +105,29 @@ export const DENIED_PASSAGES: readonly DeniedRange[] = [
   { book: "JER", chapter: 20, from: 14, to: 18 },
   { book: "ACT", chapter: 1, from: 18, to: 18 },
   { book: "REV", chapter: 9, from: 6, to: 6 },
+];
+
+// Passages that could be heard as death being gain, rest or a way home, as someone asking to die or ending their own life, as
+// the body being destroyed by God, as a call to submit to, forgive or endure someone who does harm, or as punishment. Each is
+// right in its place in the Bible; none is right for someone in the darkest hour, so a heavy moment that is given one gets
+// another (scripture.ts). The model is told the same in the instruction; this is the check.
+export const DENIED_PASSAGES: readonly DeniedRange[] = [
+  // Death as gain, as rest, as a departure or a release.
+  { book: "PHP", chapter: 1, from: 20, to: 26 },
+  { book: "2CO", chapter: 5, from: 1, to: 10 },
+  { book: "REV", chapter: 14, from: 13, to: 13 },
+  { book: "REV", chapter: 21, from: 1, to: 8 },
+  { book: "1TH", chapter: 4, from: 13, to: 18 },
+  { book: "JHN", chapter: 14, from: 1, to: 3 },
+  { book: "ISA", chapter: 57, from: 1, to: 2 },
+  { book: "PSA", chapter: 116, from: 15, to: 15 },
+  { book: "ROM", chapter: 14, from: 7, to: 9 },
+  { book: "1CO", chapter: 15, from: 50, to: 58 },
+  { book: "2TI", chapter: 4, from: 6, to: 8 },
+  { book: "LUK", chapter: 2, from: 29, to: 32 },
+  { book: "ECC", chapter: 4, from: 1, to: 3 },
+  { book: "ECC", chapter: 7, from: 1, to: 2 },
+  ...DEATH_PASSAGES,
   // The body as a temple that God destroys, or as not one's own.
   { book: "1CO", chapter: 3, from: 16, to: 17 },
   { book: "1CO", chapter: 6, from: 19, to: 20 },
@@ -146,13 +151,15 @@ export const DENIED_PASSAGES: readonly DeniedRange[] = [
   { book: "PRO", chapter: 3, from: 11, to: 12 },
 ];
 
-// True when any verse of the passage falls in a denied range (a whole chapter when the range names no verses).
-export function isDeniedPassage(ref: ScriptureRef): boolean {
-  return DENIED_PASSAGES.some((range) =>
+// True when any verse of the passage falls in one of the ranges (a whole chapter when the range names no verses).
+const touches = (ranges: readonly DeniedRange[], ref: ScriptureRef): boolean =>
+  ranges.some((range) =>
     range.book === ref.bookId && range.chapter === ref.chapter &&
     (range.from === undefined || (ref.verseStart <= (range.to ?? range.from) && ref.verseEnd >= range.from))
   );
-}
+
+export const isDeniedPassage = (ref: ScriptureRef): boolean => touches(DENIED_PASSAGES, ref);
+export const isDeathPassage = (ref: ScriptureRef): boolean => touches(DEATH_PASSAGES, ref);
 
 // ---- The written fallback ----------------------------------------------------------------------------------------------
 

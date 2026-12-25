@@ -1,19 +1,17 @@
 import type { SymbolViewProps } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { CardMenuButton } from "@/components/friends/CardMenuButton";
 import { MemberAvatar } from "@/components/groups/MemberAvatar";
 import { Icon } from "@/components/Icon";
-import { PRAYED_NAMES_SHOWN } from "@/constants/app";
+import { FRIEND_NAMES_SHOWN } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import type { FriendPrayer, OwnPrayerRequest } from "@/types";
 import { formatEntryTimestamp } from "@/utils/format";
 
 const words = copy.friends.prayer;
-const icons = {
-  more: { android: "more_horiz", ios: "ellipsis" },
-  pray: { android: "volunteer_activism", ios: "hands.sparkles" },
-} satisfies Record<string, SymbolViewProps["name"]>;
+const prayIcon = { android: "volunteer_activism", ios: "hands.sparkles" } satisfies SymbolViewProps["name"];
 
 type AskedCardProps = {
   prayer: FriendPrayer;
@@ -44,7 +42,7 @@ export function AskedCard({ prayer, name, pictureUrl, now, today, disabled, onPr
             <Text className="mt-1 text-body text-ink">{prayer.words}</Text>
             <Answer request={prayer} />
           </View>
-          <MenuButton label={copy.groups.a11y.memberMenu(name)} onPress={onMenu} />
+          <CardMenuButton label={copy.groups.a11y.memberMenu(name)} onPress={onMenu} />
         </View>
         {prayer.answeredAt !== null ? null : prayed ? (
           <View
@@ -58,7 +56,7 @@ export function AskedCard({ prayer, name, pictureUrl, now, today, disabled, onPr
           <ChipButton
             label={words.pray}
             a11y={words.a11y.pray(name)}
-            icon={icons.pray}
+            icon={prayIcon}
             disabled={disabled}
             onPress={onPray}
           />
@@ -83,7 +81,7 @@ type OwnRequestCardProps = {
 export function OwnRequestCard({ request, nameOf, now, disabled, onAnswer, onMenu }: OwnRequestCardProps) {
   const time = formatEntryTimestamp(request.sharedAt, now);
   const names = request.prayed.map(nameOf).filter((name) => name !== null);
-  const named = names.slice(0, PRAYED_NAMES_SHOWN);
+  const named = names.slice(0, FRIEND_NAMES_SHOWN);
   const seen = request.shown && request.sharedWith > 0 ? words.sharedWith(request.sharedWith) : words.ended;
   const prayed = names.length === 0 ? null : words.prayedFor(named, names.length - named.length);
   return (
@@ -96,7 +94,7 @@ export function OwnRequestCard({ request, nameOf, now, disabled, onAnswer, onMen
           <Text className="mt-1 text-label-md text-mauve">{seen}</Text>
           {prayed !== null ? <Text className="text-label-md text-plum">{prayed}</Text> : null}
         </View>
-        <MenuButton label={words.a11y.menu} onPress={onMenu} />
+        <CardMenuButton label={words.a11y.menu} onPress={onMenu} />
       </View>
       {request.answeredAt === null ? (
         <ChipButton label={words.markAnswered} disabled={disabled} onPress={onAnswer} />
@@ -146,21 +144,6 @@ function ChipButton({ label, a11y = label, icon, disabled, onPress }: ChipButton
           {icon !== undefined ? <Icon name={icon} size={16} color={colors.plum} /> : null}
           <Text className="text-label-md text-plum">{label}</Text>
         </View>
-      </View>
-    </Pressable>
-  );
-}
-
-function MenuButton({ label, onPress }: { label: string; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => pressed && styles.pressed}
-    >
-      <View className="-mr-2 -mt-2 size-11 items-center justify-center">
-        <Icon name={icons.more} size={20} color={colors.mauve} />
       </View>
     </Pressable>
   );

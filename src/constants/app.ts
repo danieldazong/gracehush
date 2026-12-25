@@ -309,11 +309,11 @@ export const FRIENDS_SHOWN = 5;
 export const FRIEND_PEOPLE_MAX = 200;
 export const FRIEND_INVITE_URL = "https://gracehush.com/friend/";
 // What a person asks friends to pray for, and the line of its answer (prompt 56), as the server counts them. The shortest request is
-// MIN_TEXT_LENGTH, so the copy kept in Prayers is never too short. PRAYED_NAMES_SHOWN: how many of the friends who prayed are named
-// before "and 4 more". TAKE_BACK_DELAYS_MS: when a request whose copy turned out heavy is taken back from friends, and tried again.
+// MIN_TEXT_LENGTH, so the copy kept in Prayers is never too short. FRIEND_NAMES_SHOWN: how many of the friends who prayed, or (prompt 57)
+// who put a heart on what the person shared, are named before "and 4 more". TAKE_BACK_DELAYS_MS: when a request whose copy turned out heavy is taken back from friends, and tried again.
 export const PRAYER_REQUEST_MAX_LENGTH = 500;
 export const PRAYER_ANSWER_MAX_LENGTH = 200;
-export const PRAYED_NAMES_SHOWN = 5;
+export const FRIEND_NAMES_SHOWN = 5;
 export const TAKE_BACK_DELAYS_MS: readonly number[] = [0, 5_000, 30_000];
 // The App Store page, for the website’s join page (docs/site/build.cjs reads it): the App Store number the owner gave on
 // 2026-12-19 (prompt 47, A2).

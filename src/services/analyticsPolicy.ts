@@ -130,6 +130,10 @@ export type AnalyticsEvent =
   | { name: "prayer_request_shared"; props: Record<string, never> }
   | { name: "prayer_prayed"; props: Record<string, never> }
   | { name: "prayer_request_answered"; props: Record<string, never> }
+  // Prompt 57, Decision 12: something was shared with friends, a verse or a finished plan, and a heart was given (not one taken back), each
+  // once the server has done it. Never which verse, which plan or who. Nothing for a removal, the bell or what anyone reads there.
+  | { name: "friend_share_sent"; props: { kind: "verse" | "plan" } }
+  | { name: "friend_reaction_sent"; props: Record<string, never> }
   // Prompt 43b: the Bible translation chosen in the Bible tab, one of the four codes. Never what is read.
   | { name: "bible_translation_changed"; props: { translation: BibleTranslation } };
 
@@ -268,6 +272,8 @@ const EVENT_PROPS: {
   prayer_request_shared: {},
   prayer_prayed: {},
   prayer_request_answered: {},
+  friend_share_sent: { kind: oneOf(["verse", "plan"]) },
+  friend_reaction_sent: {},
   bible_translation_changed: { translation: oneOf(BIBLE_TRANSLATIONS) },
 };
 

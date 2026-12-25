@@ -8,6 +8,7 @@ import type {
   UserGroup,
   UserJourney,
   UserRow,
+  UserShare,
 } from "../_shared/account/userData.ts";
 import type { UsfmBookId } from "../_shared/bible/books.ts";
 import { formatReference } from "../_shared/bible/reference.ts";
@@ -67,12 +68,16 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // Prompt 56: `friends` also holds what the person asked friends to pray for, oldest first (the words, when, the answer and its line, and the
 // days friends prayed), and the days they prayed for a friend: never who prayed, or a friend's words, name or id. In the Markdown both
 // are in the same section. Schema version 12.
+//
+// Prompt 57: `friends` also holds what the person shared with their friends, oldest first (a verse's reference or a plan's name, when, and
+// when friends put a heart on it), and when they put a heart on what a friend shared: never whose heart it was, or what the friend shared.
+// In the Markdown both end the same section. Schema version 13.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -294,6 +299,14 @@ export function buildJson(
       friends_prayed_on: row.days,
     })),
     prayed_for_friends_on: data.friends.prayed,
+    shares: data.friends.shares.map((row) => ({
+      reference: sharedReference(row),
+      plan: row.plan_id === null ? null : planName(row.plan_id),
+      plan_id: row.plan_id,
+      shared_at: row.created_at,
+      hearts_at: row.hearts,
+    })),
+    hearts_given_at: data.friends.hearts,
   };
   const document = {
     exportedAt: options.exportedAt,
@@ -542,7 +555,8 @@ function groupSection(row: UserGroup, zone: string): string[] {
 // ---- friends (prompt 55) -----------------------------------------------------------------------------------------------
 // The name friends see and the day the person joined, then one line for each friendship and each friend request they sent, by its day;
 // then (prompt 56) what they asked friends to pray for, by the day it was shared, with the days friends prayed and its answer, and the
-// days they prayed for a friend, each day once.
+// days they prayed for a friend, each day once; then (prompt 57) what they shared, one line each with the days friends put a heart on it, and
+// the days they put one on what a friend shared.
 function friendsSection(friends: UserFriends, zone: string): string[] {
   const name = words(friends.name);
   const joined = momentOf(friends.joined_at);
@@ -573,7 +587,37 @@ function friendsSection(friends: UserFriends, zone: string): string[] {
   }
   const mine = dayList(friends.prayed);
   if (mine.length > 0) out.push("", "## When you prayed for friends", "", ...mine.map((day) => `- ${day}`));
+
+  const momentDays = (moments: unknown[]) => [...new Set(days(moments, (day) => day))];
+  if (friends.shares.length > 0) {
+    out.push("", "## What you shared with friends", "");
+    for (const share of friends.shares) {
+      const shared = momentOf(share.created_at);
+      const hearts = momentDays(share.hearts);
+      out.push([
+        `- ${sharedReference(share) ?? planName(share.plan_id)}${
+          shared === null ? "" : `, on ${longDay(shared, zone)}`
+        }.`,
+        ...(hearts.length === 0 ? [] : [`Friends put a heart on it on ${hearts.join("; ")}.`]),
+      ].join(" "));
+    }
+  }
+  const given = momentDays(friends.hearts);
+  if (given.length > 0) {
+    out.push("", "## When you put a heart on what friends shared", "", ...given.map((day) => `- ${day}`));
+  }
   return out;
+}
+
+// A shared verse's reference as the app writes it, or null for a plan.
+function sharedReference(row: UserShare): string | null {
+  if (row.book === null) return null;
+  return formatReference({
+    bookId: row.book as UsfmBookId,
+    chapter: Number(row.chapter),
+    verseStart: Number(row.first_verse),
+    verseEnd: Number(row.last_verse),
+  });
 }
 
 // ---- highlights and saved verses (prompt 52) ---------------------------------------------------------------------------
@@ -667,7 +711,7 @@ export function buildReadme(options: {
     "- Plans saved for later: the reading plans you saved, and when, at the end of journal.md and in journal.json.",
     "- Reading groups: the reading groups you are or were in, the description of each group you lead, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
     "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
-    "- Friends: the name your friends see, when each friendship began, each friend request you sent, what you asked friends to pray for, with its answer and the days they prayed, and the days you prayed for them, at the end of journal.md and in journal.json. Your friends’ names and what they asked prayer for are not in it.",
+    "- Friends: the name your friends see, when each friendship began, each friend request you sent, what you asked friends to pray for, with its answer and the days they prayed, the days you prayed for them, what you shared with them, with the dates of the hearts on it, and the dates of the hearts you gave, at the end of journal.md and in journal.json. Your friends’ names, what they asked prayer for and what they shared are not in it.",
     "- Highlights and saved verses: the place of each Bible verse you highlighted or saved, its color and when you saved it, at the end of journal.md and in journal.json.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${

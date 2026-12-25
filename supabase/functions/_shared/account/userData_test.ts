@@ -2,7 +2,7 @@ import { createAdmin } from "../admin.ts";
 import { assert, assertEquals, expectAppError } from "../../process-entry/testing/assert.ts";
 import { installWorld, seedDevotional, unscopedRequests, type World } from "../../process-entry/testing/fakes.ts";
 import { BSB_BOOKS } from "../bible/books.ts";
-import { befriend, seedAsked, seedFriend } from "../friends/testing.ts";
+import { befriend, seedAsked, seedFriend, seedHeart, seedShare } from "../friends/testing.ts";
 import { hoursAgo, seedGroup, seedMember, seedPost, seedWaiting } from "../groups/testing.ts";
 import { collectUserData } from "./userData.ts";
 
@@ -144,6 +144,12 @@ Deno.test(
     day(hers, "user_zoe", "2026-12-13");
     day(hers, USER, "2026-12-14");
     day(hers, USER, "2026-12-12");
+    // Prompt 57: a plan and a verse of their own with hearts, and a heart on Anna's.
+    const plan = seedShare(world, USER, { plan_id: "traditional-order", created_at: "2026-12-22T09:00:00.000Z" });
+    seedHeart(world, plan, "user_zoe", { created_at: "2026-12-23T09:00:00.000Z" });
+    seedHeart(world, plan, "user_anna", { created_at: "2026-12-22T12:00:00.000Z" });
+    seedShare(world, USER, { last_verse: 17, created_at: "2026-12-20T09:00:00.000Z" });
+    seedHeart(world, seedShare(world, "user_anna"), USER, { created_at: "2026-12-24T09:00:00.000Z" });
     const { friends } = await collectUserData(createAdmin(), USER);
     assertEquals(friends, {
       name: "Dana R.",
@@ -167,6 +173,27 @@ Deno.test(
         },
       ],
       prayed: ["2026-12-12", "2026-12-14"],
+      shares: [
+        {
+          book: "JHN",
+          chapter: 3,
+          first_verse: 16,
+          last_verse: 17,
+          plan_id: null,
+          created_at: "2026-12-20T09:00:00.000Z",
+          hearts: [],
+        },
+        {
+          book: null,
+          chapter: null,
+          first_verse: null,
+          last_verse: null,
+          plan_id: "traditional-order",
+          created_at: "2026-12-22T09:00:00.000Z",
+          hearts: ["2026-12-22T12:00:00.000Z", "2026-12-23T09:00:00.000Z"],
+        },
+      ],
+      hearts: ["2026-12-24T09:00:00.000Z"],
     });
     assertEquals(unscopedRequests(world, USER), [], "every read names the person");
     const reads = (tables: RegExp) =>
@@ -178,6 +205,7 @@ Deno.test(
       ].sort();
     assertEquals(reads(/\/(friendships|friend_requests)$/), ["created_at"], "no id is read");
     assertEquals(reads(/\/prayer_responses$/), ["day", "request_id,day"], "who prayed is not read");
+    assertEquals(reads(/\/friend_share_hearts$/), ["created_at", "share_id,created_at"], "nor whose heart it is");
   }),
 );
 

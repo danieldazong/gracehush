@@ -160,7 +160,12 @@ export type GroupAction =
   | "pray"
   | "answer-request"
   | "remove-request"
-  | "report-request";
+  | "report-request"
+  // Prompt 57: what friends share, and the bell. Never which verse or plan, or whose.
+  | "share"
+  | "remove-share"
+  | "heart"
+  | "see-inbox";
 export type KindnessStatus = "clear" | "refused" | "failed";
 
 // What the database did with a report (prompt 50b), as report_in_group answered it: "already" (the person had reported this

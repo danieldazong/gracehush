@@ -76,7 +76,7 @@ export function SupabaseAuthBridge() {
     // Prompt 55: whether Friends is open and the account is in it, once a session, so the token follows that too; and a tapped
     // notification of Friends reads them again.
     void refreshFriendStatus(true);
-    setFriendTapRefresh(() => void refreshFriends(true));
+    setFriendTapRefresh(() => refreshFriends(true));
     // Each reflection made on this phone starts with Gentle Piano at 100% under its devotional (2026-11-20).
     startNewReflectionAmbient();
     // Realtime follows this account's entries while the app is in front (step 33): it waits for its own conditions.

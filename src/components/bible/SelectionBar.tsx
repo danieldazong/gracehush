@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, Vi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FadeIn } from "@/components/FadeIn";
+import { ShareWithFriendsDialog } from "@/components/friends/ShareWithFriendsDialog";
 import { Icon } from "@/components/Icon";
 import { ShareSheet } from "@/components/ShareSheet";
 import { Toast } from "@/components/Toast";
@@ -13,15 +14,18 @@ import { copy } from "@/constants/copy";
 import { penIcon } from "@/constants/icons";
 import { playerScenes } from "@/constants/images";
 import { colors, layout, markClasses, radii, shadows } from "@/constants/theme";
+import type { VersePlace } from "@/constants/verseOfDay";
 import { highlightVerses, saveVerses } from "@/data/marksRepository";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { useAskScholar } from "@/hooks/useAskScholar";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
+import { useToast, type SayToast } from "@/hooks/useToast";
 import type { SelectedPassage, VerseSelection } from "@/hooks/useVerseSelection";
 import { useVerseShare } from "@/hooks/useVerseShare";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { copyText } from "@/services/clipboard";
 import { openSystemShare } from "@/services/externalLinks";
+import { selectInFriends, useFriendStore } from "@/store/friendStore";
 import type { MarkColor } from "@/types";
 import { bookIndex, passageReference } from "@/utils/bible";
 import { quoteVerse } from "@/utils/format";
@@ -35,10 +39,10 @@ const icons = {
   saved: { android: "bookmark_added", ios: "bookmark.fill" },
   scholar: { android: "forum", ios: "bubble.left.and.bubble.right" },
   share: { android: "share", ios: "square.and.arrow.up" },
+  friends: { android: "group", ios: "person.2" },
   copy: { android: "content_copy", ios: "doc.on.doc" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 
-const TOAST_MS = 2500;
 const CELL_MIN = 48;
 const LABEL_MAX_SCALE = 1.3;
 
@@ -59,25 +63,16 @@ type Action = {
 
 // What can be done with the selected verses (prompt 52), at the foot of the chapter reader and of a reading plan's day: a white bar
 // over the page, with no scrim, so reading goes on above it. The reference, four colors, and the actions, all in sight. The
-// screen adds this one element; the bar owns its toast and its share panel. An action ends the selection once it is done.
+// screen adds this one element; the bar owns its toast, its share panel and (prompt 57) the question before a verse is shared with friends.
+// An action ends the selection once it is done.
 export function SelectionBar({ selection }: { selection: VerseSelection }) {
   const { passage, clear, barHeight } = selection;
   const insets = useSafeAreaInsets();
   const share = useVerseShare();
-  // The words stay while the toast fades.
-  const [notice, setNotice] = useState<{ message: string; tone: "done" | "note"; visible: boolean }>({
-    message: "",
-    tone: "done",
-    visible: false,
-  });
-  useEffect(() => {
-    if (!notice.visible) return undefined;
-    const timer = setTimeout(() => setNotice((shown) => ({ ...shown, visible: false })), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [notice]);
+  const { toast, say } = useToast();
+  // The verses about to be shared with friends, while the question is open.
+  const [sharing, setSharing] = useState<VersePlace | null>(null);
   useAnnounce(passage === null ? null : words.a11y.selected(referenceOf(passage)));
-
-  const say = (message: string, tone: "done" | "note" = "done") => setNotice({ message, tone, visible: true });
 
   return (
     <>
@@ -85,16 +80,27 @@ export function SelectionBar({ selection }: { selection: VerseSelection }) {
         <View style={styles.foot} onLayout={(event) => selection.onBarHeight(event.nativeEvent.layout.height)}>
           <FadeIn rise={12}>
             <View style={[styles.bar, shadows.sheet]}>
-              <Bar passage={passage} share={share} onDone={clear} onSay={say} bottomInset={insets.bottom} />
+              <Bar
+                passage={passage}
+                share={share}
+                onFriends={() => setSharing(passage.place)}
+                onDone={clear}
+                onSay={say}
+                bottomInset={insets.bottom}
+              />
             </View>
           </FadeIn>
         </View>
       ) : null}
-      <Toast
-        message={notice.message}
-        visible={notice.visible}
-        tone={notice.tone}
-        bottom={(passage === null ? insets.bottom : barHeight) + 12}
+      <Toast {...toast} bottom={(passage === null ? insets.bottom : barHeight) + 12} />
+      <ShareWithFriendsDialog
+        what={sharing === null ? null : { kind: "verse", place: sharing }}
+        onSay={say}
+        onClose={(shared) => {
+          setSharing(null);
+          // "Not now", and what could not be sent, keep the selection.
+          if (shared) clear();
+        }}
       />
       <ShareSheet
         text={share.panel.text}
@@ -113,18 +119,20 @@ const referenceOf = ({ place }: SelectedPassage): string => passageReference(pla
 type BarProps = {
   passage: SelectedPassage;
   share: ReturnType<typeof useVerseShare>;
+  onFriends: () => void;
   // The action is done: the selection ends.
   onDone: () => void;
-  onSay: (message: string, tone?: "done" | "note") => void;
+  onSay: SayToast;
   bottomInset: number;
 };
 
-function Bar({ passage, share, onDone, onSay, bottomInset }: BarProps) {
+function Bar({ passage, share, onFriends, onDone, onSay, bottomInset }: BarProps) {
   const { place, text, translation } = passage;
   const reference = referenceOf(passage);
   const navigation = useNavigation<RootStackScreenProps<"BibleChapter">["navigation"]>();
   const { width, fontScale } = useWindowDimensions();
   const mark = passageMark(useChapterMarks(place.book, place.chapter), place);
+  const inFriends = useFriendStore(selectInFriends);
   const scholar = useAskScholar();
   const { refresh } = scholar;
   useEffect(() => refresh(), [refresh]);
@@ -192,6 +200,17 @@ function Bar({ passage, share, onDone, onSay, bottomInset }: BarProps) {
       busy: share.preparing,
       onPress: () => void sharePassage(),
     },
+    ...(inFriends
+      ? [
+          {
+            key: "friends",
+            icon: icons.friends,
+            label: copy.friends.feed.cell,
+            spoken: copy.friends.feed.share,
+            onPress: onFriends,
+          },
+        ]
+      : []),
     { key: "copy", icon: icons.copy, label: words.copy, spoken: words.copy, onPress: () => void copyPassage() },
   ];
 

@@ -1360,31 +1360,46 @@ async function pushChecks() {
     stop();
   });
 
-  await test("friend tap (prompts 55 and 56): each of the five notifications opens the Bible tab on “Friends” in place of whatever is in front, and has the friends read again at once; it waits for the session and the signed-in screens, and names nobody", async () => {
+  await test("friend tap (prompts 55 to 57): each of the five notifications opens the Bible tab on “Friends” in place of whatever is in front, has the friends read again at once and, once they have been read, the view go to the part it is about; it waits for the session and the signed-in screens, and names nobody", async () => {
     const { w, friends } = pushWorld();
     const routing = w.routing();
-    const kinds = ["friend_request", "friend_accepted", "prayer_request", "prayer_prayed", "prayer_answered"];
-    for (const kind of kinds) assert.equal(routing.isFriendTap({ kind }), true, kind);
+    const parts = { friend_request: "requests", friend_accepted: "friends", prayer_request: "asked", prayer_prayed: "mine", prayer_answered: "asked" };
+    for (const [kind, part] of Object.entries(parts)) assert.equal(routing.readFriendTap({ kind }), part, kind);
     for (const other of [null, "friend_request", {}, { kind: "friend" }, { kind: "prayer" }, { kind: "group_request", groupId: "g-one" }]) {
-      assert.equal(routing.isFriendTap(other), false, JSON.stringify(other));
+      assert.equal(routing.readFriendTap(other), null, JSON.stringify(other));
     }
     let reads = 0;
+    // A read that answers when the check says so.
+    let answer = () => undefined;
+    const refresh = () => {
+      reads += 1;
+      return new Promise((resolve) => (answer = resolve));
+    };
+    const part = () => friends().getState().part;
     w.notifications.coldTap("push-1", { kind: "friend_request" });
     const stopRouting = routing.startNotificationRouting();
-    routing.setFriendTapRefresh(() => void (reads += 1));
+    routing.setFriendTapRefresh(refresh);
     await W.settle();
     assert.deepEqual([w.navigation.navigations, reads], [[], 0], "the signed-in screens are not up");
     w.navigation.signedIn();
     routing.setFriendTapRefresh(null);
     routing.openPendingTap();
     assert.deepEqual(w.navigation.navigations, [], "no session");
-    routing.setFriendTapRefresh(() => void (reads += 1));
+    routing.setFriendTapRefresh(refresh);
     const bible = { name: "MainTabs", params: { screen: "Bible" }, options: { pop: true } };
     assert.deepEqual([w.navigation.navigations, reads, friends().getState().chip], [[bible], 1, "friends"]);
+    await W.settle();
+    assert.equal(part(), null, "the friends have not been read yet");
+    answer();
+    await W.settle();
+    assert.equal(part(), "requests");
     friends().getState().setChip("forYou");
     w.notifications.tap("push-2", { data: { kind: "friend_accepted" } });
     await W.settle();
     assert.deepEqual([w.navigation.navigations, reads, friends().getState().chip], [[bible, bible], 2, "friends"]);
+    answer();
+    await W.settle();
+    assert.equal(part(), "friends");
     w.notifications.tap("push-3", { data: { kind: "prayer_answered" } });
     await W.settle();
     assert.deepEqual([w.navigation.navigations.length, reads], [3, 3]);

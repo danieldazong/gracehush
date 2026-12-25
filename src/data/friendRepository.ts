@@ -19,7 +19,8 @@ import type {
   GroupReportReason,
 } from "@/types";
 
-// Friends on the phone (prompt 55). Everything is asked of the friends function and nothing is read from its tables, which are
+// Friends on the phone (prompt 55; what they ask prayer for is data/friendPrayerRepository.ts, and what they share, with the bell,
+// data/friendFeedRepository.ts). Everything is asked of the friends function and nothing is read from its tables, which are
 // closed to the app. The names and the pictures it answers are other people's: they are held in memory for this sign-in alone and
 // never written to the phone, as a group's members are not. What the phone keeps is two flags (store/friendStore.ts). Everything
 // needs the internet; offline, what this session loaded still shows. On the mock data source nothing is asked and Friends stays
@@ -146,10 +147,15 @@ function lay(home: FriendsHomeResponse): void {
   show({ home, problem: null });
 }
 
-// A change this phone made, shown at once and then read again from the server.
-export function changed(change: (home: FriendsHomeResponse) => FriendsHomeResponse): void {
+// A change shown at once, before the server has answered.
+export function showChange(change: (home: FriendsHomeResponse) => FriendsHomeResponse): void {
   const { home } = readFriends();
   if (home !== null) lay(change(home));
+}
+
+// A change this phone made, shown at once and then read again from the server.
+export function changed(change: (home: FriendsHomeResponse) => FriendsHomeResponse): void {
+  showChange(change);
   void refreshFriends(true);
 }
 

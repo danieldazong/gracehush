@@ -1013,6 +1013,11 @@ export interface RegisterPushError {
 // made on the phone, so one sent twice is shared once. The words, and the line of an `answer-request`, are screened and checked as a
 // group's post is, and answer as `set-profile` does. LINK: they hold a web address. RATE_LIMITED: too many in a day. NOT_FOUND: nobody
 // left to share with, or a request that is gone, ended or answered. `pray`: once for each of the person's own days (`today`).
+// What friends share (prompt 57): `share` shows every friend a place in the Bible or a plan of the catalog, never words: a body that holds
+// anything else is INVALID_REQUEST, as is a place or a plan there is not. NOT_FOUND: the person has no friend. The same one again is the
+// same share, and only the last three stay. `remove-share` takes the person's own back, still there or not. `heart` gives a friend's a
+// heart or takes it back; NOT_FOUND: it is gone. Nobody is notified of either. `see-inbox`: the bell was opened, and `at` is the time of
+// the newest line it showed, which only ever moves forward.
 export type FriendPreviewState = "self" | "friends" | "waiting" | "none";
 export type FriendReportReason = "unkind" | "inappropriate" | "spam";
 export type FriendsRequest =
@@ -1034,7 +1039,12 @@ export type FriendsRequest =
   | { action: "pray"; requestId: string; today: string }
   | { action: "answer-request"; requestId: string; line?: string }
   | { action: "remove-request"; requestId: string }
-  | { action: "report-request"; requestId: string; reason: GroupReportReason };
+  | { action: "report-request"; requestId: string; reason: GroupReportReason }
+  | { action: "share"; verse: SharedVerse }
+  | { action: "share"; planId: string }
+  | { action: "remove-share"; shareId: string }
+  | { action: "heart"; shareId: string; on: boolean }
+  | { action: "see-inbox"; at: string };
 export interface FriendsStatusResponse {
   enabled: boolean;
   joined: boolean;
@@ -1080,8 +1090,38 @@ export interface OwnPrayerRequest {
   answeredAt: string | null;
   answerLine: string | null;
 }
+// A place in the Bible: a book by its three letters, a chapter, and one verse or several in a row.
+export interface SharedVerse {
+  book: string;
+  chapter: number;
+  first: number;
+  last: number;
+}
+// What someone shared with their friends: a place or a plan (the other is null), and when. `hearted`: whether this person put a heart on
+// a friend's. `hearts`: the friends who put one on the person's own, the latest first; null on a friend's, because nobody else is told.
+// `referenceOnly`: a place whose words are not shown outside its chapter.
+export interface FriendShare {
+  shareId: string;
+  userId: string;
+  verse: SharedVerse | null;
+  planId: string | null;
+  sharedAt: string;
+  hearted: boolean;
+  hearts: string[] | null;
+  referenceOnly: boolean;
+}
+// One line of the bell: what a friend did for this person, and when last. `request`: asked to be friends. `friend`: said yes. `asked`: asked
+// for prayer. `prayed`: prayed for this person's request. `answered`: marked one this person prayed for as answered. `hearted`: put a
+// heart on what this person shared.
+export type InboxKind = "request" | "friend" | "asked" | "prayed" | "answered" | "hearted";
+export interface InboxItem {
+  kind: InboxKind;
+  userId: string;
+  at: string;
+}
 // home: `me` is null for a person who is not in Friends; `requests` the oldest 50 that wait; `asked` the ids of the people asked;
-// `prayers` the prayer requests, each list newest first and 50 at most.
+// `prayers` the prayer requests, each list newest first and 50 at most; `shares` what friends shared in the last 30 days and the person's own,
+// newest first; `inbox` the bell, newest first, with the time of the newest line the person has seen (null for someone not in Friends).
 export interface FriendsHomeResponse {
   me: FriendProfile | null;
   friends: Friend[];
@@ -1089,6 +1129,8 @@ export interface FriendsHomeResponse {
   waiting: number;
   asked: string[];
   prayers: { asked: FriendPrayer[]; mine: OwnPrayerRequest[] };
+  shares: FriendShare[];
+  inbox: { seenAt: string | null; items: InboxItem[] };
 }
 export interface FriendPreviewResponse {
   displayName: string;

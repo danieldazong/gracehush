@@ -134,6 +134,13 @@
 -- worry hides nothing and counts for nothing, for or against anyone; two reports take a request away from everyone and are one action,
 -- the same two never bar and two others do; a report about a request is no voice about the person, and outlives the request; and
 -- everything goes with Friends and with the account. Run it after that migration.
+--
+-- 2026-12-25 (prompt 57, supabase/migrations/20261225180000_friend_shares.sql): checks 230 to 241 prove what friends share, and the bell:
+-- the two tables and their functions are the server's alone; a verse or a plan goes to every friend and nobody else, as a place and never
+-- as words; the same one again is the same share, back on top; three at a time, each for 30 days; a heart is the friend's own to give and
+-- take back, and only the person who shared sees whose it is; a friend sees the newest 20 of their friends' and always their own; all of it
+-- ends with the friendship; the bell has one line for each friend and kind, read from what is there, and goes when its cause goes; and
+-- everything goes with Friends and with the account. Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -559,6 +566,34 @@ declare
   answered_now constant text := $q$update public.prayer_requests set answered_at = now(), answer_line = 'I got the job.'
     where id = '9d000000-0000-4000-8000-000000000001'$q$;
   prayed_before constant text := $q$update public.prayer_responses set prayed_at = prayed_at - interval '2 hours'$q$;
+  -- Prompt 57: what friends share, among a and a's friends b, c, d and e (Z is nobody's friend, f is not in Friends). The calls (with
+  -- format): share_verse (who, the first and the last verse, in John 3), share_plan (who, a plan), heart_on (who, which share of a's by its
+  -- first verse or plan, true or false). feed_of (with format: who) lists what that person sees, the newest first: "a 16", "a 16-17" or
+  -- "a traditional-order", " +" when they put a heart on it, and on their own who did: "(cb)", "()" for nobody. inbox_of (with format: who)
+  -- lists the bell: "b:hearted". shares_left counts the shares and the hearts; shares_ago puts every share so far back in time.
+  share_verse constant text := $q$select public.share_with_friends(%L, 'JHN', 3, %s, %s, null)$q$;
+  share_plan constant text := $q$select public.share_with_friends(%L, null, null, null, null, %L)$q$;
+  heart_on constant text := $q$select public.heart_share(%L, (select id from public.friend_shares
+    where user_id = 'selftest_a' and coalesce(plan_id, first_verse::text) = %L), %L)$q$;
+  feed_of constant text := $q$select coalesce(string_agg(substr(x.s ->> 'userId', 10) || ' ' || coalesce(x.s ->> 'planId',
+        (x.s ->> 'first') || case when x.s ->> 'last' = x.s ->> 'first' then '' else '-' || (x.s ->> 'last') end)
+      || case when (x.s ->> 'hearted')::boolean then ' +' else '' end
+      || case when jsonb_typeof(x.s -> 'hearts') = 'array' then ' (' || coalesce((select string_agg(substr(h.f, 10), '' order by h.n)
+            from jsonb_array_elements_text(x.s -> 'hearts') with ordinality h(f, n)), '') || ')' else '' end, ', ' order by x.n), 'none')
+    from jsonb_array_elements(public.friend_feed(%L)) with ordinality x(s, n)$q$;
+  inbox_of constant text := $q$select coalesce(string_agg(substr(x.i ->> 'userId', 10) || ':' || (x.i ->> 'kind'), ', ' order by x.n), 'none')
+    from jsonb_array_elements(public.friend_inbox(%L) -> 'items') with ordinality x(i, n)$q$;
+  shares_left constant text := $q$select (select count(*) from public.friend_shares where user_id like 'selftest\_%') || ','
+    || (select count(*) from public.friend_share_hearts where user_id like 'selftest\_%')$q$;
+  shares_ago constant text := $q$update public.friend_shares set created_at = created_at - interval '%s' where user_id like 'selftest\_%%'$q$;
+  a_shared constant text[] := array[friends_setup, friends_of_a, format(share_verse, 'selftest_a', 16, 16)];
+  -- b's one, then a's three with b's heart on the first, an hour apart.
+  a_shared_three constant text[] := array[friends_setup, friends_of_a, format(share_verse, 'selftest_b', 1, 1), format(shares_ago, '1 hour'),
+    format(share_verse, 'selftest_a', 16, 16), format(heart_on, 'selftest_b', '16', true), format(shares_ago, '1 hour'),
+    format(share_verse, 'selftest_a', 17, 17), format(shares_ago, '1 hour'), format(share_verse, 'selftest_a', 18, 18), format(shares_ago, '1 hour')];
+  -- The friendships of a began long ago, so none of them is news in the bell.
+  long_friends constant text := $q$update public.friendships set created_at = now() - interval '40 days' where user_low = 'selftest_a'$q$;
+  unfriend_b constant text := $q$delete from public.friendships where user_high = 'selftest_b'$q$;
   marks_seen constant text := $q$select coalesce(string_agg(concat_ws(' ', user_id, book, chapter || ':' || verse,
       coalesce(color, '-'), coalesce(to_char(saved_at at time zone 'UTC', 'HH24:MI'), '-')), ', ' order by user_id), 'none')
     from public.bible_marks where user_id like 'selftest\_%'$q$;
@@ -5064,6 +5099,210 @@ begin
         (reporter_id, reported_user_id, request_id, reason, resolution) values
           ('selftest_b', 'selftest_a', '9d000000-0000-4000-8000-000000000001', 'worried', 'noted'), ('selftest_b', 'selftest_a', '9d000000-0000-4000-8000-000000000002', 'spam', 'removed'),
           ('selftest_b', 'selftest_a', null, 'spam', 'noted')$q$) = 'ok:3');
+
+  -- Prompt 57.
+  all_ok := true;
+  foreach stmt in array array['friend_shares', 'friend_share_hearts'] loop
+    all_ok := all_ok
+      and pg_temp.try_as('authenticated', claims_a, null, format('select * from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('anon', no_claims, null, format('select * from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('authenticated', claims_a, null, format('delete from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('service_role', no_claims, null, format('select * from public.%I', stmt)) like 'ok:%'
+      and (select relrowsecurity from pg_class where oid = ('public.' || stmt)::regclass);
+  end loop;
+  insert into rls_results values (230, 'what friends share is the server''s alone: row level security on, no policy, and neither the app nor a visitor touches a table or runs a function',
+    all_ok
+    and pg_temp.value_as('authenticated', claims_a, array[friends_setup, friends_of_a], format(share_verse, 'selftest_a', 16, 16)) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, a_shared, format(feed_of, 'selftest_a')) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, a_shared, format(inbox_of, 'selftest_a')) = '42501'
+    and pg_temp.value_as('anon', no_claims, a_shared, format(feed_of, 'selftest_b')) = '42501'
+    and not exists (select 1 from pg_policies where schemaname = 'public' and tablename in ('friend_shares', 'friend_share_hearts'))
+    and not exists (select 1 from pg_class c cross join lateral aclexplode(c.relacl) x
+                     where c.oid in ('public.friend_shares'::regclass, 'public.friend_share_hearts'::regclass)
+                       and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+    and (select count(*) = 4
+                and bool_and(has_function_privilege('service_role', p.oid, 'execute')
+                             and not has_function_privilege('authenticated', p.oid, 'execute')
+                             and not has_function_privilege('anon', p.oid, 'execute'))
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('share_with_friends', 'heart_share', 'friend_feed', 'friend_inbox')));
+
+  -- The only columns that hold text are whose it is, a book's three letters and a plan's id.
+  insert into rls_results values (231, 'a verse or a plan is shared with every friend and nobody else, as a place and never as words, and someone without a friend shares with nobody',
+    pg_temp.call_then(array[friends_setup, friends_of_a], format(share_verse, 'selftest_a', 16, 17), format(feed_of, 'selftest_b')) = 'shared|a 16-17'
+    and pg_temp.call_then(a_shared, 'select 1::text', format(feed_of, 'selftest_e')) = '1|a 16'
+    and pg_temp.call_then(a_shared, 'select 1::text', format(feed_of, 'selftest_Z')) = '1|none'
+    and pg_temp.call_then(a_shared, 'select 1::text', format(feed_of, 'selftest_a')) = '1|a 16 ()'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_plan, 'selftest_a', 'traditional-order'),
+      format(feed_of, 'selftest_b')) = 'shared|a traditional-order'
+    and pg_temp.call_then(a_shared, 'select 1::text', $q$select string_agg(k, ' ' order by k collate "C")
+        from jsonb_object_keys(public.friend_feed('selftest_b') -> 0) k$q$)
+      = '1|book chapter first hearted hearts last planId shareId sharedAt userId'
+    and (select string_agg(column_name, ' ' order by column_name) from information_schema.columns
+          where table_schema = 'public' and table_name = 'friend_shares' and data_type in ('text', 'character varying', 'jsonb', 'json'))
+      = 'book plan_id user_id'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_verse, 'selftest_Z', 16, 16), shares_left) = 'nobody|0,0'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_verse, 'selftest_f', 16, 16), shares_left) = 'nobody|0,0'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_verse, null, 16, 16), shares_left) = '22023'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_plan, 'selftest_a', null), shares_left) = '22023'
+    and pg_temp.call_then(array[friends_setup, friends_of_a],
+      $q$select public.share_with_friends('selftest_a', 'JHN', 3, 16, 16, 'traditional-order')$q$, shares_left) = '22023'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_plan, 'selftest_a', 'no-such-plan'), shares_left) = '23503');
+
+  insert into rls_results values (232, 'the same verse or plan again is the same share, back on top with its hearts; once its 30 days are over it is a new one',
+    pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(shares_ago, '5 days')
+        || format(share_plan, 'selftest_a', 'traditional-order') || format(shares_ago, '1 hour'),
+      format(share_verse, 'selftest_a', 16, 16), format(feed_of, 'selftest_a')) = 'shared|a 16 (b), a traditional-order ()'
+    and pg_temp.call_then(a_shared || format(share_plan, 'selftest_a', 'traditional-order') || format(shares_ago, '1 hour'),
+      format(share_plan, 'selftest_a', 'traditional-order'), format(feed_of, 'selftest_b')) = 'shared|a traditional-order, a 16'
+    and pg_temp.call_then(a_shared || format(shares_ago, '1 hour'), format(share_verse, 'selftest_a', 16, 17), format(feed_of, 'selftest_b'))
+      = 'shared|a 16-17, a 16'
+    and pg_temp.call_then(a_shared || format(shares_ago, '1 hour'), format(share_verse, 'selftest_b', 16, 16), shares_left) = 'shared|2,0'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(shares_ago, '30 days'),
+      format(share_verse, 'selftest_a', 16, 16), format(feed_of, 'selftest_a')) = 'shared|a 16 ()');
+
+  insert into rls_results values (233, 'three at a time: a fourth takes the oldest''s place, its hearts go with it, and another person''s stay',
+    pg_temp.call_then(a_shared_three, 'select 1::text', format(feed_of, 'selftest_a')) = '1|a 18 (), a 17 (), a 16 (b), b 1'
+    and pg_temp.call_then(a_shared_three, format(share_plan, 'selftest_a', 'traditional-order'), format(feed_of, 'selftest_a'))
+      = 'shared|a traditional-order (), a 18 (), a 17 (), b 1'
+    and pg_temp.call_then(a_shared_three, format(share_plan, 'selftest_a', 'traditional-order'), shares_left) = 'shared|4,0');
+
+  insert into rls_results values (234, 'friends see a share for 30 days, and so does the person who shared it; then nobody gives it a heart, and it goes with the next one',
+    pg_temp.call_then(a_shared || format(shares_ago, '29 days 23 hours 59 minutes'), format(heart_on, 'selftest_b', '16', true),
+      format(feed_of, 'selftest_b')) = 'ok|a 16 +'
+    and pg_temp.call_then(a_shared || format(shares_ago, '30 days'), format(heart_on, 'selftest_b', '16', true),
+      format(feed_of, 'selftest_b')) = 'invalid|none'
+    and pg_temp.call_then(a_shared || format(shares_ago, '30 days'), 'select 1::text', format(feed_of, 'selftest_a')) = '1|none'
+    and pg_temp.call_then(a_shared || format(shares_ago, '30 days'), format(share_verse, 'selftest_a', 17, 17), shares_left) = 'shared|1,0');
+
+  -- b's and c's hearts: a reads whose, the latest first; b their own alone, d none, and neither of them how many there are.
+  insert into rls_results values (235, 'a heart is given once and taken back by a friend, never on one''s own or a stranger''s, and only the person who shared sees whose it is',
+    pg_temp.call_then(a_shared, format(heart_on, 'selftest_b', '16', true), format(feed_of, 'selftest_b')) = 'ok|a 16 +'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true), format(heart_on, 'selftest_b', '16', true), shares_left) = 'ok|1,1'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(heart_on, 'selftest_c', '16', true),
+      format(heart_on, 'selftest_b', '16', false), format(feed_of, 'selftest_a')) = 'ok|a 16 (c)'
+    and pg_temp.call_then(a_shared, format(heart_on, 'selftest_b', '16', false), shares_left) = 'ok|1,0'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true)
+        || $q$update public.friend_share_hearts set created_at = created_at - interval '1 hour'$q$::text || format(heart_on, 'selftest_c', '16', true),
+      'select 1::text', format(feed_of, 'selftest_a')) = '1|a 16 (cb)'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(heart_on, 'selftest_c', '16', true),
+      'select 1::text', format(feed_of, 'selftest_d')) = '1|a 16'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(heart_on, 'selftest_c', '16', true),
+      'select 1::text', $q$select (public.friend_feed('selftest_b')::text ~ 'selftest_[bc]')::text || ' ' || (public.friend_feed('selftest_b') -> 0 ->> 'hearts' is null)$q$)
+      = '1|false true'
+    and pg_temp.call_then(a_shared, format(heart_on, 'selftest_a', '16', true), shares_left) = 'invalid|1,0'
+    and pg_temp.call_then(a_shared, format(heart_on, 'selftest_Z', '16', true), shares_left) = 'invalid|1,0'
+    and pg_temp.call_then(a_shared, $q$select public.heart_share('selftest_b', '9d000000-0000-4000-8000-000000000099', true)$q$, shares_left) = 'invalid|1,0'
+    and pg_temp.call_then(a_shared, format(heart_on, 'selftest_b', 'none', true), shares_left) = '22023'
+    and pg_temp.call_then(a_shared, format(heart_on, 'selftest_b', '16', null), shares_left) = '22023');
+
+  insert into rls_results values (236, 'what is shared ends with the friendship, on both sides at once, and so do the hearts',
+    pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(share_verse, 'selftest_b', 1, 1), unfriend_b || $q$ returning 'x'$q$,
+      format(feed_of, 'selftest_b')) = 'x|b 1 ()'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(share_verse, 'selftest_b', 1, 1), unfriend_b || $q$ returning 'x'$q$,
+      format(feed_of, 'selftest_a')) = 'x|a 16 ()'
+    and pg_temp.call_then(a_shared || unfriend_b, format(heart_on, 'selftest_b', '16', true), shares_left) = 'invalid|1,0'
+    and pg_temp.call_then(a_shared || block_b_a, 'select 1::text', format(feed_of, 'selftest_b')) = '1|none'
+    and pg_temp.call_then(a_shared || block_b_a, 'select 1::text', format(feed_of, 'selftest_c')) = '1|a 16');
+
+  -- Seven friends with three each, a minute apart, and a's own from the day before: the newest 20 of theirs, then a's.
+  insert into rls_results values (237, 'a person sees the newest 20 of their friends'' and always their own, though it is older',
+    pg_temp.call_then(array[friends_setup, format(a_has_many, 7), format(share_verse, 'selftest_a', 16, 16), format(shares_ago, '1 day'),
+        $q$insert into public.friend_shares (user_id, book, chapter, first_verse, last_verse, created_at)
+             select 'selftest_m' || (n % 7 + 1), 'PSA', 119, n, n, now() - n * interval '1 minute' from generate_series(1, 21) n$q$],
+      'select 1::text', $q$select concat_ws(' ', jsonb_array_length(f), f -> 0 ->> 'first', f -> 19 ->> 'first', f -> 20 ->> 'userId')
+        from (select public.friend_feed('selftest_a') as f) s$q$) = '1|21 1 20 selftest_a');
+
+  -- a's four friends had asked a, so the yes is news to them alone. What friends did, one kind after the other, and what ends each line.
+  insert into rls_results values (238, 'the bell says what friends did, to the person it is about alone: a request, a yes, prayer asked, given and answered, and a heart; and a line goes with its cause',
+    pg_temp.call_then(array[friends_setup, friends_of_a], 'select 1::text', format(inbox_of, 'selftest_b')) = '1|a:friend'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], 'select 1::text', format(inbox_of, 'selftest_a')) = '1|none'
+    and pg_temp.call_then(array[friends_setup], format(ask_code, 'selftest_Z', 'FRNDAAA2'), format(inbox_of, 'selftest_a')) = 'asked|Z:request'
+    and pg_temp.call_then(array[friends_setup], format(ask_code, 'selftest_Z', 'FRNDAAA2'), format(inbox_of, 'selftest_Z')) = 'asked|none'
+    and pg_temp.call_then(array[friends_setup, format(ask_code, 'selftest_Z', 'FRNDAAA2')], format(answer_friend, 'selftest_a', 'selftest_Z', false),
+      format(inbox_of, 'selftest_a')) = 'passed|none'
+    and pg_temp.call_then(array[friends_setup, format(ask_code, 'selftest_Z', 'FRNDAAA2')], format(answer_friend, 'selftest_a', 'selftest_Z', true),
+      format(inbox_of, 'selftest_Z')) = 'made|a:friend'
+    and pg_temp.call_then(a_asked || long_friends, 'select 1::text', format(inbox_of, 'selftest_b')) = '1|a:asked'
+    and pg_temp.call_then(a_asked || long_friends || format(share_prayer, 'selftest_a', 2, null), 'select 1::text', format(inbox_of, 'selftest_b')) = '1|a:asked'
+    and pg_temp.call_then(a_asked || long_friends, $q$delete from public.prayer_requests where user_id = 'selftest_a' returning 'x'$q$,
+      format(inbox_of, 'selftest_b')) = 'x|none'
+    and pg_temp.call_then(a_asked || long_friends || format(report_prayer, 'selftest_b', 1, 'spam'), 'select 1::text', format(inbox_of, 'selftest_b')) = '1|none'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-24') || format(pray, 'selftest_b', 1, '2026-12-25'), 'select 1::text',
+      format(inbox_of, 'selftest_a')) = '1|b:prayed'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-25') || $q$update public.prayer_requests set hidden_at = now()$q$::text,
+      'select 1::text', format(inbox_of, 'selftest_a')) = '1|none'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-25') || answered_now, 'select 1::text',
+      format(inbox_of, 'selftest_b')) = '1|a:answered'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-25') || answered_now, 'select 1::text',
+      format(inbox_of, 'selftest_c')) = '1|none'
+    and pg_temp.call_then(a_shared || long_friends, format(heart_on, 'selftest_b', '16', true), format(inbox_of, 'selftest_a')) = 'ok|b:hearted'
+    and pg_temp.call_then(a_shared || long_friends || format(heart_on, 'selftest_b', '16', true), 'select 1::text', format(inbox_of, 'selftest_c')) = '1|none'
+    and pg_temp.call_then(a_shared || long_friends || format(heart_on, 'selftest_b', '16', true), format(heart_on, 'selftest_b', '16', false),
+      format(inbox_of, 'selftest_a')) = 'ok|none'
+    and pg_temp.call_then(a_shared || long_friends || format(heart_on, 'selftest_b', '16', true), $q$delete from public.friend_shares
+        where user_id = 'selftest_a' returning 'x'$q$, format(inbox_of, 'selftest_a')) = 'x|none'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-25') || format(share_verse, 'selftest_a', 16, 16)
+        || format(heart_on, 'selftest_b', '16', true), unfriend_b || $q$ returning 'x'$q$, format(inbox_of, 'selftest_a')) = 'x|none'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-25') || format(share_verse, 'selftest_a', 16, 16)
+        || format(heart_on, 'selftest_b', '16', true), unfriend_b || $q$ returning 'x'$q$, format(inbox_of, 'selftest_b')) = 'x|none'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-25') || answered_now, unfriend_b || $q$ returning 'x'$q$,
+      format(inbox_of, 'selftest_b')) = 'x|none');
+
+  -- A request three hours old, two prayers of b's (now and two hours ago) and a heart one hour old, on a share as old as the request.
+  insert into rls_results values (239, 'the bell has one line for each friend and kind with its latest time, the newest first, for 30 days and 50 at most, and nothing for someone who is not in Friends',
+    pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-24') || prayed_before || format(pray, 'selftest_b', 1, '2026-12-25')
+        || format(ask_code, 'selftest_Z', 'FRNDAAA2') || $q$update public.friend_requests set created_at = now() - interval '3 hours'$q$::text
+        || format(share_verse, 'selftest_a', 16, 16) || format(heart_on, 'selftest_c', '16', true) || format(shares_ago, '3 hours')
+        || $q$update public.friend_share_hearts set created_at = now() - interval '1 hour'$q$::text,
+      'select 1::text', format(inbox_of, 'selftest_a')) = '1|b:prayed, c:hearted, Z:request'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-24') || prayed_before || format(pray, 'selftest_b', 1, '2026-12-25'),
+      'select 1::text', $q$select ((public.friend_inbox('selftest_a') -> 'items' -> 0 ->> 'at')::timestamptz = now())::text$q$) = '1|true'
+    and pg_temp.call_then(a_asked || long_friends || format(pray, 'selftest_b', 1, '2026-12-25') || format(share_verse, 'selftest_a', 16, 16)
+        || format(heart_on, 'selftest_c', '16', true) || format(ask_code, 'selftest_Z', 'FRNDAAA2')
+        || $q$update public.prayer_responses set prayed_at = now() - interval '30 days'$q$::text
+        || $q$update public.friend_share_hearts set created_at = now() - interval '30 days'$q$::text
+        || $q$update public.friend_requests set created_at = now() - interval '30 days'$q$::text,
+      'select 1::text', format(inbox_of, 'selftest_a')) = '1|none'
+    and pg_temp.call_then(array[friends_setup, $q$insert into public.users_profile (id) select 'selftest_m' || n from generate_series(1, 51) n$q$,
+        $q$insert into public.friend_profiles (user_id, display_name, code)
+             select 'selftest_m' || n, 'M' || n, 'MANY' || translate(lpad(n::text, 4, '0'), '01', 'XY') from generate_series(1, 51) n$q$,
+        $q$insert into public.friend_requests (from_id, to_id, created_at)
+             select 'selftest_m' || n, 'selftest_a', now() - n * interval '1 minute' from generate_series(1, 51) n$q$],
+      'select 1::text', $q$select concat_ws(' ', jsonb_array_length(i), i -> 0 ->> 'userId', i -> 49 ->> 'userId')
+        from (select public.friend_inbox('selftest_a') -> 'items' as i) s$q$) = '1|50 selftest_m1 selftest_m50'
+    and pg_temp.call_then(array[friends_setup], 'select 1::text', $q$select ((public.friend_inbox('selftest_a') ->> 'seenAt')::timestamptz = now())::text$q$) = '1|true'
+    and pg_temp.call_then(array[friends_setup, $q$insert into public.friend_requests (from_id, to_id) values ('selftest_a', 'selftest_f')$q$],
+      'select 1::text', $q$select public.friend_inbox('selftest_f')::text$q$) = '1|{"items": [], "seenAt": null}');
+
+  insert into rls_results values (240, 'everything goes with Friends and with the account: a person''s shares with their hearts, and the hearts of a friend who goes',
+    pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true), $q$delete from public.friend_profiles
+        where user_id = 'selftest_a' returning 'x'$q$, shares_left) = 'x|0,0'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true) || format(heart_on, 'selftest_c', '16', true), $q$delete from public.friend_profiles
+        where user_id = 'selftest_b' returning 'x'$q$, shares_left) = 'x|1,1'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true), $q$delete from public.users_profile
+        where id = 'selftest_a' returning 'x'$q$, shares_left) = 'x|0,0'
+    and pg_temp.call_then(a_shared || format(heart_on, 'selftest_b', '16', true), $q$delete from public.friend_shares
+        where user_id = 'selftest_a' returning 'x'$q$, shares_left) = 'x|0,0');
+
+  -- A passage that runs backward, a verse and a chapter no book has, a book's name, a verse with a plan, half a place; then what is still right.
+  all_ok := true;
+  foreach stmt in array array[
+    $q$'JHN', 3, 9, 2, null$q$, $q$'JHN', 3, 0, 1, null$q$, $q$'JHN', 3, 176, 177, null$q$, $q$'JHN', 151, 1, 1, null$q$, $q$'JHN', 0, 1, 1, null$q$,
+    $q$'John', 3, 1, 1, null$q$, $q$'JHN', 3, 1, 2, 'traditional-order'$q$, $q$'JHN', null, 1, 1, null$q$, $q$'JHN', 3, 1, null, null$q$,
+    $q$null, 3, null, null, 'traditional-order'$q$, $q$null, null, null, null, null$q$]
+  loop
+    all_ok := all_ok and pg_temp.try_as('service_role', no_claims, friends_setup,
+      format($q$insert into public.friend_shares (user_id, book, chapter, first_verse, last_verse, plan_id) values ('selftest_a', %s)$q$, stmt)) = '23514';
+  end loop;
+  insert into rls_results values (241, 'a share is a passage that runs forward or a plan there is, never both and never neither',
+    all_ok
+    and pg_temp.try_as('service_role', no_claims, friends_setup, $q$insert into public.friend_shares
+        (user_id, book, chapter, first_verse, last_verse, plan_id) values ('selftest_a', '1CO', 13, 4, 7, null),
+          ('selftest_a', 'PSA', 150, 1, 176, null), ('selftest_a', null, null, null, null, 'traditional-order')$q$) = 'ok:3'
+    and pg_temp.try_as('service_role', no_claims, friends_setup, $q$insert into public.friend_shares (user_id, plan_id)
+        values ('selftest_a', 'no-such-plan')$q$) = '23503');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

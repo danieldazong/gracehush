@@ -167,7 +167,7 @@ Deno.test(
     seedFriend(world, BEN, { display_name: "Ben", code: "FRNDBEN2" });
     seedFriend(world, CLARA, { display_name: "Clara", code: "FRNDCCC2" });
     const older = befriend(world, BEN, ME, { created_at: daysAgo(40) });
-    const newer = befriend(world, ME, ANNA);
+    const newer = befriend(world, ME, ANNA, { created_at: daysAgo(2) });
     const waits = seedAsked(world, CLARA, ME);
     world.seedUser("user_friend_dora");
     seedAsked(world, ME, "user_friend_dora", { passed_at: world.now() });
@@ -183,6 +183,15 @@ Deno.test(
       waiting: 1,
       asked: ["user_friend_dora"],
       prayers: { asked: [], mine: [] },
+      shares: [],
+      // Anna said yes to this person's request; Ben had asked himself, so his yes is no news.
+      inbox: {
+        seenAt: world.friendProfiles[0].inbox_seen_at,
+        items: [
+          { kind: "request", userId: CLARA, at: waits.created_at },
+          { kind: "friend", userId: ANNA, at: newer.created_at },
+        ],
+      },
     });
     // Another person's code never leaves the server.
     for (const code of ["FRNDANN2", "FRNDBEN2", "FRNDCCC2"]) assert(!text.includes(code), "another person's code");
@@ -202,7 +211,7 @@ Deno.test(
     );
     assertEquals([response.status, await json(response)], [200, { ok: true }]);
     assertEquals(world.callOrder, ["screening", "kindness"]);
-    assertEquals(world.friendProfiles.map(({ created_at: _at, ...row }) => row), [{
+    assertEquals(world.friendProfiles.map(({ created_at: _at, inbox_seen_at: _seen, ...row }) => row), [{
       user_id: ME,
       display_name: "Dana R.",
       picture_url: "https://img.clerk.com/dana",

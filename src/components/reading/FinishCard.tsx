@@ -41,9 +41,12 @@ type FinishCardProps = {
   // A journey read with a group (prompt 47, Decision 21): its group's space. With it, and while groups are open, the card takes
   // the group's look.
   onOpenGroup?: (groupId: string) => void;
+  // "Share with friends" (prompt 57), under the ways on: in the Bible tab alone, for someone in Friends, and never for a plan on what a
+  // person carries (constants/readingPlans.ts, mayShareFinish).
+  onShare?: () => void;
 };
 
-type ActionsProps = Pick<FinishCardProps, "again" | "another" | "onAgain" | "onAnother"> & {
+type ActionsProps = Pick<FinishCardProps, "again" | "another" | "onAgain" | "onAnother" | "onShare"> & {
   tone: "dark" | "light";
   // The group's way on in place of the two (Decision 21): the member's next journey has already started with the group.
   group: (() => void) | null;
@@ -69,6 +72,7 @@ export function FinishCard({
   onEarlier,
   onClose,
   onOpenGroup,
+  onShare,
 }: FinishCardProps) {
   const groupsOpen = useGroupStore(selectGroupsOpen);
   const groupId = groupsOpen && onOpenGroup !== undefined ? view.journey.groupId : null;
@@ -80,7 +84,7 @@ export function FinishCard({
   const body = short ? view.name : words.body;
   const spoken = [title, short ? `${body}.` : body, groupLine, dates].filter((part): part is string => part !== null).join(" ");
   const group = groupId === null || onOpenGroup === undefined ? null : () => onOpenGroup(groupId);
-  const actions = { again, another, onAgain, onAnother, group, short };
+  const actions = { again, another, onAgain, onAnother, onShare, group, short };
   const glance = view.plan.kind === "calendar" ? journeyGlance(view.plan) : null;
   const said = { spoken, title, body, dates, groupLine };
 
@@ -179,22 +183,28 @@ function Words({ spoken, title, body, dates, groupLine }: WordsProps) {
 }
 
 // The ways on: "Begin the next journey" as the card's pill, then "Choose another plan" as a text button; with neither, the
-// three-plans line. A group journey's finish has one: "You’re already part of it." with "Open the group".
-function Actions({ again, another, onAgain, onAnother, tone, group, short }: ActionsProps) {
+// three-plans line. A group journey's finish has one: "You’re already part of it." with "Open the group". "Share with friends" follows
+// whichever there are.
+function Actions({ again, another, onAgain, onAnother, onShare, tone, group, short }: ActionsProps) {
   const dark = tone === "dark";
+  const share = onShare === undefined ? null : <TextAction label={copy.friends.feed.share} dark={dark} onPress={onShare} />;
   if (group !== null) {
     return (
       <View className={dark ? "mt-4 items-start gap-2" : "items-start gap-2"}>
         <Text className={dark ? "text-body-sm text-white/80" : "text-body-sm text-mauve"}>{words.partOf}</Text>
         <HeroPill label={words.openGroup} tone={tone} onPress={group} hint={words.openGroupHint} />
+        {share}
       </View>
     );
   }
   if (!again && !another) {
     return (
-      <Text className={dark ? "mt-4 text-body-sm text-white/80" : "text-body-sm text-mauve"}>
-        {copy.reading.home.threePlans}
-      </Text>
+      <View className={dark ? "mt-4 items-start gap-1" : "items-start gap-1"}>
+        <Text className={dark ? "text-body-sm text-white/80" : "text-body-sm text-mauve"}>
+          {copy.reading.home.threePlans}
+        </Text>
+        {share}
+      </View>
     );
   }
   return (
@@ -207,20 +217,25 @@ function Actions({ again, another, onAgain, onAnother, tone, group, short }: Act
           hint={short ? words.shortAgainHint : words.againHint}
         />
       ) : null}
-      {another ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={words.another}
-          accessibilityHint={words.anotherHint}
-          onPress={onAnother}
-          style={({ pressed }) => pressed && styles.pressed}
-        >
-          <View className="min-h-11 justify-center">
-            <Text className={dark ? "text-label-lg text-white/80" : "text-label-lg text-plum"}>{words.another}</Text>
-          </View>
-        </Pressable>
-      ) : null}
+      {another ? <TextAction label={words.another} hint={words.anotherHint} dark={dark} onPress={onAnother} /> : null}
+      {share}
     </View>
+  );
+}
+
+function TextAction({ label, hint, dark, onPress }: { label: string; hint?: string; dark: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      onPress={onPress}
+      style={({ pressed }) => pressed && styles.pressed}
+    >
+      <View className="min-h-11 justify-center">
+        <Text className={dark ? "text-label-lg text-white/80" : "text-label-lg text-plum"}>{label}</Text>
+      </View>
+    </Pressable>
   );
 }
 

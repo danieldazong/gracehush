@@ -2,11 +2,22 @@ import { useUser } from "@clerk/expo";
 import { useFocusEffect, useNavigation, useScrollToTop } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { FriendShares } from "@/components/friends/FriendShares";
 import { PersonRow } from "@/components/friends/PersonRow";
 import { PrayerRequests } from "@/components/friends/PrayerRequests";
+import type { SharedThing } from "@/components/friends/SharedCard";
 import { GroupHeavySheet } from "@/components/groups/GroupHeavySheet";
 import { GroupNameSheet } from "@/components/groups/GroupNameSheet";
 import { GroupNotifySheet } from "@/components/groups/GroupNotifySheet";
@@ -25,6 +36,7 @@ import {
 } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import { bellLines, heartShare, isNewLine, removeShare } from "@/data/friendFeedRepository";
 import { answerRequest, dropDraft, prayFor, removeRequest, reportRequest } from "@/data/friendPrayerRepository";
 import {
   addFriend,
@@ -42,21 +54,27 @@ import {
 import type { GroupOutcome } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
 import { useFriends } from "@/hooks/useFriends";
+import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { openSystemShare } from "@/services/externalLinks";
 import { allowPushNotifications } from "@/services/pushRegistration";
-import { useFriendStore } from "@/store/friendStore";
+import { useFriendStore, type FriendPart } from "@/store/friendStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { FriendPrayer, HelpKind, OwnPrayerRequest } from "@/types";
+import type { FriendPrayer, FriendShare, FriendsHomeResponse, HelpKind, OwnPrayerRequest } from "@/types";
+import { passageReference } from "@/utils/bible";
 import { formatMonthYear } from "@/utils/format";
 import { friendLink } from "@/utils/groupCode";
 import type { PrayerMenuItem } from "@/utils/prayerMenu";
 
 const words = copy.friends;
 const more = { android: "more_horiz", ios: "ellipsis" } satisfies SymbolViewProps["name"];
+const bellIcon = { android: "notifications", ios: "bell" } satisfies SymbolViewProps["name"];
 // The air under the last control, as on the tab's other side.
 const BOTTOM_AIR = 36;
+// How long everything must have kept its place before the view scrolls to a part of it, and the air it leaves above that part.
+const SETTLE_MS = 150;
+const PART_AIR = 12;
 
 type Person = { userId: string; displayName: string };
 type MenuAction =
@@ -68,22 +86,26 @@ type MenuAction =
   | "remove"
   | "block"
   | "report"
-  | "removeRequest";
-// Whose menu is open: the person's own options, a friend's, someone's who asks, or (prompt 56) a friend's prayer request or one's own.
-// Kept while the sheet slides away, so its choice still knows.
+  | "removeRequest"
+  | "removeShare";
+// Whose menu is open: the person's own options, a friend's, someone's who asks, (prompt 56) a friend's prayer request or one's own, or
+// (prompt 57) something a friend shared, whose "Report" is about the friend, or one's own. Kept while the sheet slides away, so its choice
+// still knows.
 type Menu =
   | { kind: "me" }
-  | { kind: "friend" | "asker"; person: Person }
+  | { kind: "friend" | "asker" | "shared"; person: Person }
   | { kind: "prayer"; person: Person; prayer: FriendPrayer }
-  | { kind: "own"; request: OwnPrayerRequest };
+  | { kind: "own"; request: OwnPrayerRequest }
+  | { kind: "ownShare"; share: FriendShare };
 type Confirm =
   | { kind: "remove"; person: Person }
   | { kind: "block"; person: Person; friend: boolean }
   | { kind: "newLink" }
   | { kind: "leave" }
-  | { kind: "removeRequest"; request: OwnPrayerRequest };
+  | { kind: "removeRequest"; request: OwnPrayerRequest }
+  | { kind: "removeShare"; share: FriendShare };
 
-const labels = { ...words.list, removeRequest: words.prayer.remove };
+const labels = { ...words.list, removeRequest: words.prayer.remove, removeShare: words.feed.remove };
 const item = (
   action: MenuAction,
   icon: SymbolViewProps["name"],
@@ -99,6 +121,7 @@ const ITEMS: Record<MenuAction, PrayerMenuItem<MenuAction>> = {
   block: item("block", { android: "block", ios: "hand.raised" }),
   report: item("report", { android: "flag", ios: "flag" }),
   removeRequest: item("removeRequest", { android: "delete", ios: "trash" }, true),
+  removeShare: item("removeShare", { android: "delete", ios: "trash" }, true),
 };
 
 function menuItems(menu: Menu, notificationsOn: boolean): PrayerMenuItem<MenuAction>[] {
@@ -110,9 +133,12 @@ function menuItems(menu: Menu, notificationsOn: boolean): PrayerMenuItem<MenuAct
     case "asker":
       return [ITEMS.block, ITEMS.report];
     case "prayer":
+    case "shared":
       return [ITEMS.report];
     case "own":
       return [ITEMS.removeRequest];
+    case "ownShare":
+      return [ITEMS.removeShare];
   }
 }
 
@@ -128,12 +154,14 @@ function confirmed(confirm: Confirm): Promise<GroupOutcome<true>> {
       return leaveFriends();
     case "removeRequest":
       return removeRequest(confirm.request.requestId);
+    case "removeShare":
+      return removeShare(confirm.share.shareId);
   }
 }
 
 // What a confirmation asks before it is done. Someone who only asked has no friendship to end, so a block says the groups' own words.
 function confirmWords(confirm: Confirm): { title: string; body: string; label: string; destructive: boolean } {
-  const { confirm: asks, list, prayer } = words;
+  const { confirm: asks, list, prayer, feed } = words;
   switch (confirm.kind) {
     case "remove":
       return { title: asks.removeTitle(confirm.person.displayName), body: asks.removeBody, label: list.remove, destructive: true };
@@ -150,16 +178,19 @@ function confirmWords(confirm: Confirm): { title: string; body: string; label: s
       return { title: asks.leaveTitle, body: asks.leaveBody, label: list.leave, destructive: true };
     case "removeRequest":
       return { title: prayer.removeTitle, body: prayer.removeBody, label: prayer.remove, destructive: true };
+    case "removeShare":
+      return { title: feed.removeTitle, body: feed.removeBody, label: feed.remove, destructive: true };
   }
 }
 
-// The Bible tab's "Friends" (prompt 55): the person's own name and options, who asks to be their friend, what friends ask prayer for and
-// what the person asked them (prompt 56), their friends, the people in
-// their groups, and the way to invite someone; the invitation comes first while there is no friend yet. Someone who is not in Friends
+// The Bible tab's "Friends" (prompt 55): the person's own name with the bell and their options, who asks to be their friend, what friends ask
+// prayer for and what the person asked them (prompt 56), what friends shared (prompt 57), their friends, the people in their groups, and the
+// way to invite someone; the invitation comes first while there is no friend yet. A tap on a notification or on a line of the bell opens the
+// view at the part it is about. Someone who is not in Friends
 // sees one card, with how many people wait and "Get started". Everything here is read from the friends function and held in memory for
 // the session; offline, what this session loaded still shows, and every action says it needs the internet. Nobody is told that they
 // were passed over, removed, blocked or reported.
-export function FriendsView() {
+export function FriendsView({ onOpenPlan }: { onOpenPlan: (planId: string) => void }) {
   const navigation = useNavigation<MainTabScreenProps<"Bible">["navigation"]>();
   const { user } = useUser();
   const { allowed } = useAiPermission();
@@ -189,6 +220,30 @@ export function FriendsView() {
   const scrollRef = useRef<ScrollViewInstance>(null);
   useScrollToTop(scrollRef);
   const barClearance = useTabBarClearance();
+
+  // Where each part begins, and the part a tap was about: the view goes there once it has been read and everything has its place (a card
+  // that has just come pushes the rest down), and then forgets it. A part that is no longer there leaves the view where it is.
+  const [places, setPlaces] = useState<Partial<Record<FriendPart, number>>>({});
+  const place = (at: FriendPart) => (event: LayoutChangeEvent) => {
+    const { y } = event.nativeEvent.layout;
+    setPlaces((now) => (now[at] === y ? now : { ...now, [at]: y }));
+  };
+  const part = useFriendStore((state) => state.part);
+  const reduceMotion = useReduceMotion();
+  const partThere = home !== null && part !== null && isThere(part, home);
+  const top = part === null ? undefined : places[part];
+  const loaded = home !== null;
+  useEffect(() => {
+    if (part === null || !loaded || (partThere && top === undefined)) return undefined;
+    const timer = setTimeout(() => {
+      if (partThere && top !== undefined) {
+        scrollRef.current?.scrollTo({ y: Math.max(0, top - PART_AIR), animated: !reduceMotion });
+      }
+      useFriendStore.getState().setPart(null);
+    }, SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [part, loaded, partThere, top, reduceMotion]);
+  useEffect(() => () => useFriendStore.getState().setPart(null), []);
 
   // The notification question is a Modal, and iOS drops one asked for while the setup screen is still sliding away: it waits a moment
   // after this view has come to the front.
@@ -241,6 +296,21 @@ export function FriendsView() {
     if (outcome.kind === "error") setNotice(outcome.message);
   }
 
+  // A heart is shown at once and holds no other button; only one that could not be sent is said.
+  async function heart(share: FriendShare) {
+    const outcome = await heartShare(share.shareId, !share.hearted);
+    if (outcome.kind === "error") setNotice(outcome.message);
+  }
+
+  function openShared(what: SharedThing) {
+    if (what.kind === "plan") {
+      onOpenPlan(what.plan.id);
+      return;
+    }
+    const { book, chapter, first, last } = what.verse;
+    navigation.navigate("BibleChapter", { reference: passageReference(book, chapter, first, last) });
+  }
+
   function openMenu(next: Menu) {
     setMenu(next);
     setMenuOpen(true);
@@ -277,6 +347,9 @@ export function FriendsView() {
       case "removeRequest":
         if (menu.kind === "own") ask({ kind: "removeRequest", request: menu.request });
         return;
+      case "removeShare":
+        if (menu.kind === "ownShare") ask({ kind: "removeShare", share: menu.share });
+        return;
       case "report": {
         if (!("person" in menu)) return;
         if (menu.kind === "prayer") {
@@ -286,7 +359,7 @@ export function FriendsView() {
           return;
         }
         const { userId, displayName } = menu.person;
-        const line = menu.kind === "friend" ? words.report.line(displayName) : words.report.askerLine(displayName);
+        const line = menu.kind === "asker" ? words.report.askerLine(displayName) : words.report.line(displayName);
         setReportTarget({ line, send: (reason) => reportFriend(userId, reason) });
         setReportOpen(true);
         return;
@@ -328,6 +401,7 @@ export function FriendsView() {
       );
   } else {
     const { friends, requests } = home;
+    const something = bellLines(home).some((line) => isNewLine(line, home.inbox.seenAt));
     const shown = new Set([...friends, ...requests].map((person) => person.userId));
     const mayKnow = fellows.filter((fellow) => !shown.has(fellow.userId));
     const asked = new Set(home.asked);
@@ -337,6 +411,17 @@ export function FriendsView() {
         <View className="flex-row items-center gap-3">
           <MemberAvatar name={me.displayName} pictureUrl={me.pictureUrl} size={40} />
           <Text className="flex-1 text-label-lg text-ink">{words.list.seenAs(me.displayName)}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={words.feed.a11y.bell(something)}
+            onPress={() => navigation.navigate("FriendInbox")}
+            style={({ pressed }) => pressed && styles.pressed}
+          >
+            <View className="-mr-3 size-11 items-center justify-center">
+              <Icon name={bellIcon} size={22} color={colors.ink} />
+              {something ? <View className="absolute right-2.5 top-2.5 size-2.5 rounded-full border border-linen bg-rosewood" /> : null}
+            </View>
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={words.list.options}
@@ -351,6 +436,7 @@ export function FriendsView() {
         <PeopleCard
           title={null}
           people={requests}
+          onLayout={place("requests")}
           row={(asker) => (
             <PersonRow
               name={asker.displayName}
@@ -387,11 +473,22 @@ export function FriendsView() {
             setAnswerOpen(true);
           }}
           onOwnMenu={(request) => openMenu({ kind: "own", request })}
+          onPlace={place}
+        />
+        <FriendShares
+          shares={home.shares}
+          me={me}
+          friends={friends}
+          onOpen={openShared}
+          onHeart={(share) => void heart(share)}
+          onMenu={(share, friend) => openMenu(friend === null ? { kind: "ownShare", share } : { kind: "shared", person: friend })}
+          onLayout={place("shared")}
         />
         {friends.length === 0 ? invite : null}
         <PeopleCard
           title={words.list.title}
           people={friends}
+          onLayout={place("friends")}
           row={(friend) => (
             <PersonRow
               name={friend.displayName}
@@ -544,6 +641,22 @@ export function FriendsView() {
   );
 }
 
+// Whether a part of the view shows anything now.
+function isThere(part: FriendPart, { requests, prayers, shares, friends }: FriendsHomeResponse): boolean {
+  switch (part) {
+    case "requests":
+      return requests.length > 0;
+    case "asked":
+      return prayers.asked.length > 0;
+    case "mine":
+      return prayers.mine.length > 0;
+    case "shared":
+      return shares.length > 0;
+    case "friends":
+      return friends.length > 0;
+  }
+}
+
 // Someone who is not in Friends yet: what it is, who waits for them, and the way in.
 function StartCard({ onStart }: { onStart: () => void }) {
   const waiting = useFriendStore((state) => state.waiting);
@@ -587,16 +700,19 @@ function PeopleCard<T extends { userId: string }>({
   title,
   people,
   row,
+  onLayout,
 }: {
   title: string | null;
   people: T[];
   row: (person: T) => ReactElement;
+  // Where the list begins in the view.
+  onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const [all, setAll] = useState(false);
   if (people.length === 0) return null;
   const shown = all ? people : people.slice(0, FRIENDS_SHOWN);
   return (
-    <View className="gap-3">
+    <View className="gap-3" onLayout={onLayout}>
       {title !== null ? (
         <Text accessibilityRole="header" className="text-section text-plum-deep">
           {title}

@@ -1,6 +1,6 @@
 import { exportJWK, exportPKCS8, generateKeyPair, jwtVerify, SignJWT } from "jose";
 
-import { PLAN_CATALOG } from "../../_shared/plans/catalog.ts";
+import { PLAN_CATALOG, planInfo } from "../../_shared/plans/catalog.ts";
 import { buildBookFile } from "../../_shared/bible/bookFile.ts";
 import { bookById, USFM_BOOK_IDS, type UsfmBookId } from "../../_shared/bible/books.ts";
 import { buildChapter, serviceChapter } from "../../_shared/bible/build.ts";
@@ -330,7 +330,15 @@ const COLUMNS: Record<string, string[]> = {
   ],
   user_blocks: ["blocker_id", "blocked_id", "blocked_name", "created_at"],
   // Prompt 55: friends, the server's alone.
-  friend_profiles: ["user_id", "display_name", "picture_url", "code", "notifications_on", "created_at"],
+  friend_profiles: [
+    "user_id",
+    "display_name",
+    "picture_url",
+    "code",
+    "notifications_on",
+    "created_at",
+    "inbox_seen_at",
+  ],
   friendships: ["user_low", "user_high", "asked_by", "created_at"],
   friend_requests: ["from_id", "to_id", "created_at", "passed_at"],
   // Prompt 56: a report may be about a prayer request (request_id).
@@ -347,6 +355,9 @@ const COLUMNS: Record<string, string[]> = {
   prayer_requests: ["id", "user_id", "words", "created_at", "answered_at", "answer_line", "hidden_at"],
   prayer_request_friends: ["request_id", "friend_id"],
   prayer_responses: ["request_id", "user_id", "day", "prayed_at"],
+  // Prompt 57: what friends share.
+  friend_shares: ["id", "user_id", "book", "chapter", "first_verse", "last_verse", "plan_id", "created_at"],
+  friend_share_hearts: ["share_id", "user_id", "created_at"],
   // Prompt 48: encouragement between members, and the phones' push tokens.
   group_encouragements: ["id", "group_id", "sender_id", "recipient_id", "line", "sent_at"],
   push_tokens: ["token", "user_id", "platform", "updated_at", "last_ticket_id", "last_ticket_at"],
@@ -584,6 +595,10 @@ export type World = {
   prayerRequests: Row[];
   prayerFriends: Row[];
   prayerResponses: Row[];
+  // Prompt 57: what friends share and the hearts on it (written by share_with_friends and heart_share, and by the friends function when one
+  // is removed).
+  friendShares: Row[];
+  shareHearts: Row[];
   // Expo's push service (prompt 48): POST /--/api/v2/push/send takes at most 100 messages and answers one ticket each, in order:
   // an error ticket with DeviceNotRegistered for a token in expoUnregistered, otherwise an ok ticket with a new id (each message
   // is kept in expoSent with its ticket's id). POST /--/api/v2/push/getReceipts answers, for at most 1,000 ids, the receipts in
@@ -852,6 +867,8 @@ const GROUP_TABLES = new Set([
   "prayer_requests",
   "prayer_request_friends",
   "prayer_responses",
+  "friend_shares",
+  "friend_share_hearts",
 ]);
 const ENCOURAGEMENT_KEYS = ["keep_going", "praying", "together"];
 // Prompt 50: a group's listing, a request's answer, and the days and caps the migration holds.
@@ -1112,6 +1129,21 @@ function checkGroups(
     if (!inFriends(row.user_id)) fail("23503", "prayer_requests_user_id_fkey");
     if (inserting && world.prayerRequests.some((other) => other.id === row.id)) fail("23505", "prayer_requests_pkey");
   }
+  // Prompt 57 (supabase/migrations/20261225180000_friend_shares.sql): a place that runs forward or a plan, never both and never neither.
+  if (table === "friend_shares") {
+    const place = [row.book, row.chapter, row.first_verse, row.last_verse].map((part) => part ?? null);
+    const between = (value: unknown, low: number, high: number) => Number(value) >= low && Number(value) <= high;
+    const right = (row.plan_id ?? null) === null
+      ? /^[1-3A-Z][A-Z]{2}$/.test(String(place[0])) && between(place[1] ?? 0, 1, 150) &&
+        between(place[2] ?? 0, 1, 176) &&
+        between(place[3] ?? 0, Number(place[2]), 176)
+      : place.every((part) => part === null);
+    if (!right) fail("23514", "friend_shares_what_check");
+    if (!inFriends(row.user_id)) fail("23503", "friend_shares_user_id_fkey");
+    if ((row.plan_id ?? null) !== null && planInfo(String(row.plan_id)) === null) {
+      fail("23503", "friend_shares_plan_id_fkey");
+    }
+  }
   if (table === "user_blocks") {
     if (row.blocker_id === row.blocked_id) fail("23514", "user_blocks_not_self");
     if (!text(row.blocked_name, 1, 40)) fail("23514", "user_blocks_blocked_name_check");
@@ -1127,7 +1159,7 @@ function checkGroups(
 }
 
 // Prompt 55: what goes with a name for friends (on delete cascade): every friendship, and every request the person sent. Prompt 56: their
-// prayer requests, their place in others' and their prayers.
+// prayer requests, their place in others' and their prayers. Prompt 57: what they shared and the hearts they gave.
 function dropFromFriends(world: World, users: ReadonlySet<unknown>): void {
   const keep = (list: Row[], kept: (row: Row) => boolean) => list.splice(0, list.length, ...list.filter(kept));
   keep(world.friendProfiles, (row) => !users.has(row.user_id));
@@ -1136,6 +1168,15 @@ function dropFromFriends(world: World, users: ReadonlySet<unknown>): void {
   dropPrayerRequests(world, world.prayerRequests.filter((row) => users.has(row.user_id)));
   keep(world.prayerFriends, (row) => !users.has(row.friend_id));
   keep(world.prayerResponses, (row) => !users.has(row.user_id));
+  dropShares(world, world.friendShares.filter((row) => users.has(row.user_id)));
+  keep(world.shareHearts, (row) => !users.has(row.user_id));
+}
+// The hearts go with a share.
+function dropShares(world: World, shares: Row[]): void {
+  const gone = new Set(shares.map((row) => row.id));
+  const keep = (list: Row[], kept: (row: Row) => boolean) => list.splice(0, list.length, ...list.filter(kept));
+  keep(world.shareHearts, (row) => !gone.has(row.share_id));
+  keep(world.friendShares, (row) => !gone.has(row.id));
 }
 // What goes with a deleted prayer request. A report about it stays (it has no foreign key).
 function dropPrayerRequests(world: World, requests: Row[]): void {
@@ -1189,6 +1230,14 @@ function friendRpc(world: World, name: string, request: Recorded): Response {
       return jsonResponse(200, friendPrayers(world, args.p_user));
     case "prayer_request_audience":
       return jsonResponse(200, prayerAudience(world, args));
+    case "friend_feed":
+      return jsonResponse(200, friendFeed(world, args.p_user));
+    case "friend_inbox":
+      return jsonResponse(200, friendInbox(world, args.p_user));
+    case "share_with_friends":
+      return jsonResponse(200, shareWithFriends(world, args));
+    case "heart_share":
+      return jsonResponse(200, heartShare(world, args));
     case "ask_friend":
       return jsonResponse(200, askFriend(world, args));
     case "answer_friend_request":
@@ -1342,6 +1391,105 @@ function friendPrayers(world: World, me: unknown): Row {
       };
     }).sort(newest).slice(0, 50),
   };
+}
+
+// ---- what friends share, and the bell (prompt 57): the migration's functions in its order (rls_selftest.sql, checks 230 to 241) --
+const momentOf = (row: Row, key = "created_at") => Date.parse(String(row[key]));
+
+function shareWithFriends(world: World, args: Row): string {
+  const { p_user: me, p_book: book, p_chapter: chapter, p_first: first, p_last: last, p_plan: plan } = args;
+  if (typeof me !== "string" || ((book ?? null) === null) === ((plan ?? null) === null)) {
+    throw new PgError(400, "22023", "a person, and a verse or a plan, are required");
+  }
+  if (friendsOf(world, me).length === 0) return "nobody";
+  const mine = () => world.friendShares.filter((row) => row.user_id === me);
+  dropShares(world, mine().filter((row) => !within30(row.created_at)));
+  const what: Row = { book, chapter, first_verse: first, last_verse: last, plan_id: plan };
+  const same = mine().find((row) =>
+    Object.entries(what).every(([key, value]) => (row[key] ?? null) === (value ?? null))
+  );
+  if (same !== undefined) same.created_at = world.now();
+  else {
+    const share: Row = { id: crypto.randomUUID(), user_id: me, ...what, created_at: world.now() };
+    check("friend_shares", share, world);
+    world.friendShares.push(share);
+  }
+  // The newest three stay. Two of one moment: the one shared last is the newer.
+  const order = mine().map((row, index) => ({ row, index }));
+  order.sort((a, b) => momentOf(b.row) - momentOf(a.row) || b.index - a.index);
+  dropShares(world, order.slice(3).map(({ row }) => row));
+  return "shared";
+}
+
+function heartShare(world: World, { p_user: me, p_share: id, p_on: on }: Row): string {
+  if (typeof me !== "string" || typeof id !== "string" || typeof on !== "boolean") {
+    throw new PgError(400, "22023", "a person, a share and an answer are required");
+  }
+  const share = world.friendShares.find((row) => row.id === id && within30(row.created_at));
+  if (share === undefined || share.user_id === me || !isFriend(world, share.user_id, me)) return "invalid";
+  const at = world.shareHearts.findIndex((row) => row.share_id === id && row.user_id === me);
+  if (on && at < 0) world.shareHearts.push({ share_id: id, user_id: me, created_at: world.now() });
+  if (!on && at >= 0) world.shareHearts.splice(at, 1);
+  return "ok";
+}
+
+function friendFeed(world: World, me: unknown): Row[] {
+  const friends = friendsOf(world, me);
+  const newest = (a: Row, b: Row) => momentOf(b) - momentOf(a) || String(a.id).localeCompare(String(b.id));
+  const now = world.friendShares.filter((row) => within30(row.created_at)).sort(newest);
+  const theirs = now.filter((row) => friends.includes(row.user_id)).slice(0, 20);
+  return now.filter((row) => row.user_id === me || theirs.includes(row)).map((row) => {
+    const hearts = world.shareHearts.filter((heart) => heart.share_id === row.id);
+    return {
+      shareId: row.id,
+      userId: row.user_id,
+      book: row.book ?? null,
+      chapter: row.chapter ?? null,
+      first: row.first_verse ?? null,
+      last: row.last_verse ?? null,
+      planId: row.plan_id ?? null,
+      sharedAt: row.created_at,
+      hearted: hearts.some((heart) => heart.user_id === me),
+      hearts: row.user_id !== me ? null : hearts.filter((heart) => friends.includes(heart.user_id))
+        .sort((a, b) => momentOf(b) - momentOf(a)).map((heart) => heart.user_id),
+    };
+  });
+}
+
+function friendInbox(world: World, me: unknown): Row {
+  const profile = world.friendProfiles.find((row) => row.user_id === me);
+  if (profile === undefined) return { seenAt: null, items: [] };
+  const friends = friendsOf(world, me);
+  const said: { kind: string; userId: unknown; at: unknown }[] = [];
+  const say = (kind: string, userId: unknown, at: unknown) => void said.push({ kind, userId, at });
+  for (const row of world.friendRequests) {
+    if (row.to_id === me && (row.passed_at ?? null) === null) say("request", row.from_id, row.created_at);
+  }
+  for (const row of world.friendships) {
+    if (row.asked_by === me) say("friend", row.user_low === me ? row.user_high : row.user_low, row.created_at);
+  }
+  for (const request of world.prayerRequests) {
+    if (request.user_id === me) {
+      if ((request.hidden_at ?? null) !== null) continue;
+      for (const row of responsesTo(world, request.id)) {
+        if (friends.includes(row.user_id)) say("prayed", row.user_id, row.prayed_at);
+      }
+    } else if (prayerShown(world, me, request.id)) {
+      if ((request.answered_at ?? null) === null) say("asked", request.user_id, request.created_at);
+      else if (responsesTo(world, request.id, me).length > 0) say("answered", request.user_id, request.answered_at);
+    }
+  }
+  for (const heart of world.shareHearts) {
+    const share = world.friendShares.find((row) => row.id === heart.share_id);
+    if (share !== undefined && share.user_id === me && within30(share.created_at) && friends.includes(heart.user_id)) {
+      say("hearted", heart.user_id, heart.created_at);
+    }
+  }
+  said.sort((a, b) => Date.parse(String(b.at)) - Date.parse(String(a.at)) || a.kind.localeCompare(b.kind));
+  const items = said.filter((line) => within30(line.at)).filter((line, index, all) =>
+    all.findIndex((other) => other.kind === line.kind && other.userId === line.userId) === index
+  );
+  return { seenAt: profile.inbox_seen_at ?? null, items: items.slice(0, 50) };
 }
 
 const friendCount = (world: World, user: unknown) =>
@@ -2518,6 +2666,10 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.prayerFriends
     : table === "prayer_responses"
     ? world.prayerResponses
+    : table === "friend_shares"
+    ? world.friendShares
+    : table === "friend_share_hearts"
+    ? world.shareHearts
     : world.affirmations;
   const filters = filtersOf(request.url);
   const wants = prefer(request);
@@ -2649,7 +2801,7 @@ function rest(world: World, table: string, request: Recorded): Response {
       } else if (table === "reading_group_hearts" || table === "user_blocks") {
         row = { created_at: now, ...record };
       } else if (table === "friend_profiles") {
-        row = { picture_url: null, notifications_on: true, created_at: now, ...record };
+        row = { picture_url: null, notifications_on: true, created_at: now, inbox_seen_at: now, ...record };
       } else if (table === "friendships") {
         row = { created_at: now, ...record };
       } else if (table === "friend_requests") {
@@ -2771,6 +2923,7 @@ function rest(world: World, table: string, request: Recorded): Response {
     // Prompt 55: what goes with a name for friends.
     if (table === "friend_profiles") dropFromFriends(world, new Set(removed.map((row) => row.user_id)));
     if (table === "prayer_requests") dropPrayerRequests(world, removed);
+    if (table === "friend_shares") dropShares(world, removed);
     // Prompt 47: what goes with a group, and with a post.
     if (table === "reading_groups") dropGroups(world, removed);
     if (table === "reading_group_posts") dropGroupPosts(world, removed);
@@ -3583,6 +3736,8 @@ export function installWorld(): World {
     prayerRequests: [],
     prayerFriends: [],
     prayerResponses: [],
+    friendShares: [],
+    shareHearts: [],
     expoCalls: [],
     expoQueue: [],
     expoSent: [],
@@ -3825,7 +3980,7 @@ export function installWorld(): World {
         if (url.pathname === "/rest/v1/rpc/report_in_group") return reportRpc(world, recorded);
         if (url.pathname === "/rest/v1/rpc/answer_waiting_post") return waitingRpc(world, recorded);
         const friendCall =
-          /^\/rest\/v1\/rpc\/(ask_friend|answer_friend_request|report_friend|friends_home|friend_prayers|prayer_request_audience|share_prayer_request|pray_for_request|report_prayer_request)$/
+          /^\/rest\/v1\/rpc\/(ask_friend|answer_friend_request|report_friend|friends_home|friend_prayers|prayer_request_audience|share_prayer_request|pray_for_request|report_prayer_request|friend_feed|friend_inbox|share_with_friends|heart_share)$/
             .exec(url.pathname);
         if (friendCall) return friendRpc(world, friendCall[1], recorded);
         if (url.pathname.startsWith("/rest/v1/")) {
@@ -4097,12 +4252,23 @@ export function unscopedRequests(world: World, userId: string): string[] {
       "friend_profiles",
       // Prompt 56: what they asked friends to pray for.
       "prayer_requests",
+      // Prompt 57: what they shared.
+      "friend_shares",
     ];
     // Prompt 56: a prayer only as the person's own, or for a request of theirs.
     if (table === "prayer_responses") {
       const params = request.url.searchParams;
       const theirs = world.prayerRequests.filter((row) => row.user_id === userId).map((row) => String(row.id));
       const asked = (params.get("request_id") ?? "").match(/^in\.\((.+)\)$/)?.[1].replaceAll('"', "").split(",") ?? [];
+      const own = params.get("user_id") === `eq.${userId}` ||
+        (asked.length > 0 && asked.every((id) => theirs.includes(id)));
+      if (!own) offenders.push(`${request.method} ${table}${request.url.search}`);
+    }
+    // Prompt 57: a heart only as the person's own, or on a share of theirs.
+    if (table === "friend_share_hearts") {
+      const params = request.url.searchParams;
+      const theirs = world.friendShares.filter((row) => row.user_id === userId).map((row) => String(row.id));
+      const asked = (params.get("share_id") ?? "").match(/^in\.\((.+)\)$/)?.[1].replaceAll('"', "").split(",") ?? [];
       const own = params.get("user_id") === `eq.${userId}` ||
         (asked.length > 0 && asked.every((id) => theirs.includes(id)));
       if (!own) offenders.push(`${request.method} ${table}${request.url.search}`);

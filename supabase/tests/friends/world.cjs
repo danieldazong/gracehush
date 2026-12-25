@@ -1,4 +1,4 @@
-// The bench of the Friends suites (app.cjs, prompt 55, and prayer.cjs, prompt 56): the app's real TypeScript in Node on the journal-data
+// The bench of the Friends suites (app.cjs, prompt 55; prayer.cjs, prompt 56; feed.cjs, prompt 57): the app's real TypeScript in Node on the journal-data
 // world, with the real screens drawn into a plain tree (bible-marks/screens.cjs). The friends function answers here as the real one does
 // (supabase/functions/friends), on a small model of its tables; what the screening decides, the limits, the locks and what reports lead to
 // are proven by the function's Deno tests and rls_selftest.sql. Every check ends by asserting which events were sent (none, unless it
@@ -91,6 +91,8 @@ function friendServer(w) {
     // Prayer requests (prompt 56): { id, by, to, words, at, prayed: [{ by, day, at }], answeredAt, line, hidden, reports: [{ by, reason }] }.
     prayers: [],
     prayerLimit: false,
+    // What friends share (prompt 57): { id, by, verse, planId, at, hearts: [{ by, at }], alone } (alone: shown by its reference).
+    shares: [],
     // Every body the phone sent, and answers a check puts in place of the next ones.
     asked: [],
     next: [],
@@ -128,7 +130,52 @@ function friendServer(w) {
       waiting: waiting(me).length,
       asked: f.requests.filter((row) => row.from === me).map((row) => row.to),
       prayers: prayersOf(me),
+      shares: sharesOf(me),
+      inbox: mine === undefined ? { seenAt: null, items: [] } : { seenAt: mine.seen, items: inboxOf(me) },
     };
+  };
+  // Prompt 57, on the rules the database holds (rls_selftest.sql, checks 230 to 241).
+  const newestFirst = (a, b) => (b.at > a.at ? 1 : b.at < a.at ? -1 : 0);
+  const sharesOf = (me) =>
+    f.shares
+      .filter((row) => row.by === me || friends(row.by, me))
+      .sort(newestFirst)
+      .map((row) => ({
+        shareId: row.id,
+        userId: row.by,
+        verse: row.verse ?? null,
+        planId: row.planId ?? null,
+        sharedAt: row.at,
+        hearted: row.hearts.some((heart) => heart.by === me),
+        hearts: row.by === me ? [...row.hearts].sort(newestFirst).map((heart) => heart.by).filter((id) => friends(me, id)) : null,
+        referenceOnly: row.alone === true,
+      }));
+  const inboxOf = (me) => {
+    const said = [
+      ...waiting(me).map((row) => ({ kind: "request", userId: row.from, at: row.at })),
+      ...f.pairs.filter((row) => row.from === me).map((row) => ({ kind: "friend", userId: row.to, at: row.since })),
+      ...f.prayers.filter((row) => row.by !== me && seenBy(row, me) && !row.answeredAt).map((row) => ({ kind: "asked", userId: row.by, at: row.at })),
+      ...f.prayers.filter((row) => seenBy(row, me) && row.answeredAt && row.prayed.some((one) => one.by === me)).map((row) => ({ kind: "answered", userId: row.by, at: row.answeredAt })),
+      ...f.prayers.filter((row) => row.by === me && !row.hidden).flatMap((row) => row.prayed.filter((one) => friends(me, one.by)).map((one) => ({ kind: "prayed", userId: one.by, at: one.at }))),
+      ...f.shares.filter((row) => row.by === me).flatMap((row) => row.hearts.filter((heart) => friends(me, heart.by)).map((heart) => ({ kind: "hearted", userId: heart.by, at: heart.at }))),
+    ].sort(newestFirst);
+    return said.filter((line, index) => said.findIndex((other) => other.kind === line.kind && other.userId === line.userId) === index);
+  };
+  const share = (me, body) => {
+    if (!Object.keys(f.profiles).some((id) => friends(me, id))) return refuse(404, "NOT_FOUND");
+    const what = JSON.stringify([body.verse ?? null, body.planId ?? null]);
+    const same = f.shares.find((row) => row.by === me && JSON.stringify([row.verse ?? null, row.planId ?? null]) === what);
+    if (same !== undefined) same.at = stamped(0);
+    else f.shares.push({ id: `5e${String(f.shares.length).padStart(6, "0")}-0000-4000-8000-000000000057`, by: me, verse: body.verse, planId: body.planId, at: stamped(0), hearts: [] });
+    const kept = f.shares.filter((row) => row.by === me).sort(newestFirst).slice(0, 3);
+    f.shares = f.shares.filter((row) => row.by !== me || kept.includes(row));
+    return good({ ok: true });
+  };
+  const heart = (me, { shareId, on }) => {
+    const row = f.shares.find((one) => one.id === shareId && friends(one.by, me));
+    if (row === undefined) return refuse(404, "NOT_FOUND");
+    row.hearts = [...row.hearts.filter((one) => one.by !== me), ...(on ? [{ by: me, at: stamped(0) }] : [])];
+    return good({ ok: true });
   };
   // Prompt 56, on the rules the database holds (rls_selftest.sql, checks 215 to 229).
   const seenBy = (row, me) => row.to.includes(me) && friends(row.by, me) && !row.hidden && !row.reports.some((report) => report.by === me && report.reason !== "worried");
@@ -218,7 +265,7 @@ function friendServer(w) {
     if (mine?.name === name) return good({ ok: true });
     if (name === HEAVY) return good({ heavy: true, helpKind: "crisis" });
     if (name === REFUSED) return good({ refused: true });
-    if (mine === undefined) f.profiles[me] = { name, picture: null, code: PEOPLE[me].code, on: true };
+    if (mine === undefined) f.profiles[me] = { name, picture: null, code: PEOPLE[me].code, on: true, seen: stamped(0) };
     else mine.name = name;
     return good({ ok: true });
   };
@@ -268,6 +315,17 @@ function friendServer(w) {
         f.pairs = f.pairs.filter((row) => row.from !== me && row.to !== me);
         delete f.profiles[me];
         f.prayers = f.prayers.filter((row) => row.by !== me);
+        f.shares = f.shares.filter((row) => row.by !== me);
+        return good({ ok: true });
+      case "share":
+        return share(me, body);
+      case "remove-share":
+        f.shares = f.shares.filter((row) => row.id !== body.shareId || row.by !== me);
+        return good({ ok: true });
+      case "heart":
+        return heart(me, body);
+      case "see-inbox":
+        if (body.at > f.profiles[me].seen) f.profiles[me].seen = body.at;
         return good({ ok: true });
       case "share-request":
       case "pray":
@@ -297,7 +355,8 @@ function friendServer(w) {
 }
 
 // ------------------------------------------------------------------ one check
-async function test(name, run) {
+// `real`: parts drawn as they are, where the bench has a stand-in for them.
+async function test(name, run, { real = [] } = {}) {
   if (!wanted(name) || stopped) return;
   const startedAt = process.hrtime.bigint();
   running = name;
@@ -308,6 +367,7 @@ async function test(name, run) {
   const rig = makeRig();
   // The parts of this step are the real ones.
   const { "@/hooks/useReadingGroups": _groups, "@/components/friends/FriendsView": _view, ...fakes } = rig.fakes;
+  for (const part of real) delete fakes[part];
   const host = (...names) => ({ __esModule: true, ...Object.fromEntries(names.map((item) => [item, item])) });
   const account = { user: { hasImage: false, imageUrl: "", firstName: "Ada", lastName: "Lark" } };
   let stops = 0;
@@ -319,7 +379,10 @@ async function test(name, run) {
       "@clerk/expo": { __esModule: true, useAuth: () => ({ userId: "user_a" }), useUser: () => ({ user: account.user }) },
       "@/components/HelpLine": host("HelpLine"),
       "@/components/groups/MemberAvatar": host("MemberAvatar"),
-      "@/components/reading/ReadingPicture": { __esModule: true, orderBanner: () => "hero" },
+      "@/components/reading/ReadingPicture": { __esModule: true, orderBanner: () => "hero", planBanner: () => "hero", ReadingPicture: "ReadingPicture" },
+      // A plan's own page (prompt 57): its reminder is the reading plans' suites'.
+      "@/components/reading/ReminderRow": host("ReminderRow"),
+      "@/components/ReminderTimePicker": { ...host("ReminderTimePicker"), openAndroidTimeDialog: () => undefined },
       "@/screens/journal/AiPermissionSheet": host("AiPermissionSheet"),
       "@/navigation/navigationRef": {
         __esModule: true,
@@ -361,10 +424,11 @@ async function test(name, run) {
         // The person's own groups are kept, their name sealed (prompt 47): their ids and plan are no friend's.
         assert.ok(!line.includes(word), `the phone keeps "${word}": ${line.slice(0, 120)}`);
       }
-      // Nor has a prayer request (prompt 56) an id here: its copy is an entry of the person's own, under its own.
-      if (!/^(reading_groups|entries_cache|affirmations_cache|outbox) /.test(line)) assert.ok(!UUID.test(line), `the phone keeps an id: ${line.slice(0, 120)}`);
-      for (const { id } of [...w.f.prayers, ...w.f.sent("share-request").map(({ requestId }) => ({ id: requestId }))]) {
-        assert.ok(!line.includes(id), `the phone keeps a request's id: ${line.slice(0, 120)}`);
+      // Nor has a prayer request (prompt 56) an id here: its copy is an entry of the person's own, under its own. A reading plan of theirs
+      // (prompt 45) has one too.
+      if (!/^(?:(?:reading_groups|entries_cache|affirmations_cache|outbox|reading_journeys) |gracehush\.reading=)/.test(line)) assert.ok(!UUID.test(line), `the phone keeps an id: ${line.slice(0, 120)}`);
+      for (const { id } of [...w.f.prayers, ...w.f.sent("share-request").map(({ requestId }) => ({ id: requestId })), ...w.f.shares]) {
+        assert.ok(!line.includes(id), `the phone keeps the id of a request or a share: ${line.slice(0, 120)}`);
       }
     }
     passed += 1;
@@ -401,7 +465,7 @@ const words = (w) => w.use("@/constants/copy").copy;
 const store = (w) => w.use("@/store/friendStore").useFriendStore.getState();
 const repository = (w) => w.use("@/data/friendRepository");
 function seedPerson(w, id, fields = {}) {
-  w.f.profiles[id] = { name: PEOPLE[id].friend, picture: null, code: PEOPLE[id].code, on: true, ...fields };
+  w.f.profiles[id] = { name: PEOPLE[id].friend, picture: null, code: PEOPLE[id].code, on: true, seen: stamped(0), ...fields };
 }
 const befriend = (w, id, msAgo = 0) => {
   seedPerson(w, id);

@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate";
 
 import type { UserData } from "../_shared/account/userData.ts";
-import { befriend, seedAsked, seedFriend } from "../_shared/friends/testing.ts";
+import { befriend, seedAsked, seedFriend, seedHeart, seedShare } from "../_shared/friends/testing.ts";
 import { assert, assertEquals } from "../process-entry/testing/assert.ts";
 import { installWorld, post } from "../process-entry/testing/fakes.ts";
 import { buildJson, buildMarkdown, buildReadme, JSON_NAME, MARKDOWN_NAME, README_NAME } from "./archive.ts";
@@ -10,6 +10,8 @@ import { handle } from "./handler.ts";
 // The export's friends (prompt 55, schema version 11): the person's own name for friends, the day they joined, the date each
 // friendship began and the date of each request they sent, and never another person's name, id or picture. Prompt 56 (schema version 12):
 // what they asked friends to pray for, its answer and the days friends prayed, and the days they prayed for a friend, never a friend's words.
+// Prompt 57 (schema version 13): what they shared, as its reference or its plan's name, with the dates of the hearts on it, and the dates of
+// the hearts they gave, never on what.
 
 const EXPORTED = "2026-12-24T10:05:00.000Z";
 const USER = "user_test";
@@ -48,6 +50,27 @@ const data: UserData = {
       },
     ],
     prayed: ["2026-12-19", "2026-12-20", "2026-12-20"],
+    shares: [
+      {
+        book: "PSA",
+        chapter: 23,
+        first_verse: 1,
+        last_verse: 3,
+        plan_id: null,
+        created_at: "2026-12-20T23:30:00.000Z",
+        hearts: ["2026-12-21T09:00:00.000Z", "2026-12-21T10:00:00.000Z", "2026-12-23T09:00:00.000Z"],
+      },
+      {
+        book: null,
+        chapter: null,
+        first_verse: null,
+        last_verse: null,
+        plan_id: "short-13",
+        created_at: "2026-12-22T09:00:00.000Z",
+        hearts: [],
+      },
+    ],
+    hearts: ["2026-12-20T09:00:00.000Z", "2026-12-20T10:00:00.000Z"],
   },
 };
 const jsonOf = (from: UserData) =>
@@ -55,7 +78,7 @@ const jsonOf = (from: UserData) =>
 
 Deno.test("json: friends is the person's name and dates, null for a person who is not in Friends", () => {
   const json = jsonOf(data);
-  assertEquals(json.schemaVersion, 12);
+  assertEquals(json.schemaVersion, 13);
   assertEquals(Object.keys(json).at(-1), "friends");
   assertEquals(json.friends, {
     name: "Dana R.",
@@ -79,6 +102,23 @@ Deno.test("json: friends is the person's name and dates, null for a person who i
       },
     ],
     prayed_for_friends_on: ["2026-12-19", "2026-12-20", "2026-12-20"],
+    shares: [
+      {
+        reference: "Psalm 23:1–3",
+        plan: null,
+        plan_id: null,
+        shared_at: "2026-12-20T23:30:00.000Z",
+        hearts_at: ["2026-12-21T09:00:00.000Z", "2026-12-21T10:00:00.000Z", "2026-12-23T09:00:00.000Z"],
+      },
+      {
+        reference: null,
+        plan: "Work and calling",
+        plan_id: "short-13",
+        shared_at: "2026-12-22T09:00:00.000Z",
+        hearts_at: [],
+      },
+    ],
+    hearts_given_at: ["2026-12-20T09:00:00.000Z", "2026-12-20T10:00:00.000Z"],
   });
   assertEquals(jsonOf({ ...data, friends: null }).friends, null);
   // A field nobody named here stays out, whatever was read.
@@ -102,19 +142,34 @@ Deno.test("markdown: a section of friends: each friendship and request by its da
       "**December 22, 2026**",
       "Please pray for my mother.",
       "## When you prayed for friends",
-      "- December 19, 2026\n- December 20, 2026\n",
+      "- December 19, 2026\n- December 20, 2026",
+      "## What you shared with friends",
+      "- Psalm 23:1–3, on December 21, 2026. Friends put a heart on it on December 21, 2026; December 23, 2026.\n- Work and calling, on December 22, 2026.",
+      "## When you put a heart on what friends shared",
+      "- December 20, 2026\n",
     ].join("\n\n"),
   );
   const noLine = { ...data.friends!.prayer_requests[0], answer_line: null, days: [] };
   assert(
-    buildMarkdown({ ...data, friends: { ...data.friends!, prayer_requests: [noLine], prayed: [] } }, {
+    buildMarkdown({
+      ...data,
+      friends: { ...data.friends!, prayer_requests: [noLine], prayed: [], shares: [], hearts: [] },
+    }, {
       exportedAt: EXPORTED,
       zone: "UTC",
     }).endsWith("Please pray for my interview.\n\nAnswered on December 18, 2026.\n"),
   );
   const alone = {
     ...data,
-    friends: { ...data.friends!, friendships: [], requests: [], prayer_requests: [], prayed: [] },
+    friends: {
+      ...data.friends!,
+      friendships: [],
+      requests: [],
+      prayer_requests: [],
+      prayed: [],
+      shares: [],
+      hearts: [],
+    },
   };
   assert(buildMarkdown(alone, { exportedAt: EXPORTED, zone: "UTC" }).endsWith("since December 1, 2026.\n"));
   assert(!buildMarkdown({ ...data, friends: null }, { exportedAt: EXPORTED, zone: "UTC" }).includes("Friends"));
@@ -126,7 +181,12 @@ Deno.test("readme: it says what of friends is in the file, and that their names 
     readme.includes("- Friends: the name your friends see, when each friendship began, each friend request you sent"),
   );
   assert(readme.includes("what you asked friends to pray for, with its answer and the days they prayed"));
-  assert(readme.includes("Your friends’ names and what they asked prayer for are not in it."));
+  assert(
+    readme.includes(
+      "what you shared with them, with the dates of the hearts on it, and the dates of the hearts you gave",
+    ),
+  );
+  assert(readme.includes("Your friends’ names, what they asked prayer for and what they shared are not in it."));
 });
 
 Deno.test("export: the file holds the person's own part of Friends and nothing of their friends", async () => {
@@ -159,6 +219,11 @@ Deno.test("export: the file holds the person's own part of Friends and nothing o
       world.prayerResponses.push({ request_id, user_id, day: on, prayed_at: world.now() });
     day(MINE, "user_anna", "2026-12-20");
     day(HERS, USER, "2026-12-21");
+    // They shared a verse, which Anna gave a heart, and gave one to a verse of hers.
+    seedHeart(world, seedShare(world, USER), "user_anna", { created_at: "2026-12-22T09:00:00.000Z" });
+    const hers = seedShare(world, "user_anna", { book: "ROM", chapter: 8, first_verse: 28, last_verse: 28 });
+    seedHeart(world, hers, USER, { created_at: "2026-12-23T09:00:00.000Z" });
+    seedHeart(world, hers, "user_zoe", { created_at: "2026-12-24T09:00:00.000Z" });
     const response = await post(world, handle, {}, { sub: USER });
     assertEquals(response.status, 200);
     const files = unzipSync([...world.exports.values()][0].bytes);
@@ -170,10 +235,28 @@ Deno.test("export: the file holds the person's own part of Friends and nothing o
       [["Please pray for my interview.", ["2026-12-20"]]],
     );
     assertEquals(json.friends.prayed_for_friends_on, ["2026-12-21"]);
+    assertEquals(
+      json.friends.shares.map((row: Record<string, unknown>) => [row.reference, row.plan, row.hearts_at]),
+      [["John 3:16", null, ["2026-12-22T09:00:00.000Z"]]],
+    );
+    assertEquals(json.friends.hearts_given_at, ["2026-12-23T09:00:00.000Z"]);
     assert(text(MARKDOWN_NAME).includes("# Friends"));
     for (const name of [JSON_NAME, MARKDOWN_NAME, README_NAME]) {
       for (
-        const other of ["Annabel", "annabel", "Zoelle", "user_anna", "user_zoe", "FRNDANN2", "FRNDZZE2", MINE, HERS]
+        const other of [
+          "Annabel",
+          "annabel",
+          "Zoelle",
+          "user_anna",
+          "user_zoe",
+          "FRNDANN2",
+          "FRNDZZE2",
+          MINE,
+          HERS,
+          "Romans 8:28",
+          String(hers.id),
+          "2026-12-24T09",
+        ]
       ) {
         assert(!text(name).includes(other), `${name} names a friend`);
       }

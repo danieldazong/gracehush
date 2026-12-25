@@ -72,7 +72,7 @@ Deno.test("json: schema version 10, each marked verse as its place, its color an
   const rows = data.bibleMarks.map((row) => ({ user_id: USER, text: wordsOf("JHN_3", 16), ...row }));
   const text = buildJson({ ...data, bibleMarks: rows }, { exportedAt: EXPORTED, zone: "UTC", included: new Map() });
   const json = JSON.parse(text);
-  assertEquals(json.schemaVersion, 12);
+  assertEquals(json.schemaVersion, 13);
   assertEquals(Object.keys(json).at(-2), "bibleMarks");
   assertEquals(Object.keys(json.bibleMarks[0]), ["book", "chapter", "verse", "color", "saved_at"]);
   assertEquals(json.bibleMarks, [

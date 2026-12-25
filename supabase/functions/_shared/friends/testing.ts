@@ -20,6 +20,7 @@ export function seedFriend(world: World, userId: string, fields: Row = {}): Row 
     code: seedCode(),
     notifications_on: true,
     created_at: daysAgo(3),
+    inbox_seen_at: daysAgo(3),
     ...fields,
   };
   world.friendProfiles.push(profile);
@@ -32,6 +33,28 @@ export function befriend(world: World, a: string, b: string, fields: Row = {}): 
   const friendship: Row = { user_low, user_high, asked_by: a, created_at: daysAgo(1), ...fields };
   world.friendships.push(friendship);
   return friendship;
+}
+
+// Something shared an hour ago: John 3:16, unless the fields say otherwise.
+export function seedShare(world: World, userId: string, fields: Row = {}): Row {
+  const share: Row = {
+    id: crypto.randomUUID(),
+    user_id: userId,
+    ...("plan_id" in fields
+      ? { book: null, chapter: null, first_verse: null, last_verse: null }
+      : { book: "JHN", chapter: 3, first_verse: 16, last_verse: 16 }),
+    plan_id: null,
+    created_at: daysAgo(1 / 24),
+    ...fields,
+  };
+  world.friendShares.push(share);
+  return share;
+}
+
+export function seedHeart(world: World, share: Row, userId: string, fields: Row = {}): Row {
+  const heart: Row = { share_id: share.id, user_id: userId, created_at: daysAgo(1 / 48), ...fields };
+  world.shareHearts.push(heart);
+  return heart;
 }
 
 export function seedAsked(world: World, from: string, to: string, fields: Row = {}): Row {

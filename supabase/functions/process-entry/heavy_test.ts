@@ -2,11 +2,13 @@ import { formatReference, type ScriptureRef } from "../_shared/bible/reference.t
 import { assert, assertEquals } from "./testing/assert.ts";
 import { LIMITS } from "./constants.ts";
 import {
+  DEATH_PASSAGES,
   DENIED_PASSAGES,
   HEAVY_FALLBACK_PASSAGE,
   HEAVY_INSTRUCTION,
   HEAVY_SHARED_RULES,
   heavyFallback,
+  isDeathPassage,
   isDeniedPassage,
 } from "./heavy.ts";
 import { checkTone, countWords } from "./output.ts";
@@ -148,6 +150,88 @@ Deno.test("nine more places about asking to die are never given in a heavy momen
     assert(isDeniedPassage(ref(book, chapter, Math.max(1, from - 1), to + 1)), `${name}: a run around it`);
     assert(!isDeniedPassage(ref(book, chapter, from - 1)), `${name}: the verse before it`);
     assert(!isDeniedPassage(ref(book, chapter, to + 1)), `${name}: the verse after it`);
+  }
+});
+
+// Prompt 57 gave the second group a name of its own, for a friend's card. The list a heavy moment is held to must stay what it was.
+Deno.test("the passages a heavy moment never gets are the same 58, in the same order, and the second group is part of them", () => {
+  const said = (ranges: typeof DENIED_PASSAGES) =>
+    ranges.map(({ book, chapter, from, to }) =>
+      from === undefined ? `${book} ${chapter}` : `${book} ${chapter}:${from}${to === from ? "" : `-${to}`}`
+    );
+  const death = [
+    "JOB 3",
+    "JOB 6:8-11",
+    "JOB 7:15-16",
+    "JOB 10:1",
+    "JOB 10:18-22",
+    "JOB 14:13",
+    "NUM 11:15",
+    "1KI 19:4",
+    "1KI 16:18",
+    "JON 4:3",
+    "JON 4:8-9",
+    "PSA 88",
+    "MAT 27:3-5",
+    "2SA 17:23",
+    "1SA 31:3-6",
+    "JDG 16:28-30",
+    "ACT 16:27",
+    "JDG 9:54",
+    "2SA 1:9-10",
+    "1CH 10:4-6",
+    "ECC 6:3-5",
+    "JER 8:3",
+    "JER 15:10",
+    "JER 20:14-18",
+    "ACT 1:18",
+    "REV 9:6",
+  ];
+  assertEquals(said(DEATH_PASSAGES), death);
+  assertEquals(said(DENIED_PASSAGES), [
+    "PHP 1:20-26",
+    "2CO 5:1-10",
+    "REV 14:13",
+    "REV 21:1-8",
+    "1TH 4:13-18",
+    "JHN 14:1-3",
+    "ISA 57:1-2",
+    "PSA 116:15",
+    "ROM 14:7-9",
+    "1CO 15:50-58",
+    "2TI 4:6-8",
+    "LUK 2:29-32",
+    "ECC 4:1-3",
+    "ECC 7:1-2",
+    ...death,
+    "1CO 3:16-17",
+    "1CO 6:19-20",
+    "EPH 5:21-24",
+    "COL 3:13",
+    "COL 3:18",
+    "1PE 2:18-25",
+    "1PE 3:1-6",
+    "TIT 2:3-5",
+    "MAT 5:38-42",
+    "MAT 6:14-15",
+    "MAT 18:21-35",
+    "MRK 11:25-26",
+    "LUK 6:27-36",
+    "LUK 17:3-4",
+    "ROM 13:1-2",
+    "1CO 13:4-7",
+    "HEB 12:5-11",
+    "PRO 3:11-12",
+  ]);
+});
+
+Deno.test("a place where someone asks to die, or dies by their own hand, is told from the rest of the list, whichever verse of it is meant", () => {
+  assert(isDeathPassage(ref("1KI", 19, 4)));
+  assert(isDeathPassage(ref("1KI", 19, 1, 8)), "the run holds the verse");
+  assert(!isDeathPassage(ref("1KI", 19, 5, 8)), "the same chapter outside it");
+  assert(isDeathPassage(ref("JOB", 3, 26)) && isDeathPassage(ref("PSA", 88, 1)), "a whole chapter");
+  for (const loved of [ref("1CO", 13, 4, 7), ref("JHN", 14, 1, 3), ref("PHP", 1, 21), ref("MAT", 18, 22)]) {
+    assert(isDeniedPassage(loved) && !isDeathPassage(loved), formatReference(loved));
   }
 });
 

@@ -19,7 +19,9 @@ import { AppError } from "../errors.ts";
 // a group's leader, or that the leader did not share, is among the person's own posts, with a post's fields. Prompt 55: the person's
 // own name among friends and the day they joined, the date each friendship began and the date of each request they sent: never
 // another person's name or id. Prompt 56: what they asked friends to pray for, oldest first, with its answer and the days friends prayed,
-// and the days they prayed for a friend's request: never who prayed, or a friend's words, name or id.
+// and the days they prayed for a friend's request: never who prayed, or a friend's words, name or id. Prompt 57: what they shared with
+// friends, oldest first, as its place or its plan with the dates friends put a heart on it, and the dates of the hearts they gave: never
+// whose heart, or what a friend shared.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -41,6 +43,17 @@ export type UserPrayerRequest = {
   // The days friends prayed for it.
   days: unknown[];
 };
+// A verse's place or a plan's id, and when it was shared.
+export type UserShare = {
+  book: unknown;
+  chapter: unknown;
+  first_verse: unknown;
+  last_verse: unknown;
+  plan_id: unknown;
+  created_at: unknown;
+  // When friends put a heart on it.
+  hearts: unknown[];
+};
 export type UserFriends = {
   name: unknown;
   joined_at: unknown;
@@ -49,6 +62,9 @@ export type UserFriends = {
   prayer_requests: UserPrayerRequest[];
   // The days the person prayed for a friend's request.
   prayed: unknown[];
+  shares: UserShare[];
+  // When the person put a heart on what a friend shared.
+  hearts: unknown[];
 };
 export type UserData = {
   profile: UserRow | null;
@@ -152,7 +168,58 @@ async function readFriends(admin: SupabaseClient, userId: string): Promise<UserF
     requests: await datesOf("friend_requests", ["from_id"]),
     prayer_requests: await readPrayerRequests(admin, userId),
     prayed: (await readAll(admin, "prayer_responses", userId, ["day", "request_id"], "day")).map((row) => row.day),
+    shares: await readShares(admin, userId),
+    hearts: (await readAll(admin, "friend_share_hearts", userId, ["created_at", "share_id"], "created_at"))
+      .map((row) => row.created_at),
   };
+}
+
+// What friends did about the person's own rows, by the row it is about: one column of each (a day, a moment), in the order `order` gives.
+// Who did it is not read; their id only keeps the order between two pages.
+async function readAbout(
+  admin: SupabaseClient,
+  table: string,
+  about: string,
+  value: string,
+  ids: string[],
+  order: readonly string[],
+): Promise<Map<unknown, unknown[]>> {
+  const found = new Map<unknown, unknown[]>(ids.map((id) => [id, []]));
+  for (let start = 0; start < ids.length; start += GROUP_PAGE_SIZE) {
+    for (let from = 0;; from += ROW_PAGE_SIZE) {
+      let query = admin.from(table).select<string, UserRow>(`${about}, ${value}`)
+        .in(about, ids.slice(start, start + GROUP_PAGE_SIZE));
+      for (const column of order) query = query.order(column, { ascending: true });
+      const { data, error } = await query.range(from, from + ROW_PAGE_SIZE - 1);
+      if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:export_read");
+      for (const row of data as UserRow[]) found.get(row[about])?.push(row[value]);
+      if (data.length < ROW_PAGE_SIZE) break;
+    }
+  }
+  return found;
+}
+
+// What the person shared: never more than a few rows, because only the last three stay.
+async function readShares(admin: SupabaseClient, userId: string): Promise<UserShare[]> {
+  const mine = await readAll(
+    admin,
+    "friend_shares",
+    userId,
+    undefined,
+    "id, book, chapter, first_verse, last_verse, plan_id, created_at",
+  );
+  const ids = mine.map((row) => String(row.id));
+  const order = ["created_at", "share_id", "user_id"];
+  const hearts = await readAbout(admin, "friend_share_hearts", "share_id", "created_at", ids, order);
+  return mine.map(({ id, book, chapter, first_verse, last_verse, plan_id, created_at }) => ({
+    book,
+    chapter,
+    first_verse,
+    last_verse,
+    plan_id,
+    created_at,
+    hearts: hearts.get(id) ?? [],
+  }));
 }
 
 // What the person asked friends to pray for, one that reports took away as well: the words are theirs. Of the friends who prayed, the
@@ -165,21 +232,9 @@ async function readPrayerRequests(admin: SupabaseClient, userId: string): Promis
     undefined,
     "id, words, created_at, answered_at, answer_line",
   );
-  const days = new Map<unknown, unknown[]>(mine.map((row) => [row.id, []]));
   const ids = mine.map((row) => String(row.id));
-  for (let start = 0; start < ids.length; start += GROUP_PAGE_SIZE) {
-    for (let from = 0;; from += ROW_PAGE_SIZE) {
-      const { data, error } = await admin.from("prayer_responses").select("request_id, day")
-        .in("request_id", ids.slice(start, start + GROUP_PAGE_SIZE))
-        .order("day", { ascending: true }).order("request_id", { ascending: true }).order("user_id", {
-          ascending: true,
-        })
-        .range(from, from + ROW_PAGE_SIZE - 1);
-      if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:export_read");
-      for (const row of data as UserRow[]) days.get(row.request_id)?.push(row.day);
-      if (data.length < ROW_PAGE_SIZE) break;
-    }
-  }
+  const order = ["day", "request_id", "user_id"];
+  const days = await readAbout(admin, "prayer_responses", "request_id", "day", ids, order);
   return mine.map(({ id, words, created_at, answered_at, answer_line }) => ({
     words,
     created_at,

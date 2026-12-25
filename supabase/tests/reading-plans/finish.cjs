@@ -599,7 +599,7 @@ async function loaderChecks() {
     assert.deepEqual(small.use("@/utils/planProgress").journeyGlance({ totalDays: 7 }), { days: 7, books: 2, chapters: 51 });
   });
 
-  await ntest("policy: reading_plan_finished carries its order and pace and nothing else: an unknown value drops it, a third property is stripped, ReadingHistory is not a tracked screen, and the policy holds 35 events (prompt 47 added the groups' three, prompt 48 encouragement, prompt 50 a request to join, prompt 43b the translation chosen, prompt 55 two people who became friends)", async () => {
+  await ntest("policy: reading_plan_finished carries its order and pace and nothing else: an unknown value drops it, a third property is stripped, ReadingHistory is not a tracked screen, and the policy holds 40 events (prompt 47 added the groups' three, prompt 48 encouragement, prompt 50 a request to join, prompt 43b the translation chosen, prompt 55 two people who became friends, prompt 56 the prayer requests' three, prompt 57 a share and a heart)", async () => {
     const policy = makeEnv().use("@/services/analyticsPolicy");
     const message = (properties) => ({ uuid: "u-1", event: "reading_plan_finished", properties, timestamp: new Date(0) });
     const out = policy.sanitizeEvent(message({ arrangement: "chronological", span: "4_years" }));
@@ -614,7 +614,7 @@ async function loaderChecks() {
     assert.equal(policy.screenToTrack("ReadingHistory"), null, "Earlier journeys is not tracked, like Your Entries");
     assert.equal(policy.TRACKED_SCREENS.includes("ReadingHistory"), false);
     const names = [...read("src/services/analyticsPolicy.ts").matchAll(/name: "([a-z_]+)"/g)].map((match) => match[1]);
-    assert.equal(names.length, 38, names.join(","));
+    assert.equal(names.length, 40, names.join(","));
     assert.ok(names.includes("reading_plan_finished"));
   });
 }
@@ -799,7 +799,9 @@ async function sourceChecks() {
     has(card, "size-11", "a 44 target");
     has(card, "size-8 items-center justify-center rounded-full bg-plum-deep/60", "drawn as a 32 circle");
     has(card, "hint={short ? words.shortAgainHint : words.againHint}", "Begin the next journey says where it goes");
-    has(card, "accessibilityHint={words.anotherHint}", "Choose another plan too");
+    has(card, "<TextAction label={words.another} hint={words.anotherHint} dark={dark} onPress={onAnother} />", "Choose another plan too");
+    has(card, "accessibilityHint={hint}", "as its hint");
+    has(card, "onShare === undefined ? null : <TextAction label={copy.friends.feed.share} dark={dark} onPress={onShare} />", "a way to share with friends only when the screen gives one (prompt 57)");
     has(card, "hint = words.earlierHint", "and View earlier journeys");
     has(card, "copy.reading.home.threePlans", "neither way on: the three-plans line");
     has(card, "accessibilityLabel={spoken}", "the words one element");
