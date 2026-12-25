@@ -4,11 +4,10 @@ Read AGENTS.md first and follow it strictly.
 
 The eighth of the nine prompts from the Bible.com comparison (51 to 59), in the Bible tab under the verse of the day (the frame, item 4, in `prompts/51-verse-of-the-day.md`). GraceHush is an audio prayer journal, so this should be its best moment of the day: about three quiet minutes built around the verse of the day, written ahead and read by a pastor and a counsellor, spoken in the devotional's voice over the person's own ambient sound, with real silence to pray in.
 
-Status: drafted 2026-12-21; reviewed 2026-12-23 against the app as prompts 43b and 51 and the text repairs left it. It is built after 54, 52, 53, 55, 56 and 57, and needs only 51 of them. It waits on:
-- the owner: the voice (Decision 10) and who says yes to a prayer (Decision 7), both built as recommended until they say otherwise; the copy (step 6); the second reader's cost, about $0.20 a month (step 2); the deploy on development;
-- the pastor and the counsellor: a month of prayers, before production;
+Status: built 2026-12-25, on the owner's yes to its two choices as recommended (the devotional's voice; both readers must approve each prayer); its entry in `docs/build-log.md` says what was decided on the way, how often the first 31 prayers were written again and why, and holds the words for the Terms and the policy. Part A is done and the walk-through B0 to B7 passed on development the same day (the entry after it in the log). The owner approved the words the same day. Drafted 2026-12-21, reviewed 2026-12-23. It waits on:
+- the pastor and the counselor: the first 31 prayers, before production;
 - the lead: the 25 days left out by choice (Decision 3). Nothing waits on that answer;
-- production: prompt 43b's store there first.
+- production: prompt 43b's store there first, then the owner's own words.
 
 Behind a new server switch, `GUIDED_PRAYER_ENABLED`: on in development, off in production until the readers' yes. No table, migration, bucket, key or development build.
 
