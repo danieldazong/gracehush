@@ -12,11 +12,7 @@ It needs one migration, four new actions in the function `friends`, a new versio
 
 **It also holds the production part of the whole of release 1.7** (55, 56 and 57): part B below.
 
-Status: drafted 2026-12-21; reviewed 2026-12-23 against the app of that day and the reviewed prompts 52, 54, 55 and 56, on which it stands. It waits on:
-- prompt 56, built and walked through;
-- the owner's yes to the migration, then their part A below;
-- the walk-through;
-- for production, part B: the readers first, and the build only on the owner's own words.
+Status: built 2026-12-25, on the owner's yes to the migration, and on development since the same day: part A done and the walk-through B0 to B6 all passed (B4 on the friend's side; the test account has no finished plan). Its two entries in `docs/build-log.md` say what was decided on the way and hold the words for the Terms and the policy. Drafted 2026-12-21, reviewed 2026-12-23. It waits on part B, the production of the whole of release 1.7: the readers first, and the build only on the owner's own words.
 
 ## What is there today
 
