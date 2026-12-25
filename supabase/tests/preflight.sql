@@ -458,6 +458,41 @@ from (
                || case when exists (select 1 from information_schema.columns
                                      where table_schema = 'public' and table_name = 'users_profile'
                                        and column_name = 'friends_closed_at') then 'there' else 'MISSING' end
+        end),
+    -- Prompt 56: prayer requests are the server's alone, as friends are.
+    (34, 'prayer requests (prompt 56)',
+        case
+          when to_regclass('public.prayer_requests') is null then 'absent'
+          else 'tables: '
+               || (select count(*) from pg_class
+                    where oid in (to_regclass('public.prayer_requests'), to_regclass('public.prayer_request_friends'),
+                                  to_regclass('public.prayer_responses')))::text
+               || ' of 3, row level security on: '
+               || (select count(*) filter (where relrowsecurity) from pg_class
+                    where oid in (to_regclass('public.prayer_requests'), to_regclass('public.prayer_request_friends'),
+                                  to_regclass('public.prayer_responses')))::text
+               || ' of 3, policies: '
+               || (select count(*) from pg_policies
+                    where schemaname = 'public'
+                      and tablename in ('prayer_requests', 'prayer_request_friends', 'prayer_responses'))::text
+               || ', the app or a visitor may touch them: '
+               || case when exists (select 1 from pg_class c cross join lateral aclexplode(c.relacl) x
+                                     where c.oid in (to_regclass('public.prayer_requests'), to_regclass('public.prayer_request_friends'),
+                                                     to_regclass('public.prayer_responses'))
+                                       and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+                       then 'YES' else 'no' end
+               || ', only the server runs their functions: '
+               || (select count(*) from pg_proc p
+                    where p.pronamespace = 'public'::regnamespace
+                      and p.proname in ('prayer_request_shown', 'prayer_request_audience', 'share_prayer_request', 'pray_for_request',
+                                        'report_prayer_request', 'friend_prayers')
+                      and has_function_privilege('service_role', p.oid, 'execute')
+                      and not has_function_privilege('authenticated', p.oid, 'execute')
+                      and not has_function_privilege('anon', p.oid, 'execute'))::text
+               || ' of 6, a report about a request: '
+               || case when exists (select 1 from information_schema.columns
+                                     where table_schema = 'public' and table_name = 'friend_reports'
+                                       and column_name = 'request_id') then 'there' else 'MISSING' end
         end)
 ) as checks (position, item, found)
 order by position;

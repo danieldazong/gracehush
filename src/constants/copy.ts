@@ -2016,7 +2016,8 @@ export const copy = {
     },
     // The first line of the private sheet after a heavy name; the rest of it is the groups' own.
     heavy: "What you wrote is safe here. It hasn’t been shared with anyone.",
-    notify: "Get a note when someone would like to be your friend.",
+    // The question before the phone's own, so it says everything a yes is for (prompt 56 added prayer).
+    notify: "Get a note when someone would like to be your friend, asks you to pray, or prays for you.",
     errors: {
       offline: "Connect to the internet to see your friends.",
       closed: "Friends isn’t open yet.",
@@ -2026,6 +2027,55 @@ export const copy = {
       limit: "You have many requests waiting. Try again when someone has answered.",
       // Beyond the prompt's list: over "Try again", when the friends could not be loaded.
       failed: "We couldn’t load your friends.",
+    },
+    // Prompt 56: pray for each other.
+    prayer: {
+      ask: "Ask friends to pray",
+      field: "What would you like prayer for?",
+      who: "Who sees it",
+      all: "All my friends",
+      choose: "Choose friends",
+      keep: "Keep it in my Prayers too",
+      days: "Your friends see this for 30 days, or until you remove it.",
+      share: "Share",
+      // Shared, and the phone could not save the copy.
+      notKept: "Your request was shared. We couldn’t keep a copy in your Prayers.",
+      askedTitle: "Asked of you",
+      pray: "I prayed",
+      prayedToday: "You prayed today",
+      mineTitle: "Your requests",
+      sharedWith: (n: number) => (n === 1 ? "Shared with 1 friend" : `Shared with ${n} friends`),
+      // The friends who prayed, the latest first: "Anna, Ben and Carol prayed for you.", and after the ones named, "and 4 more".
+      prayedFor: (names: string[], more: number) => {
+        const last = more > 0 ? `${more} more` : names.at(-1);
+        const first = more > 0 ? names : names.slice(0, -1);
+        return `${first.length === 0 ? "" : `${first.join(", ")} and `}${last} prayed for you.`;
+      },
+      ended: "No longer shown to your friends.",
+      markAnswered: "Mark as answered",
+      remove: "Remove",
+      removeTitle: "Remove this request?",
+      removeBody: "Your friends won’t see it anymore.",
+      answered: "Answered",
+      answerLine: "Share how it was answered (optional)",
+      // The kindness check, on a request and on an answer's line.
+      refused:
+        "This can’t be shared with your friends. Please leave out anything unkind, contact details, and anything told in confidence.",
+      // The first line of the private sheet; the rest of it is the groups' own.
+      heavy: "What you wrote is safe here. It hasn’t been shared with your friends.",
+      errors: {
+        failed: "We couldn’t share this just now. Try again.",
+        link: "Links can’t be shared in a request.",
+        limit: "You’ve shared a lot today. Try again tomorrow.",
+        nobody: "Choose at least one friend.",
+        offline: "Connect to the internet to share a request.",
+        gone: "This request isn’t there anymore.",
+      },
+      a11y: {
+        pray: (name: string) => `I prayed for ${name}`,
+        prayedToday: (name: string) => `You prayed for ${name} today`,
+        menu: "Options for your request",
+      },
     },
     profile: "Groups and friends",
     a11y: {

@@ -43,6 +43,7 @@ import type {
   FriendAskResponse,
   FriendCodeResponse,
   FriendPictureResponse,
+  FriendPrayer,
   FriendPreviewResponse,
   FriendsHomeResponse,
   FriendSetProfileResponse,
@@ -56,6 +57,7 @@ import type {
   GroupPostRequest,
   GroupPostResponse,
   JournalEntry,
+  OwnPrayerRequest,
   Prayer,
   ProcessEntryRequest,
   ProcessEntryResponse,
@@ -894,10 +896,34 @@ const isFriendsStatus = (value: unknown): value is FriendsStatusResponse =>
 const isPerson = (value: unknown): value is Record<string, unknown> =>
   isRecord(value) && isString(value.userId) && isString(value.displayName) && isPicture(value.pictureUrl);
 
+const isMoment = (value: unknown): value is string | null => value === null || isString(value);
+const isPrayerWords = (value: unknown): value is Record<string, unknown> =>
+  isRecord(value) &&
+  isString(value.requestId) &&
+  isString(value.words) &&
+  isString(value.sharedAt) &&
+  isMoment(value.answeredAt) &&
+  isMoment(value.answerLine);
+const isFriendPrayer = (value: unknown): value is FriendPrayer =>
+  isPrayerWords(value) && isString(value.userId) && isMoment(value.prayedOn);
+const isOwnRequest = (value: unknown): value is OwnPrayerRequest =>
+  isPrayerWords(value) &&
+  typeof value.shown === "boolean" &&
+  isCount(value.sharedWith) &&
+  Array.isArray(value.prayed) &&
+  value.prayed.every(isString);
+const isPrayers = (value: unknown): value is FriendsHomeResponse["prayers"] =>
+  isRecord(value) &&
+  Array.isArray(value.asked) &&
+  value.asked.every(isFriendPrayer) &&
+  Array.isArray(value.mine) &&
+  value.mine.every(isOwnRequest);
+
 function isFriendsHome(value: unknown): value is FriendsHomeResponse {
   if (!isRecord(value)) return false;
-  const { me, friends: people, requests, waiting, asked } = value;
+  const { me, friends: people, requests, waiting, asked, prayers } = value;
   return (
+    isPrayers(prayers) &&
     (me === null ||
       (isRecord(me) &&
         isString(me.displayName) &&
@@ -930,7 +956,8 @@ type FriendsAsking<A extends FriendsRequest["action"]> = Extract<FriendsRequest,
 
 // friends (prompt 55): whether Friends is open and the person's place in it, everything the Friends view shows, the person's name,
 // picture, code and notifications, and what is asked, answered and ended between two people. A name can answer heavy or refused, as
-// a name in groups does. The times come from the database and are kept as every other server time is.
+// a name in groups does. The times come from the database and are kept as every other server time is. Prompt 56: what friends ask each
+// other to pray for; a request and the line of its answer can answer heavy or refused too.
 export function friends(request: FriendsAsking<"status">): Promise<FunctionResult<FriendsStatusResponse>>;
 export function friends(request: FriendsAsking<"home">): Promise<FunctionResult<FriendsHomeResponse>>;
 export function friends(request: FriendsAsking<"set-profile">): Promise<FunctionResult<FriendSetProfileResponse>>;
@@ -940,7 +967,12 @@ export function friends(request: FriendsAsking<"preview">): Promise<FunctionResu
 export function friends(request: FriendsAsking<"ask">): Promise<FunctionResult<FriendAskResponse>>;
 export function friends(request: FriendsAsking<"answer">): Promise<FunctionResult<FriendAnswerResponse>>;
 export function friends(
-  request: FriendsAsking<"remove" | "block" | "report" | "set-notifications" | "leave">,
+  request: FriendsAsking<"share-request" | "answer-request">,
+): Promise<FunctionResult<FriendSetProfileResponse>>;
+export function friends(
+  request: FriendsAsking<
+    "remove" | "block" | "report" | "set-notifications" | "leave" | "pray" | "remove-request" | "report-request"
+  >,
 ): Promise<FunctionResult<FriendsOkResponse>>;
 export async function friends(request: FriendsRequest): Promise<FunctionResult<unknown>> {
   const isValid = (value: unknown): value is unknown => {
@@ -950,6 +982,8 @@ export async function friends(request: FriendsRequest): Promise<FunctionResult<u
       case "home":
         return isFriendsHome(value);
       case "set-profile":
+      case "share-request":
+      case "answer-request":
         return isGroupDone(value);
       case "refresh-picture":
         return isFriendPicture(value);
@@ -974,9 +1008,16 @@ export async function friends(request: FriendsRequest): Promise<FunctionResult<u
       ...home,
       friends: home.friends.map((friend) => ({ ...friend, since: normalizeTimestamp(friend.since) })),
       requests: home.requests.map((asker) => ({ ...asker, askedAt: normalizeTimestamp(asker.askedAt) })),
+      prayers: { asked: home.prayers.asked.map(inOurTime), mine: home.prayers.mine.map(inOurTime) },
     },
   };
 }
+
+const inOurTime = <T extends { sharedAt: string; answeredAt: string | null }>(request: T): T => ({
+  ...request,
+  sharedAt: normalizeTimestamp(request.sharedAt),
+  answeredAt: request.answeredAt === null ? null : normalizeTimestamp(request.answeredAt),
+});
 
 // confirm-scripture (step 20): the passage of one reflection, read again from the Bible.
 export function confirmScripture(entryId: string): Promise<FunctionResult<ConfirmScriptureResponse>> {

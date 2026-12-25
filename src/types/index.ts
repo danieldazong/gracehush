@@ -1009,6 +1009,10 @@ export interface RegisterPushError {
 // friends (the app sends its one event then); false when they were friends already. `answer`: NOT_FOUND when no request waits.
 // FRIENDS_CLOSED: reports closed the person's way to new friends. FRIENDS_FULL: one of the two has all the friends allowed.
 // RATE_LIMITED: too many requests wait. `remove`, `block` and `report` answer the same whatever was found, and are never told.
+// Prayer requests (prompt 56): `share-request` asks friends to pray for something, all of them or the ones named in `friends`. Its id is
+// made on the phone, so one sent twice is shared once. The words, and the line of an `answer-request`, are screened and checked as a
+// group's post is, and answer as `set-profile` does. LINK: they hold a web address. RATE_LIMITED: too many in a day. NOT_FOUND: nobody
+// left to share with, or a request that is gone, ended or answered. `pray`: once for each of the person's own days (`today`).
 export type FriendPreviewState = "self" | "friends" | "waiting" | "none";
 export type FriendReportReason = "unkind" | "inappropriate" | "spam";
 export type FriendsRequest =
@@ -1025,7 +1029,12 @@ export type FriendsRequest =
   | { action: "block"; userId: string }
   | { action: "report"; userId: string; reason: FriendReportReason }
   | { action: "set-notifications"; on: boolean }
-  | { action: "leave" };
+  | { action: "leave" }
+  | { action: "share-request"; requestId: string; words: string; friends?: string[] }
+  | { action: "pray"; requestId: string; today: string }
+  | { action: "answer-request"; requestId: string; line?: string }
+  | { action: "remove-request"; requestId: string }
+  | { action: "report-request"; requestId: string; reason: GroupReportReason };
 export interface FriendsStatusResponse {
   enabled: boolean;
   joined: boolean;
@@ -1049,13 +1058,37 @@ export interface FriendAsker {
   pictureUrl: string | null;
   askedAt: string;
 }
-// home: `me` is null for a person who is not in Friends; `requests` the oldest 50 that wait; `asked` the ids of the people asked.
+// What a friend asks prayer for. `prayedOn`: the last day this person prayed for it, and never who else did.
+export interface FriendPrayer {
+  requestId: string;
+  userId: string;
+  words: string;
+  sharedAt: string;
+  prayedOn: string | null;
+  answeredAt: string | null;
+  answerLine: string | null;
+}
+// What the person asked themselves. `shown`: friends still see it. `sharedWith`: how many of them. `prayed`: the friends who prayed, the
+// latest first.
+export interface OwnPrayerRequest {
+  requestId: string;
+  words: string;
+  sharedAt: string;
+  shown: boolean;
+  sharedWith: number;
+  prayed: string[];
+  answeredAt: string | null;
+  answerLine: string | null;
+}
+// home: `me` is null for a person who is not in Friends; `requests` the oldest 50 that wait; `asked` the ids of the people asked;
+// `prayers` the prayer requests, each list newest first and 50 at most.
 export interface FriendsHomeResponse {
   me: FriendProfile | null;
   friends: Friend[];
   requests: FriendAsker[];
   waiting: number;
   asked: string[];
+  prayers: { asked: FriendPrayer[]; mine: OwnPrayerRequest[] };
 }
 export interface FriendPreviewResponse {
   displayName: string;
@@ -1073,7 +1106,7 @@ export interface FriendCodeResponse {
 export interface FriendsOkResponse {
   ok: true;
 }
-// set-profile: saved, or heavy (kept nowhere; its writer alone sees the private sheet) or refused.
+// set-profile, share-request and answer-request: done, or heavy (kept nowhere; its writer alone sees the private sheet) or refused.
 export type FriendSetProfileResponse = FriendsOkResponse | ScreenedRefusal;
 export type FriendsErrorCode =
   | "INVALID_REQUEST"
@@ -1088,6 +1121,7 @@ export type FriendsErrorCode =
   | "INVITE_INVALID"
   | "FRIENDS_CLOSED"
   | "FRIENDS_FULL"
+  | "LINK"
   | "INTERNAL";
 export interface FriendsError {
   error: { code: FriendsErrorCode; message: string; requestId: string };

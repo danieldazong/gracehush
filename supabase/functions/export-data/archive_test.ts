@@ -179,7 +179,7 @@ Deno.test("json: every column but user_id, the audio paths replaced by the files
     "bibleMarks",
     "friends",
   ]);
-  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 11, "Africa/Lagos"]);
+  assertEquals([json.exportedAt, json.schemaVersion, json.timeZone], [EXPORTED, 12, "Africa/Lagos"]);
   assertEquals(json.profile, profile("Africa/Lagos"));
   assertEquals(json.entries.map((row: { id: string }) => row.id), [ID_1, ID_2], "oldest first, as read");
   const [first, second] = json.entries;
@@ -402,7 +402,7 @@ Deno.test("markdown and json: a saved prayer is its name, the day it was saved, 
       md.indexOf("## My new job") < md.indexOf("## Entry\n"),
   );
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
-  assertEquals(json.schemaVersion, 11);
+  assertEquals(json.schemaVersion, 12);
   assertEquals(
     json.entries.map((
       row: { prayed_at: string | null; processing_status: string },
@@ -754,7 +754,7 @@ Deno.test("json and markdown: Scholar conversations, every column but user_id; i
   };
 
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
-  assertEquals(json.schemaVersion, 11);
+  assertEquals(json.schemaVersion, 12);
   assertEquals(json.conversations.map((row: { id: string }) => row.id), [ID_3, ID_4], "oldest first, as read");
   assertEquals(json.conversations[0].messages.length, 3);
   assert(!JSON.stringify(json.conversations).includes("user_id"));
@@ -845,7 +845,7 @@ Deno.test("translations (prompt 43b): each passage, verse and card names the tra
   assert(md.includes("**Psalm 23:1 (ASV)**"), md);
   assert(md.includes("**Psalm 46:1 (BSB)**"), "a card saved before 1.6 is the BSB");
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "UTC", included: new Map() }));
-  assertEquals(json.schemaVersion, 11);
+  assertEquals(json.schemaVersion, 12);
   assertEquals(json.profile.bible_translation, "KJV");
   const made = json.entries.find((row: { id: string }) => row.id === ID_1);
   assertEquals(made.scripture_translation, "KJV");

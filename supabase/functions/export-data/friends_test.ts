@@ -8,10 +8,13 @@ import { buildJson, buildMarkdown, buildReadme, JSON_NAME, MARKDOWN_NAME, README
 import { handle } from "./handler.ts";
 
 // The export's friends (prompt 55, schema version 11): the person's own name for friends, the day they joined, the date each
-// friendship began and the date of each request they sent, and never another person's name, id or picture.
+// friendship began and the date of each request they sent, and never another person's name, id or picture. Prompt 56 (schema version 12):
+// what they asked friends to pray for, its answer and the days friends prayed, and the days they prayed for a friend, never a friend's words.
 
 const EXPORTED = "2026-12-24T10:05:00.000Z";
 const USER = "user_test";
+const MINE = "9d000000-0000-4000-8000-000000000001";
+const HERS = "9d000000-0000-4000-8000-000000000002";
 
 const data: UserData = {
   profile: { id: USER, timezone: "UTC" },
@@ -28,6 +31,23 @@ const data: UserData = {
     // Half past eleven at night in UTC, which is the next day in Lagos.
     friendships: ["2026-12-05T23:30:00.000Z", "2026-12-20T09:00:00.000Z"],
     requests: ["2026-12-21T09:00:00.000Z"],
+    prayer_requests: [
+      {
+        words: "Please pray for my interview.",
+        created_at: "2026-12-10T23:30:00.000Z",
+        answered_at: "2026-12-18T09:00:00.000Z",
+        answer_line: "I got the job.",
+        days: ["2026-12-11", "2026-12-11", "2026-12-13"],
+      },
+      {
+        words: "Please pray for my mother.",
+        created_at: "2026-12-22T09:00:00.000Z",
+        answered_at: null,
+        answer_line: null,
+        days: [],
+      },
+    ],
+    prayed: ["2026-12-19", "2026-12-20", "2026-12-20"],
   },
 };
 const jsonOf = (from: UserData) =>
@@ -35,13 +55,30 @@ const jsonOf = (from: UserData) =>
 
 Deno.test("json: friends is the person's name and dates, null for a person who is not in Friends", () => {
   const json = jsonOf(data);
-  assertEquals(json.schemaVersion, 11);
+  assertEquals(json.schemaVersion, 12);
   assertEquals(Object.keys(json).at(-1), "friends");
   assertEquals(json.friends, {
     name: "Dana R.",
     joined_at: "2026-12-01T08:00:00.000Z",
     friendships: [{ since: "2026-12-05T23:30:00.000Z" }, { since: "2026-12-20T09:00:00.000Z" }],
     requests: [{ sent_at: "2026-12-21T09:00:00.000Z" }],
+    prayer_requests: [
+      {
+        words: "Please pray for my interview.",
+        shared_at: "2026-12-10T23:30:00.000Z",
+        answered_at: "2026-12-18T09:00:00.000Z",
+        answer_line: "I got the job.",
+        friends_prayed_on: ["2026-12-11", "2026-12-11", "2026-12-13"],
+      },
+      {
+        words: "Please pray for my mother.",
+        shared_at: "2026-12-22T09:00:00.000Z",
+        answered_at: null,
+        answer_line: null,
+        friends_prayed_on: [],
+      },
+    ],
+    prayed_for_friends_on: ["2026-12-19", "2026-12-20", "2026-12-20"],
   });
   assertEquals(jsonOf({ ...data, friends: null }).friends, null);
   // A field nobody named here stays out, whatever was read.
@@ -49,25 +86,47 @@ Deno.test("json: friends is the person's name and dates, null for a person who i
   assertEquals(jsonOf({ ...data, friends: more }).friends, json.friends);
 });
 
-Deno.test("markdown: a short section, each friendship and request by its day in the person's zone; none when they are not in Friends", () => {
+Deno.test("markdown: a section of friends: each friendship and request by its day in the person's zone, what they asked friends to pray for, and the days they prayed; none when they are not in Friends", () => {
   const markdown = buildMarkdown(data, { exportedAt: EXPORTED, zone: "Africa/Lagos" });
-  assert(
-    markdown.endsWith(
-      "\n# Friends\n\nFriends see you as Dana R., since December 1, 2026.\n\n- Friends since December 6, 2026\n- Friends since December 20, 2026\n- A request you sent on December 21, 2026\n",
-    ),
-    markdown.slice(-260),
+  assertEquals(
+    markdown.slice(markdown.indexOf("# Friends")),
+    [
+      "# Friends",
+      "Friends see you as Dana R., since December 1, 2026.",
+      "- Friends since December 6, 2026\n- Friends since December 20, 2026\n- A friend request you sent on December 21, 2026",
+      "## What you asked friends to pray for",
+      "**December 11, 2026**",
+      "Please pray for my interview.",
+      "Friends prayed on December 11, 2026; December 13, 2026.",
+      "Answered on December 18, 2026: I got the job.",
+      "**December 22, 2026**",
+      "Please pray for my mother.",
+      "## When you prayed for friends",
+      "- December 19, 2026\n- December 20, 2026\n",
+    ].join("\n\n"),
   );
-  const alone = { ...data, friends: { ...data.friends!, friendships: [], requests: [] } };
+  const noLine = { ...data.friends!.prayer_requests[0], answer_line: null, days: [] };
+  assert(
+    buildMarkdown({ ...data, friends: { ...data.friends!, prayer_requests: [noLine], prayed: [] } }, {
+      exportedAt: EXPORTED,
+      zone: "UTC",
+    }).endsWith("Please pray for my interview.\n\nAnswered on December 18, 2026.\n"),
+  );
+  const alone = {
+    ...data,
+    friends: { ...data.friends!, friendships: [], requests: [], prayer_requests: [], prayed: [] },
+  };
   assert(buildMarkdown(alone, { exportedAt: EXPORTED, zone: "UTC" }).endsWith("since December 1, 2026.\n"));
   assert(!buildMarkdown({ ...data, friends: null }, { exportedAt: EXPORTED, zone: "UTC" }).includes("Friends"));
 });
 
-Deno.test("readme: it says what of friends is in the file, and that their names are not", () => {
+Deno.test("readme: it says what of friends is in the file, and that their names and their requests are not", () => {
   const readme = buildReadme({ exportedAt: EXPORTED, zone: "UTC", entries: 0, included: 0, leftOut: [] });
   assert(
-    readme.includes("- Friends: the name your friends see, and when each friendship began and each request you sent"),
+    readme.includes("- Friends: the name your friends see, when each friendship began, each friend request you sent"),
   );
-  assert(readme.includes("Your friends’ names are not in it."));
+  assert(readme.includes("what you asked friends to pray for, with its answer and the days they prayed"));
+  assert(readme.includes("Your friends’ names and what they asked prayer for are not in it."));
 });
 
 Deno.test("export: the file holds the person's own part of Friends and nothing of their friends", async () => {
@@ -83,15 +142,39 @@ Deno.test("export: the file holds the person's own part of Friends and nothing o
     befriend(world, USER, "user_anna");
     seedAsked(world, USER, "user_zoe");
     seedAsked(world, "user_zoe", USER);
+    // Anna prayed for theirs, and they for hers.
+    const ask = (id: string, user_id: string, words: string) =>
+      world.prayerRequests.push({
+        id,
+        user_id,
+        words,
+        created_at: world.now(),
+        answered_at: null,
+        answer_line: null,
+        hidden_at: null,
+      });
+    ask(MINE, USER, "Please pray for my interview.");
+    ask(HERS, "user_anna", "Something only Annabel asked.");
+    const day = (request_id: string, user_id: string, on: string) =>
+      world.prayerResponses.push({ request_id, user_id, day: on, prayed_at: world.now() });
+    day(MINE, "user_anna", "2026-12-20");
+    day(HERS, USER, "2026-12-21");
     const response = await post(world, handle, {}, { sub: USER });
     assertEquals(response.status, 200);
     const files = unzipSync([...world.exports.values()][0].bytes);
     const text = (name: string) => new TextDecoder().decode(files[name]);
     const json = JSON.parse(text(JSON_NAME));
     assertEquals([json.friends.name, json.friends.friendships.length, json.friends.requests.length], ["Dana R.", 1, 1]);
+    assertEquals(
+      json.friends.prayer_requests.map((row: Record<string, unknown>) => [row.words, row.friends_prayed_on]),
+      [["Please pray for my interview.", ["2026-12-20"]]],
+    );
+    assertEquals(json.friends.prayed_for_friends_on, ["2026-12-21"]);
     assert(text(MARKDOWN_NAME).includes("# Friends"));
     for (const name of [JSON_NAME, MARKDOWN_NAME, README_NAME]) {
-      for (const other of ["Annabel", "annabel", "Zoelle", "user_anna", "user_zoe", "FRNDANN2", "FRNDZZE2"]) {
+      for (
+        const other of ["Annabel", "annabel", "Zoelle", "user_anna", "user_zoe", "FRNDANN2", "FRNDZZE2", MINE, HERS]
+      ) {
         assert(!text(name).includes(other), `${name} names a friend`);
       }
     }

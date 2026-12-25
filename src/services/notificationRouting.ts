@@ -122,11 +122,17 @@ export function setGroupTapRefresh(refresh: (() => Promise<void>) | null): void 
   openPendingTap();
 }
 
-// The two notifications of Friends, as the server makes them (supabase/functions/_shared/friends/push.ts): { kind: "friend_request" }
-// and { kind: "friend_accepted" }, and nothing more.
+// The notifications of Friends, as the server makes them (supabase/functions/_shared/friends/push.ts): { kind } and nothing more.
+// Prompt 55: someone asks to be friends, or said yes. Prompt 56: a friend asked for prayer, prayed, or marked their request answered.
+const FRIEND_KINDS: readonly unknown[] = [
+  "friend_request",
+  "friend_accepted",
+  "prayer_request",
+  "prayer_prayed",
+  "prayer_answered",
+];
 export function isFriendTap(data: unknown): boolean {
-  const kind = typeof data === "object" && data !== null ? (data as Record<string, unknown>).kind : undefined;
-  return kind === "friend_request" || kind === "friend_accepted";
+  return typeof data === "object" && data !== null && FRIEND_KINDS.includes((data as Record<string, unknown>).kind);
 }
 
 // The friend data (prompt 55) says how to read the account's friends again, and takes it back when the session ends. A tap waits

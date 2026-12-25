@@ -126,6 +126,14 @@
 -- 20 requests and 150 friends; a report ends the reporter's friendship and blocks, two week-old accounts close the way to new
 -- friends, two others bar, the same two never do, and an overturned report counts no more; and everything goes with the account.
 -- Run it after that migration.
+--
+-- 2026-12-25 (prompt 56, supabase/migrations/20261225120000_prayer_requests.sql): checks 215 to 229 prove that friends pray for each
+-- other: the three tables and their functions are the server's alone; a request goes to every friend of that moment or to the chosen
+-- ones, once, five in a day; it is seen while the two are friends, for 30 days, and its answer for 30 more by those who prayed; "I
+-- prayed" is kept once for each of a friend's days and told once an hour; a friend never learns who else was asked or who prayed; a
+-- worry hides nothing and counts for nothing, for or against anyone; two reports take a request away from everyone and are one action,
+-- the same two never bar and two others do; a report about a request is no voice about the person, and outlives the request; and
+-- everything goes with Friends and with the account. Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -517,6 +525,40 @@ declare
   days_later constant text := $q$
     update public.friend_reports set created_at = now() - interval '2 days' where reported_user_id = 'selftest_a';
     update public.users_profile set friends_closed_at = now() - interval '1 day' where id = 'selftest_a'$q$;
+  -- Prompt 56: prayer requests, among a and a's friends b, c, d and e (Z is nobody's friend). Request n has the id that ends in n. The
+  -- calls (with format): share_prayer (who, n, the chosen friends as an array or null), pray (who, n, a day), report_prayer (who, n, a
+  -- reason). asked_of (with format: who) lists what friends ask of that person: "1:a", the last day they prayed, the answer; mine_of what
+  -- they asked themselves: whether friends still see it, with how many it is shared, who prayed (the latest first), the answer.
+  -- about_1 lists the reports about request 1; prayers_left counts the requests, whom they were shared with, and the prayers.
+  share_prayer constant text := $q$select public.share_prayer_request(%L, '9d000000-0000-4000-8000-00000000000%s',
+    'Please pray for my interview.', %L)$q$;
+  pray constant text := $q$select public.pray_for_request(%L, '9d000000-0000-4000-8000-00000000000%s', %L)$q$;
+  report_prayer constant text := $q$select public.report_prayer_request(%L, '9d000000-0000-4000-8000-00000000000%s', %L)$q$;
+  asked_of constant text := $q$select coalesce(string_agg(right(x.f ->> 'requestId', 1) || ':' || substr(x.f ->> 'userId', 10)
+      || coalesce(' prayed ' || (x.f ->> 'prayedOn'), '')
+      || case when x.f ->> 'answeredAt' is null then '' else ' answered ' || coalesce(x.f ->> 'answerLine', '-') end, ', ' order by x.n), 'none')
+    from jsonb_array_elements(public.friend_prayers(%L) -> 'asked') with ordinality x(f, n)$q$;
+  mine_of constant text := $q$select coalesce(string_agg(concat_ws(' ', right(x.f ->> 'requestId', 1) || ':' || (x.f ->> 'shown'),
+      x.f ->> 'sharedWith',
+      coalesce((select string_agg(substr(y.f, 10), '' order by y.n)
+                  from jsonb_array_elements_text(x.f -> 'prayed') with ordinality y(f, n)), '-'),
+      case when x.f ->> 'answeredAt' is null then null else 'answered ' || coalesce(x.f ->> 'answerLine', '-') end), ', ' order by x.n), 'none')
+    from jsonb_array_elements(public.friend_prayers(%L) -> 'mine') with ordinality x(f, n)$q$;
+  about_1 constant text := $q$select coalesce(string_agg(substr(reporter_id, 10) || ':' || reason || ':' || resolution, ' '
+      order by reporter_id), 'none') from public.friend_reports where request_id = '9d000000-0000-4000-8000-000000000001'$q$;
+  prayers_left constant text := $q$select concat_ws(',',
+      (select count(*) from public.prayer_requests where user_id like 'selftest\_%'),
+      (select count(*) from public.prayer_request_friends where friend_id like 'selftest\_%'),
+      (select count(*) from public.prayer_responses where user_id like 'selftest\_%'))$q$;
+  a_shares constant text := format(share_prayer, 'selftest_a', 1, null);
+  told_of_1 constant text := $q$select string_agg(substr(x, 10), '' order by x)
+    from unnest(public.prayer_request_audience('9d000000-0000-4000-8000-000000000001', %L)) x$q$;
+  a_asked constant text[] := array[friends_setup, friends_of_a, a_shares];
+  -- Request 1 was shared so long ago; it is answered now; what was prayed so far was prayed two hours ago.
+  shared_ago constant text := $q$update public.prayer_requests set created_at = now() - interval '%s' where user_id = 'selftest_a'$q$;
+  answered_now constant text := $q$update public.prayer_requests set answered_at = now(), answer_line = 'I got the job.'
+    where id = '9d000000-0000-4000-8000-000000000001'$q$;
+  prayed_before constant text := $q$update public.prayer_responses set prayed_at = prayed_at - interval '2 hours'$q$;
   marks_seen constant text := $q$select coalesce(string_agg(concat_ws(' ', user_id, book, chapter || ':' || verse,
       coalesce(color, '-'), coalesce(to_char(saved_at at time zone 'UTC', 'HH24:MI'), '-')), ', ' order by user_id), 'none')
     from public.bible_marks where user_id like 'selftest\_%'$q$;
@@ -4734,7 +4776,7 @@ begin
     $q$insert into public.friend_reports (reporter_id, reported_user_id, reason) values ('selftest_a', 'selftest_b', 'worried')$q$,
     $q$insert into public.friend_reports (reporter_id, reported_user_id, reason) values ('selftest_a', 'selftest_a', 'spam')$q$,
     $q$insert into public.friend_reports (reporter_id, reported_user_id, reason, resolution)
-       values ('selftest_a', 'selftest_b', 'spam', 'removed')$q$]
+       values ('selftest_a', 'selftest_b', 'spam', 'post_removed')$q$]
   loop
     all_ok := all_ok and pg_temp.try_as('service_role', no_claims, friends_setup, stmt) = '23514';
   end loop;
@@ -4748,6 +4790,280 @@ begin
     and pg_temp.try_as('service_role', no_claims, friends_setup,
       $q$insert into public.friend_reports (reporter_id, reported_user_id, reason) values
            ('selftest_a', 'selftest_b', 'spam'), ('selftest_a', 'selftest_b', 'unkind')$q$) = '23505');
+
+  -- Prompt 56.
+  all_ok := true;
+  foreach stmt in array array['prayer_requests', 'prayer_request_friends', 'prayer_responses'] loop
+    all_ok := all_ok
+      and pg_temp.try_as('authenticated', claims_a, null, format('select * from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('anon', no_claims, null, format('select * from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('authenticated', claims_a, null, format('delete from public.%I', stmt)) = '42501'
+      and pg_temp.try_as('service_role', no_claims, null, format('select * from public.%I', stmt)) like 'ok:%'
+      and (select relrowsecurity from pg_class where oid = ('public.' || stmt)::regclass);
+  end loop;
+  insert into rls_results values (215, 'prayer requests are the server''s alone: row level security on, no policy, and neither the app nor a visitor touches a table or runs a function',
+    all_ok
+    and pg_temp.value_as('authenticated', claims_a, array[friends_setup, friends_of_a], a_shares) = '42501'
+    and pg_temp.value_as('authenticated', claims_a, a_asked, format(asked_of, 'selftest_a')) = '42501'
+    and pg_temp.value_as('anon', no_claims, a_asked, format(asked_of, 'selftest_b')) = '42501'
+    and not exists (select 1 from pg_policies where schemaname = 'public'
+                      and tablename in ('prayer_requests', 'prayer_request_friends', 'prayer_responses'))
+    and not exists (select 1 from pg_class c cross join lateral aclexplode(c.relacl) x
+                     where c.oid in ('public.prayer_requests'::regclass, 'public.prayer_request_friends'::regclass,
+                                     'public.prayer_responses'::regclass)
+                       and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+    and (select count(*) = 6
+                and bool_and(has_function_privilege('service_role', p.oid, 'execute')
+                             and not has_function_privilege('authenticated', p.oid, 'execute')
+                             and not has_function_privilege('anon', p.oid, 'execute'))
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('prayer_request_shown', 'prayer_request_audience', 'share_prayer_request', 'pray_for_request',
+                              'report_prayer_request', 'friend_prayers')));
+
+  insert into rls_results values (216, 'a request goes to every friend of that moment, or to the chosen ones, and to nobody else; the same one sent twice is one',
+    pg_temp.call_then(array[friends_setup, friends_of_a], a_shares, format(asked_of, 'selftest_b')) = 'shared|1:a'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], a_shares, prayers_left) = 'shared|1,4,0'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], a_shares, format(asked_of, 'selftest_Z')) = 'shared|none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], a_shares, format(mine_of, 'selftest_a')) = 'shared|1:true 4 -'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_prayer, 'selftest_a', 2, '{selftest_b,selftest_Z}'),
+      format(asked_of, 'selftest_b')) = 'shared|2:a'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_prayer, 'selftest_a', 2, '{selftest_b,selftest_Z}'),
+      format(asked_of, 'selftest_c')) = 'shared|none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_prayer, 'selftest_a', 2, '{selftest_b,selftest_Z}'),
+      prayers_left) = 'shared|1,1,0'
+    and pg_temp.call_then(a_asked || $q$insert into public.friendships (user_low, user_high, asked_by)
+        values ('selftest_Z', 'selftest_a', 'selftest_Z')$q$::text, 'select 1::text', format(asked_of, 'selftest_Z')) = '1|none'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_prayer, 'selftest_a', 1, '{selftest_Z}'), prayers_left)
+      = 'nobody|0,0,0'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_prayer, 'selftest_Z', 1, null), prayers_left)
+      = 'nobody|0,0,0'
+    and pg_temp.call_then(a_asked, a_shares, prayers_left) = 'already|1,4,0'
+    and pg_temp.call_then(a_asked, format(share_prayer, 'selftest_b', 1, null), prayers_left) = '23505'
+    and pg_temp.call_then(array[friends_setup, friends_of_a], format(share_prayer, null, 1, null), prayers_left) = '22023');
+
+  insert into rls_results values (217, 'five requests in 24 hours, and no more',
+    pg_temp.call_then(a_asked || format(share_prayer, 'selftest_a', 2, null) || format(share_prayer, 'selftest_a', 3, null)
+        || format(share_prayer, 'selftest_a', 4, null) || format(share_prayer, 'selftest_a', 5, null),
+      format(share_prayer, 'selftest_a', 6, null), prayers_left) = 'limit|5,20,0'
+    and pg_temp.call_then(a_asked || format(share_prayer, 'selftest_a', 2, null) || format(share_prayer, 'selftest_a', 3, null)
+        || format(share_prayer, 'selftest_a', 4, null), format(share_prayer, 'selftest_a', 5, null), prayers_left) = 'shared|5,20,0'
+    and pg_temp.call_then(a_asked || format(shared_ago, '24 hours') || format(share_prayer, 'selftest_a', 2, null)
+        || format(share_prayer, 'selftest_a', 3, null) || format(share_prayer, 'selftest_a', 4, null)
+        || format(share_prayer, 'selftest_a', 5, null), format(share_prayer, 'selftest_a', 6, null), prayers_left) = 'shared|6,24,0'
+    and pg_temp.call_then(a_asked || format(share_prayer, 'selftest_a', 2, null) || format(share_prayer, 'selftest_a', 3, null)
+        || format(share_prayer, 'selftest_a', 4, null) || format(share_prayer, 'selftest_a', 5, null),
+      format(share_prayer, 'selftest_b', 6, null), prayers_left) = 'shared|6,21,0');
+
+  -- A block either way ends the friendship (205), whichever path made it. Friends again, they see what is still in its 30 days.
+  insert into rls_results values (218, 'a request is seen only while the two are friends, and a friend who is gone is no longer named among those who prayed',
+    pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'), $q$delete from public.friendships
+        where user_high = 'selftest_b' returning 'x'$q$, format(asked_of, 'selftest_b')) = 'x|none'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'), $q$delete from public.friendships
+        where user_high = 'selftest_b' returning 'x'$q$, format(mine_of, 'selftest_a')) = 'x|1:true 3 -'
+    and pg_temp.call_then(a_asked || block_a_b, format(pray, 'selftest_b', 1, '2026-12-25'), prayers_left) = 'invalid|1,4,0'
+    and pg_temp.call_then(a_asked || block_b_a, 'select 1::text', format(asked_of, 'selftest_b')) = '1|none'
+    and pg_temp.call_then(a_asked || block_b_a, 'select 1::text', format(asked_of, 'selftest_c')) = '1|1:a'
+    and pg_temp.call_then(a_asked || $q$delete from public.friendships where user_high = 'selftest_b'$q$::text
+        || $q$insert into public.friendships (user_low, user_high, asked_by) values ('selftest_a', 'selftest_b', 'selftest_a')$q$::text,
+      'select 1::text', format(asked_of, 'selftest_b')) = '1|1:a'
+    -- Whom a notification goes to: of the request, everyone who sees it (d is gone, e reported it); of its answer, those of them who prayed (b).
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(pray, 'selftest_d', 1, '2026-12-25')
+        || $q$delete from public.friendships where user_high = 'selftest_d'$q$::text || format(report_prayer, 'selftest_e', 1, 'spam'),
+      format(told_of_1, false), format(told_of_1, true)) = 'bc|b');
+
+  insert into rls_results values (219, 'friends see a request for 30 days, and after that its writer alone does',
+    pg_temp.call_then(a_asked || format(shared_ago, '29 days 23 hours 59 minutes'), format(pray, 'selftest_b', 1, '2026-12-25'),
+      format(asked_of, 'selftest_b')) = 'told|1:a prayed 2026-12-25'
+    and pg_temp.call_then(a_asked || format(shared_ago, '30 days'), format(pray, 'selftest_b', 1, '2026-12-25'),
+      format(asked_of, 'selftest_b')) = 'invalid|none'
+    and pg_temp.call_then(a_asked || format(shared_ago, '30 days'), 'select 1::text', format(mine_of, 'selftest_a')) = '1|1:false 4 -'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(shared_ago, '30 days'), 'select 1::text',
+      format(asked_of, 'selftest_b')) = '1|none');
+
+  insert into rls_results values (220, '"I prayed" is kept once for each of a friend''s days, and the person who asked hears of a friend''s first, at most once an hour',
+    pg_temp.call_then(a_asked, format(pray, 'selftest_b', 1, '2026-12-25'), format(mine_of, 'selftest_a')) = 'told|1:true 4 b'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'), format(pray, 'selftest_b', 1, '2026-12-25'),
+      prayers_left) = 'already|1,4,1'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || prayed_before,
+      format(pray, 'selftest_b', 1, '2026-12-26'), prayers_left) = 'kept|1,4,2'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'), format(pray, 'selftest_c', 1, '2026-12-25'),
+      prayers_left) = 'kept|1,4,2'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || prayed_before,
+      format(pray, 'selftest_c', 1, '2026-12-25'), format(mine_of, 'selftest_a')) = 'told|1:true 4 cb'
+    and pg_temp.call_then(a_asked, format(pray, 'selftest_Z', 1, '2026-12-25'), prayers_left) = 'invalid|1,4,0'
+    and pg_temp.call_then(a_asked, format(pray, 'selftest_a', 1, '2026-12-25'), prayers_left) = 'invalid|1,4,0'
+    and pg_temp.call_then(array[friends_setup, friends_of_a, format(share_prayer, 'selftest_a', 2, '{selftest_b}')],
+      format(pray, 'selftest_c', 2, '2026-12-25'), prayers_left) = 'invalid|1,1,0'
+    and pg_temp.call_then(a_asked, format(pray, 'selftest_b', 1, null), prayers_left) = '22023');
+
+  -- b and c prayed. The one who asked reads who, once each; d reads neither their names nor how many, and b their own day alone.
+  insert into rls_results values (221, 'the person who asked sees who prayed, and a friend only their own day, never who else was asked or prayed',
+    pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(pray, 'selftest_b', 1, '2026-12-26') || prayed_before
+        || format(pray, 'selftest_c', 1, '2026-12-25'), 'select 1::text', format(mine_of, 'selftest_a')) = '1|1:true 4 cb'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(pray, 'selftest_b', 1, '2026-12-26')
+        || format(pray, 'selftest_c', 1, '2026-12-25'), 'select 1::text', format(asked_of, 'selftest_b')) = '1|1:a prayed 2026-12-26'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(pray, 'selftest_c', 1, '2026-12-25'),
+      'select 1::text', format(asked_of, 'selftest_d')) = '1|1:a'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'), 'select 1::text',
+      $q$select (public.friend_prayers('selftest_d')::text like '%selftest\_b%')::text || ','
+           || (select string_agg(k, ' ' order by k collate "C")
+                 from jsonb_object_keys(public.friend_prayers('selftest_d') -> 'asked' -> 0) k)$q$)
+      = '1|false,answerLine answeredAt prayedOn requestId sharedAt userId words'
+    and pg_temp.call_then(a_asked, 'select 1::text', format(mine_of, 'selftest_b')) = '1|none'
+    and pg_temp.call_then(a_asked || format(share_prayer, 'selftest_a', 2, null) || $q$update public.prayer_requests
+        set created_at = now() - interval '1 day' where user_id = 'selftest_a' and right(id::text, 1) = '1'$q$::text,
+      'select 1::text', format(asked_of, 'selftest_b')) = '1|2:a, 1:a'
+    and pg_temp.call_then(array[friends_setup, friends_of_a,
+        $q$insert into public.prayer_requests (id, user_id, words, created_at)
+             select ('9e000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'selftest_a', 'Please pray for me', now() - n * interval '1 minute'
+               from generate_series(1, 51) n$q$,
+        $q$insert into public.prayer_request_friends (request_id, friend_id)
+             select id, 'selftest_b' from public.prayer_requests where user_id = 'selftest_a'$q$],
+      'select 1::text', $q$select concat_ws(',', jsonb_array_length(m), jsonb_array_length(b), right(m -> 0 ->> 'requestId', 2),
+             right(b -> 49 ->> 'requestId', 2))
+        from (select public.friend_prayers('selftest_a') -> 'mine' as m, public.friend_prayers('selftest_b') -> 'asked' as b) s$q$)
+      = '1|50,50,01,50');
+
+  insert into rls_results values (222, 'an answered request takes no more prayers; its answer is seen for 30 days by the friends who prayed, also when the 30 days of the request are over',
+    pg_temp.call_then(a_asked || answered_now, format(pray, 'selftest_b', 1, '2026-12-25'), format(asked_of, 'selftest_d'))
+      = 'answered|1:a answered I got the job.'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(shared_ago, '40 days') || answered_now,
+      'select 1::text', format(asked_of, 'selftest_b')) = '1|1:a prayed 2026-12-25 answered I got the job.'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(shared_ago, '40 days') || answered_now,
+      'select 1::text', format(asked_of, 'selftest_d')) = '1|none'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(shared_ago, '40 days') || answered_now,
+      'select 1::text', format(mine_of, 'selftest_a')) = '1|1:true 4 b answered I got the job.'
+    and pg_temp.call_then(a_asked || format(shared_ago, '40 days') || answered_now, 'select 1::text', format(mine_of, 'selftest_a'))
+      = '1|1:false 4 - answered I got the job.'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(shared_ago, '60 days')
+        || $q$update public.prayer_requests set answered_at = now() - interval '30 days' where user_id = 'selftest_a'$q$::text,
+      'select 1::text', format(asked_of, 'selftest_b')) = '1|none'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(shared_ago, '60 days')
+        || $q$update public.prayer_requests set answered_at = now() - interval '30 days' where user_id = 'selftest_a'$q$::text,
+      'select 1::text', format(mine_of, 'selftest_a')) = '1|1:false 4 b answered -'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(shared_ago, '60 days')
+        || $q$update public.prayer_requests set answered_at = now() - interval '30 days' where user_id = 'selftest_a'$q$::text,
+      format(pray, 'selftest_b', 1, '2026-12-26'), 'select 1::text') = 'invalid|1'
+    -- An answer brings an older request to the top of both lists.
+    and pg_temp.call_then(a_asked || format(share_prayer, 'selftest_a', 2, null) || format(shared_ago, '2 days')
+        || $q$update public.prayer_requests set created_at = now() - interval '1 day' where right(id::text, 1) = '2'$q$::text || answered_now,
+      'select 1::text', format(mine_of, 'selftest_a')) = '1|1:true 4 - answered I got the job., 2:true 4 -'
+    and pg_temp.call_then(a_asked || format(share_prayer, 'selftest_a', 2, null) || format(shared_ago, '2 days')
+        || $q$update public.prayer_requests set created_at = now() - interval '1 day' where right(id::text, 1) = '2'$q$::text || answered_now,
+      'select 1::text', format(asked_of, 'selftest_b')) = '1|1:a answered I got the job., 2:a');
+
+  insert into rls_results values (223, 'a worry about a request hides nothing, acts on nobody and is kept once; the same person may report it later, never the other way round',
+    pg_temp.call_then(a_asked, format(report_prayer, 'selftest_b', 1, 'worried'), about_1) = 'noted|b:worried:noted'
+    and pg_temp.call_then(a_asked, format(report_prayer, 'selftest_b', 1, 'worried'), format(asked_of, 'selftest_b')) = 'noted|1:a'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'worried'), format(report_prayer, 'selftest_b', 1, 'worried'),
+      about_1) = 'already|b:worried:noted'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'worried') || format(report_prayer, 'selftest_c', 1, 'worried'),
+      format(report_prayer, 'selftest_d', 1, 'worried'), about_a) = 'noted|f,f,1,noted noted noted'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'worried') || format(report_prayer, 'selftest_c', 1, 'worried'),
+      format(report_prayer, 'selftest_d', 1, 'unkind'), format(mine_of, 'selftest_a')) = 'noted|1:true 4 -'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'worried'), format(report_prayer, 'selftest_b', 1, 'unkind'),
+      about_1) = 'noted|b:unkind:noted'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_prayer, 'selftest_b', 1, 'worried'),
+      about_1) = 'invalid|b:unkind:noted'
+    and pg_temp.call_then(a_asked, format(report_prayer, 'selftest_Z', 1, 'unkind'), about_1) = 'invalid|none'
+    and pg_temp.call_then(a_asked, format(report_prayer, 'selftest_a', 1, 'unkind'), about_1) = 'invalid|none'
+    and pg_temp.call_then(a_asked, format(report_prayer, 'selftest_b', 9, 'unkind'), about_1) = 'invalid|none'
+    and pg_temp.call_then(a_asked, format(report_prayer, 'selftest_b', 1, null), about_1) = '22023');
+
+  -- One report hides it from the reporter alone. The friendships stay whatever the reports lead to.
+  insert into rls_results values (224, 'two reports by accounts a week old take a request away from everyone, its writer included, and close the way to new friends; the friendships stay',
+    pg_temp.call_then(a_asked, format(report_prayer, 'selftest_b', 1, 'unkind'), format(asked_of, 'selftest_b')) = 'noted|none'
+    and pg_temp.call_then(a_asked, format(report_prayer, 'selftest_b', 1, 'unkind'), format(asked_of, 'selftest_c')) = 'noted|1:a'
+    and pg_temp.call_then(a_asked, format(report_prayer, 'selftest_b', 1, 'unkind'), format(mine_of, 'selftest_a')) = 'noted|1:true 4 -'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_prayer, 'selftest_c', 1, 'spam'),
+      format(asked_of, 'selftest_d')) = 'removed|none'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_prayer, 'selftest_c', 1, 'spam'),
+      format(mine_of, 'selftest_a')) = 'removed|none'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_prayer, 'selftest_c', 1, 'spam'),
+      about_a) = 'removed|t,f,1,noted removed'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_prayer, 'selftest_c', 1, 'spam'),
+      friends_state) = 'removed|a-b:b a-c:c a-d:d a-e:e / none'
+    and pg_temp.call_then(a_asked || $q$update public.users_profile set created_at = now() - interval '6 days 23 hours'
+        where id = 'selftest_b'$q$::text || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_prayer, 'selftest_c', 1, 'spam'),
+      about_a) = 'noted|f,f,1,noted noted'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind')
+        || $q$update public.friend_reports set overturned_at = now() where reported_user_id = 'selftest_a'$q$::text,
+      format(report_prayer, 'selftest_c', 1, 'spam'), about_a) = 'noted|f,f,1,noted noted');
+
+  -- b and c took request 1 away; the same two take request 2 away as well, and never bar. d and e do.
+  insert into rls_results values (225, 'the same two people never bar anyone, two others do, and then nothing of the person''s is left',
+    pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind') || format(report_prayer, 'selftest_c', 1, 'unkind')
+        || days_later || format(share_prayer, 'selftest_a', 2, null) || format(report_prayer, 'selftest_b', 2, 'unkind'),
+      format(report_prayer, 'selftest_c', 2, 'unkind'), about_a) = 'removed|t,f,1,noted noted removed removed'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind') || format(report_prayer, 'selftest_c', 1, 'unkind')
+        || days_later || format(share_prayer, 'selftest_a', 2, null) || format(report_prayer, 'selftest_d', 2, 'unkind'),
+      format(report_prayer, 'selftest_e', 2, 'unkind'), about_a) = 'barred|t,t,0,noted removed noted barred'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind') || format(report_prayer, 'selftest_c', 1, 'unkind')
+        || days_later || format(share_prayer, 'selftest_a', 2, null) || format(report_prayer, 'selftest_d', 2, 'unkind'),
+      format(report_prayer, 'selftest_e', 2, 'unkind'), prayers_left) = 'barred|0,0,0'
+    -- b and c were worried about request 1, which d and e took away: when b and c report later, they are two new voices.
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'worried') || format(report_prayer, 'selftest_c', 1, 'worried')
+        || format(report_prayer, 'selftest_d', 1, 'unkind') || format(report_prayer, 'selftest_e', 1, 'unkind')
+        || days_later || format(share_prayer, 'selftest_a', 2, null) || format(report_prayer, 'selftest_b', 2, 'unkind'),
+      format(report_prayer, 'selftest_c', 2, 'unkind'), prayers_left) = 'barred|0,0,0');
+
+  insert into rls_results values (226, 'a report about a request is no voice about the person, and does not stand in the way of one',
+    pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_person, 'selftest_c', 'selftest_a', 'unkind'),
+      about_a) = 'noted|f,f,1,noted noted'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'worried') || format(report_prayer, 'selftest_d', 1, 'worried'),
+      format(report_person, 'selftest_c', 'selftest_a', 'unkind'), about_a) = 'noted|f,f,1,noted noted noted'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'), format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
+      reports_and_blocks) = 'noted|2,1:Ann'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind') || format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
+      format(report_person, 'selftest_c', 'selftest_a', 'unkind'), about_a) = 'closed|t,f,1,noted noted closed');
+
+  -- Removing the request leaves the record: b, who reported it before a was closed, is no new voice afterwards.
+  insert into rls_results values (227, 'a report outlives its request, so taking down what was reported does not clear the record',
+    pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind'),
+      $q$delete from public.prayer_requests where user_id = 'selftest_a' returning 'x'$q$, about_1) = 'x|b:unkind:noted'
+    and pg_temp.call_then(a_asked || format(report_prayer, 'selftest_b', 1, 'unkind')
+        || $q$delete from public.prayer_requests where user_id = 'selftest_a'$q$::text
+        || format(report_person, 'selftest_c', 'selftest_a', 'unkind') || format(report_person, 'selftest_d', 'selftest_a', 'unkind')
+        || days_later || format(share_prayer, 'selftest_a', 2, null) || format(report_prayer, 'selftest_b', 2, 'unkind'),
+      format(report_prayer, 'selftest_e', 2, 'unkind'), about_a) = 'removed|t,f,1,noted noted noted closed removed');
+
+  insert into rls_results values (228, 'everything goes with Friends and with the account: a person''s requests, and the prayers of a friend who goes',
+    pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'),
+      $q$delete from public.friend_profiles where user_id = 'selftest_a' returning 'x'$q$, prayers_left) = 'x|0,0,0'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25') || format(pray, 'selftest_c', 1, '2026-12-25'),
+      $q$delete from public.friend_profiles where user_id = 'selftest_b' returning 'x'$q$, prayers_left) = 'x|1,3,1'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'),
+      $q$delete from public.users_profile where id = 'selftest_a' returning 'x'$q$, prayers_left) = 'x|0,0,0'
+    and pg_temp.call_then(a_asked || format(pray, 'selftest_b', 1, '2026-12-25'),
+      $q$delete from public.prayer_requests where user_id = 'selftest_a' returning 'x'$q$, prayers_left) = 'x|0,0,0');
+
+  -- 9 and 501 characters, a line with no answer, a line of 0 and of 201; then what is still right.
+  all_ok := true;
+  foreach stmt in array array[
+    $q$update public.prayer_requests set words = 'Pray, now' where user_id = 'selftest_a'$q$,
+    $q$update public.prayer_requests set words = repeat('x', 501) where user_id = 'selftest_a'$q$,
+    $q$update public.prayer_requests set answer_line = 'Thank you' where user_id = 'selftest_a'$q$,
+    $q$update public.prayer_requests set answered_at = now(), answer_line = '' where user_id = 'selftest_a'$q$,
+    $q$update public.prayer_requests set answered_at = now(), answer_line = repeat('x', 201) where user_id = 'selftest_a'$q$]
+  loop
+    all_ok := all_ok and pg_temp.call_then(a_asked, stmt || $q$ returning 'x'$q$, prayers_left) = '23514';
+  end loop;
+  insert into rls_results values (229, 'a request, an answer and a report about a request each keep their rules',
+    all_ok
+    and pg_temp.call_then(a_asked, $q$update public.prayer_requests set words = repeat('x', 500), answered_at = now(),
+        answer_line = repeat('x', 200) where user_id = 'selftest_a' returning 'x'$q$, prayers_left) = 'x|1,4,0'
+    and pg_temp.call_then(a_asked, $q$update public.prayer_requests set words = 'Pray for m' where user_id = 'selftest_a' returning 'x'$q$,
+      prayers_left) = 'x|1,4,0'
+    and pg_temp.try_as('service_role', no_claims, friends_setup, $q$insert into public.friend_reports
+        (reporter_id, reported_user_id, request_id, reason) values ('selftest_b', 'selftest_a', '9d000000-0000-4000-8000-000000000001', 'boring')$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, friends_setup, $q$insert into public.friend_reports
+        (reporter_id, reported_user_id, request_id, reason) values ('selftest_b', 'selftest_a', '9d000000-0000-4000-8000-000000000001', 'worried'),
+          ('selftest_b', 'selftest_a', '9d000000-0000-4000-8000-000000000001', 'spam')$q$) = '23505'
+    and pg_temp.try_as('service_role', no_claims, friends_setup, $q$insert into public.friend_reports
+        (reporter_id, reported_user_id, request_id, reason, resolution) values
+          ('selftest_b', 'selftest_a', '9d000000-0000-4000-8000-000000000001', 'worried', 'noted'), ('selftest_b', 'selftest_a', '9d000000-0000-4000-8000-000000000002', 'spam', 'removed'),
+          ('selftest_b', 'selftest_a', null, 'spam', 'noted')$q$) = 'ok:3');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

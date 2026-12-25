@@ -18,7 +18,8 @@ import { AppError } from "../errors.ts";
 // highlighted or saved, in the Bible's order, each as its place, its color and when it was saved. Prompt 50c: a post that waits for
 // a group's leader, or that the leader did not share, is among the person's own posts, with a post's fields. Prompt 55: the person's
 // own name among friends and the day they joined, the date each friendship began and the date of each request they sent: never
-// another person's name or id.
+// another person's name or id. Prompt 56: what they asked friends to pray for, oldest first, with its answer and the days friends prayed,
+// and the days they prayed for a friend's request: never who prayed, or a friend's words, name or id.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -32,7 +33,23 @@ export type UserJourney = UserRow & { ticks: UserRow[] };
 export type UserGroup = UserRow & { posts: UserRow[]; encouragements: UserEncouragement[] };
 export type UserEncouragement = { direction: "sent" | "received"; line: unknown; sent_at: unknown };
 export type UserGroupRequest = { group: unknown; created_at: unknown; decision: unknown };
-export type UserFriends = { name: unknown; joined_at: unknown; friendships: unknown[]; requests: unknown[] };
+export type UserPrayerRequest = {
+  words: unknown;
+  created_at: unknown;
+  answered_at: unknown;
+  answer_line: unknown;
+  // The days friends prayed for it.
+  days: unknown[];
+};
+export type UserFriends = {
+  name: unknown;
+  joined_at: unknown;
+  friendships: unknown[];
+  requests: unknown[];
+  prayer_requests: UserPrayerRequest[];
+  // The days the person prayed for a friend's request.
+  prayed: unknown[];
+};
 export type UserData = {
   profile: UserRow | null;
   entries: UserEntry[];
@@ -45,7 +62,7 @@ export type UserData = {
   friends: UserFriends | null;
 };
 
-// How many groups one read names.
+// How many groups, or prayer requests, one read names.
 const GROUP_PAGE_SIZE = 100;
 // A waiting post with a post's own columns (prompt 50c); whether it was declined is not said.
 const WAITING_POST_COLUMNS = "id, group_id, user_id, day, parent_id, body, created_at";
@@ -133,7 +150,43 @@ async function readFriends(admin: SupabaseClient, userId: string): Promise<UserF
     joined_at: (mine as UserRow).created_at,
     friendships: await datesOf("friendships", ["user_low", "user_high"]),
     requests: await datesOf("friend_requests", ["from_id"]),
+    prayer_requests: await readPrayerRequests(admin, userId),
+    prayed: (await readAll(admin, "prayer_responses", userId, ["day", "request_id"], "day")).map((row) => row.day),
   };
+}
+
+// What the person asked friends to pray for, one that reports took away as well: the words are theirs. Of the friends who prayed, the
+// days alone are read.
+async function readPrayerRequests(admin: SupabaseClient, userId: string): Promise<UserPrayerRequest[]> {
+  const mine = await readAll(
+    admin,
+    "prayer_requests",
+    userId,
+    undefined,
+    "id, words, created_at, answered_at, answer_line",
+  );
+  const days = new Map<unknown, unknown[]>(mine.map((row) => [row.id, []]));
+  const ids = mine.map((row) => String(row.id));
+  for (let start = 0; start < ids.length; start += GROUP_PAGE_SIZE) {
+    for (let from = 0;; from += ROW_PAGE_SIZE) {
+      const { data, error } = await admin.from("prayer_responses").select("request_id, day")
+        .in("request_id", ids.slice(start, start + GROUP_PAGE_SIZE))
+        .order("day", { ascending: true }).order("request_id", { ascending: true }).order("user_id", {
+          ascending: true,
+        })
+        .range(from, from + ROW_PAGE_SIZE - 1);
+      if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:export_read");
+      for (const row of data as UserRow[]) days.get(row.request_id)?.push(row.day);
+      if (data.length < ROW_PAGE_SIZE) break;
+    }
+  }
+  return mine.map(({ id, words, created_at, answered_at, answer_line }) => ({
+    words,
+    created_at,
+    answered_at,
+    answer_line,
+    days: days.get(id) ?? [],
+  }));
 }
 
 const timeOf = (moment: unknown): number => Date.parse(String(moment)) || 0;

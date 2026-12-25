@@ -1,11 +1,12 @@
--- Reading groups and friends: the appeals tool (prompt 47, Decision 13; prompt 50; prompt 50b, 2026-12-20; prompt 55). Since prompt
--- 50b the database
+-- Reading groups and friends: the appeals tool (prompt 47, Decision 13; prompt 50; prompt 50b, 2026-12-20; prompts 55 and 56). Since
+-- prompt 50b the database
 -- answers every report the moment it arrives (report_in_group: a post two week-old reporters named is hidden from everyone, a
 -- member two reporters named is removed, a leader is struck, a group three reporters named is delisted for good, and the
 -- person concerned gets a strike: the first stamps them, a second in another group bars them when two of its reporters
 -- reported nothing in the first). No report waits for a person.
--- Friends are answered the same way (report_friend, 11 and 12 below): two week-old accounts close a person's way to new friends,
--- and two others bar them from Friends and from every group.
+-- Friends are answered the same way (report_friend and report_prayer_request, 11 to 13 below): two week-old accounts close a person's
+-- way to new friends, and two others bar them from Friends and from every group; a prayer request two of them report is also taken
+-- away from everyone.
 -- This file is for the one case that still needs one: someone writes to support@nouvrix.com to ask that an action be undone,
 -- or a legal demand asks for more than the rules did.
 --
@@ -116,21 +117,25 @@ select public.bar_from_reading_groups('<user id>');
 --     member's journey goes on alone.
 delete from public.reading_groups where id = '<group id>';
 
--- 11. The automatic actions among friends of the last 30 days (prompt 55), newest first: closed (no new friends) or barred, the reason
---     the last reporter chose, the name friends see (empty when the person has left Friends or was barred), and whether the action
---     was undone. It never says who reported.
+-- 11. The automatic actions among friends of the last 30 days (prompt 55), newest first: closed (no new friends), barred, or removed (a
+--     prayer request taken away, prompt 56, with its words; empty when it is no longer kept), the reason the last reporter chose, the
+--     name friends see (empty when the person has left Friends or was barred), and whether the action was undone. It never says who
+--     reported.
 select
   r.created_at             as acted_at,
   r.resolution,
   r.overturned_at          as undone_at,
   r.reason,
   f.display_name           as reported_name,
+  p.words                  as request_words,
   u.friends_closed_at      as closed_at,
   u.groups_barred_at       as barred_at,
   r.id                     as report_id,
+  r.request_id,
   r.reported_user_id
 from public.friend_reports r
 left join public.friend_profiles f on f.user_id = r.reported_user_id
+left join public.prayer_requests p on p.id = r.request_id
 left join public.users_profile u on u.id = r.reported_user_id
 where r.resolution <> 'noted' and r.created_at > now() - interval '30 days'
 order by r.created_at desc;
@@ -143,3 +148,13 @@ with open_again as (
   returning id)
 update public.friend_reports set overturned_at = now()
  where reported_user_id in (select id from open_again) and overturned_at is null;
+
+-- 13. Show a hidden prayer request again (request_id, prompt 56): the person who wrote it sees it, and the friends it was shared with,
+--     while it is in its 30 days, except those who reported it (their own view). The reports about it count no more. When they also
+--     closed the person's way to new friends, 12 opens it again.
+with shown as (
+  update public.prayer_requests set hidden_at = null
+   where id = '<request id>' and hidden_at is not null
+  returning id)
+update public.friend_reports set overturned_at = now()
+ where request_id in (select id from shown) and overturned_at is null;

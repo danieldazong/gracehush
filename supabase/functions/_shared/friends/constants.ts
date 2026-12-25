@@ -15,6 +15,10 @@ export const FRIENDS = {
 
 export const REQUEST_MS = FRIENDS.requestDays * 24 * 60 * 60 * 1000;
 
+// Prayer requests (prompt 56): their words and an answer's line, in characters, and how many a person shares in 24 hours. The migration
+// holds the same numbers (prayer_requests and share_prayer_request), and alone how long friends see a request and how many are listed.
+export const PRAYERS = { wordsMin: 10, wordsMax: 500, lineMax: 200, perDay: 5, dayMs: 24 * 60 * 60 * 1000 } as const;
+
 // FRIENDS_ENABLED, exactly "true". Anything else, or nothing, is off, and every action but `status` answers FRIENDS_OFF.
 export function friendsEnabled(): boolean {
   return Deno.env.get("FRIENDS_ENABLED") === "true";

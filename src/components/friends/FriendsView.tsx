@@ -6,6 +6,7 @@ import { Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSh
 
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PersonRow } from "@/components/friends/PersonRow";
+import { PrayerRequests } from "@/components/friends/PrayerRequests";
 import { GroupHeavySheet } from "@/components/groups/GroupHeavySheet";
 import { GroupNameSheet } from "@/components/groups/GroupNameSheet";
 import { GroupNotifySheet } from "@/components/groups/GroupNotifySheet";
@@ -16,9 +17,15 @@ import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrayerMenuSheet } from "@/components/prayers/PrayerMenuSheet";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
-import { FRIENDS_SHOWN, GROUP_DISPLAY_NAME_MAX_LENGTH, MODAL_HANDOFF_FALLBACK_MS } from "@/constants/app";
+import {
+  FRIENDS_SHOWN,
+  GROUP_DISPLAY_NAME_MAX_LENGTH,
+  MODAL_HANDOFF_FALLBACK_MS,
+  PRAYER_ANSWER_MAX_LENGTH,
+} from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import { answerRequest, dropDraft, prayFor, removeRequest, reportRequest } from "@/data/friendPrayerRepository";
 import {
   addFriend,
   answerFriend,
@@ -41,7 +48,7 @@ import { openSystemShare } from "@/services/externalLinks";
 import { allowPushNotifications } from "@/services/pushRegistration";
 import { useFriendStore } from "@/store/friendStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { HelpKind } from "@/types";
+import type { FriendPrayer, HelpKind, OwnPrayerRequest } from "@/types";
 import { formatMonthYear } from "@/utils/format";
 import { friendLink } from "@/utils/groupCode";
 import type { PrayerMenuItem } from "@/utils/prayerMenu";
@@ -60,21 +67,28 @@ type MenuAction =
   | "leave"
   | "remove"
   | "block"
-  | "report";
-// Whose menu is open: the person's own options, a friend's, or someone's who asks. Kept while the sheet slides away, so its choice
-// still knows.
-type Menu = { kind: "me" } | { kind: "friend"; person: Person } | { kind: "asker"; person: Person };
+  | "report"
+  | "removeRequest";
+// Whose menu is open: the person's own options, a friend's, someone's who asks, or (prompt 56) a friend's prayer request or one's own.
+// Kept while the sheet slides away, so its choice still knows.
+type Menu =
+  | { kind: "me" }
+  | { kind: "friend" | "asker"; person: Person }
+  | { kind: "prayer"; person: Person; prayer: FriendPrayer }
+  | { kind: "own"; request: OwnPrayerRequest };
 type Confirm =
   | { kind: "remove"; person: Person }
   | { kind: "block"; person: Person; friend: boolean }
   | { kind: "newLink" }
-  | { kind: "leave" };
+  | { kind: "leave" }
+  | { kind: "removeRequest"; request: OwnPrayerRequest };
 
+const labels = { ...words.list, removeRequest: words.prayer.remove };
 const item = (
   action: MenuAction,
   icon: SymbolViewProps["name"],
   destructive = false,
-): PrayerMenuItem<MenuAction> => ({ action, label: words.list[action], icon, destructive });
+): PrayerMenuItem<MenuAction> => ({ action, label: labels[action], icon, destructive });
 const ITEMS: Record<MenuAction, PrayerMenuItem<MenuAction>> = {
   changeName: item("changeName", { android: "badge", ios: "person.text.rectangle" }),
   newLink: item("newLink", { android: "refresh", ios: "arrow.clockwise" }),
@@ -84,6 +98,7 @@ const ITEMS: Record<MenuAction, PrayerMenuItem<MenuAction>> = {
   remove: item("remove", { android: "remove_circle", ios: "minus.circle" }, true),
   block: item("block", { android: "block", ios: "hand.raised" }),
   report: item("report", { android: "flag", ios: "flag" }),
+  removeRequest: item("removeRequest", { android: "delete", ios: "trash" }, true),
 };
 
 function menuItems(menu: Menu, notificationsOn: boolean): PrayerMenuItem<MenuAction>[] {
@@ -94,6 +109,10 @@ function menuItems(menu: Menu, notificationsOn: boolean): PrayerMenuItem<MenuAct
       return [ITEMS.remove, ITEMS.block, ITEMS.report];
     case "asker":
       return [ITEMS.block, ITEMS.report];
+    case "prayer":
+      return [ITEMS.report];
+    case "own":
+      return [ITEMS.removeRequest];
   }
 }
 
@@ -107,12 +126,14 @@ function confirmed(confirm: Confirm): Promise<GroupOutcome<true>> {
       return newFriendCode();
     case "leave":
       return leaveFriends();
+    case "removeRequest":
+      return removeRequest(confirm.request.requestId);
   }
 }
 
 // What a confirmation asks before it is done. Someone who only asked has no friendship to end, so a block says the groups' own words.
 function confirmWords(confirm: Confirm): { title: string; body: string; label: string; destructive: boolean } {
-  const { confirm: asks, list } = words;
+  const { confirm: asks, list, prayer } = words;
   switch (confirm.kind) {
     case "remove":
       return { title: asks.removeTitle(confirm.person.displayName), body: asks.removeBody, label: list.remove, destructive: true };
@@ -127,10 +148,13 @@ function confirmWords(confirm: Confirm): { title: string; body: string; label: s
       return { title: asks.newLinkTitle, body: "", label: list.newLink, destructive: false };
     case "leave":
       return { title: asks.leaveTitle, body: asks.leaveBody, label: list.leave, destructive: true };
+    case "removeRequest":
+      return { title: prayer.removeTitle, body: prayer.removeBody, label: prayer.remove, destructive: true };
   }
 }
 
-// The Bible tab's "Friends" (prompt 55): the person's own name and options, who asks to be their friend, their friends, the people in
+// The Bible tab's "Friends" (prompt 55): the person's own name and options, who asks to be their friend, what friends ask prayer for and
+// what the person asked them (prompt 56), their friends, the people in
 // their groups, and the way to invite someone; the invitation comes first while there is no friend yet. Someone who is not in Friends
 // sees one card, with how many people wait and "Get started". Everything here is read from the friends function and held in memory for
 // the session; offline, what this session loaded still shows, and every action says it needs the internet. Nobody is told that they
@@ -142,6 +166,7 @@ export function FriendsView() {
   const canSend = useOfflineStore(selectCanSend);
   const joined = useFriendStore((state) => state.joined);
   const askNotifications = useFriendStore((state) => state.askNotifications);
+  const leftShare = useFriendStore((state) => state.leftShare);
   const { home, fellows, problem } = useFriends();
   const me = home?.me ?? null;
 
@@ -156,7 +181,10 @@ export function FriendsView() {
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [nameOpen, setNameOpen] = useState(false);
-  const [heavy, setHeavy] = useState<{ helpKind: HelpKind; name: string } | null>(null);
+  // Words that carried a heavy moment: a name, or (prompt 56) the line of an answer. `line` is what the private sheet says first.
+  const [heavy, setHeavy] = useState<{ helpKind: HelpKind; words: string; line: string } | null>(null);
+  const [answering, setAnswering] = useState<OwnPrayerRequest | null>(null);
+  const [answerOpen, setAnswerOpen] = useState(false);
 
   const scrollRef = useRef<ScrollViewInstance>(null);
   useScrollToTop(scrollRef);
@@ -174,6 +202,17 @@ export function FriendsView() {
       };
     }, []),
   );
+
+  // A prayer request answered after its screen was left (prompt 56) is told here, once this view is in front. Its words are still the
+  // draft of that screen, until they are kept in the journal.
+  const left = settled ? leftShare : null;
+  const heavyShown =
+    heavy ??
+    (left?.kind === "heavy" ? { helpKind: left.helpKind, words: left.words, line: words.prayer.heavy } : null);
+  function closeHeavy() {
+    setHeavy(null);
+    if (left?.kind === "heavy") useFriendStore.getState().setLeftShare(null);
+  }
 
   // The person's own picture is read again from their account when it is not the one they have now, once each time the view opens.
   const pictureChecked = useRef(false);
@@ -230,13 +269,22 @@ export function FriendsView() {
         void act(() => setFriendNotifications(action === "notificationsOn"));
         return;
       case "remove":
-        if (menu.kind !== "me") ask({ kind: "remove", person: menu.person });
+        if ("person" in menu) ask({ kind: "remove", person: menu.person });
         return;
       case "block":
-        if (menu.kind !== "me") ask({ kind: "block", person: menu.person, friend: menu.kind === "friend" });
+        if ("person" in menu) ask({ kind: "block", person: menu.person, friend: menu.kind === "friend" });
+        return;
+      case "removeRequest":
+        if (menu.kind === "own") ask({ kind: "removeRequest", request: menu.request });
         return;
       case "report": {
-        if (menu.kind === "me") return;
+        if (!("person" in menu)) return;
+        if (menu.kind === "prayer") {
+          const { requestId } = menu.prayer;
+          setReportTarget({ send: (reason) => reportRequest(requestId, reason) });
+          setReportOpen(true);
+          return;
+        }
         const { userId, displayName } = menu.person;
         const line = menu.kind === "friend" ? words.report.line(displayName) : words.report.askerLine(displayName);
         setReportTarget({ line, send: (reason) => reportFriend(userId, reason) });
@@ -327,6 +375,19 @@ export function FriendsView() {
             />
           )}
         />
+        <PrayerRequests
+          prayers={home.prayers}
+          friends={friends}
+          busy={busy}
+          onAsk={() => navigation.navigate("AskPrayer")}
+          onPray={(prayer, today) => void act(() => prayFor(prayer.requestId, today))}
+          onAskedMenu={(prayer, person) => openMenu({ kind: "prayer", person, prayer })}
+          onAnswer={(request) => {
+            setAnswering(request);
+            setAnswerOpen(true);
+          }}
+          onOwnMenu={(request) => openMenu({ kind: "own", request })}
+        />
         {friends.length === 0 ? invite : null}
         <PeopleCard
           title={words.list.title}
@@ -381,6 +442,11 @@ export function FriendsView() {
           <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
         </View>
       ) : null}
+      {left?.kind === "notice" ? (
+        <View className="screen__content pt-4">
+          <NoticeBanner message={left.message} onDismiss={() => useFriendStore.getState().setLeftShare(null)} />
+        </View>
+      ) : null}
       <ScrollView
         ref={scrollRef}
         scrollIndicatorInsets={{ bottom: barClearance }}
@@ -399,7 +465,7 @@ export function FriendsView() {
 
       <PrayerMenuSheet
         visible={menuOpen}
-        caption={menu.kind === "me" ? words.list.options : menu.person.displayName}
+        caption={menu.kind === "me" ? words.list.options : "person" in menu ? menu.person.displayName : null}
         items={menuItems(menu, me?.notificationsOn ?? true)}
         onPick={pick}
         onClose={() => setMenuOpen(false)}
@@ -430,22 +496,45 @@ export function FriendsView() {
         refused={words.setup.refused}
         onSave={saveFriendName}
         onSaved={() => undefined}
-        onHeavy={(helpKind, name) => setHeavy({ helpKind, name })}
+        onHeavy={(helpKind, name) => setHeavy({ helpKind, words: name, line: words.heavy })}
         onClose={() => setNameOpen(false)}
       />
+      <GroupNameSheet
+        visible={answerOpen}
+        title={words.prayer.markAnswered}
+        label={words.prayer.answerLine}
+        initial=""
+        maxLength={PRAYER_ANSWER_MAX_LENGTH}
+        refused={words.prayer.refused}
+        saveLabel={words.prayer.markAnswered}
+        optional
+        onSave={(line) => answerRequest(answering?.requestId ?? "", line === "" ? null : line)}
+        onSaved={() => undefined}
+        onHeavy={(helpKind, line) => setHeavy({ helpKind, words: line, line: words.prayer.heavy })}
+        onClose={() => setAnswerOpen(false)}
+      />
       <GroupHeavySheet
-        helpKind={heavy?.helpKind ?? null}
-        line={words.heavy}
+        helpKind={heavyShown?.helpKind ?? null}
+        line={heavyShown?.line}
         onKeep={() => {
-          if (heavy === null) return;
-          setHeavy(null);
-          navigation.navigate("NewEntry", { mode: "write", origin: "today", words: heavy.name, returnTo: "back" });
+          if (heavyShown === null) return;
+          if (heavy === null) dropDraft();
+          closeHeavy();
+          navigation.navigate("NewEntry", { mode: "write", origin: "today", words: heavyShown.words, returnTo: "back" });
         }}
-        onClose={() => setHeavy(null)}
+        onClose={closeHeavy}
       />
       <GroupNotifySheet
         visible={
-          settled && joined && askNotifications && heavy === null && !menuOpen && !confirmOpen && !reportOpen && !nameOpen
+          settled &&
+          joined &&
+          askNotifications &&
+          heavyShown === null &&
+          !menuOpen &&
+          !confirmOpen &&
+          !reportOpen &&
+          !nameOpen &&
+          !answerOpen
         }
         line={words.notify}
         onAllow={() => void allowPushNotifications()}

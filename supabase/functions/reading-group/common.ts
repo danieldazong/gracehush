@@ -2,14 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { AppError } from "../_shared/errors.ts";
 import { DAY_MS, GROUP_LIMITS, LISTING, memberCap, PLANS_AT_ONCE } from "../_shared/groups/constants.ts";
-import {
-  type Body,
-  dayNumber,
-  type GroupContext,
-  screenAndCheck,
-  serverDay,
-  timedDb,
-} from "../_shared/groups/request.ts";
+import { type Body, type GroupContext, screenAndCheck, timedDb, todayField } from "../_shared/groups/request.ts";
 import { ok, pictureOrNone, rpcWord, word } from "../_shared/groups/rpc.ts";
 import { type GroupRow, readGroup, windowStart } from "../_shared/groups/store.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
@@ -25,8 +18,9 @@ import { type GroupRpc, refusalFor, ruleRefusal } from "./words.ts";
 // discover.ts use them as they are), and what a group's listing adds (Decisions 2, 5 and 10): the listing's fields, who may list
 // a group, the preview's new fields.
 
-// The answer of an action, a person's picture and the database's words are shared with friends since prompt 55.
-export { ok, pictureOrNone, rpcWord, word };
+// The answer of an action, a person's picture and the database's words are shared with friends since prompt 55, and the phone's own
+// date since prompt 56.
+export { ok, pictureOrNone, rpcWord, todayField, word };
 
 // A field the request gave (null counts as not given).
 export const given = (value: unknown) => value !== undefined && value !== null;
@@ -158,13 +152,6 @@ export function joinRule(group: GroupRow, open: JourneyRow[]): "other_group" | "
 }
 
 // ---- a join -------------------------------------------------------------------------------------------------------------
-// The phone's own date for a new journey: a real day, within a day of the server's.
-export function todayField(body: Body): string {
-  const today = dayNumber(body.today);
-  if (today === null || Math.abs(today - serverDay()) > 1) throw new AppError("INVALID_REQUEST", "today");
-  return body.today as string;
-}
-
 // 47's join once its door is passed: the name screened, then the group's cap (Decision 10: 50, or 200 when it is
 // discoverable), Decision 4's rules and the day's limit, then the kindness check; `recheck` right before join_reading_group,
 // whose word wins.

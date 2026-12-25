@@ -17,12 +17,13 @@ const REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam"
 const THREE_REASONS: readonly GroupReportReason[] = ["unkind", "inappropriate", "spam"];
 
 // A post or a member, in the group it was seen in, or (prompt 50) the group itself. Or (prompt 55) someone in Friends: `line`, above
-// the reasons, says what else a report does there, and `send` sends it.
+// the reasons, says what else a report does there, and `send` sends it. Or (prompt 56) a friend's prayer request, which has no line:
+// they are somebody's words, so all four reasons are offered.
 export type ReportTarget =
   | { groupId: string; postId: string }
   | { groupId: string; userId: string }
   | { groupId: string; about: "group" }
-  | { line: string; send: (reason: GroupReportReason) => Promise<GroupOutcome<true>> };
+  | { line?: string; send: (reason: GroupReportReason) => Promise<GroupOutcome<true>> };
 
 type GroupReportSheetProps = {
   visible: boolean;
@@ -65,7 +66,7 @@ export function GroupReportSheet({ visible, target, onReported, onClose }: Group
     }
   }
 
-  const line = shownFor !== null && "line" in shownFor ? shownFor.line : null;
+  const line = shownFor !== null && "send" in shownFor ? (shownFor.line ?? null) : null;
   const reasons = line !== null || (shownFor !== null && "about" in shownFor) ? THREE_REASONS : REASONS;
 
   return (

@@ -578,6 +578,7 @@ const row = ({
       readingRemindersCleared: 0,
       pushTokensRemoved: 0,
       groupsForgotten: 0,
+      prayersForgotten: 0,
       planWatchStopped: 0,
       revenueCatEnded: 0,
       analyticsReset: 0,
@@ -671,6 +672,8 @@ const row = ({
     // Prompt 47: signOutCleanup forgets the reading groups held in memory and a waiting invitation (the repository loads the
     // functions and the reading plans' data, which these checks are not about).
     fakes["@/data/groupRepository"] = { forgetGroupMemory: () => void calls.groupsForgotten++ };
+    // Prompt 56: the same for what friends ask each other to pray for (the outbox and the sync engine stand behind it).
+    fakes["@/data/friendPrayerRepository"] = { forgetPrayerMemory: () => void calls.prayersForgotten++ };
     const env = makeEnv({ stored, fakes });
     // the real scenario + devStore decide the source
     env.use("@/store/devStore").useDevStore.getState().setDataSource(source);
@@ -1173,6 +1176,7 @@ const row = ({
     assert.equal(ctx.calls.readingRemindersCleared, 1, "and the reading plans reminder (prompt 45)");
     assert.equal(ctx.calls.pushTokensRemoved, 1, "and asks the server to remove the phone's push token (prompt 48)");
     assert.equal(ctx.calls.groupsForgotten, 1, "and forgets the reading groups held in memory and a waiting invitation (prompt 47)");
+    assert.equal(ctx.calls.prayersForgotten, 1, "and what friends asked prayer for, with the request being typed (prompt 56)");
     assert.equal(ctx.calls.planWatchStopped, 1, "and stops the plan watch");
     assert.equal(ctx.calls.revenueCatEnded, 1, "and logs out of RevenueCat");
     assert.equal(ctx.calls.analyticsReset, 1, "and resets analytics");
@@ -1191,6 +1195,7 @@ const row = ({
     assert.equal(ctx.calls.affirmationsCleared, 2, "and the affirmation notifications");
     assert.equal(ctx.calls.trialRemindersCleared, 2, "and the trial-end reminder");
     assert.equal(ctx.calls.groupsForgotten, 2, "and the reading groups held in memory");
+    assert.equal(ctx.calls.prayersForgotten, 2, "and the prayer requests");
     assert.equal(ctx.calls.revenueCatEnded, 2, "and logs out of RevenueCat");
     assert.equal(ctx.calls.analyticsReset, 2, "and resets analytics");
     assert.equal(ctx.calls.wordPicturesDeleted, 2, "and the picture of the word card");
@@ -1331,6 +1336,8 @@ const row = ({
         "@/services/wholeBible": { stopWholeBible: () => undefined },
         "@/db/bibleText": { clearBibleText: async () => undefined },
         "@/data/groupRepository": { forgetGroupMemory: () => undefined },
+        // Prompt 56: the same for what friends ask each other to pray for.
+        "@/data/friendPrayerRepository": { forgetPrayerMemory: () => undefined },
       },
     });
     await env.use("@/store/onboardingStore").useOnboardingStore.persist.rehydrate();

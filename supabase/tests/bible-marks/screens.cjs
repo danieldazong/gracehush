@@ -36,7 +36,8 @@ function makeRig() {
     }
   }
   rig.native = {
-    ...host("View", "Text", "Pressable", "ScrollView", "TextInput", "ActivityIndicator"),
+    ...host("View", "Text", "Pressable", "ScrollView", "TextInput", "ActivityIndicator", "Switch"),
+    Keyboard: { dismiss: () => undefined },
     StyleSheet: { create: (styles) => styles },
     Platform: { OS: "ios" },
     useWindowDimensions: () => rig.window,
@@ -58,7 +59,7 @@ function makeRig() {
   };
   rig.fakes = {
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) },
+    "react-native-safe-area-context": { SafeAreaProvider: "SafeAreaProvider", SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) },
     "expo-image": { Image: "Image" },
     "@/constants/images": { images: {}, playerScenes: Array.from({ length: 20 }, (_, index) => 100 + index) },
     "@/constants/sounds": { sampleDevotional: 1 },

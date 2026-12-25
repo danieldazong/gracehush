@@ -51,6 +51,8 @@ export type RootStackParamList = {
   // tab's second chip, not a route.
   FriendSetup: undefined;
   FriendInvite: { code?: string } | undefined;
+  // "Ask friends to pray" (prompt 56), from the Friends view once the person has a friend.
+  AskPrayer: undefined;
   // `resend` is the client entry id of a refused written reflection: New Entry opens with its words (Journal's
   // "Edit and resend") and sends them again under the same id. `origin` (prompt 44, in place of prompt 42's `purpose: "prayer"`)
   // is New Entry for an entry of the person's own, saved with nothing made from it, from the tab it names (Today or Prayers),

@@ -14,6 +14,7 @@ import type {
   FriendPreviewResponse,
   FriendProfile,
   FriendsHomeResponse,
+  FriendSetProfileResponse,
   FriendsStatusResponse,
   GroupReportReason,
 } from "@/types";
@@ -146,7 +147,7 @@ function lay(home: FriendsHomeResponse): void {
 }
 
 // A change this phone made, shown at once and then read again from the server.
-function changed(change: (home: FriendsHomeResponse) => FriendsHomeResponse): void {
+export function changed(change: (home: FriendsHomeResponse) => FriendsHomeResponse): void {
   const { home } = readFriends();
   if (home !== null) lay(change(home));
   void refreshFriends(true);
@@ -185,12 +186,12 @@ export function forgetFriendMemory(): void {
 
 // ---------------------------------------------------------------------------------------------------------------- outcomes
 
-// A caller's own lines: offline, a failure, and NOT_FOUND (nobody to answer, or to add).
-type Lines = { offline?: string; failed?: string; gone?: string };
+// A caller's own lines: offline, a failure, NOT_FOUND (nobody to answer, or to add) and RATE_LIMITED.
+type Lines = { offline?: string; failed?: string; gone?: string; limited?: string };
 
 // The line for a refusal. FRIENDS_OFF also closes what is open.
 function refusal(code: string, lines: Lines = {}): { kind: "error"; code: string; message: string } {
-  const { errors, add } = copy.friends;
+  const { errors, add, prayer } = copy.friends;
   const failed = lines.failed ?? copy.groups.post.actionFailed;
   const messages: Record<string, string> = {
     NETWORK: lines.offline ?? copy.groups.post.actionOffline,
@@ -199,7 +200,8 @@ function refusal(code: string, lines: Lines = {}): { kind: "error"; code: string
     INVITE_INVALID: add.invalid,
     FRIENDS_CLOSED: errors.cantAdd(SUPPORT_EMAIL),
     FRIENDS_FULL: errors.full,
-    RATE_LIMITED: errors.limit,
+    RATE_LIMITED: lines.limited ?? errors.limit,
+    LINK: prayer.errors.link,
     NOT_FOUND: lines.gone ?? failed,
   };
   if (code === "FRIENDS_OFF") {
@@ -209,14 +211,22 @@ function refusal(code: string, lines: Lines = {}): { kind: "error"; code: string
 }
 
 // One request of the person's. Nothing is sent offline.
-async function ask<T>(send: () => Promise<FunctionResult<T>>, lines?: Lines): Promise<GroupOutcome<T>> {
+export async function ask<T>(send: () => Promise<FunctionResult<T>>, lines?: Lines): Promise<GroupOutcome<T>> {
   if (!canAsk()) return refusal("NETWORK", lines);
   const result = await send();
   return result.ok ? { kind: "ok", data: result.data } : refusal(result.code, lines);
 }
 
-const done = <T>(outcome: GroupOutcome<T>): GroupOutcome<true> =>
+export const done = <T>(outcome: GroupOutcome<T>): GroupOutcome<true> =>
   outcome.kind === "ok" ? { kind: "ok", data: true } : outcome;
+
+// Words the server screened and checked before it kept them (a name, a prayer request, the line of an answer): done, or heavy, or
+// refused, which kept nothing.
+export function screened(outcome: GroupOutcome<FriendSetProfileResponse>): GroupOutcome<true> {
+  if (outcome.kind !== "ok") return outcome;
+  if ("heavy" in outcome.data) return { kind: "heavy", helpKind: outcome.data.helpKind };
+  return "refused" in outcome.data ? { kind: "refused" } : { kind: "ok", data: true };
+}
 
 // ---------------------------------------------------------------------------------------------------------------- the person's own place
 
@@ -225,10 +235,8 @@ const askToNotify = (): void => useFriendStore.getState().setAskNotifications(tr
 // The name friends see (Decision 4), screened and checked on the server before anything keeps it. The first one puts the person in
 // Friends: on a phone that never answered it, the notification question then waits for the Friends view.
 export async function saveFriendName(displayName: string): Promise<GroupOutcome<true>> {
-  const outcome = await ask(() => friends({ action: "set-profile", displayName }));
+  const outcome = screened(await ask(() => friends({ action: "set-profile", displayName })));
   if (outcome.kind !== "ok") return outcome;
-  if ("heavy" in outcome.data) return { kind: "heavy", helpKind: outcome.data.helpKind };
-  if ("refused" in outcome.data) return { kind: "refused" };
   const store = useFriendStore.getState();
   if (store.joined) {
     changedMe({ displayName });
@@ -237,7 +245,7 @@ export async function saveFriendName(displayName: string): Promise<GroupOutcome<
     void refreshFriends(true);
     void pushAfterJoin(askToNotify);
   }
-  return { kind: "ok", data: true };
+  return outcome;
 }
 
 // The person's picture read again from their account by the server, when the one shown is not the one they have now.

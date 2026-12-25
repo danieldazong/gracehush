@@ -161,6 +161,8 @@ export type ContractParity = [
   Expect<Same<App.FriendProfile, Server.FriendProfile>>,
   Expect<Same<App.Friend, Server.Friend>>,
   Expect<Same<App.FriendAsker, Server.FriendAsker>>,
+  Expect<Same<App.FriendPrayer, Server.FriendPrayer>>,
+  Expect<Same<App.OwnPrayerRequest, Server.OwnPrayerRequest>>,
   Expect<Same<App.FriendsHomeResponse, Server.FriendsHomeResponse>>,
   Expect<Same<App.FriendPreviewResponse, Server.FriendPreviewResponse>>,
   Expect<Same<App.FriendAskResponse, Server.FriendAskResponse>>,

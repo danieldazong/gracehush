@@ -4,9 +4,10 @@ import { getClerkPicture, readClerkSecret } from "../_shared/account/clerk.ts";
 import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { AppError } from "../_shared/errors.ts";
-import { FRIENDS, friendsEnabled, REQUEST_MS } from "../_shared/friends/constants.ts";
-import { type FriendPush, pushToFriend } from "../_shared/friends/push.ts";
+import { FRIENDS, friendsEnabled, PRAYERS, REQUEST_MS } from "../_shared/friends/constants.ts";
+import { type FriendPush, pushToFriends } from "../_shared/friends/push.ts";
 import { makeInviteCode, normalizeCode } from "../_shared/groups/code.ts";
+import { hasLink } from "../_shared/groups/links.ts";
 import {
   type Body,
   type GroupContext,
@@ -15,13 +16,15 @@ import {
   serveGroupRequest,
   textField,
   timedDb,
+  todayField,
   userIdField,
+  uuidField,
 } from "../_shared/groups/request.ts";
 import { ok, pictureOrNone, word } from "../_shared/groups/rpc.ts";
 import { windowStart } from "../_shared/groups/store.ts";
 import { type GroupAction, type ReportOutcome, shortHash } from "../_shared/log.ts";
 import { behindTheAnswer } from "../_shared/push/behind.ts";
-import type { FriendPreviewState, FriendReportReason } from "../process-entry/contracts.ts";
+import type { FriendPreviewState, FriendReportReason, GroupReportReason } from "../process-entry/contracts.ts";
 import { type FriendRpc, refusalFor } from "./words.ts";
 
 // friends (prompt 55): the people someone prays and reads with. POST only, the verified Clerk user, the groups' own door, body and
@@ -41,6 +44,13 @@ import { type FriendRpc, refusalFor } from "./words.ts";
 //
 // Being in Friends means having a row in friend_profiles. `leave` deletes it, and with it (on delete cascade) every friendship and
 // every request the person sent; the requests sent to them go first.
+//
+// Prayer requests (prompt 56). What someone asks prayer for, and the line of an answer, go a group post's way, in its order: the
+// fields; the switch and the bar; what the action needs (a friend to share with; a request of one's own); **the screening, before
+// anything else is decided about the words**; then the links rule and, for a request, the day's limit; then the kindness check; and
+// only then is anything written and anyone told. So nothing heavy reaches the database, is counted, or meets another check. Who sees a
+// request, once a day for a prayer, and what reports lead to are the database's, by one rule. A prayer is told to the one who asked;
+// nobody else learns who prayed.
 
 const ACTIONS: readonly GroupAction[] = [
   "status",
@@ -56,10 +66,17 @@ const ACTIONS: readonly GroupAction[] = [
   "report",
   "set-notifications",
   "leave",
+  "share-request",
+  "pray",
+  "answer-request",
+  "remove-request",
+  "report-request",
 ];
 const REPORT_REASONS: readonly FriendReportReason[] = ["unkind", "inappropriate", "spam"];
-// The words report_friend answers; any other is an error of ours.
-const REPORT_OUTCOMES: readonly ReportOutcome[] = ["invalid", "already", "noted", "closed", "barred"];
+// A request may also worry a friend: care for the person, which hides nothing and counts for nothing.
+const PRAYER_REASONS: readonly GroupReportReason[] = [...REPORT_REASONS, "worried"];
+// The words report_friend and report_prayer_request answer; any other is an error of ours.
+const REPORT_OUTCOMES: readonly ReportOutcome[] = ["invalid", "already", "noted", "closed", "barred", "removed"];
 
 type Profile = { user_id: string; display_name: string; picture_url: string | null };
 
@@ -147,9 +164,13 @@ async function status(admin: SupabaseClient, context: GroupContext, me: string):
 
 async function home(admin: SupabaseClient, context: GroupContext, me: string): Promise<Response> {
   await refuseClosed(admin, context, me);
-  const { data, error } = await timedDb(context, () => admin.rpc("friends_home", { p_user: me }));
-  if (error || typeof data !== "object" || data === null) throw new AppError("INTERNAL", "db:friends_home");
-  return ok(data);
+  const read = async (name: "friends_home" | "friend_prayers") => {
+    const { data, error } = await admin.rpc(name, { p_user: me });
+    if (error || typeof data !== "object" || data === null) throw new AppError("INTERNAL", `db:${name}`);
+    return data;
+  };
+  const [friends, prayers] = await timedDb(context, () => Promise.all([read("friends_home"), read("friend_prayers")]));
+  return ok({ ...friends, prayers });
 }
 
 // ---- the person's own row -------------------------------------------------------------------------------------------------
@@ -282,7 +303,7 @@ async function preview(admin: SupabaseClient, context: GroupContext, me: string,
 }
 
 const pushLater = (admin: SupabaseClient, context: GroupContext, push: FriendPush) =>
-  behindTheAnswer(context, () => pushToFriend(admin, push));
+  behindTheAnswer(context, () => pushToFriends(admin, push));
 
 async function ask(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
   if ((body.code === undefined) === (body.userId === undefined)) throw new AppError("INVALID_REQUEST", "ask_shape");
@@ -372,10 +393,166 @@ async function report(admin: SupabaseClient, context: GroupContext, me: string, 
   if (reason === undefined) throw new AppError("INVALID_REQUEST", "reason");
   if (other === me) throw new AppError("INVALID_REQUEST", "report_self");
   await refuseClosed(admin, context, me);
-  const said = await word(admin, context, "report_friend", { p_user: me, p_reported: other, p_reason: reason });
+  keepOutcome(
+    context,
+    await word(admin, context, "report_friend", { p_user: me, p_reported: other, p_reason: reason }),
+  );
+  return ok({ ok: true });
+}
+
+// What the database did with a report goes in the log line, and nowhere else.
+function keepOutcome(context: GroupContext, said: string): void {
   const outcome = REPORT_OUTCOMES.find((known) => known === said);
-  if (outcome === undefined) throw new AppError("INTERNAL", "rpc:report_friend:unknown");
+  if (outcome === undefined) throw new AppError("INTERNAL", "rpc:report:unknown");
   context.reportOutcome = outcome;
+}
+
+// ---- prayer requests ----------------------------------------------------------------------------------------------------------
+// The friends chosen, or null for all of them.
+function friendsField(body: Body): string[] | null {
+  const given = body.friends;
+  if (given === undefined) return null;
+  if (!Array.isArray(given) || given.length === 0 || given.length > FRIENDS.friends) {
+    throw new AppError("INVALID_REQUEST", "friends");
+  }
+  return given.map((friend) => userIdField({ friend }, "friend"));
+}
+
+// Whether the person has a friend among the chosen (null: any friend at all). A pair is one row, so each side is asked.
+async function hasFriendAmong(
+  admin: SupabaseClient,
+  context: GroupContext,
+  me: string,
+  chosen: string[] | null,
+): Promise<boolean> {
+  const side = (mine: "user_low" | "user_high", theirs: "user_low" | "user_high") => {
+    const query = admin.from("friendships").select("asked_by").eq(mine, me);
+    return (chosen === null ? query : query.in(theirs, chosen)).limit(1);
+  };
+  const sides = await timedDb(
+    context,
+    () => Promise.all([side("user_low", "user_high"), side("user_high", "user_low")]),
+  );
+  return sides.some(({ data, error }) => {
+    if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:read_friendships");
+    return data.length > 0;
+  });
+}
+
+type OwnRequest = { answered_at: string | null; hidden_at: string | null };
+
+async function readOwnRequest(
+  admin: SupabaseClient,
+  context: GroupContext,
+  me: string,
+  requestId: string,
+): Promise<OwnRequest | null> {
+  const { data, error } = await timedDb(
+    context,
+    () =>
+      admin.from("prayer_requests").select("answered_at, hidden_at").eq("id", requestId).eq("user_id", me)
+        .maybeSingle(),
+  );
+  if (error) throw new AppError("INTERNAL", "db:read_prayer_request");
+  return data as OwnRequest | null;
+}
+
+// The day's limit, between the screening and the kindness check: share_prayer_request holds it again, with the person's row locked.
+async function refuseSharedToday(admin: SupabaseClient, context: GroupContext, me: string): Promise<void> {
+  const { count, error } = await timedDb(
+    context,
+    () =>
+      admin.from("prayer_requests").select("id", { count: "exact", head: true }).eq("user_id", me)
+        .gt("created_at", windowStart(PRAYERS.dayMs)),
+  );
+  if (error || typeof count !== "number") throw new AppError("INTERNAL", "db:count_prayer_requests");
+  if (count >= PRAYERS.perDay) throw new AppError("RATE_LIMITED", "prayer_requests");
+}
+
+async function shareRequest(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const requestId = uuidField(body, "requestId");
+  const words = textField(body, "words", PRAYERS.wordsMax, PRAYERS.wordsMin);
+  const friends = friendsField(body);
+  await refuseClosed(admin, context, me);
+  // Sent again because its answer was lost on the way: it was checked and shared then.
+  if (await readOwnRequest(admin, context, me, requestId) !== null) return ok({ ok: true });
+  if (!(await hasFriendAmong(admin, context, me, friends))) throw new AppError("NOT_FOUND", "no_friend");
+
+  const answer = await screenAndCheck(context, words, async () => {
+    if (hasLink(words)) throw new AppError("LINK", "link");
+    await refuseSharedToday(admin, context, me);
+  });
+  if (answer !== null) return ok(answer);
+
+  const said = await word(admin, context, "share_prayer_request", {
+    p_user: me,
+    p_request: requestId,
+    p_words: words,
+    p_friends: friends,
+  });
+  if (said !== "shared" && said !== "already") throw refusalFor("share-request", said);
+  if (said === "shared") pushLater(admin, context, { kind: "prayer_request", from: me, requestId });
+  return ok({ ok: true });
+}
+
+async function pray(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const requestId = uuidField(body, "requestId");
+  const today = todayField(body);
+  await refuseClosed(admin, context, me);
+  const said = await word(admin, context, "pray_for_request", { p_user: me, p_request: requestId, p_day: today });
+  if (said !== "told" && said !== "kept" && said !== "already") throw refusalFor("pray", said);
+  if (said === "told") pushLater(admin, context, { kind: "prayer_prayed", from: me, requestId });
+  return ok({ ok: true });
+}
+
+// Answered, with a line if they like. Without one nothing is checked, because nothing is written but the time. A line that is heavy
+// or refused leaves the request as it was.
+async function answerRequest(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const requestId = uuidField(body, "requestId");
+  const line = body.line === undefined || body.line === null ? null : textField(body, "line", PRAYERS.lineMax);
+  await refuseClosed(admin, context, me);
+  const mine = await readOwnRequest(admin, context, me, requestId);
+  if (mine === null || mine.hidden_at !== null) throw new AppError("NOT_FOUND", "no_request");
+  if (mine.answered_at !== null) return ok({ ok: true });
+  if (line !== null) {
+    const answer = await screenAndCheck(context, line, () => {
+      if (hasLink(line)) throw new AppError("LINK", "link");
+      return Promise.resolve();
+    });
+    if (answer !== null) return ok(answer);
+  }
+  const { data, error } = await timedDb(
+    context,
+    () =>
+      admin.from("prayer_requests").update({ answered_at: new Date().toISOString(), answer_line: line })
+        .eq("id", requestId).eq("user_id", me).is("answered_at", null).is("hidden_at", null).select("id"),
+  );
+  if (error || !Array.isArray(data)) throw new AppError("INTERNAL", "db:answer_prayer_request");
+  if (data.length === 0) throw new AppError("NOT_FOUND", "no_request");
+  pushLater(admin, context, { kind: "prayer_answered", from: me, requestId });
+  return ok({ ok: true });
+}
+
+async function removeRequest(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const requestId = uuidField(body, "requestId");
+  await refuseClosed(admin, context, me);
+  const { error } = await timedDb(
+    context,
+    () => admin.from("prayer_requests").delete().eq("id", requestId).eq("user_id", me),
+  );
+  if (error) throw new AppError("INTERNAL", "db:delete_prayer_request");
+  return ok({ ok: true });
+}
+
+async function reportRequest(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
+  const requestId = uuidField(body, "requestId");
+  const reason = PRAYER_REASONS.find((known) => known === body.reason);
+  if (reason === undefined) throw new AppError("INVALID_REQUEST", "reason");
+  await refuseClosed(admin, context, me);
+  keepOutcome(
+    context,
+    await word(admin, context, "report_prayer_request", { p_user: me, p_request: requestId, p_reason: reason }),
+  );
   return ok({ ok: true });
 }
 
@@ -420,6 +597,16 @@ async function run(req: Request, context: GroupContext, makeCode: () => string):
       return await setNotifications(admin, context, me, body);
     case "leave":
       return await leave(admin, context, me);
+    case "share-request":
+      return await shareRequest(admin, context, me, body);
+    case "pray":
+      return await pray(admin, context, me, body);
+    case "answer-request":
+      return await answerRequest(admin, context, me, body);
+    case "remove-request":
+      return await removeRequest(admin, context, me, body);
+    case "report-request":
+      return await reportRequest(admin, context, me, body);
     default:
       throw new AppError("INVALID_REQUEST", "action");
   }

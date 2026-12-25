@@ -50,3 +50,17 @@ export function friendRequestWords(name: string): string {
 export function friendAcceptedWords(name: string): string {
   return `${name} is now your friend.`;
 }
+
+// Prompt 56 (Decision 11): to the friends someone asked to pray, to the one who asked when a friend prays, and to those who prayed when it
+// is answered. The name the friend goes by, and never a word of the request or of its answer.
+export function prayerAskedWords(name: string): string {
+  return `${name} asked you to pray.`;
+}
+
+export function prayedWords(name: string): string {
+  return `${name} prayed for you.`;
+}
+
+export function prayerAnsweredWords(name: string): string {
+  return `${name}’s prayer was answered.`;
+}

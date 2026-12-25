@@ -66,6 +66,7 @@ const SHORT = migrations.find((name) => name.includes("short_plans"));
 const MARKS = migrations.find((name) => name.includes("bible_marks"));
 const APPROVAL = migrations.find((name) => name.includes("group_post_approval"));
 const FRIENDS = migrations.find((name) => name.endsWith("_friends.sql"));
+const ASKED = migrations.find((name) => name.endsWith("_prayer_requests.sql"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 if (!read(`migrations/${BASELINE}`).endsWith(read("schema.sql"))) {
@@ -283,7 +284,10 @@ for (const model of SHARD === 1 ? MODELS : []) {
             (select count(*) from public.friend_profiles)::int as friend_profiles,
             (select count(*) from public.friendships)::int as friendships,
             (select count(*) from public.friend_requests)::int as friend_requests,
-            (select count(*) from public.friend_reports)::int as friend_reports`,
+            (select count(*) from public.friend_reports)::int as friend_reports,
+            (select count(*) from public.prayer_requests)::int as prayer_requests,
+            (select count(*) from public.prayer_request_friends)::int as prayer_request_friends,
+            (select count(*) from public.prayer_responses)::int as prayer_responses`,
   );
   console.log("rows left behind by the tests:", JSON.stringify(left.rows[0]));
   if (Object.values(left.rows[0]).some((count) => count !== 0)) failures += 1;
@@ -444,13 +448,16 @@ const APPEALS_EXPECTED = [
   "2,true,0", "4:true",
   // Prompt 55: closed to new friends by two reports, opened again (12); the next report is the first that counts, and the list (11).
   "noted", "closed", "true,2", "false,0", "noted", "1:true",
+  // Prompt 56: a request two reports took away is shown again (13), to its writer and to a friend who did not report it; the next report
+  // is the first that counts; and the list says what it said.
+  "noted", "removed", "0,0", "1,1,0", "noted", "1,1,1", "Please pray for my interview.",
 ].join(" ");
 async function appealsTool(transform = (text) => text) {
   const db = await freshDatabase(MODELS[0]);
   try {
     await applyMigrations(db);
     const statements = moderationStatements(transform(read("moderation.sql")));
-    if (statements.size !== 12) return false;
+    if (statements.size !== 13) return false;
     const G1 = "9a000000-0000-4000-8000-0000000000d1";
     const G2 = "9a000000-0000-4000-8000-0000000000d2";
     const P1 = "9b000000-0000-4000-8000-0000000000d1";
@@ -545,6 +552,21 @@ async function appealsTool(transform = (text) => text) {
     seen.push(await value(closed), await about("ap_m"));
     const amongFriends = await run(11);
     seen.push(`${amongFriends.rows.length}:${amongFriends.rows.every((row) => row.undone_at !== null && row.reported_name === "J")}`);
+    // A prayer request of k's, shared with l, m and j: l and m report it, it is shown again, and then j's report is the first that counts.
+    const R1 = "9d000000-0000-4000-8000-0000000000d1";
+    await db.exec(`
+      insert into public.friendships (user_low, user_high, asked_by) values
+        ('ap_k', 'ap_l', 'ap_k'), ('ap_k', 'ap_m', 'ap_k'), ('ap_j', 'ap_k', 'ap_k');
+      select public.share_prayer_request('ap_k', '${R1}', 'Please pray for my interview.', null);`);
+    const aboutRequest = (reporter) => value(`select public.report_prayer_request('${reporter}', '${R1}', 'unkind')`);
+    const sees = (user, list) => `(select jsonb_array_length(public.friend_prayers('${user}') -> '${list}'))`;
+    seen.push(await aboutRequest("ap_l"), await aboutRequest("ap_m"), await value(`select concat_ws(',', ${sees("ap_k", "mine")}, ${sees("ap_j", "asked")})`));
+    await run(13, { request: R1 });
+    seen.push(await value(`select concat_ws(',', ${sees("ap_k", "mine")}, ${sees("ap_j", "asked")}, ${sees("ap_l", "asked")})`), await aboutRequest("ap_j"));
+    seen.push(await value(`select concat_ws(',', ${sees("ap_k", "mine")}, count(*) filter (where overturned_at is null), count(*) filter (where resolution = 'removed'))
+      from public.friend_reports where request_id = '${R1}'`));
+    const withRequests = await run(11);
+    seen.push(withRequests.rows.find((row) => row.request_id === R1 && row.resolution === "removed" && row.undone_at !== null)?.request_words ?? "none");
     return seen.join(" ") === APPEALS_EXPECTED ? true : seen.join(" ");
   } catch (error) {
     return `raised: ${String(error.message).split("\n")[0].slice(0, 120)}`;
@@ -1117,24 +1139,24 @@ if (process.argv.includes("--negative")) {
     ["any number of friends for the one who asked", "off", (sql) => sql.replace("if public.friend_count(p_user) >= 150 or public.friend_count(p_from) >= 150 then", "if public.friend_count(p_user) >= 150 then"), [206], FRIENDS],
     ["any number of friends, asking back", "off", (sql) => sql.replace("    if public.friend_count(p_user) >= 150 or public.friend_count(v_to) >= 150 then return 'full'; end if;\n", ""), [206], FRIENDS],
     ["149 friends are the most", "off", (sql) => sql.replaceAll(">= 150", ">= 149"), [206], FRIENDS],
-    ["a stranger reports", "off", (sql) => sql.replace("                      where r.from_id = p_reported and r.to_id = p_user) then\n    return 'invalid';", "                      where r.from_id = p_reported and r.to_id = p_user) then\n    null;"), [207], FRIENDS],
-    ["a report leaves the friendship", "off", (sql) => sql.replace(/  insert into public\.user_blocks \(blocker_id, blocked_id, blocked_name\) values \(p_user, p_reported, v_name\)\n    on conflict \(blocker_id, blocked_id\) do nothing;\n/, ""), [207, 208], FRIENDS],
-    ["one person's reports are kept twice", "off", dropLine("create unique index if not exists friend_reports_person_key on public.friend_reports (reporter_id, reported_user_id);"), [207, 214], FRIENDS],
-    ["a new account's report counts", "off", (sql) => sql.replace(" and r.overturned_at is null and u.created_at <= now() - interval '7 days';", " and r.overturned_at is null;"), [208], FRIENDS],
-    ["one report closes", "off", (sql) => sql.replace("if coalesce(array_length(v_voices, 1), 0) >= 2 then", "if coalesce(array_length(v_voices, 1), 0) >= 1 then"), [207, 208], FRIENDS],
-    ["closing leaves the requests waiting", "off", dropLine("    delete from public.friend_requests where from_id = p_person;\n"), [208], FRIENDS],
+    ["a stranger reports", "off", (sql) => sql.replace("                      where r.from_id = p_reported and r.to_id = p_user) then\n    return 'invalid';", "                      where r.from_id = p_reported and r.to_id = p_user) then\n    null;"), [207], ASKED],
+    ["a report leaves the friendship", "off", (sql) => sql.replace(/  insert into public\.user_blocks \(blocker_id, blocked_id, blocked_name\) values \(p_user, p_reported, v_name\)\n    on conflict \(blocker_id, blocked_id\) do nothing;\n/, ""), [207, 208], ASKED],
+    ["one person's reports are kept twice", "off", dropLine("create unique index if not exists friend_reports_person_key\n  on public.friend_reports (reporter_id, reported_user_id) where request_id is null;\n"), [207, 214], ASKED],
+    ["a new account's report counts", "off", (sql) => sql.replace(" and r.overturned_at is null\n     and u.created_at <= now() - interval '7 days';", " and r.overturned_at is null;"), [208], ASKED],
+    ["one report closes", "off", (sql) => sql.replace("if coalesce(array_length(v_voices, 1), 0) >= 2 then", "if coalesce(array_length(v_voices, 1), 0) >= 1 then"), [207, 208], ASKED],
+    ["closing leaves the requests waiting", "off", dropLine("    delete from public.friend_requests where from_id = p_person;\n"), [208], ASKED],
     ["a closed person asks", "off", (sql) => sql.replace("where u.id = p_user and u.friends_closed_at is not null) then", "where false) then"), [208], FRIENDS],
     ["a closed person cannot say yes by asking back", "off", (sql) => sql.replace("  -- The other asked first (also when", "  if exists (select 1 from public.users_profile u where u.id = p_user and u.friends_closed_at is not null) then return 'closed'; end if;\n  -- The other asked first (also when"), [208], FRIENDS],
-    ["the third report bars", "off", dropLine("    if v_new < 2 then return 'noted'; end if;\n"), [209], FRIENDS],
-    ["the people who closed it bar", "off", (sql) => sql.replace("                          and e.created_at <= prof.friends_closed_at);", "                          and false);"), [209], FRIENDS],
-    ["nobody bars after closing", "off", (sql) => sql.replace("                          and e.created_at <= prof.friends_closed_at);", "                          );"), [209], FRIENDS],
-    ["the people of a group's strike bar among friends", "off", dropLine("    if v_new < 2 then return 'closed'; end if;\n"), [210], FRIENDS],
-    ["a strike in a group counts for nothing", "off", (sql) => sql.replace("    if prof.groups_upheld_at is null then return 'closed'; end if;", "    return 'closed';"), [210], FRIENDS],
+    ["the third report bars", "off", dropLine("    if v_new < 2 then return 'noted'; end if;\n"), [209], ASKED],
+    ["the people who closed it bar", "off", (sql) => sql.replace("                          and e.created_at <= prof.friends_closed_at);", "                          and false);"), [209], ASKED],
+    ["nobody bars after closing", "off", (sql) => sql.replace("                          and e.created_at <= prof.friends_closed_at);", "                          );"), [209], ASKED],
+    ["the people of a group's strike bar among friends", "off", dropLine("    if v_new < 2 then return 'closed'; end if;\n"), [210], ASKED],
+    ["a strike in a group counts for nothing", "off", (sql) => sql.replace("    if prof.groups_upheld_at is null then return 'closed'; end if;", "    return 'closed';"), [210], ASKED],
     ["a bar leaves the person in Friends", "off", dropLine(/create trigger friend_bar_ends\s+after update of groups_barred_at on public\.users_profile\s+for each row when \(old\.groups_barred_at is null and new\.groups_barred_at is not null\)\s+execute function public\.friend_bar_ends\(\);/), [209, 211], FRIENDS],
     ["a bar leaves the requests to the person", "off", dropLine("  delete from public.friend_requests where to_id = new.id;\n"), [211], FRIENDS],
     ["any change of a profile takes the person out of Friends", "off", (sql) => sql.replace("  after update of groups_barred_at on public.users_profile\n  for each row when (old.groups_barred_at is null and new.groups_barred_at is not null)\n", "  after update on public.users_profile\n  for each row\n"), [211], FRIENDS],
     ["a barred person of the same group is asked", "off", (sql) => sql.replace("     or exists (select 1 from public.users_profile u where u.id = v_to and u.groups_barred_at is not null) then", "     then"), [211], FRIENDS],
-    ["a report undone on appeal still counts", "off", (sql) => sql.replace("where r.reported_user_id = p_reported and r.overturned_at is null and u.created_at", "where r.reported_user_id = p_reported and u.created_at"), [212], FRIENDS],
+    ["a report undone on appeal still counts", "off", (sql) => sql.replace("where r.reported_user_id = p_reported and r.request_id is null and r.overturned_at is null", "where r.reported_user_id = p_reported and r.request_id is null"), [212], ASKED],
     ["a name for friends does not go with the account (no cascade)", "off", (sql) => sql.replace("text        primary key references public.users_profile (id) on delete cascade,", "text        primary key references public.users_profile (id),"), [213], FRIENDS],
     ["reports about friends do not go with the account (no cascade)", "off", (sql) => sql.replace("  reported_user_id text        not null references public.users_profile (id) on delete cascade,\n  reason           text        not null,\n  created_at       timestamptz not null default now(),\n  resolution       text,", "  reported_user_id text        not null references public.users_profile (id),\n  reason           text        not null,\n  created_at       timestamptz not null default now(),\n  resolution       text,"), [213], FRIENDS],
     ["leaving keeps the friendships (no cascade)", "off", (sql) => sql.replace("  user_low   text        not null references public.friend_profiles (user_id) on delete cascade,", "  user_low   text        not null references public.friend_profiles (user_id),"), [213], FRIENDS],
@@ -1144,7 +1166,86 @@ if (process.argv.includes("--negative")) {
     ["two people with one code", "off", dropLine("  constraint friend_profiles_code_key unique (code),\n"), [214], FRIENDS],
     ["a pair in either order", "off", (sql) => sql.replace("constraint friendships_order_check check (user_low collate \"C\" < user_high collate \"C\")", "constraint friendships_order_check check (true)"), [214], FRIENDS],
     ["a friendship asked by a third person", "off", (sql) => sql.replace("constraint friendships_asked_check check (asked_by in (user_low, user_high))", "constraint friendships_asked_check check (true)"), [214], FRIENDS],
-    ["a report among friends of a worry", "off", (sql) => sql.replace("check (reason in ('unkind', 'inappropriate', 'spam'))", "check (true)"), [207, 214], FRIENDS],
+    ["a report among friends of a worry", "off", (sql) => sql.replace("check (reason in ('unkind', 'inappropriate', 'spam') or (reason = 'worried' and request_id is not null))", "check (true)"), [207, 214], ASKED],
+    // Prompt 56: prayer requests. Prompt 55's variants of strike_friend, report_friend and the reports' rules are of this migration since.
+    ["the app reads what friends ask prayer for", "off", (sql) => sql + "\ngrant select on public.prayer_requests to authenticated;", [215], ASKED],
+    ["the app reads whom a request was shared with", "off", (sql) => sql + "\ngrant select (friend_id) on public.prayer_request_friends to authenticated;\ngrant select on public.prayer_request_friends to anon;", [215], ASKED],
+    ["row level security off on who prayed", "off", (sql) => sql.replace("alter table public.prayer_responses enable row level security;", "alter table public.prayer_responses disable row level security;"), [215], ASKED],
+    ["a policy opens the prayer requests", "off", (sql) => sql + "\ndrop policy if exists prayer_requests_any on public.prayer_requests;\ncreate policy prayer_requests_any on public.prayer_requests for select to authenticated using (true);", [215], ASKED],
+    ["the app runs another person's prayers", "off", (sql) => sql + "\ngrant execute on function public.friend_prayers(text) to authenticated;", [215], ASKED],
+    ["a visitor shares a request", "off", (sql) => sql.replace("revoke all on function public.share_prayer_request(text, uuid, text, text[]) from public, anon, authenticated;\n", ""), [215], ASKED],
+    ["the server may not write prayer requests", "off", (sql) => sql.replace("grant select, insert, update, delete\n  on public.prayer_requests, public.prayer_request_friends, public.prayer_responses to service_role;", ""), [215, 216], ASKED],
+    ["a request is written for a stranger who was chosen", "off", (sql) => sql.replace("  select array_agg(o.id) into v_friends\n", "  select coalesce(p_friends, array_agg(o.id)) into v_friends\n"), [216], ASKED],
+    ["the choice of friends is ignored", "off", (sql) => sql.replace("   where p_friends is null or o.id = any (p_friends);", "   where true;"), [216], ASKED],
+    ["a request sent twice is an error", "off", (sql) => sql.replace("  if exists (select 1 from public.prayer_requests r where r.id = p_request and r.user_id = p_user) then return 'already'; end if;\n", ""), [216], ASKED],
+    ["another person's id answers already", "off", (sql) => sql.replace("where r.id = p_request and r.user_id = p_user) then return 'already'", "where r.id = p_request) then return 'already'"), [216], ASKED],
+    ["a request with nobody to see it is kept", "off", (sql) => sql.replace("  if v_friends is null then return 'nobody'; end if;\n", ""), [216], ASKED],
+    ["a request of nobody's", "off", (sql) => sql.replace("  if p_user is null or p_request is null or p_words is null then", "  if p_request is null or p_words is null then"), [216], ASKED],
+    ["any number of requests a day", "off", (sql) => sql.replace("- interval '24 hours') >= 5 then", "- interval '24 hours') >= 5000 then"), [217], ASKED],
+    ["four requests a day", "off", (sql) => sql.replace("- interval '24 hours') >= 5 then", "- interval '24 hours') >= 4 then"), [217], ASKED],
+    ["five requests for ever", "off", (sql) => sql.replace("       where r.user_id = p_user and r.created_at > now() - interval '24 hours') >= 5", "       where r.user_id = p_user) >= 5"), [217], ASKED],
+    ["everyone's requests count for one person", "off", (sql) => sql.replace("       where r.user_id = p_user and r.created_at > now() - interval '24 hours') >= 5", "       where r.created_at > now() - interval '24 hours') >= 5"), [217], ASKED],
+    ["a request is seen after the friendship", "off", (sql) => sql.replace("      join public.friendships f on f.user_low = least(r.user_id", "      left join public.friendships f on f.user_low = least(r.user_id"), [218], ASKED],
+    ["a friend who is gone still counts among those it is shared with", "off", (sql) => sql.replace("                   join public.friendships f on f.user_low = least(p_user collate \"C\", a.friend_id collate \"C\")\n                                            and f.user_high = greatest(p_user collate \"C\", a.friend_id collate \"C\")\n", ""), [218], ASKED],
+    ["a friend who is gone is still named among those who prayed", "off", (sql) => sql.replace("                           join public.friendships f on f.user_low = least(p_user collate \"C\", y.user_id collate \"C\")\n                                                    and f.user_high = greatest(p_user collate \"C\", y.user_id collate \"C\")\n", ""), [218], ASKED],
+    ["a friend who no longer sees a request is notified of it", "off", (sql) => sql.replace("where a.request_id = p_request and public.prayer_request_shown(a.friend_id, p_request)\n", "where a.request_id = p_request\n"), [218], ASKED],
+    ["an answer is told to friends who did not pray", "off", (sql) => sql.replace("     and (not p_prayed or exists (select 1 from public.prayer_responses y\n                                   where y.request_id = p_request and y.user_id = a.friend_id))\n", ""), [218], ASKED],
+    ["a request is seen for ever", "off", (sql) => sql.replace("       and (r.created_at > now() - interval '30 days'\n", "       and (true\n"), [219], ASKED],
+    ["a request is seen for 29 days", "off", (sql) => sql.replace("       and (r.created_at > now() - interval '30 days'\n", "       and (r.created_at > now() - interval '29 days'\n"), [219], ASKED],
+    ["the list stops a day sooner", "off", (sql) => sql.replace("                 and greatest(r.created_at, r.answered_at) > now() - interval '30 days'\n", "                 and greatest(r.created_at, r.answered_at) > now() - interval '29 days'\n"), [219], ASKED],
+    ["its writer is told friends see it for ever", "off", (sql) => sql.replace("                     coalesce(r.created_at > now() - interval '30 days'\n", "                     coalesce(true\n"), [219], ASKED],
+    ["a friend prays once for ever", "off", (sql) => sql.replace("  primary key (request_id, user_id, day)", "  primary key (request_id, user_id)"), [220], ASKED],
+    ["a friend's day is kept twice", "off", (sql) => sql.replace(",\n  primary key (request_id, user_id, day)", ""), [220], ASKED],
+    ["every friend's first prayer is told", "off", (sql) => sql.replace("                        and (y.user_id = p_user or y.prayed_at > now() - interval '1 hour')) into v_tell;", "                        and y.user_id = p_user) into v_tell;"), [220], ASKED],
+    ["a friend's second day is told", "off", (sql) => sql.replace("                        and (y.user_id = p_user or y.prayed_at > now() - interval '1 hour')) into v_tell;", "                        and y.prayed_at > now() - interval '1 hour') into v_tell;"), [220], ASKED],
+    ["the first prayer is told and no other ever", "off", (sql) => sql.replace("or y.prayed_at > now() - interval '1 hour')) into v_tell;", "or true)) into v_tell;"), [220], ASKED],
+    ["anyone prays for any request", "off", (sql) => sql.replace("  if not public.prayer_request_shown(p_user, p_request) then return 'invalid'; end if;\n  if exists", "  if exists"), [220], ASKED],
+    ["a friend who was not chosen prays", "off", (sql) => sql.replace("and a.friend_id = p_friend\n", "\n"), [220], ASKED],
+    ["a prayer of no day", "off", (sql) => sql.replace("  if p_user is null or p_request is null or p_day is null then", "  if p_user is null or p_request is null then"), [220], ASKED],
+    ["a friend reads who prayed", "off", (sql) => sql.replace("                     r.answered_at as \"answeredAt\", r.answer_line as \"answerLine\"\n                from public.prayer_request_friends a", "                     (select jsonb_agg(y.user_id) from public.prayer_responses y where y.request_id = r.id) as \"prayed\",\n                     r.answered_at as \"answeredAt\", r.answer_line as \"answerLine\"\n                from public.prayer_request_friends a"), [221], ASKED],
+    ["another friend's prayer reads as one's own", "off", (sql) => sql.replace("                       where y.request_id = r.id and y.user_id = p_user) as \"prayedOn\"", "                       where y.request_id = r.id) as \"prayedOn\""), [221], ASKED],
+    ["a friend's first day is shown, not the last", "off", (sql) => sql.replace("(select max(y.day) from", "(select min(y.day) from"), [221], ASKED],
+    ["those who prayed first are named first", "off", (sql) => sql.replace("jsonb_agg(w.user_id order by w.at desc, w.user_id)", "jsonb_agg(w.user_id order by w.at, w.user_id)"), [220, 221], ASKED],
+    ["a friend who prayed twice is named twice", "off", (sql) => sql.replace("                          group by y.user_id) w) p", "                          group by y.user_id, y.day) w) p"), [221], ASKED],
+    ["the oldest asked of you comes first", "off", (sql) => sql.replaceAll("order by greatest(t.\"sharedAt\", t.\"answeredAt\") desc", "order by greatest(t.\"sharedAt\", t.\"answeredAt\")"), [221, 222], ASKED],
+    ["one's own requests never end", "off", (sql) => sql.replace("               where r.user_id = p_user and r.hidden_at is null\n               order by greatest(r.created_at, r.answered_at) desc, r.id\n               limit 50) t)", "               where r.user_id = p_user and r.hidden_at is null\n               order by greatest(r.created_at, r.answered_at) desc, r.id) t)"), [221], ASKED],
+    ["what is asked of you never ends", "off", (sql) => sql.replace("                 and public.prayer_request_shown(p_user, r.id)\n               order by greatest(r.created_at, r.answered_at) desc, r.id\n               limit 50) t)", "                 and public.prayer_request_shown(p_user, r.id)\n               order by greatest(r.created_at, r.answered_at) desc, r.id) t)"), [221], ASKED],
+    ["an answered request takes prayers", "off", (sql) => sql.replace("where r.id = p_request and r.answered_at is not null) then\n    return 'answered';", "where false) then\n    return 'answered';"), [222], ASKED],
+    ["the answer comes back to everyone who was asked", "off", (sql) => sql.replace("\n                and exists (select 1 from public.prayer_responses y where y.request_id = r.id and y.user_id = p_friend))))", ")))"), [222], ASKED],
+    ["the answer goes with the 30 days of the request", "off", (sql) => sql.replace("\n            or (r.answered_at > now() - interval '30 days'\n                and exists (select 1 from public.prayer_responses y where y.request_id = r.id and y.user_id = p_friend))))", "))"), [222], ASKED],
+    ["an answer is seen for ever", "off", (sql) => sql.replace("            or (r.answered_at > now() - interval '30 days'\n", "            or (r.answered_at is not null\n"), [222], ASKED],
+    ["its writer is told friends see an answer nobody prayed for", "off", (sql) => sql.replace(" and p.ids is not null), false)", "), false)"), [222], ASKED],
+    ["an answer does not bring one's own request up", "off", (sql) => sql.replace("jsonb_agg(to_jsonb(t) order by greatest(t.\"sharedAt\", t.\"answeredAt\") desc, t.\"requestId\")\n        from (select r.id as \"requestId\", r.words", "jsonb_agg(to_jsonb(t) order by t.\"sharedAt\" desc, t.\"requestId\")\n        from (select r.id as \"requestId\", r.words"), [222], ASKED],
+    ["an answer does not bring a friend's request up", "off", (sql) => sql.replace("jsonb_agg(to_jsonb(t) order by greatest(t.\"sharedAt\", t.\"answeredAt\") desc, t.\"requestId\")\n        from (select r.id as \"requestId\", r.user_id", "jsonb_agg(to_jsonb(t) order by t.\"sharedAt\" desc, t.\"requestId\")\n        from (select r.id as \"requestId\", r.user_id"), [222], ASKED],
+    ["a worry hides the request", "off", (sql) => sql.replace("where x.request_id = r.id and x.reporter_id = p_friend and x.reason <> 'worried')", "where x.request_id = r.id and x.reporter_id = p_friend)"), [223], ASKED],
+    ["a worry counts against the request", "off", (sql) => sql.replace("     where x.request_id = p_request and x.reason <> 'worried' and x.overturned_at is null", "     where x.request_id = p_request and x.overturned_at is null"), [223], ASKED],
+    ["a worry can never become a report", "off", (sql) => sql.replace("      where x.reason = 'worried' and excluded.reason <> 'worried'\n", "      where false\n"), [223], ASKED],
+    ["a worry is answered as new each time", "off", (sql) => sql.replace("      where x.reason = 'worried' and excluded.reason <> 'worried'\n", ""), [223], ASKED],
+    ["anyone reports any request", "off", (sql) => sql.replace("  if not public.prayer_request_shown(p_user, p_request) then return 'invalid'; end if;\n  insert", "  insert"), [223], ASKED],
+    ["a report with no reason", "off", (sql) => sql.replace("  if p_user is null or p_request is null or p_reason is null then", "  if p_user is null or p_request is null then"), [223], ASKED],
+    ["a request stays with the friend who reported it", "off", (sql) => sql.replace("       and not exists (select 1 from public.friend_reports x\n                        where x.request_id = r.id and x.reporter_id = p_friend and x.reason <> 'worried')\n", ""), [223, 224], ASKED],
+    ["one report takes a request away", "off", (sql) => sql.replace("    if coalesce(array_length(v_voices, 1), 0) >= 2 then\n      update public.prayer_requests", "    if coalesce(array_length(v_voices, 1), 0) >= 1 then\n      update public.prayer_requests"), [223, 224], ASKED],
+    ["what reports took away stays with its writer", "off", (sql) => sql.replace("where r.user_id = p_user and r.hidden_at is null\n", "where r.user_id = p_user\n"), [224], ASKED],
+    ["what reports took away stays with friends", "off", (sql) => sql.replace("     where r.id = p_request and r.hidden_at is null\n", "     where r.id = p_request\n"), [224], ASKED],
+    ["a new account's report takes a request away", "off", (sql) => sql.replace(" and x.overturned_at is null\n       and u.created_at <= now() - interval '7 days';", " and x.overturned_at is null;"), [224], ASKED],
+    ["a report undone on appeal takes a request away", "off", (sql) => sql.replace(" and x.reason <> 'worried' and x.overturned_at is null\n", " and x.reason <> 'worried'\n"), [224], ASKED],
+    ["a request taken away is no action against its writer", "off", (sql) => sql.replace("      v_said := public.strike_friend(v_writer, v_voices);\n", ""), [224, 225], ASKED],
+    ["a bar is told as a request taken away", "off", (sql) => sql.replace("      if v_said <> 'barred' then v_said := 'removed'; end if;\n", "      v_said := 'removed';\n"), [225], ASKED],
+    ["a worry makes an old voice", "off", (sql) => sql.replace("                          and e.reason <> 'worried'\n", ""), [225], ASKED],
+    ["a report about a request counts about the person", "off", (sql) => sql.replace("where r.reported_user_id = p_reported and r.request_id is null and r.overturned_at is null", "where r.reported_user_id = p_reported and r.overturned_at is null"), [226], ASKED],
+    ["a report about a request stands for one about the person", "off", (sql) => sql.replace(" on public.friend_reports (reporter_id, reported_user_id) where request_id is null;", " on public.friend_reports (reporter_id, reported_user_id);"), [226, 229], ASKED],
+    ["the record goes with the request", "off", (sql) => sql.replace("add column if not exists request_id uuid;", "add column if not exists request_id uuid references public.prayer_requests (id) on delete cascade;"), [227], ASKED],
+    ["a request does not go with Friends (no cascade)", "off", (sql) => sql.replace("  user_id     text        not null references public.friend_profiles (user_id) on delete cascade,\n  words", "  user_id     text        not null references public.friend_profiles (user_id),\n  words"), [228], ASKED],
+    ["a friend who goes keeps their place in a request (no cascade)", "off", (sql) => sql.replace("  friend_id  text not null references public.friend_profiles (user_id) on delete cascade,", "  friend_id  text not null references public.friend_profiles (user_id),"), [228], ASKED],
+    ["the prayers of a friend who goes stay (no cascade)", "off", (sql) => sql.replace("  user_id    text        not null references public.friend_profiles (user_id) on delete cascade,\n  day ", "  user_id    text        not null references public.friend_profiles (user_id),\n  day "), [228], ASKED],
+    ["whom it was shared with outlives a request (no cascade)", "off", (sql) => sql.replace("  request_id uuid not null references public.prayer_requests (id) on delete cascade,\n  friend_id", "  request_id uuid not null references public.prayer_requests (id),\n  friend_id"), [227, 228], ASKED],
+    ["the prayers outlive a request (no cascade)", "off", (sql) => sql.replace("  request_id uuid        not null references public.prayer_requests (id) on delete cascade,", "  request_id uuid        not null references public.prayer_requests (id),"), [228], ASKED],
+    ["a request of any length", "off", (sql) => sql.replace("check (char_length(words) between 10 and 500)", "check (true)"), [229], ASKED],
+    ["a line with no answer", "off", (sql) => sql.replace("check (answer_line is null or (answered_at is not null and char_length(answer_line) between 1 and 200))", "check (answer_line is null or char_length(answer_line) between 1 and 200)"), [229], ASKED],
+    ["an answer's line of any length", "off", (sql) => sql.replace("check (answer_line is null or (answered_at is not null and char_length(answer_line) between 1 and 200))", "check (answer_line is null or answered_at is not null)"), [229], ASKED],
+    ["one person reports a request twice", "off", (sql) => sql.replace("create unique index if not exists friend_reports_request_key\n  on public.friend_reports (request_id, reporter_id) where request_id is not null;\n", "create index if not exists friend_reports_request_key\n  on public.friend_reports (request_id, reporter_id) where request_id is not null;\n"), [223, 229], ASKED],
+    ["a request taken away is no word of a report", "off", (sql) => sql.replace("check (resolution is null or resolution in ('noted', 'closed', 'barred', 'removed'))", "check (resolution is null or resolution in ('noted', 'closed', 'barred'))"), [224, 229], ASKED],
+    ["ON: the tables of prayer requests keep the API roles' default grants", "on", dropLine("revoke all on public.prayer_requests, public.prayer_request_friends, public.prayer_responses from public, anon, authenticated;\n"), [215], ASKED],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],
@@ -1252,6 +1353,8 @@ if (process.argv.includes("--negative") && SHARD === 1) {
     ["lifting a bar lets a member back where reports removed them", (text) => text.replace("\n     and not exists (\n       select 1 from public.reading_group_reports r\n        where r.group_id = m.group_id and r.reported_user_id = m.user_id\n          and r.resolution = 'member_removed' and r.overturned_at is null)", "")],
   ];
   appeals.push(["letting a person add friends again leaves the reports about them counting", (text) => text.replace("update public.friend_reports set overturned_at = now()\n where reported_user_id in (select id from open_again) and overturned_at is null;", "select 1 from open_again;")]);
+  appeals.push(["showing a request again leaves its reports counting", (text) => text.replace("update public.friend_reports set overturned_at = now()\n where request_id in (select id from shown) and overturned_at is null;", "select 1 from shown;")]);
+  appeals.push(["the list does not say what a request said", (text) => text.replace("left join public.prayer_requests p on p.id = r.request_id\n", "left join public.prayer_requests p on false\n")]);
   for (const [label, broken] of appeals) {
     const original = read("moderation.sql");
     if (broken(original) === original) {

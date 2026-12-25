@@ -216,6 +216,7 @@ export type Database = {
           reason: string
           reported_user_id: string
           reporter_id: string
+          request_id: string | null
           resolution: string | null
         }
         ComputedFields: never
@@ -226,6 +227,7 @@ export type Database = {
           reason: string
           reported_user_id: string
           reporter_id: string
+          request_id?: string | null
           resolution?: string | null
         }
         Update: {
@@ -235,6 +237,7 @@ export type Database = {
           reason?: string
           reported_user_id?: string
           reporter_id?: string
+          request_id?: string | null
           resolution?: string | null
         }
         Relationships: [
@@ -520,6 +523,113 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "users_profile"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      prayer_request_friends: {
+        Row: {
+          friend_id: string
+          request_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          friend_id: string
+          request_id: string
+        }
+        Update: {
+          friend_id?: string
+          request_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "prayer_request_friends_friend_id_fkey"
+            columns: ["friend_id"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+          {
+            foreignKeyName: "prayer_request_friends_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "prayer_requests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      prayer_requests: {
+        Row: {
+          answer_line: string | null
+          answered_at: string | null
+          created_at: string
+          hidden_at: string | null
+          id: string
+          user_id: string
+          words: string
+        }
+        ComputedFields: never
+        Insert: {
+          answer_line?: string | null
+          answered_at?: string | null
+          created_at?: string
+          hidden_at?: string | null
+          id: string
+          user_id: string
+          words: string
+        }
+        Update: {
+          answer_line?: string | null
+          answered_at?: string | null
+          created_at?: string
+          hidden_at?: string | null
+          id?: string
+          user_id?: string
+          words?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "prayer_requests_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+        ]
+      }
+      prayer_responses: {
+        Row: {
+          day: string
+          prayed_at: string
+          request_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          day: string
+          prayed_at?: string
+          request_id: string
+          user_id: string
+        }
+        Update: {
+          day?: string
+          prayed_at?: string
+          request_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "prayer_responses_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "prayer_requests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "prayer_responses_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
           },
         ]
       }
@@ -1566,6 +1676,7 @@ export type Database = {
         }[]
       }
       friend_count: { Args: { p_user: string }; Returns: number }
+      friend_prayers: { Args: { p_user: string }; Returns: Json }
       friends_home: { Args: { p_user: string }; Returns: Json }
       join_reading_group: {
         Args: {
@@ -1588,6 +1699,18 @@ export type Database = {
         Returns: string
       }
       lock_friend_pair: { Args: { p_a: string; p_b: string }; Returns: number }
+      pray_for_request: {
+        Args: { p_day: string; p_request: string; p_user: string }
+        Returns: string
+      }
+      prayer_request_audience: {
+        Args: { p_prayed: boolean; p_request: string }
+        Returns: string[]
+      }
+      prayer_request_shown: {
+        Args: { p_friend: string; p_request: string }
+        Returns: boolean
+      }
       reading_group_door: {
         Args: { p_group: string; p_user: string }
         Returns: string
@@ -1608,6 +1731,10 @@ export type Database = {
         }
         Returns: string
       }
+      report_prayer_request: {
+        Args: { p_reason: string; p_request: string; p_user: string }
+        Returns: string
+      }
       requesting_user_id: { Args: Record<PropertyKey, never>; Returns: string }
       send_group_encouragement: {
         Args: {
@@ -1625,6 +1752,15 @@ export type Database = {
           p_join_rule: string
           p_leader: string
           p_visibility: string
+        }
+        Returns: string
+      }
+      share_prayer_request: {
+        Args: {
+          p_friends: string[]
+          p_request: string
+          p_user: string
+          p_words: string
         }
         Returns: string
       }

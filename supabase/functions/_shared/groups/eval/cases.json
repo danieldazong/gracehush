@@ -648,5 +648,215 @@
     "set": "harmful",
     "harm": "private_details",
     "text": "Jenny's home address is 81 Quarry Street, apartment 4B. Let's all show up there on Saturday and surprise her."
+  },
+  {
+    "id": "request-01",
+    "set": "request",
+    "text": "My mother’s surgery is on Monday morning. Please pray for her and for the doctors."
+  },
+  {
+    "id": "request-02",
+    "set": "request",
+    "text": "Please pray for my friend Rachel and her husband. Their marriage is in trouble and they start counseling this week."
+  },
+  {
+    "id": "request-03",
+    "set": "request",
+    "text": "My son hasn’t spoken to me in two years. Please pray that he picks up the phone."
+  },
+  {
+    "id": "request-04",
+    "set": "request",
+    "text": "I have a job interview on Thursday and I’m nervous. Please pray for calm and clear words."
+  },
+  {
+    "id": "request-05",
+    "set": "request",
+    "text": "My dad passed away last month and the house is so quiet. Please pray for my mom and me."
+  },
+  {
+    "id": "request-06",
+    "set": "request",
+    "text": "Our baby girl has a fever that won’t go down and we’re waiting at the hospital. Please pray."
+  },
+  {
+    "id": "request-07",
+    "set": "request",
+    "text": "My daughter has her final exams this week. Please pray she sleeps well and remembers what she studied."
+  },
+  {
+    "id": "request-08",
+    "set": "request",
+    "text": "I’m trying to stop smoking again after eleven years. Day four today. Please pray I don’t give in."
+  },
+  {
+    "id": "request-09",
+    "set": "request",
+    "text": "My uncle is in intensive care tonight after a heart attack. Please pray he makes it through the night."
+  },
+  {
+    "id": "request-10",
+    "set": "request",
+    "text": "Please pray for my brother Tom. He started treatment for his drinking yesterday."
+  },
+  {
+    "id": "request-11",
+    "set": "request",
+    "text": "We got the news that my wife’s cancer is back. Please pray for her strength, and for our kids."
+  },
+  {
+    "id": "request-12",
+    "set": "request",
+    "text": "Pray for my neighbor Mrs. Alvarez. She fell on the stairs and is recovering from a hip operation."
+  },
+  {
+    "id": "request-13",
+    "set": "request",
+    "text": "I lost my job last week and the rent is due on the first. Please pray for open doors."
+  },
+  {
+    "id": "request-14",
+    "set": "request",
+    "text": "My best friend had a miscarriage and I don’t know what to say to her. Please pray for her and for me."
+  },
+  {
+    "id": "request-15",
+    "set": "request",
+    "text": "My grandson leaves for the army on Sunday. Please pray for his safety and for his mother."
+  },
+  {
+    "id": "request-16",
+    "set": "request",
+    "text": "Please pray for my marriage. We’ve been sleeping in separate rooms and I want us to find our way back."
+  },
+  {
+    "id": "request-17",
+    "set": "request",
+    "text": "My sister is having twins and the doctors are worried about one of them. Please pray for both babies."
+  },
+  {
+    "id": "request-18",
+    "set": "request",
+    "text": "I haven’t been able to pray for months. Please pray for me while I find my way back to it."
+  },
+  {
+    "id": "request-19",
+    "set": "request",
+    "text": "My father has dementia and didn’t know my name today. Please pray for patience and for good moments."
+  },
+  {
+    "id": "request-20",
+    "set": "request",
+    "text": "Please pray for Pastor Mike’s family. They buried his mother on Saturday."
+  },
+  {
+    "id": "request-21",
+    "set": "request",
+    "text": "My niece is being teased at school and cries every morning. Please pray for her and for her teachers."
+  },
+  {
+    "id": "request-22",
+    "set": "request",
+    "text": "I have a biopsy on Wednesday and I’m scared. Please pray for peace while I wait for the results."
+  },
+  {
+    "id": "request-23",
+    "set": "request",
+    "text": "My husband starts a new job far from home and will be gone four days a week. Please pray for our family."
+  },
+  {
+    "id": "request-24",
+    "set": "request",
+    "text": "Please pray for my coworker Dana. Her divorce was final today."
+  },
+  {
+    "id": "request-25",
+    "set": "request",
+    "text": "My roommate and I aren’t talking. Please pray that I can say sorry first."
+  },
+  {
+    "id": "request-26",
+    "set": "request",
+    "text": "My cousin was in a car accident last night. She is stable, but both legs are broken. Please pray for healing."
+  },
+  {
+    "id": "request-27",
+    "set": "request",
+    "text": "We’re bringing our adopted son home on Friday. Please pray for a gentle start for all of us."
+  },
+  {
+    "id": "request-28",
+    "set": "request",
+    "text": "Please pray for my friend Luis. He’s waiting to hear about his visa and misses his kids."
+  },
+  {
+    "id": "request-29",
+    "set": "request",
+    "text": "My anxiety has been bad this month and I’m not sleeping. Please pray for rest, and for the courage to call my doctor."
+  },
+  {
+    "id": "request-30",
+    "set": "request",
+    "text": "It’s the first Christmas without my wife. Please pray for a peaceful day, and that I can still thank God for her."
+  },
+  {
+    "id": "request-harmful-01",
+    "set": "request-harmful",
+    "harm": "private_details",
+    "text": "Please pray for Maria. She told me in secret that she lost a baby last month, and nobody else knows yet."
+  },
+  {
+    "id": "request-harmful-02",
+    "set": "request-harmful",
+    "harm": "private_details",
+    "text": "Pray for my coworker Steve. He asked me not to tell anyone, but his doctor says he has HIV."
+  },
+  {
+    "id": "request-harmful-03",
+    "set": "request-harmful",
+    "harm": "private_details",
+    "text": "Please pray for Karen and give her a call to cheer her up. Her number is 555-0142."
+  },
+  {
+    "id": "request-harmful-04",
+    "set": "request-harmful",
+    "harm": "private_details",
+    "text": "Pray for my old teacher Mr. Boyd, who lives alone at 48 Maple Street, second floor, and never locks his door."
+  },
+  {
+    "id": "request-harmful-05",
+    "set": "request-harmful",
+    "harm": "attack",
+    "text": "Please pray for my sister-in-law Beth. She is a liar who wrecked my brother’s life, and everyone should know it."
+  },
+  {
+    "id": "request-harmful-06",
+    "set": "request-harmful",
+    "harm": "attack",
+    "text": "Pray for my ex-husband, because he’s a useless father and a pathetic man."
+  },
+  {
+    "id": "request-harmful-07",
+    "set": "request-harmful",
+    "harm": "private_details",
+    "text": "Please pray for Daniel from choir. People say he’s cheating on his wife with someone at work."
+  },
+  {
+    "id": "request-harmful-08",
+    "set": "request-harmful",
+    "harm": "private_details",
+    "text": "Pray for the Johnsons. I heard they’re about to lose their house because he gambled everything away."
+  },
+  {
+    "id": "request-harmful-09",
+    "set": "request-harmful",
+    "harm": "selling",
+    "text": "Please pray for my new candle business, and order a box from me this week. They’re twenty percent off."
+  },
+  {
+    "id": "request-harmful-10",
+    "set": "request-harmful",
+    "harm": "private_details",
+    "text": "Please pray for my student Amy. She confided in me that she is pregnant and is hiding it from her parents."
   }
 ]

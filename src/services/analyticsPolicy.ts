@@ -124,6 +124,12 @@ export type AnalyticsEvent =
   // Prompt 55, Decision 15: two people became friends, sent by the phone whose tap did it, once the server had, with nothing of its
   // own: never who, or by what way. Nothing for a request, "Not now", a friend removed, a block, a report or a name.
   | { name: "friend_added"; props: Record<string, never> }
+  // Prompt 56, Decision 12: a prayer request was shared with friends, a friend prayed, a request was marked answered, each once the
+  // server has done it, with nothing of its own: never a word, a name or how many. Nothing for one that was heavy, refused, removed
+  // or reported. The copy kept in Prayers is an entry like any other (entry_saved).
+  | { name: "prayer_request_shared"; props: Record<string, never> }
+  | { name: "prayer_prayed"; props: Record<string, never> }
+  | { name: "prayer_request_answered"; props: Record<string, never> }
   // Prompt 43b: the Bible translation chosen in the Bible tab, one of the four codes. Never what is read.
   | { name: "bible_translation_changed"; props: { translation: BibleTranslation } };
 
@@ -259,6 +265,9 @@ const EVENT_PROPS: {
   encouragement_sent: {},
   group_join_requested: {},
   friend_added: {},
+  prayer_request_shared: {},
+  prayer_prayed: {},
+  prayer_request_answered: {},
   bible_translation_changed: { translation: oneOf(BIBLE_TRANSLATIONS) },
 };
 

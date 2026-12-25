@@ -116,13 +116,13 @@ export function userIdField(body: Body, key: string): string {
   return value;
 }
 
-// Words as they are kept: trimmed, from 1 to `max` characters (counted as the database counts them).
-export function textField(body: Body, key: string, max: number): string {
+// Words as they are kept: trimmed, from `min` to `max` characters (counted as the database counts them).
+export function textField(body: Body, key: string, max: number, min = 1): string {
   const value = body[key];
   if (typeof value !== "string") throw new AppError("INVALID_REQUEST", key);
   const trimmed = value.trim();
   const length = [...trimmed].length;
-  if (length < 1 || length > max) throw new AppError("INVALID_REQUEST", key);
+  if (length < min || length > max) throw new AppError("INVALID_REQUEST", key);
   return trimmed;
 }
 
@@ -137,6 +137,13 @@ export function dayNumber(value: unknown): number | null {
 // Today on the server's calendar (UTC), as a count of days.
 export function serverDay(): number {
   return Math.floor(Date.now() / DAY_MS);
+}
+
+// The phone's own date (a new journey's, a prayer's): a real day, within a day of the server's.
+export function todayField(body: Body): string {
+  const today = dayNumber(body.today);
+  if (today === null || Math.abs(today - serverDay()) > 1) throw new AppError("INVALID_REQUEST", "today");
+  return body.today as string;
 }
 
 // ---- the two checks of a group's words ---------------------------------------------------------------------------------

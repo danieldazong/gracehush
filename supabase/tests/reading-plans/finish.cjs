@@ -614,7 +614,7 @@ async function loaderChecks() {
     assert.equal(policy.screenToTrack("ReadingHistory"), null, "Earlier journeys is not tracked, like Your Entries");
     assert.equal(policy.TRACKED_SCREENS.includes("ReadingHistory"), false);
     const names = [...read("src/services/analyticsPolicy.ts").matchAll(/name: "([a-z_]+)"/g)].map((match) => match[1]);
-    assert.equal(names.length, 35, names.join(","));
+    assert.equal(names.length, 38, names.join(","));
     assert.ok(names.includes("reading_plan_finished"));
   });
 }

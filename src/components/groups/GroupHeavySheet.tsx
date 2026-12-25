@@ -26,9 +26,9 @@ type GroupHeavySheetProps = {
 // readers' words, with the one help line the screening chose for the phone's region. It never repeats or describes what was
 // written. Calm on purpose, as HelpLine is: no haptic, no sound, no event and no log line, here or in its caller.
 export function GroupHeavySheet({ helpKind, onKeep, onClose, line = words.line }: GroupHeavySheetProps) {
-  // The help line stays the one the screening chose while the sheet slides away.
-  const [shownKind, setShownKind] = useState<HelpKind | null>(helpKind);
-  if (helpKind !== null && helpKind !== shownKind) setShownKind(helpKind);
+  // The help line stays the one the screening chose, and the first line the one it was opened with, while the sheet slides away.
+  const [shown, setShown] = useState({ helpKind, line });
+  if (helpKind !== null && (helpKind !== shown.helpKind || line !== shown.line)) setShown({ helpKind, line });
   // "Keep it in my journal", waiting for the sheet to finish closing (as PrayerMenuSheet's choices do).
   const afterClose = useRef<(() => void) | null>(null);
 
@@ -49,10 +49,10 @@ export function GroupHeavySheet({ helpKind, onKeep, onClose, line = words.line }
     <BottomSheet visible={helpKind !== null} onClose={onClose} onDismiss={runAfterClose}>
       <View className="gap-5 pb-2">
         <View className="gap-2">
-          <Text className="text-center text-body text-ink">{line}</Text>
+          <Text className="text-center text-body text-ink">{shown.line}</Text>
           <Text className="text-center text-body text-ink">{words.second}</Text>
         </View>
-        <HelpLine kind={shownKind} />
+        <HelpLine kind={shown.helpKind} />
         <View className="gap-3">
           <PrimaryButton label={words.keep} accessibilityHint={words.keepHint} onPress={keep} />
           <PrimaryButton label={words.close} tone="ghost" onPress={onClose} />

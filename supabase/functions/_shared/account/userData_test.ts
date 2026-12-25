@@ -115,20 +115,69 @@ Deno.test(
     });
     seedAsked(world, "user_anna", "user_first");
     seedAsked(world, "user_zoe", USER);
+    // Prompt 56: two requests of their own, one taken away by reports; Anna's; and who prayed for which.
+    const ask = (n: number, user_id: string, fields: Record<string, unknown> = {}) => {
+      const id = `9d000000-0000-4000-8000-00000000000${n}`;
+      world.prayerRequests.push({
+        id,
+        user_id,
+        words: `Request ${n}.`,
+        answered_at: null,
+        answer_line: null,
+        hidden_at: null,
+        ...fields,
+      });
+      return id;
+    };
+    const second = ask(1, USER, { created_at: "2026-12-21T09:00:00.000Z", hidden_at: "2026-12-22T09:00:00.000Z" });
+    const first = ask(2, USER, {
+      created_at: "2026-12-10T09:00:00.000Z",
+      answered_at: "2026-12-12T09:00:00.000Z",
+      answer_line: "It went well.",
+    });
+    const hers = ask(3, "user_anna", { created_at: "2026-12-11T09:00:00.000Z" });
+    const day = (request_id: string, user_id: string, on: string) =>
+      world.prayerResponses.push({ request_id, user_id, day: on, prayed_at: `${on}T12:00:00.000Z` });
+    day(first, "user_zoe", "2026-12-12");
+    day(first, "user_anna", "2026-12-11");
+    day(second, "user_anna", "2026-12-21");
+    day(hers, "user_zoe", "2026-12-13");
+    day(hers, USER, "2026-12-14");
+    day(hers, USER, "2026-12-12");
     const { friends } = await collectUserData(createAdmin(), USER);
     assertEquals(friends, {
       name: "Dana R.",
       joined_at: "2026-12-01T08:00:00.000Z",
       friendships: ["2026-12-05T09:00:00.000Z", "2026-12-20T09:00:00.000Z"],
       requests: ["2026-12-21T09:00:00.000Z", "2026-12-22T09:00:00.000Z"],
+      prayer_requests: [
+        {
+          words: "Request 2.",
+          created_at: "2026-12-10T09:00:00.000Z",
+          answered_at: "2026-12-12T09:00:00.000Z",
+          answer_line: "It went well.",
+          days: ["2026-12-11", "2026-12-12"],
+        },
+        {
+          words: "Request 1.",
+          created_at: "2026-12-21T09:00:00.000Z",
+          answered_at: null,
+          answer_line: null,
+          days: ["2026-12-21"],
+        },
+      ],
+      prayed: ["2026-12-12", "2026-12-14"],
     });
     assertEquals(unscopedRequests(world, USER), [], "every read names the person");
-    const reads = world.requests.filter((request) => /\/(friendships|friend_requests)$/.test(request.url.pathname));
-    assertEquals(
-      [...new Set(reads.map((request) => request.url.searchParams.get("select")))],
-      ["created_at"],
-      "no id is read",
-    );
+    const reads = (tables: RegExp) =>
+      [
+        ...new Set(
+          world.requests.filter((request) => tables.test(request.url.pathname))
+            .map((request) => request.url.searchParams.get("select")),
+        ),
+      ].sort();
+    assertEquals(reads(/\/(friendships|friend_requests)$/), ["created_at"], "no id is read");
+    assertEquals(reads(/\/prayer_responses$/), ["day", "request_id,day"], "who prayed is not read");
   }),
 );
 

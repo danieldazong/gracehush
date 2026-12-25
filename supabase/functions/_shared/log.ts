@@ -154,13 +154,20 @@ export type GroupAction =
   // Prompt 55: friends, which share the words above. Never a name, a code or whose friend anyone is.
   | "home"
   | "set-profile"
-  | "set-notifications";
+  | "set-notifications"
+  // Prompt 56: prayer requests among friends. Never a word of one, of its answer, or its id.
+  | "share-request"
+  | "pray"
+  | "answer-request"
+  | "remove-request"
+  | "report-request";
 export type KindnessStatus = "clear" | "refused" | "failed";
 
 // What the database did with a report (prompt 50b), as report_in_group answered it: "already" (the person had reported this
 // target), "noted" (kept; no threshold reached, or "worried"), "post_removed", "member_removed", "leader_struck" or
 // "group_delisted"; "invalid" when nothing was kept. Prompt 55, report_friend's words: "closed" (the person can no longer ask new
-// friends) and "barred". Never who reported whom, the reason or an id.
+// friends) and "barred". Prompt 56, report_prayer_request's: "removed" (the request is taken away from everyone). Never who reported
+// whom, the reason or an id.
 export type ReportOutcome =
   | "invalid"
   | "already"
@@ -170,7 +177,8 @@ export type ReportOutcome =
   | "leader_struck"
   | "group_delisted"
   | "closed"
-  | "barred";
+  | "barred"
+  | "removed";
 
 // Push (prompt 48): what a register-push request did, as one word (null for a request that named neither).
 export type PushAction = "save" | "remove";

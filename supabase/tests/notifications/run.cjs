@@ -1360,11 +1360,12 @@ async function pushChecks() {
     stop();
   });
 
-  await test("friend tap (prompt 55): each of the two notifications opens the Bible tab on “Friends” in place of whatever is in front, and has the friends read again at once; it waits for the session and the signed-in screens, and names nobody", async () => {
+  await test("friend tap (prompts 55 and 56): each of the five notifications opens the Bible tab on “Friends” in place of whatever is in front, and has the friends read again at once; it waits for the session and the signed-in screens, and names nobody", async () => {
     const { w, friends } = pushWorld();
     const routing = w.routing();
-    for (const kind of ["friend_request", "friend_accepted"]) assert.equal(routing.isFriendTap({ kind }), true, kind);
-    for (const other of [null, "friend_request", {}, { kind: "friend" }, { kind: "group_request", groupId: "g-one" }]) {
+    const kinds = ["friend_request", "friend_accepted", "prayer_request", "prayer_prayed", "prayer_answered"];
+    for (const kind of kinds) assert.equal(routing.isFriendTap({ kind }), true, kind);
+    for (const other of [null, "friend_request", {}, { kind: "friend" }, { kind: "prayer" }, { kind: "group_request", groupId: "g-one" }]) {
       assert.equal(routing.isFriendTap(other), false, JSON.stringify(other));
     }
     let reads = 0;
@@ -1384,6 +1385,9 @@ async function pushChecks() {
     w.notifications.tap("push-2", { data: { kind: "friend_accepted" } });
     await W.settle();
     assert.deepEqual([w.navigation.navigations, reads, friends().getState().chip], [[bible, bible], 2, "friends"]);
+    w.notifications.tap("push-3", { data: { kind: "prayer_answered" } });
+    await W.settle();
+    assert.deepEqual([w.navigation.navigations.length, reads], [3, 3]);
     assert.deepEqual(w.analyticsCalls, [], "a friend tap sends no event");
     stopRouting();
   });

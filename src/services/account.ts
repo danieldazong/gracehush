@@ -1,5 +1,6 @@
 import { deleteAccount as deleteAccountOnServer, exportData } from "@/api/journalApi";
 import { copy } from "@/constants/copy";
+import { forgetPrayerMemory } from "@/data/friendPrayerRepository";
 import { forgetFriendMemory } from "@/data/friendRepository";
 import { forgetGroupMemory } from "@/data/groupRepository";
 import { simulateWrite } from "@/data/journalRepository";
@@ -168,7 +169,9 @@ export async function signOutCleanup(): Promise<void> {
   // Reading groups (prompt 47): what other members wrote (held in memory only), the server switch's answer and an invitation
   // code waiting for sign-in. The person's kept groups went with the database above.
   forgetGroupMemory();
-  // Friends (prompt 55): who they are (held in memory only), the two flags and a friend's code waiting for sign-in.
+  // Friends (prompt 55): who they are (held in memory only), the two flags and a friend's code waiting for sign-in. Prompt 56: what
+  // friends ask each other to pray for, and the words being typed.
+  forgetPrayerMemory();
   forgetFriendMemory();
   // The affirmation notifications this account scheduled, and the ones still in the notification center (step 28): an
   // affirmation must not reach the phone, or open, after its account has gone.

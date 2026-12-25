@@ -182,6 +182,7 @@ Deno.test(
       requests: [{ userId: CLARA, displayName: "Clara", pictureUrl: null, askedAt: waits.created_at }],
       waiting: 1,
       asked: ["user_friend_dora"],
+      prayers: { asked: [], mine: [] },
     });
     // Another person's code never leaves the server.
     for (const code of ["FRNDANN2", "FRNDBEN2", "FRNDCCC2"]) assert(!text.includes(code), "another person's code");

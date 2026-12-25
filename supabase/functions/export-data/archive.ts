@@ -63,12 +63,16 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // Prompt 55: `friends` holds the person's name for friends, the day they joined, the date each friendship began and the date of each
 // request they sent, or null when they are not in Friends: never another person's name. In the Markdown it is a short section after
 // the reading groups. Schema version 11.
+//
+// Prompt 56: `friends` also holds what the person asked friends to pray for, oldest first (the words, when, the answer and its line, and the
+// days friends prayed), and the days they prayed for a friend: never who prayed, or a friend's words, name or id. In the Markdown both
+// are in the same section. Schema version 12.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -282,6 +286,14 @@ export function buildJson(
     joined_at: data.friends.joined_at,
     friendships: data.friends.friendships.map((since) => ({ since })),
     requests: data.friends.requests.map((sent_at) => ({ sent_at })),
+    prayer_requests: data.friends.prayer_requests.map((row) => ({
+      words: row.words,
+      shared_at: row.created_at,
+      answered_at: row.answered_at,
+      answer_line: row.answer_line,
+      friends_prayed_on: row.days,
+    })),
+    prayed_for_friends_on: data.friends.prayed,
   };
   const document = {
     exportedAt: options.exportedAt,
@@ -528,7 +540,9 @@ function groupSection(row: UserGroup, zone: string): string[] {
 }
 
 // ---- friends (prompt 55) -----------------------------------------------------------------------------------------------
-// The name friends see and the day the person joined, then one line for each friendship and each request that waits, by its day.
+// The name friends see and the day the person joined, then one line for each friendship and each friend request they sent, by its day;
+// then (prompt 56) what they asked friends to pray for, by the day it was shared, with the days friends prayed and its answer, and the
+// days they prayed for a friend, each day once.
 function friendsSection(friends: UserFriends, zone: string): string[] {
   const name = words(friends.name);
   const joined = momentOf(friends.joined_at);
@@ -540,9 +554,26 @@ function friendsSection(friends: UserFriends, zone: string): string[] {
     });
   const lines = [
     ...days(friends.friendships, (day) => `- Friends since ${day}`),
-    ...days(friends.requests, (day) => `- A request you sent on ${day}`),
+    ...days(friends.requests, (day) => `- A friend request you sent on ${day}`),
   ];
-  return lines.length === 0 ? out : [...out, "", ...lines];
+  if (lines.length > 0) out.push("", ...lines);
+
+  // A day of a friend's own calendar, as it is written.
+  const dayList = (dates: unknown[]) => [...new Set(dates)].flatMap((date) => dateColumn(date) ?? []);
+  if (friends.prayer_requests.length > 0) out.push("", "## What you asked friends to pray for");
+  for (const request of friends.prayer_requests) {
+    const shared = momentOf(request.created_at);
+    if (shared !== null) out.push("", `**${longDay(shared, zone)}**`);
+    out.push("", words(request.words) ?? "");
+    const prayed = dayList(request.days);
+    if (prayed.length > 0) out.push("", `Friends prayed on ${prayed.join("; ")}.`);
+    const answered = momentOf(request.answered_at);
+    const line = words(request.answer_line);
+    if (answered !== null) out.push("", `Answered on ${longDay(answered, zone)}${line === null ? "." : `: ${line}`}`);
+  }
+  const mine = dayList(friends.prayed);
+  if (mine.length > 0) out.push("", "## When you prayed for friends", "", ...mine.map((day) => `- ${day}`));
+  return out;
 }
 
 // ---- highlights and saved verses (prompt 52) ---------------------------------------------------------------------------
@@ -636,7 +667,7 @@ export function buildReadme(options: {
     "- Plans saved for later: the reading plans you saved, and when, at the end of journal.md and in journal.json.",
     "- Reading groups: the reading groups you are or were in, the description of each group you lead, what you posted in them and the encouragement you sent and received there, at the end of journal.md and in journal.json, with what you chose to share in each group in journal.json.",
     "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
-    "- Friends: the name your friends see, and when each friendship began and each request you sent, at the end of journal.md and in journal.json. Your friends’ names are not in it.",
+    "- Friends: the name your friends see, when each friendship began, each friend request you sent, what you asked friends to pray for, with its answer and the days they prayed, and the days you prayed for them, at the end of journal.md and in journal.json. Your friends’ names and what they asked prayer for are not in it.",
     "- Highlights and saved verses: the place of each Bible verse you highlighted or saved, its color and when you saved it, at the end of journal.md and in journal.json.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${
