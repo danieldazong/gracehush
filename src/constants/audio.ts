@@ -122,3 +122,9 @@ export const READING_DOWNLOAD_RETRY_MS = 1_500;
 // Today's verse, in the translation it is shown in, is the one file of this cache folder (services/verseAudio.ts); deleted at
 // sign-out.
 export const VERSE_AUDIO_FOLDER = "verse";
+
+// ---- The guided prayer of the day (prompt 58)
+
+// Today's prayer, its words and the parts of its sound, lives in this cache folder (services/guidedPrayer.ts): kept until another day's
+// comes, and deleted at sign-out.
+export const PRAYER_AUDIO_FOLDER = "prayer";

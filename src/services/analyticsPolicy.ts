@@ -134,6 +134,10 @@ export type AnalyticsEvent =
   // once the server has done it. Never which verse, which plan or who. Nothing for a removal, the bell or what anyone reads there.
   | { name: "friend_share_sent"; props: { kind: "verse" | "plan" } }
   | { name: "friend_reaction_sent"; props: Record<string, never> }
+  // Prompt 58, Decision 21: a guided prayer began (its voice was first heard) and one was heard to its end, nothing more: never which verse or
+  // day, how long, or a silence.
+  | { name: "guided_prayer_started"; props: Record<string, never> }
+  | { name: "guided_prayer_finished"; props: Record<string, never> }
   // Prompt 43b: the Bible translation chosen in the Bible tab, one of the four codes. Never what is read.
   | { name: "bible_translation_changed"; props: { translation: BibleTranslation } };
 
@@ -159,6 +163,7 @@ export const TRACKED_SCREENS = [
   "NowPlaying",
   "Paywall",
   "BibleChapter",
+  "GuidedPrayer",
   "ReadingPlanStart",
   "ReadingPlan",
   "ReadingDay",
@@ -274,6 +279,8 @@ const EVENT_PROPS: {
   prayer_request_answered: {},
   friend_share_sent: { kind: oneOf(["verse", "plan"]) },
   friend_reaction_sent: {},
+  guided_prayer_started: {},
+  guided_prayer_finished: {},
   bible_translation_changed: { translation: oneOf(BIBLE_TRANSLATIONS) },
 };
 

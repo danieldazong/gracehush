@@ -1265,6 +1265,31 @@ export const copy = {
       audioUnavailable: "This verse can’t be read aloud right now.",
       audioOffline: "Connect to the internet to hear this verse.",
     },
+    // The guided prayer of the day (prompt 58): its row under the verse, its screen and the lock screen's title. The prayers' own words come
+    // from the server.
+    prayer: {
+      row: "Pray with today’s verse",
+      minutes: "About 3 minutes",
+      rowHint: "Opens the guided prayer and reads it aloud",
+      title: "Guided prayer",
+      moment: "Take a moment",
+      private: "Nothing you say here is recorded.",
+      play: "Play the prayer",
+      pause: "Pause the prayer",
+      previous: "Go back",
+      next: "Next part",
+      // The same button in a silence.
+      goOn: "Go on",
+      preparing: "Preparing the audio…",
+      offline: "Connect to the internet to hear this prayer.",
+      failed: "We couldn’t play this prayer.",
+      unavailable: "This prayer can’t be read aloud right now.",
+      retry: "Try again",
+      speak: "Speak your prayer",
+      done: "Done",
+      // Said by a screen reader when the prayer is over.
+      ended: "The prayer has ended.",
+    },
     // Highlights and saved verses (prompt 52): the selection's bar, its toasts, the picture and the list. The owner approved the words (2026-12-24).
     marks: {
       colors: { rose: "Rose", gold: "Gold", sage: "Sage", lavender: "Lavender" } satisfies Record<MarkColor, string>,

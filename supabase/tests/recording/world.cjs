@@ -71,7 +71,7 @@ function makeFs() {
     }
     return out;
   };
-  const stats = { reads: 0, failReads: false, failDelete: false };
+  const stats = { reads: 0, failReads: false, failDelete: false, failWrites: false };
   class File {
     constructor(...parts) {
       this._uri = join(...parts);
@@ -104,6 +104,17 @@ function makeFs() {
       files.set(target, files.get(this._uri));
       if (target !== this._uri) files.delete(this._uri);
       this._uri = target;
+    }
+    // Prompt 58: both wait, as in 58.0; a write needs its folder and replaces what was there.
+    async write(content) {
+      if (stats.failWrites) throw new Error("cannot write");
+      if (!dirs.has(this._uri.slice(0, this._uri.lastIndexOf("/")))) throw new Error("no such directory");
+      files.set(this._uri, { bytes: Buffer.from(content), mtime: clock.now });
+    }
+    async text() {
+      const entry = files.get(this._uri);
+      if (!entry) throw new Error("no such file");
+      return entry.bytes.toString("utf8");
     }
     async arrayBuffer() {
       stats.reads++;

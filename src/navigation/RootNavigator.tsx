@@ -12,6 +12,7 @@ import { SignInScreen } from "@/screens/auth/SignInScreen";
 import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
 import { BibleMarksScreen } from "@/screens/bible/BibleMarksScreen";
 import { BibleSearchScreen } from "@/screens/bible/BibleSearchScreen";
+import { GuidedPrayerScreen } from "@/screens/bible/GuidedPrayerScreen";
 import { AskPrayerScreen } from "@/screens/friends/AskPrayerScreen";
 import { FriendInboxScreen } from "@/screens/friends/FriendInboxScreen";
 import { FriendInviteScreen } from "@/screens/friends/FriendInviteScreen";
@@ -124,6 +125,7 @@ export function RootNavigator() {
           <Stack.Screen name="Profile" component={ProfileScreen} />
           {/* The Bible's chapter reader and the reading plans (prompt 45): pushed over the tabs, each with a back chevron. */}
           <Stack.Screen name="BibleChapter" component={BibleChapterScreen} />
+          <Stack.Screen name="GuidedPrayer" component={GuidedPrayerScreen} />
           <Stack.Screen name="ReadingPlanStart" component={ReadingPlanStartScreen} />
           <Stack.Screen name="ReadingPlan" component={ReadingPlanScreen} />
           <Stack.Screen name="ReadingDay" component={ReadingDayScreen} />

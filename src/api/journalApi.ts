@@ -61,6 +61,8 @@ import type {
   Prayer,
   ProcessEntryRequest,
   ProcessEntryResponse,
+  GuidedPrayerRequest,
+  GuidedPrayerResponse,
   ReadBibleAudioRequest,
   ReadBibleAudioResponse,
   ReadBibleRequest,
@@ -104,6 +106,7 @@ import { affirmationPosition } from "@/utils/affirmationOrder";
 import { readAffirmationVerse } from "@/utils/affirmationVerse";
 import { readBlocks } from "@/utils/bible";
 import { readInviteCode } from "@/utils/groupCode";
+import { readPrayer } from "@/utils/guidedPrayer";
 import { readPlanResponse } from "@/utils/planFile";
 import { NO_SESSION_ERROR_NAME } from "@/utils/supabaseErrors";
 import { normalizeTimestamp } from "@/utils/timestamp";
@@ -521,6 +524,7 @@ async function callFunction<T>(
     | WholeBibleRequest
     | ReadPlanRequest
     | ReadBibleAudioRequest
+    | GuidedPrayerRequest
     | ReadingGroupRequest
     | GroupPostRequest
     | RegisterPushRequest
@@ -634,6 +638,13 @@ export async function readBibleAudio(request: ReadBibleAudioRequest): Promise<Fu
   const result = await callFunction("read-bible-audio", request, READ_BIBLE_AUDIO_TIMEOUT_MS, isReadBibleAudioResponse);
   if (!result.ok) return result;
   return { ok: true, data: { ...result.data, translation: result.data.translation ?? DEFAULT_BIBLE_TRANSLATION } };
+}
+
+// The words of a passage's guided prayer with its silences (prompt 58, services/guidedPrayer.ts). Its sound is asked for part by part with
+// readBibleAudio. Refused with NOT_FOUND (it has none), AUDIO_OFF (switched off) or INVALID_REQUEST (a function from before the prayers).
+export function readGuidedPrayer(request: GuidedPrayerRequest): Promise<FunctionResult<GuidedPrayerResponse>> {
+  const isPrayer = (value: unknown): value is GuidedPrayerResponse => readPrayer(value) !== null;
+  return callFunction("read-bible-audio", request, READ_BIBLE_AUDIO_TIMEOUT_MS, isPrayer);
 }
 
 // ---- reading groups (prompt 47) ------------------------------------------------------------------------------------------

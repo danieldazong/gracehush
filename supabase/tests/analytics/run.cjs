@@ -450,6 +450,8 @@ async function policyChecks() {
       ["friend_share_sent", { kind: "verse" }],
       ["friend_share_sent", { kind: "plan" }],
       ["friend_reaction_sent", {}],
+      ["guided_prayer_started", {}],
+      ["guided_prayer_finished", {}],
       ["bible_translation_changed", { translation: "BSB" }],
       ["bible_translation_changed", { translation: "KJV" }],
       ["bible_translation_changed", { translation: "WEB" }],
@@ -497,6 +499,13 @@ async function policyChecks() {
       for (const key of Object.keys(given)) assert.equal(key in kept.properties, false, `${name} ${key}`);
     }
     for (const kind of ["heart", "John 3:16", "short-01", undefined]) assert.equal(sanitizeEvent(message("friend_share_sent", { kind })), null, String(kind));
+    // Prompt 58: a guided prayer was started, or heard to its end, and nothing of it: never which verse or day, how long, or a silence.
+    for (const name of ["guided_prayer_started", "guided_prayer_finished"]) {
+      const given = { prayer: "PSA-46-10-10", reference: "Psalm 46:10", date: "2026-12-24", seconds: 170, skipped: 2, moment: 11, version: "a" };
+      const kept = sanitizeEvent(message(name, given));
+      assert.notEqual(kept, null, name);
+      for (const key of Object.keys(given)) assert.equal(key in kept.properties, false, `${name} ${key}`);
+    }
     assert.notEqual(added, null);
     for (const key of ["userId", "displayName", "code", "by", "friends"]) assert.equal(key in added.properties, false, `friend_added ${key}`);
     // Never an event for a heavy post, a refused post, a report or a block; nor for a push, a sharing switch or a notification
@@ -549,11 +558,12 @@ async function policyChecks() {
     const { sanitizeEvent, TRACKED_SCREENS } = world().policy();
     // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day. Prompt 47: a
     // reading group, Create and Join, never which group; prompt 48 a group's Sharing and notifications; prompt 50 Find a group,
-    // never its search or filter; prompt 54 Find a plan and a short plan’s page, never which plan, group or saved plan (19 in all).
+    // never its search or filter; prompt 54 Find a plan and a short plan’s page, never which plan, group or saved plan; prompt 58 the
+    // guided prayer, the same for everyone, never its date (20 in all).
     // Friends' two screens (prompt 55) are not among them.
     assert.deepEqual(
       [...TRACKED_SCREENS],
-      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingPlanFind", "ReadingPlanPreview", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
+      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "GuidedPrayer", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingPlanFind", "ReadingPlanPreview", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
     );
     const find = sanitizeEvent(message("$screen", { $screen_name: "ReadingGroupFind", query: "grace", arrangement: "balanced" }));
     assert.equal(find.properties.$screen_name, "ReadingGroupFind");
@@ -568,6 +578,9 @@ async function policyChecks() {
       assert.equal(plan.properties.$screen_name, screen);
       for (const key of ["planId", "saved", "group"]) assert.equal(key in plan.properties, false, `${screen} ${key}`);
     }
+    const prayer = sanitizeEvent(message("$screen", { $screen_name: "GuidedPrayer", date: "2026-12-24", reference: "Psalm 46:10" }));
+    assert.equal(prayer.properties.$screen_name, "GuidedPrayer");
+    for (const key of ["date", "reference"]) assert.equal(key in prayer.properties, false, `GuidedPrayer ${key}`);
     const day = sanitizeEvent(message("$screen", { $screen_name: "ReadingDay", journeyId: "j", day: 73, planId: "traditional-order" }));
     assert.equal(day.properties.$screen_name, "ReadingDay");
     for (const key of ["journeyId", "day", "planId"]) assert.equal(key in day.properties, false, key);
@@ -1521,8 +1534,9 @@ async function contractChecks() {
     // (entry_saved since prompt 44), prompt 45 reading_plan_started and reading_day_completed, prompt 46 reading_listen_started
     // and prompt 49 reading_plan_finished; prompt 47 reading_group_created, reading_group_joined and group_post_sent; prompt 48
     // encouragement_sent; prompt 50 group_join_requested; prompt 43b bible_translation_changed; prompt 55 friend_added; prompt 56
-    // prayer_request_shared, prayer_prayed and prayer_request_answered; prompt 57 friend_share_sent and friend_reaction_sent (40 in all).
-    assert.equal(names.length, 40, names.join(","));
+    // prayer_request_shared, prayer_prayed and prayer_request_answered; prompt 57 friend_share_sent and friend_reaction_sent; prompt 58
+    // guided_prayer_started and guided_prayer_finished (42 in all).
+    assert.equal(names.length, 42, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

@@ -1069,6 +1069,8 @@ async function accountChecks() {
       "@/services/scholarTalk": { __esModule: true, endLiveTalk: async () => void order.push("talk ended") },
       // Prompt 46: the day's readings stop and the parts downloaded to this phone go (expo-audio's playlist cannot load here).
       "@/services/readingPlayer": { __esModule: true, clearReadingAudio: async () => void order.push("reading audio") },
+      // Prompt 58: then the guided prayer's words and parts go.
+      "@/services/guidedPrayer": { __esModule: true, forgetGuidedPrayer: () => void order.push("guided prayer") },
       // Prompt 51: the verse of the day's voice stops and its file goes (expo-audio and expo-file-system cannot load here).
       "@/services/verseAudio": { __esModule: true, clearVerseAudio: () => void order.push("verse audio") },
       // Prompt 53: what is on its way of the whole Bible stops, then its files go (supabase/tests/bible-search runs the real ones).
@@ -1118,6 +1120,8 @@ async function accountChecks() {
       `the day's readings stop and their parts go after the devotional's files: ${order.join(" > ")}`,
     );
     assert.equal(order.filter((step) => step === "reading audio").length, 1, "the readings' parts go once");
+    assert.equal(order.filter((step) => step === "guided prayer").length, 1, "the guided prayer's words and parts go once");
+    assert.ok(order.indexOf("reading audio") < order.indexOf("guided prayer"), `the prayer stops before its files go: ${order.join(" > ")}`);
     assert.equal(order.filter((step) => step === "verse audio").length, 1, "the verse of the day's file goes once");
     assert.deepEqual(order.filter((step) => step.startsWith("whole Bible")), ["whole Bible stopped", "whole Bible"], "the whole Bible stops coming, then its files go, once");
     assert.equal(order.filter((step) => step === "affirmations").length, 1, "the affirmation notifications are cleared once");

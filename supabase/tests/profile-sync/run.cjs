@@ -664,6 +664,8 @@ const row = ({
     fakes["@/services/scholarTalk"] = { endLiveTalk: async () => void calls.talksEnded++ };
     // Prompt 46: signOutCleanup stops the day's readings and deletes their parts (expo-audio's playlist cannot load in Node).
     fakes["@/services/readingPlayer"] = { stopReadings: () => undefined, clearReadingAudio: async () => undefined };
+    // Prompt 58: and the guided prayer's words and parts.
+    fakes["@/services/guidedPrayer"] = { forgetGuidedPrayer: () => undefined };
     // Prompt 51: the same for the verse of the day's voice.
     fakes["@/services/verseAudio"] = { clearVerseAudio: () => undefined };
     // Prompt 53: the same for the whole Bible kept for the search (expo-file-system and expo-sqlite cannot load in Node).
@@ -1330,6 +1332,8 @@ const row = ({
         "@/services/scholarTalk": { endLiveTalk: async () => undefined },
         "@/services/wordCardShare": { deleteWordPictures: () => undefined },
         "@/services/readingPlayer": { stopReadings: () => undefined, clearReadingAudio: async () => undefined },
+        // Prompt 58: the same for the guided prayer.
+        "@/services/guidedPrayer": { forgetGuidedPrayer: () => undefined },
         // Prompt 51: the same for the verse of the day's voice.
         "@/services/verseAudio": { clearVerseAudio: () => undefined },
         // Prompt 53: the same for the whole Bible kept for the search.

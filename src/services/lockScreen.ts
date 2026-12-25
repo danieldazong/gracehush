@@ -87,6 +87,12 @@ export function activateReadingLockScreen(playlist: LockScreenHost, words: { tit
   activate(playlist, words, readingLockScreenPicture);
 }
 
+// Puts a guided prayer's playlist on the lock screen (prompt 58): "Guided prayer" and "GraceHush • {reference}", with one of the painted
+// scenes in its square crop.
+export function activatePrayerLockScreen(playlist: LockScreenHost, words: { title: string; subtitle: string }, scene: number): void {
+  activate(playlist, words, playerSceneSquares[scene] ?? null);
+}
+
 // The next reading: the same card, new words (the picture stays).
 export function updateReadingLockScreen(playlist: LockScreenHost, words: { title: string; subtitle: string }): void {
   if (owner !== playlist) return;

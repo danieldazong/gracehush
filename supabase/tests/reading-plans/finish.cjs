@@ -599,7 +599,7 @@ async function loaderChecks() {
     assert.deepEqual(small.use("@/utils/planProgress").journeyGlance({ totalDays: 7 }), { days: 7, books: 2, chapters: 51 });
   });
 
-  await ntest("policy: reading_plan_finished carries its order and pace and nothing else: an unknown value drops it, a third property is stripped, ReadingHistory is not a tracked screen, and the policy holds 40 events (prompt 47 added the groups' three, prompt 48 encouragement, prompt 50 a request to join, prompt 43b the translation chosen, prompt 55 two people who became friends, prompt 56 the prayer requests' three, prompt 57 a share and a heart)", async () => {
+  await ntest("policy: reading_plan_finished carries its order and pace and nothing else: an unknown value drops it, a third property is stripped, ReadingHistory is not a tracked screen, and the policy holds 42 events (prompt 47 added the groups' three, prompt 48 encouragement, prompt 50 a request to join, prompt 43b the translation chosen, prompt 55 two people who became friends, prompt 56 the prayer requests' three, prompt 57 a share and a heart, prompt 58 a guided prayer begun and heard to its end)", async () => {
     const policy = makeEnv().use("@/services/analyticsPolicy");
     const message = (properties) => ({ uuid: "u-1", event: "reading_plan_finished", properties, timestamp: new Date(0) });
     const out = policy.sanitizeEvent(message({ arrangement: "chronological", span: "4_years" }));
@@ -614,7 +614,7 @@ async function loaderChecks() {
     assert.equal(policy.screenToTrack("ReadingHistory"), null, "Earlier journeys is not tracked, like Your Entries");
     assert.equal(policy.TRACKED_SCREENS.includes("ReadingHistory"), false);
     const names = [...read("src/services/analyticsPolicy.ts").matchAll(/name: "([a-z_]+)"/g)].map((match) => match[1]);
-    assert.equal(names.length, 40, names.join(","));
+    assert.equal(names.length, 42, names.join(","));
     assert.ok(names.includes("reading_plan_finished"));
   });
 }

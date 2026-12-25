@@ -6,21 +6,37 @@ import { readBibleAudio } from "@/api/journalApi";
 import { MIN_READING_PART_BYTES, PLAYER_UPDATE_MS, READING_AUDIO_FOLDER, READING_DOWNLOAD_RETRY_MS } from "@/constants/audio";
 import { BIBLE_TRANSLATIONS } from "@/constants/app";
 import { copy } from "@/constants/copy";
+import { playerSceneSquares } from "@/constants/images";
 import { planById } from "@/constants/readingPlans";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
-import { getKnownBibleTranslation } from "@/data/journalRepository";
+import { getKnownAmbient, getKnownBibleTranslation } from "@/data/journalRepository";
 import { readTicks, setReadingRead } from "@/data/readingRepository";
-import { isPreviewing, stopAmbient, stopPreview, subscribePreview } from "@/services/ambientPlayer";
+import {
+  isPreviewing,
+  setAmbientBed,
+  setAmbientRemoteHandler,
+  stopAmbient,
+  stopPreview,
+  subscribePreview,
+} from "@/services/ambientPlayer";
 import { track } from "@/services/analytics";
 import { planEventProps } from "@/services/analyticsPolicy";
 import { setSessionMode } from "@/services/audioSession";
-import { activateReadingLockScreen, clearLockScreen, ownsLockScreen, updateReadingLockScreen } from "@/services/lockScreen";
+import { forgetGuidedPrayer, partFile as prayerPartFile, prayerFolder, quietFile, versePartFile } from "@/services/guidedPrayer";
+import {
+  activatePrayerLockScreen,
+  activateReadingLockScreen,
+  clearLockScreen,
+  ownsLockScreen,
+  updateReadingLockScreen,
+} from "@/services/lockScreen";
 import { getScholarListenState, stopScholarAudio, subscribeScholarListen } from "@/services/scholarPlayer";
 import { isSamplePlaying, stopSample, subscribeSample } from "@/services/samplePlayer";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { READING_PLAYER_IDLE, type ReadingPlayerState, useReadingPlayerStore } from "@/store/readingPlayerStore";
-import type { BibleTranslation, PlaybackRate } from "@/types";
+import type { BibleTranslation, PlaybackRate, ReadBibleAudioRequest } from "@/types";
+import { closingMoment, nextMoment, prayerKey, type PrayerToPlay, previousMoment, quietWav } from "@/utils/guidedPrayer";
 import {
   type DayToPlay,
   emptyReadingAudio,
@@ -35,6 +51,7 @@ import {
   readingLengthMs,
   timeHeardMs,
 } from "@/utils/readingAudio";
+import { dayOfYear } from "@/utils/verseOfDay";
 
 // Listen to the day's readings (prompt 46): one expo-audio playlist that plays a plan's day as the checklist shows it, reading
 // by reading from the first not yet read, each in the parts read-bible-audio cut it into. A part is asked for by its place in
@@ -50,6 +67,13 @@ import {
 // person's own. Since prompt 43b a listen is read in the person's translation: the setting goes with every part request, and the
 // parts are named and their answers kept by the translation the server served (the BSB while its switch is off). The voice is
 // always Google's: the narrators' recordings are gone.
+//
+// Since prompt 58 it also plays the guided prayer of the day (startPrayer), so a prayer and a day's readings can never sound together and
+// everything that quiets the readings quiets a prayer. Its moments are what a day's readings are: one after the other, each a single
+// part, the silences among them (files of zeros written here once, so they keep their length when the phone is locked). What differs is
+// small: the whole prayer is queued as it arrives, it always plays at 1x (a faster one would shorten the silences), it ticks nothing, the
+// person's own ambient sound plays under it, and every listen online begins with the server's word on it, so a prayer that was corrected,
+// taken away or switched off is never played from the phone.
 
 // What the server said of a part, or what the phone knows of one it holds while offline (parts null: the count is unknown
 // until the server says).
@@ -60,9 +84,13 @@ type PartFailure = "NETWORK" | "AUDIO_OFF" | "NOT_FOUND" | "UNKNOWN";
 type PartReady = { ok: true; uri: string; answer: PartAnswer; translation: BibleTranslation };
 type PartOutcome = PartReady | { ok: false; code: PartFailure };
 
-// Where a listen's parts come from: the day, the translation asked for (the setting when the listen began) and the one a part
+// A plan's day, or a guided prayer. A prayer's "readings" are its moments, by their place in it.
+type Listen = DayToPlay | PrayerToPlay;
+const isPrayer = (input: Listen): input is PrayerToPlay => "prayer" in input;
+
+// Where a listen's parts come from: what is listened to, the translation asked for (the setting when the listen began) and the one a part
 // is looked for in on the phone (that setting while the server offers it, else the BSB).
-type PartSource = { input: DayToPlay; asked: BibleTranslation; keptIn: BibleTranslation };
+type PartSource = { input: Listen; asked: BibleTranslation; keptIn: BibleTranslation };
 
 type Session = PartSource & {
   // The positions in the order they are heard.
@@ -73,7 +101,7 @@ type Session = PartSource & {
   tracks: QueuedPart[];
   // The track indexes whose end has been counted.
   finished: Set<number>;
-  // The positions read when the listen began, or ticked by it.
+  // The positions read when the listen began, or ticked by it. Of a prayer: its closing, once it has been heard to its end.
   read: Set<number>;
   // The analytics event was sent (once, when the voice first starts).
   announced: boolean;
@@ -110,9 +138,8 @@ const fetching = new Map<string, Promise<PartOutcome>>();
 // queued; or played again) is one request. Cleared with the files.
 const answers = new Map<string, PartReady>();
 
-function folder(): Directory {
-  return new Directory(Paths.cache, READING_AUDIO_FOLDER);
-}
+const readingFolder = (): Directory => new Directory(Paths.cache, READING_AUDIO_FOLDER);
+const folderOf = (input: Listen): Directory => (isPrayer(input) ? prayerFolder() : readingFolder());
 
 function deleteQuietly(file: File): void {
   try {
@@ -175,12 +202,21 @@ function quietOthers(): void {
 
 // ---- the parts on the phone
 
-function partKey(translation: BibleTranslation, input: DayToPlay, part: QueuedPart): string {
+// In a part's key, where a day's part has its plan's id.
+const PRAYER = "prayer";
+
+function partKey(translation: BibleTranslation, input: Listen, part: QueuedPart): string {
+  if (isPrayer(input)) return `${translation}:${PRAYER}:${prayerKey(input.prayer)}:${input.version}:${part.position}`;
   return `${translation}:${input.planId}:${input.day}:${part.position}:${part.part}`;
 }
 
-function partFile(translation: BibleTranslation, input: DayToPlay, part: QueuedPart): File {
-  return new File(folder(), partFileName(translation, input.planId, input.day, part.position, part.part));
+function partFile(translation: BibleTranslation, input: Listen, part: QueuedPart): File {
+  const inFolder = (name: string) => new File(folderOf(input), name);
+  if (!isPrayer(input)) return inFolder(partFileName(translation, input.planId, input.day, part.position, part.part));
+  const moment = input.moments[part.position];
+  const key = prayerKey(input.prayer);
+  if (moment.kind === "quiet") return inFolder(quietFile(moment.ms));
+  return inFolder(moment.kind === "verse" ? versePartFile(key, translation) : prayerPartFile(key, input.version, moment.part));
 }
 
 // A part already on the phone, whole, in the translation it is looked for in.
@@ -194,8 +230,9 @@ function keptFile(source: PartSource, part: QueuedPart): File | null {
   }
 }
 
-// What the phone knows of a kept part the server has not described: nothing but the file, no count.
-const KEPT_ANSWER: PartAnswer = { parts: null, durationMs: null, readingMs: null };
+// What the phone knows of a kept part the server has not described: nothing but the file. A reading's count is unknown until the server
+// says; a prayer's moment is one part whatever anyone says, or the queue would ask for its next part, get the same file, and never end.
+const keptAnswer = (input: Listen): PartAnswer => ({ parts: isPrayer(input) ? 1 : null, durationMs: null, readingMs: null });
 
 // The folder holds one day's parts, in any translation. When another day starts, the parts of the day before go, and so does
 // what the server said of them. The day is told from the files' own names ("{translation}-{plan}-{day}-{position}-{part}.wav"),
@@ -210,7 +247,7 @@ function keepOnlyDay(input: DayToPlay): void {
   const ofThisDay = (name: string) =>
     BIBLE_TRANSLATIONS.some((translation) => name.startsWith(`${translation}-${prefix}`));
   try {
-    const dir = folder();
+    const dir = readingFolder();
     if (!dir.exists) return;
     for (const item of dir.list()) {
       if (item instanceof File && !ofThisDay(item.name)) deleteQuietly(item);
@@ -220,10 +257,30 @@ function keepOnlyDay(input: DayToPlay): void {
   }
 }
 
-async function download(url: string, target: File): Promise<boolean> {
-  const part = new File(folder(), `${target.name}${PART_SUFFIX}`);
+// What the server said of an earlier listen to a prayer is forgotten as the next one starts, so its first part is always asked about: a
+// prayer corrected or taken away since is known before a word of it is heard. (Which files stay is services/guidedPrayer.ts's.)
+function forgetPrayerAnswers(): void {
+  for (const key of [...answers.keys()]) if (key.split(":")[1] === PRAYER) answers.delete(key);
+}
+
+// A silence of a prayer: a file of zeros, written once and kept, so it plays, stops for a call and goes on as any part does.
+async function quietPart(source: PartSource, file: File, ms: number): Promise<PartOutcome> {
   try {
-    folder().create({ intermediates: true, idempotent: true });
+    if (!file.exists) {
+      folderOf(source.input).create({ intermediates: true, idempotent: true });
+      await file.write(quietWav(ms));
+    }
+  } catch {
+    return { ok: false, code: "UNKNOWN" };
+  }
+  return { ok: true, uri: file.uri, answer: { parts: 1, durationMs: ms, readingMs: ms }, translation: source.keptIn };
+}
+
+async function download(url: string, target: File, input: Listen): Promise<boolean> {
+  const folder = folderOf(input);
+  const part = new File(folder, `${target.name}${PART_SUFFIX}`);
+  try {
+    folder.create({ intermediates: true, idempotent: true });
     // The download goes to a file of its own and is moved into place when it is whole: a half-written part must never look
     // like a finished one.
     await File.downloadFileAsync(url, part, { idempotent: true });
@@ -241,55 +298,70 @@ async function download(url: string, target: File): Promise<boolean> {
 
 // A download that failed is tried once more after a short wait, while the phone is still online: a dropped connection (the
 // owner's Wi-Fi lost one in the prompt 46 walk-through) must not end the listen.
-async function downloadAgain(url: string, target: File): Promise<boolean> {
+async function downloadAgain(url: string, target: File, input: Listen): Promise<boolean> {
   await new Promise<void>((resolve) => setTimeout(resolve, READING_DOWNLOAD_RETRY_MS));
   if (!selectCanSend(useOfflineStore.getState())) return false;
-  return download(url, target);
+  return download(url, target, input);
 }
 
 // A call that got no answer (a dropped connection) is made once more after the same short wait, while the phone is still
 // online, when nothing kept can play meanwhile (a kept part plays at once, as below); the first answer stands when the phone
 // is offline by then. 2026-12-17, the walk-through: one call in a listen lost its connection.
-async function askAgain(ask: Parameters<typeof readBibleAudio>[0], first: Awaited<ReturnType<typeof readBibleAudio>>): Promise<Awaited<ReturnType<typeof readBibleAudio>>> {
+async function askAgain(ask: ReadBibleAudioRequest, first: Awaited<ReturnType<typeof readBibleAudio>>): Promise<Awaited<ReturnType<typeof readBibleAudio>>> {
   await new Promise<void>((resolve) => setTimeout(resolve, READING_DOWNLOAD_RETRY_MS));
   if (!selectCanSend(useOfflineStore.getState())) return first;
   return readBibleAudio(ask);
 }
 
+// How the server is asked for a part. A silence has none: it is this phone's own.
+function askFor({ input, asked }: PartSource, { position, part }: QueuedPart): ReadBibleAudioRequest | null {
+  if (!isPrayer(input)) return { planId: input.planId, day: input.day, position, part, translation: asked };
+  const moment = input.moments[position];
+  if (moment.kind === "quiet") return null;
+  return { guidedPrayer: input.prayer, version: input.version, part: moment.part, translation: asked };
+}
+
 // The server's word on a part, and the file: the one already here when the server names it, else downloaded now, named by the
 // translation the server served. Offline, or when the server cannot say, a part this phone holds plays anyway, with its count
 // unknown until the server says.
-async function readPart(source: PartSource, part: QueuedPart, kept: File | null): Promise<PartOutcome> {
-  const keptReady = (file: File): PartReady => ({ ok: true, uri: file.uri, answer: KEPT_ANSWER, translation: source.keptIn });
+async function readPart(source: PartSource, ask: ReadBibleAudioRequest, part: QueuedPart, kept: File | null): Promise<PartOutcome> {
+  const { input } = source;
+  const keptReady = (file: File): PartReady => ({ ok: true, uri: file.uri, answer: keptAnswer(input), translation: source.keptIn });
   if (!selectCanSend(useOfflineStore.getState())) {
     return kept === null ? { ok: false, code: "NETWORK" } : keptReady(kept);
   }
-  const { input } = source;
-  const ask = { planId: input.planId, day: input.day, position: part.position, part: part.part, translation: source.asked };
   let result = await readBibleAudio(ask);
   if (!result.ok && result.code === "NETWORK" && kept === null) result = await askAgain(ask, result);
   if (!result.ok) {
-    if (kept !== null && result.code !== "NOT_FOUND") return keptReady(kept);
+    // A prayer that is gone or switched off is not played from the phone either.
+    const refused = result.code === "NOT_FOUND" || (isPrayer(input) && result.code === "AUDIO_OFF");
+    if (kept !== null && !refused) return keptReady(kept);
     const code = result.code === "AUDIO_OFF" || result.code === "NETWORK" || result.code === "NOT_FOUND" ? result.code : "UNKNOWN";
     return { ok: false, code };
   }
   const { data } = result;
-  const answer: PartAnswer = { parts: data.parts, durationMs: data.durationMs, readingMs: data.readingMs };
+  // Of a prayer the server counts the spoken parts; here each moment is one part of its own.
+  const parts = isPrayer(input) ? 1 : data.parts;
+  const answer: PartAnswer = { parts, durationMs: data.durationMs, readingMs: data.readingMs };
   const target = partFile(data.translation, input, part);
   const ready: PartReady = { ok: true, uri: target.uri, answer, translation: data.translation };
   if (kept !== null && kept.uri === target.uri) return ready;
-  if (!(await download(data.url, target)) && !(await downloadAgain(data.url, target))) {
+  if (!(await download(data.url, target, input)) && !(await downloadAgain(data.url, target, input))) {
     return { ok: false, code: selectCanSend(useOfflineStore.getState()) ? "UNKNOWN" : "NETWORK" };
   }
   return ready;
 }
 
 async function fetchPart(source: PartSource, part: QueuedPart, key: string): Promise<PartOutcome> {
+  const ask = askFor(source, part);
+  const moment = isPrayer(source.input) ? source.input.moments[part.position] : null;
+  if (moment?.kind === "quiet") return quietPart(source, partFile(source.keptIn, source.input, part), moment.ms);
+  if (ask === null) return { ok: false, code: "UNKNOWN" };
   const kept = keptFile(source, part);
   const known = answers.get(key);
   if (known !== undefined && kept !== null && known.uri === kept.uri) return known;
   answers.delete(key);
-  const outcome = await readPart(source, part, kept);
+  const outcome = await readPart(source, ask, part, kept);
   // Only the server's word is kept, under the translation it served: a part played with its count unknown is asked about when
   // the connection returns.
   if (outcome.ok && outcome.answer.parts !== null) answers.set(partKey(outcome.translation, source.input, part), outcome);
@@ -339,7 +411,11 @@ function fail(code: PartFailure): void {
   if (status === "playing" && !dry) return;
   wantsPlaying = false;
   playRequested = false;
-  patch({ status: statusFor(code), isBuffering: false });
+  // A prayer the server no longer has in these words, or has switched off: the phone lets go of the words and the parts, and "Try again"
+  // asks for the words anew (hooks/useGuidedPrayer.ts).
+  const gone = session !== null && isPrayer(session.input) && (code === "NOT_FOUND" || code === "AUDIO_OFF");
+  patch({ status: gone ? "unavailable" : statusFor(code), isBuffering: false });
+  if (gone) forgetGuidedPrayer();
 }
 
 // What the screens show of the track the playlist is on.
@@ -359,7 +435,7 @@ function show(index: number): void {
     durationMs: readingLengthMs(audio),
     ...(changed ? { positionMs: 0 } : {}),
   });
-  if (changed && playlist !== null) {
+  if (changed && playlist !== null && !isPrayer(current.input)) {
     updateReadingLockScreen(playlist, lockScreenWords(current.labels.get(queued.position) ?? "", current.input.planName));
   }
 }
@@ -373,9 +449,22 @@ function ticksOfDay(ticks: readonly { day: number; position: number }[], day: nu
 // of the day, the day is complete: one event, with nothing in it. When the tick finished the plan (prompt 49), one more after
 // it, with the plan's order and pace alone, or that it was a short one (planEventProps).
 function tick(current: Session, position: number): void {
-  if (current.input.finished || current.read.has(position)) return;
+  const { input } = current;
+  if (isPrayer(input)) {
+    if (position === closingMoment(input.moments)) finishPrayer(current, position);
+    return;
+  }
+  if (input.finished || current.read.has(position)) return;
   current.read.add(position);
-  void tickOnPhone(current.input, position);
+  void tickOnPhone(input, position);
+}
+
+// A guided prayer prayed: its closing played to its own end, once a listen. The one place that knows it (prompt 59 counts the day here).
+// The event says that one was, and nothing more.
+function finishPrayer(current: Session, closing: number): void {
+  if (current.read.has(closing)) return;
+  current.read.add(closing);
+  track("guided_prayer_finished", {});
 }
 
 async function tickOnPhone(input: DayToPlay, position: number): Promise<void> {
@@ -406,7 +495,8 @@ function startSound(): void {
   const current = playlist;
   if (current === null) return;
   try {
-    current.playbackRate = useReadingPlayerStore.getState().rate;
+    // A prayer keeps its own pace: a faster one would shorten the silences.
+    current.playbackRate = session !== null && isPrayer(session.input) ? 1 : useReadingPlayerStore.getState().rate;
     playRequested = true;
     current.play();
   } catch {
@@ -420,7 +510,9 @@ function startSound(): void {
 async function fillOnce(gen: number): Promise<boolean> {
   const current = session;
   if (current === null || playlist === null || gen !== generation) return false;
-  if (current.tracks.length > currentTrack + 1) return false;
+  // Of a day's readings one part ahead; of a prayer all of it, as it arrives: whoever hears it first today has each part made while the one
+  // before it plays.
+  if (!isPrayer(current.input) && current.tracks.length > currentTrack + 1) return false;
   const next = nextPartToQueue(current.order, current.tracks, current.audio);
   if (next === null) return false;
   const outcome = await ensurePart(current, next);
@@ -556,7 +648,8 @@ function onStatus(status: AudioPlaylistStatus): void {
     update.isBuffering = status.isBuffering;
     if (!current.announced) {
       current.announced = true;
-      track("reading_listen_started", { voice: "google" });
+      if (isPrayer(current.input)) track("guided_prayer_started", {});
+      else track("reading_listen_started", { voice: "google" });
     }
   } else if (wantsPlaying && (status.isBuffering || !status.isLoaded)) {
     update.status = "playing";
@@ -586,41 +679,74 @@ function onTrackChanged(change: { previousIndex: number; currentIndex: number })
 
 // ---- the controls
 
+const isUnderWay = (status: ReadingPlayerState["status"]) => status === "playing" || status === "paused" || status === "loading";
+
 // Listens to a day from the first reading not yet read. The same day already loaded plays on; another day, or the same day
 // after it finished or failed, starts afresh. The files of another day go first.
 export async function startReadings(input: DayToPlay): Promise<void> {
   if (input.readings.length === 0) return;
-  const shown = useReadingPlayerStore.getState();
-  const sameDay = session !== null && session.input.journeyId === input.journeyId && session.input.day === input.day;
-  if (sameDay && (shown.status === "playing" || shown.status === "paused" || shown.status === "loading")) {
+  const now = session?.input;
+  const sameDay = now !== undefined && !isPrayer(now) && now.journeyId === input.journeyId && now.day === input.day;
+  if (sameDay && isUnderWay(useReadingPlayerStore.getState().status)) {
     playReadings();
     return;
   }
+  await begin(
+    input,
+    listeningOrder(input.readings),
+    new Map(input.readings.map((reading) => [reading.position, reading.label])),
+    new Set(input.readings.filter((reading) => reading.read).map((reading) => reading.position)),
+  );
+}
+
+// Prays the guided prayer of the day from its opening (prompt 58). The same prayer already under way plays on.
+export async function startPrayer(input: PrayerToPlay): Promise<void> {
+  const now = session?.input;
+  const same = now !== undefined && isPrayer(now) && prayerKey(now.prayer) === prayerKey(input.prayer) && now.version === input.version;
+  if (same && isUnderWay(useReadingPlayerStore.getState().status)) {
+    playReadings();
+    return;
+  }
+  await begin(input, input.moments.map((_, index) => index), new Map(), new Set());
+}
+
+// The lock screen's card for what is loaded: the reading heard, or the prayer, which stays one card from its first word to its last. It says
+// the verse's reference, and never the date or a word of the prayer.
+function takeLockScreen(list: AudioPlaylist, { input, labels }: Session, position: number): void {
+  if (!isPrayer(input)) {
+    activateReadingLockScreen(list, lockScreenWords(labels.get(position) ?? "", input.planName));
+    return;
+  }
+  const words = { title: copy.bible.prayer.title, subtitle: copy.nowPlaying.subtitle(input.reference) };
+  activatePrayerLockScreen(list, words, dayOfYear(input.date) % playerSceneSquares.length);
+}
+
+async function begin(input: Listen, order: number[], labels: Map<number, string>, read: Set<number>): Promise<void> {
   generation += 1;
   const gen = generation;
   release();
-  keepOnlyDay(input);
-  const order = listeningOrder(input.readings);
+  if (isPrayer(input)) forgetPrayerAnswers();
+  else keepOnlyDay(input);
   const asked = getKnownBibleTranslation();
   session = {
     input,
     asked,
     keptIn: bibleTranslationToRead(asked),
     order,
-    labels: new Map(input.readings.map((reading) => [reading.position, reading.label])),
+    labels,
     audio: new Map(),
     tracks: [],
     finished: new Set(),
-    read: new Set(input.readings.filter((reading) => reading.read).map((reading) => reading.position)),
+    read,
     announced: false,
   };
   wantsPlaying = true;
-  const first = order[0] ?? input.readings[0].position;
+  const first = order[0] ?? 0;
   patch({
     ...READING_PLAYER_IDLE,
-    journeyId: input.journeyId,
-    day: input.day,
-    planName: input.planName,
+    ...(isPrayer(input)
+      ? { prayer: prayerKey(input.prayer) }
+      : { journeyId: input.journeyId, day: input.day, planName: input.planName }),
     position: first,
     label: session.labels.get(first) ?? "",
     readingIndex: 0,
@@ -646,7 +772,7 @@ export async function startReadings(input: DayToPlay): Promise<void> {
       if (playlist === created && gen === generation) onTrackChanged(change);
     }),
   ];
-  activateReadingLockScreen(created, lockScreenWords(session.labels.get(first) ?? "", input.planName));
+  takeLockScreen(created, session, first);
   requestFill();
 }
 
@@ -656,7 +782,9 @@ export function playReadings(): void {
   const { status } = useReadingPlayerStore.getState();
   if (status === "playing") return;
   if (status === "done") {
-    void startReadings({ ...current.input, readings: current.input.readings.map((reading) => ({ ...reading, read: false })) });
+    const { input } = current;
+    if (isPrayer(input)) void startPrayer(input);
+    else void startReadings({ ...input, readings: input.readings.map((reading) => ({ ...reading, read: false })) });
     return;
   }
   wantsPlaying = true;
@@ -684,8 +812,7 @@ function retakeLockScreen(current: Session): void {
   const list = playlist;
   if (list === null || ownsLockScreen(list)) return;
   const queued = current.tracks[currentTrack];
-  const position = queued === undefined ? (current.order[0] ?? current.input.readings[0]?.position ?? 0) : queued.position;
-  activateReadingLockScreen(list, lockScreenWords(current.labels.get(position) ?? "", current.input.planName));
+  takeLockScreen(list, current, queued?.position ?? current.order[0] ?? 0);
 }
 
 // "Try again" on a part that could not be had: the same ask again.
@@ -789,6 +916,16 @@ async function jumpToReading(position: number): Promise<void> {
   requestFill();
 }
 
+// In a prayer: on to the next moment the screen shows, a silence too, or back to the last words spoken before this one.
+function moveInPrayer(step: typeof nextMoment): void {
+  const current = session;
+  if (current === null || !isPrayer(current.input)) return;
+  const to = step(current.input.moments, useReadingPlayerStore.getState().position ?? 0);
+  if (to !== null) void jumpToReading(to);
+}
+export const nextInPrayer = (): void => moveInPrayer(nextMoment);
+export const previousInPrayer = (): void => moveInPrayer(previousMoment);
+
 export function nextReading(): void {
   const current = session;
   if (current === null) return;
@@ -837,7 +974,7 @@ export function seekReadingTo(ms: number): void {
 export function setReadingRate(rate: PlaybackRate): void {
   useReadingPlayerStore.getState().setRate(rate);
   try {
-    if (playlist !== null) playlist.playbackRate = rate;
+    if (playlist !== null && session !== null && !isPrayer(session.input)) playlist.playbackRate = rate;
   } catch {
     // Applied at the next play.
   }
@@ -858,7 +995,7 @@ export async function clearReadingAudio(): Promise<void> {
   stopReadings();
   answers.clear();
   try {
-    const dir = folder();
+    const dir = readingFolder();
     if (dir.exists) dir.delete();
   } catch {
     // Left for the next clean-up, or for the system's own cache clean-up.
@@ -890,4 +1027,25 @@ AppState.addEventListener("change", (state) => {
   } catch {
     // Released.
   }
+});
+
+// ---- the bed under a guided prayer (prompt 58): the person's own ambient sound, from the first word heard until the prayer is paused, over
+// or left. It stays through the silences, the verse and the wait for a part that is late. A day's readings never have one.
+
+let prayerBedOn = false;
+useReadingPlayerStore.subscribe(({ prayer, status, isBuffering }) => {
+  if (prayer === null || status === "done") {
+    prayerBedOn = false;
+    setAmbientBed("prayer", { sound: "off", volume: 0, on: false });
+    return;
+  }
+  if (status === "playing" && !isBuffering) prayerBedOn = true;
+  else if (status !== "playing" && status !== "loading") prayerBedOn = false;
+  const { ambientSound, ambientVolume } = getKnownAmbient();
+  setAmbientBed("prayer", { sound: ambientSound, volume: ambientVolume, on: prayerBedOn });
+});
+// A stop or a start that reached the bed instead of the voice (a call, and its end) is the prayer's.
+setAmbientRemoteHandler("prayer", (command) => {
+  if (command === "pause") pauseReadings();
+  else playReadings();
 });

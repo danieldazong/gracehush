@@ -41,6 +41,7 @@ import { useOnboardingStore } from "@/store/onboardingStore";
 import { useProfilePrefsStore } from "@/store/profilePrefsStore";
 import type {
   Affirmation,
+  AmbientDefault,
   BibleTranslation,
   CurrentWord,
   HomeEntry,
@@ -341,6 +342,14 @@ export function getKnownBibleTranslation(): BibleTranslation {
   if (getDataSource() === "mock") return readMockProfile().bibleTranslation;
   const userId = getSupabaseUserId();
   return (userId === null ? null : readLocalProfile(userId))?.bibleTranslation ?? DEFAULT_BIBLE_TRANSLATION;
+}
+
+// The person's own ambient sound and its volume, as this phone knows them, with no waiting (prompt 58): what plays under a guided prayer.
+// None before the first sync. The mock data's own row in development.
+export function getKnownAmbient(): AmbientDefault {
+  const userId = getSupabaseUserId();
+  const own = getDataSource() === "mock" ? readMockProfile() : userId === null ? null : readLocalProfile(userId);
+  return own === null ? { ambientSound: "off", ambientVolume: 0 } : { ambientSound: own.ambientSound, ambientVolume: own.ambientVolume };
 }
 
 // One page of the Journal (step 25): the entries it lists, newest first, the cursor of the next page (null when there is no

@@ -5,6 +5,7 @@ import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View 
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BibleRow } from "@/components/bible/BibleRow";
+import { GuidedPrayerRow } from "@/components/bible/GuidedPrayerRow";
 import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
 import { VerseSheet } from "@/components/bible/VerseSheet";
 import { FriendsView } from "@/components/friends/FriendsView";
@@ -67,7 +68,7 @@ const BOTTOM_AIR = 36;
 // hero's place (prompt 49) until another plan leads; "Your reading plans" lists the running plans, and the finished ones are a
 // row away, on Earlier journeys. While reading groups are open (prompt 47), "Join a group" sits under the invitation's button and
 // at the end of the plans, even when three plans run, and a plan read with a group says "With {group name}". Under the hero,
-// whatever it shows, is the verse of the day (prompt 51). What the person highlighted or saved in the Bible is one row above
+// whatever it shows, is the verse of the day (prompt 51), and under it, on the days that have one, its guided prayer (prompt 58). What the person highlighted or saved in the Bible is one row above
 // "Browse the Bible", there only while there is some (prompt 52). First of all, under the header, is the pill that opens the Bible's
 // search (prompt 53); the whole Bible comes to the phone from here, so that search is ready when it opens. While Friends is open
 // (prompt 55), two chips stand over all of it: "For you", which is this home, and "Friends", with how many people wait for an answer. A
@@ -231,6 +232,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
                 if (verse !== null) sheet.openPassage(verse.place);
               }}
             />
+            <GuidedPrayerRow verse={verse} onOpen={(date) => navigation.navigate("GuidedPrayer", { date })} />
             {journeys.length > 0 ? (
               <View className="gap-3">
                 <Text accessibilityRole="header" className="text-section text-plum-deep">

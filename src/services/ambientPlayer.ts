@@ -15,26 +15,29 @@ import { sounds } from "@/constants/sounds";
 import type { AmbientLoop, AmbientSound } from "@/types";
 
 // The ambient bed (step 27): a second expo-audio player that loops a bundled sound under the devotional, mixed on the phone.
-// The player store says what it wants (setAmbientBed) and this file makes it so. Profile's preview plays the same player
-// while no devotional is playing. It never touches the audio session (audioSession.ts does), the lock screen (the
-// devotional's player owns it) or the speed (the bed always plays at 1x).
+// The player store says what it wants (setAmbientBed) and this file makes it so. Since prompt 58 the bed has two owners, the devotional and
+// the guided prayer (services/readingPlayer.ts), each with what it wants: one voice speaks at a time, so at most one of them is on. Profile's
+// preview plays the same player while neither is. It never touches the audio session (audioSession.ts does), the lock screen (the voice's
+// player owns it) or the speed (the bed always plays at 1x).
 //
 // What is heard is ambientGain(volume) times a fade from 0 to 1. A paused player is always left at volume 0, so a start
 // that nobody here asked for (see onStatus) is silent until a fade brings it in.
 
-// What the player store wants under the devotional: the session's sound and volume, and whether the voice is being heard.
+// What an owner wants under its voice: the sound and the volume, and whether the voice is being heard. "off" when it has nothing loaded.
 export type AmbientBed = { sound: AmbientSound; volume: number; on: boolean };
-// A play or a pause that reached this player from outside the app, which the player store turns into the same action on
-// the devotional (see onStatus).
+// A play or a pause that reached this player from outside the app, which its owner turns into the same action on its voice (see onStatus).
 export type AmbientRemoteCommand = "play" | "pause";
 
-type Output = { sound: AmbientLoop; volume: number; from: "bed" | "preview" };
+export type BedOwner = "devotional" | "prayer";
+type Output = { sound: AmbientLoop; volume: number; from: BedOwner | "preview" };
 
-let bed: AmbientBed = { sound: "off", volume: 0, on: false };
+const SILENT: AmbientBed = { sound: "off", volume: 0, on: false };
+const beds: Record<BedOwner, AmbientBed> = { devotional: SILENT, prayer: SILENT };
+const playingOwner = (): BedOwner | null => (beds.prayer.on ? "prayer" : beds.devotional.on ? "devotional" : null);
 let preview: { sound: AmbientLoop; volume: number } | null = null;
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
 const previewListeners = new Set<() => void>();
-let remoteHandler: ((command: AmbientRemoteCommand) => void) | null = null;
+const remoteHandlers: Partial<Record<BedOwner, (command: AmbientRemoteCommand) => void>> = {};
 
 // ---- the native player. It is made when a sound is first needed and let go of when nothing will need it soon.
 let player: AudioPlayer | null = null;
@@ -46,8 +49,10 @@ let asked = false;
 let fade = 0;
 // ambientGain of the volume being heard.
 let level = 0;
-// What the player last played: a start that comes from outside counts for the devotional only after the bed.
-let served: "bed" | "preview" | null = null;
+// What the player last played: a start that comes from outside goes to the owner heard last, and never to one after a preview.
+let served: BedOwner | "preview" | null = null;
+// Whether the player there is keeps the iPhone's audio session while it is paused: the guided prayer's does (see open).
+let holdsSession = false;
 let ramp: { timer: ReturnType<typeof setTimeout>; to: number } | null = null;
 // When the app last called play, pause or replace. A report this soon after one can still describe the moment before it.
 let lastCallAt = Number.NEGATIVE_INFINITY;
@@ -64,8 +69,10 @@ export function ambientGain(volume: number): number {
 }
 
 function goal(): Output | null {
-  if (bed.on) {
-    return bed.sound === "off" || bed.sound === broken ? null : { sound: bed.sound, volume: bed.volume, from: "bed" };
+  const owner = playingOwner();
+  if (owner !== null) {
+    const bed = beds[owner];
+    return bed.sound === "off" || bed.sound === broken ? null : { sound: bed.sound, volume: bed.volume, from: owner };
   }
   if (preview === null || preview.sound === broken) return null;
   return { sound: preview.sound, volume: preview.volume, from: "preview" };
@@ -173,19 +180,24 @@ function fail(sound: AmbientLoop | null) {
   if (preview !== null && preview.sound === sound) endPreview();
 }
 
-// Puts `sound` in the player: a new player the first time (looping, silent), the same player otherwise.
-function open(sound: AmbientLoop): boolean {
+// Puts `sound` in the player: a new player the first time (looping, silent), the same player otherwise. `holds`: whether it is to keep the
+// audio session, which a player can only be made with.
+function open(sound: AmbientLoop, holds: boolean): boolean {
   try {
+    if (player !== null && holdsSession !== holds) release();
     if (player === null) {
       const created = createAudioPlayer(sounds[sound], {
         updateInterval: AMBIENT_UPDATE_MS,
-        // The devotional's player keeps the session while a devotional is loaded. This one never holds it on its own, so
-        // the end of a preview hands the sound back to the other apps.
-        keepAudioSessionActive: false,
+        // The devotional's own player keeps the session while a devotional is loaded, so this one does not, and the end of a preview
+        // hands the sound back to the other apps. A prayer is played by a playlist, which never keeps the session (expo-audio 58.0.11):
+        // there this player keeps it, or a pause would end the session 100 ms after the bed stops and the lock screen's card with it.
+        // It is let go of with the prayer (quiet), which hands the sound back.
+        keepAudioSessionActive: holds,
         // With AirPlay, a player that hands its file to the receiver stops looping (expo-audio 58.0.0).
         allowsExternalPlayback: false,
       });
       player = created;
+      holdsSession = holds;
       subscription = created.addListener("playbackStatusUpdate", (status) => {
         if (player === created) onStatus(status);
       });
@@ -232,8 +244,8 @@ function stopPlayer() {
   }
 }
 
-// Silence: a fade out, then a pause. When nothing will need the sound soon (the bed is off and there is no preview), the
-// player is let go of, so it holds no file and, on Android, no media session.
+// Silence: a fade out, then a pause. When nothing will need the player soon (the prayer it was made for is over or left; else no devotional
+// has a sound and there is no preview), it is let go of, so it holds no file, no audio session and, on Android, no media session.
 function quiet() {
   if (asked && fade > 0) {
     fadeTo(0, AMBIENT_FADE_OUT_MS);
@@ -241,7 +253,8 @@ function quiet() {
   }
   cancelRamp();
   if (asked) stopPlayer();
-  if (bed.sound === "off" && preview === null) release();
+  const needed = holdsSession ? beds.prayer.sound !== "off" : beds.devotional.sound !== "off" || preview !== null;
+  if (!needed) release();
 }
 
 // Takes one step towards what is wanted now. Every change calls it, and so does the end of every fade.
@@ -251,16 +264,17 @@ function settle() {
     quiet();
     return;
   }
-  served = target.from;
   level = ambientGain(target.volume);
-  if (loaded !== target.sound) {
-    // Another sound: the one that is playing dips out first, and settle() runs again when it is silent.
+  const holds = target.from === "prayer";
+  if (loaded !== target.sound || holdsSession !== holds) {
+    // Another sound, or a player of the other kind: the one that is playing dips out first, and settle() runs again when it is silent.
     if (asked && fade > 0) {
       fadeTo(0, AMBIENT_SWITCH_MS);
       return;
     }
-    if (!open(target.sound)) return;
+    if (!open(target.sound, holds)) return;
   }
+  served = target.from;
   if (!asked) start();
   if (fade >= 1) {
     applyVolume();
@@ -270,11 +284,11 @@ function settle() {
   if (isLoaded()) fadeTo(1, AMBIENT_FADE_IN_MS);
 }
 
-// A start or a stop that the app did not ask for. The lock screen never reaches this player (the devotional's player owns
-// it), but the system stops and restarts every player around a call or an alarm, and on Android a headset or car button
-// can land here: every expo-audio player has a media session of its own, and the one that started playing last gets the
-// button. A stop of the bed is passed on as a pause of the devotional, and a start after the bed as a play of it, so the two
-// never go apart. A report sent just before the app's own last call is not counted.
+// A start or a stop that the app did not ask for. The lock screen never reaches this player (the voice's player owns it), but the system
+// stops and restarts every player around a call or an alarm, and on Android a headset or car button can land here: every expo-audio player
+// has a media session of its own, and the one that started playing last gets the button. A stop of the bed is passed on to its owner as a
+// pause of the voice, and a start after the bed as a play of it, so the two never go apart: the end of a call goes on with the prayer that
+// it stopped, never with a devotional loaded before. A report sent just before the app's own last call is not counted.
 function onStatus(status: AudioStatus) {
   if (status.error) {
     fail(loaded);
@@ -302,14 +316,14 @@ function remoteStop() {
   fade = 0;
   applyVolume();
   if (served === "preview") endPreview();
-  else if (bed.on) remoteHandler?.("pause");
+  else if (served !== null && beds[served].on) remoteHandlers[served]?.("pause");
   settle();
 }
 
 function remoteStart() {
   // It is playing, at volume 0: nothing is heard until a fade brings it in.
   asked = true;
-  if (served === "bed" && !bed.on) remoteHandler?.("play");
+  if (served !== null && served !== "preview" && playingOwner() === null) remoteHandlers[served]?.("play");
   // Anything that does not want it now pauses it again.
   settle();
 }
@@ -328,21 +342,22 @@ function endPreview() {
   notifyPreview();
 }
 
-// ---- for the player store
+// ---- for the owners: the player store, and the reading player for a guided prayer
 
-// What the devotional wants under it. The store calls it on every change, so nothing happens when nothing changed.
-export function setAmbientBed(next: AmbientBed): void {
+// What an owner wants under its voice. It is called on every change of the voice, so nothing happens when nothing changed.
+export function setAmbientBed(owner: BedOwner, next: AmbientBed): void {
+  const bed = beds[owner];
   const volume = clamp01(next.volume);
   if (next.sound === bed.sound && volume === bed.volume && next.on === bed.on) return;
   if (next.sound !== bed.sound) broken = null;
-  bed = { sound: next.sound, volume, on: next.on };
-  // The bed wins over a preview: the preview ends when a devotional starts (from the lock screen, for example).
-  if (bed.on) endPreview();
+  beds[owner] = { sound: next.sound, volume, on: next.on };
+  // The bed wins over a preview: the preview ends when a voice starts (from the lock screen, for example).
+  if (next.on) endPreview();
   settle();
 }
 
-export function setAmbientRemoteHandler(handler: (command: AmbientRemoteCommand) => void): void {
-  remoteHandler = handler;
+export function setAmbientRemoteHandler(owner: BedOwner, handler: (command: AmbientRemoteCommand) => void): void {
+  remoteHandlers[owner] = handler;
 }
 
 // Everything off at once and the player let go of: a recording is about to start (the microphone must not hear the bed),
@@ -355,9 +370,9 @@ export function stopAmbient(): void {
 // ---- for Profile
 
 // Plays `sound` at `volume` for AMBIENT_PREVIEW_MS, with a fade in and out, or changes the preview that is playing (a new
-// sound plays its full time again, a new volume is heard at once). Never over a devotional that is playing.
+// sound plays its full time again, a new volume is heard at once). Never over a voice that is playing.
 export function previewAmbient(sound: AmbientSound, volume: number): void {
-  if (bed.on) return;
+  if (playingOwner() !== null) return;
   if (sound === "off") {
     stopPreview();
     return;
@@ -396,7 +411,7 @@ export function subscribePreview(listener: () => void): () => void {
 }
 
 // Away from the foreground: a fade that is running ends at once (Android stops JS timers there), and a preview, which
-// belongs to Profile, stops at once. A bed under a devotional plays on.
+// belongs to Profile, stops at once. A bed under a voice plays on.
 AppState.addEventListener("change", (state) => {
   if (state === "active") return;
   finishRamp();

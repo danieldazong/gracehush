@@ -25,6 +25,9 @@ export type RootStackParamList = {
   // chapter"), whose passage is marked; a book alone (the search's, prompt 53) opens at its chapter numbers; with no params it opens
   // the chapter read last.
   BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;
+  // The guided prayer of a day (prompt 58), from the row under the verse of the day: the phone's own date when the row was tapped, so a
+  // prayer that runs over midnight stays itself.
+  GuidedPrayer: { date: string };
   // The reading plans (prompt 45): the wizard that starts one, a plan the person follows, and one day of it. `planId` (prompt
   // 49, "Begin the next journey") opens the wizard on its last step with that plan chosen, when it is known and does not run.
   ReadingPlanStart: { planId?: string } | undefined;

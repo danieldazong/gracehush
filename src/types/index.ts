@@ -696,6 +696,11 @@ export interface ReadPlanError {
 //
 // Since prompt 51 it also reads the verse of the day aloud, asked for by its place and never by a date. Only the calendar's own
 // 370 passages are spoken (anything else is NOT_FOUND), and one is always a single part, so it is answered as part 1 of 1.
+//
+// The guided prayer of the day (prompt 58) is asked for in two steps, by its verse's place and never by a date. First its words
+// (GuidedPrayerRequest): the moments in the order they are heard, what is said, where the verse comes and how long each silence lasts, with
+// the version of the file they are from. Then its sound, one spoken part at a time, answered as a reading's part, with the version whose
+// words the phone shows. AUDIO_OFF: the prayers' own switch is off. NOT_FOUND: a passage with no prayer, or another version by now.
 export type ReadBibleAudioRequest =
   | {
       planId: string;
@@ -707,7 +712,24 @@ export type ReadBibleAudioRequest =
   | {
       verseOfDay: { book: string; chapter: number; first: number; last: number };
       translation?: BibleTranslation;
+    }
+  | {
+      guidedPrayer: { book: string; chapter: number; first: number; last: number };
+      version: string;
+      part: number; // as the moments name it; the verse is one of them
+      translation?: BibleTranslation; // for the verse alone
     };
+export type GuidedPrayerMoment =
+  | { kind: "words"; part: number; text: string }
+  | { kind: "verse"; part: number } // its words come from the chapter the phone reads
+  | { kind: "quiet"; ms: number };
+export interface GuidedPrayerRequest {
+  guidedPrayer: { book: string; chapter: number; first: number; last: number };
+}
+export interface GuidedPrayerResponse {
+  version: string; // the first 16 hex characters of SHA-256 over the prayer's file
+  moments: GuidedPrayerMoment[]; // in the order they are heard
+}
 export interface ReadBibleAudioResponse {
   part: number;
   parts: number;

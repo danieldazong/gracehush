@@ -514,13 +514,13 @@ let bedOn = false;
 usePlayerStore.subscribe((state) => {
   if (state.status !== "playing") bedOn = false;
   else if (!state.isBuffering) bedOn = true;
-  setAmbientBed({ sound: state.ambientSound, volume: state.ambientVolume, on: bedOn });
+  setAmbientBed("devotional", { sound: state.ambientSound, volume: state.ambientVolume, on: bedOn });
 });
 
 // A button that reached the ambient player instead of the devotional's (Android gives every player a media session) moves
 // the devotional the same way, so the two never go apart.
 // (play and pause do nothing when there is nothing to do.)
-setAmbientRemoteHandler((command) => {
+setAmbientRemoteHandler("devotional", (command) => {
   const { play, pause } = usePlayerStore.getState();
   if (command === "pause") pause();
   else play();

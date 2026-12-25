@@ -98,12 +98,15 @@ function makeHooks() {
   react.useSyncExternalStore = (subscribe, getSnapshot) => {
     const [, force] = react.useState(0);
     const latest = react.useRef(undefined);
+    // The last drawing's reader, as React keeps it: what is read can depend on what the component was given (prompt 58).
+    const reader = react.useRef(getSnapshot);
+    reader.current = getSnapshot;
     const value = getSnapshot();
     latest.current = value;
     react.useEffect(
       () =>
         subscribe(() => {
-          if (!Object.is(getSnapshot(), latest.current)) force((n) => n + 1);
+          if (!Object.is(reader.current(), latest.current)) force((n) => n + 1);
         }),
       [subscribe],
     );
@@ -315,7 +318,32 @@ function wholeBibleAnswer(state, body) {
 // placeholder the fake download takes as it is.
 const READING_PART_MS = 30_000;
 const READING_PARTS = 2;
+// Prompt 58: a guided prayer is { version, moments } under its passage's key in `state.guidedPrayers`, as its file in the bucket is; the
+// words are answered as they are, each spoken part is ten seconds, and the verse is one file for the card's Listen and the prayer.
+const PRAYER_PART_MS = 10_000;
+const PRAYER_PARTS = 6;
+function guidedPrayerAnswer(state, body) {
+  const { book, chapter, first, last } = body.guidedPrayer;
+  const key = [book, chapter, first, last].join("-");
+  const prayer = state.guidedPrayers[key];
+  if (state.guidedPrayerOff) return fnError(503, "AUDIO_OFF");
+  if (prayer === undefined) return fnError(404, "NOT_FOUND");
+  if (body.part === undefined) return json(200, prayer);
+  if (body.version !== prayer.version || body.part > PRAYER_PARTS) return fnError(404, "NOT_FOUND");
+  const translation = servedTranslation(state, body.translation);
+  const file = body.part === 2 ? `verse/${translation}/${key}` : `prayer/${key}/${body.part}-${prayer.version}`;
+  return json(200, {
+    url: `https://project.example/storage/v1/object/sign/bible-audio/google/${file}.wav?token=t`,
+    part: body.part,
+    parts: PRAYER_PARTS,
+    durationMs: PRAYER_PART_MS,
+    readingMs: PRAYER_PART_MS * PRAYER_PARTS,
+    voice: "google",
+    translation,
+  });
+}
 function readBibleAudioAnswer(state, body) {
+  if (body.guidedPrayer !== undefined) return guidedPrayerAnswer(state, body);
   if (body.part > READING_PARTS) return fnError(404, "NOT_FOUND");
   const translation = servedTranslation(state, body.translation);
   // Prompt 51: the verse of the day is one part, named by its place.
@@ -463,6 +491,9 @@ function makeServer() {
     violations: [],
     // Prompt 43b: the translations read-bible and read-bible-audio serve: the four while the server's switch is on.
     bibleTranslations: [...BIBLE_TRANSLATIONS],
+    // Prompt 58: the guided prayers the server has, by their passage ({ "PSA-46-10-10": { version, moments } }), and its own switch.
+    guidedPrayers: {},
+    guidedPrayerOff: false,
     // Prompt 53: the whole Bible. The version of a book's words in the bucket, its file as text (a check gives its own), and what was
     // asked of the signed files: "KJV-JHN", with how many were on their way at once at most.
     bookVersion: (translation, bookId) => `${translation}-${bookId}-1`,
@@ -1610,11 +1641,12 @@ function makeServer() {
         // never by a range, and nothing else.
         // Since prompt 43b always with the translation to read it in, one of the four. Prompt 51: or the verse of the day by its
         // place alone, never a date.
+        // Prompt 58: a guided prayer's words, asked by the passage alone, or one of its parts, with the version of the words shown.
         const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
-        const verseKeys = Object.keys(body?.verseOfDay ?? {}).sort().join(",");
-        const asksVerse = keys === "translation,verseOfDay" && verseKeys === "book,chapter,first,last";
-        if (keys !== "day,part,planId,position,translation" && !asksVerse) state.violations.push(`read-bible-audio was sent "${keys}" "${verseKeys}"`);
-        if (!BIBLE_TRANSLATIONS.includes(body?.translation)) state.violations.push("read-bible-audio was sent an unknown translation");
+        const placeKeys = Object.keys(body?.verseOfDay ?? body?.guidedPrayer ?? {}).sort().join(",");
+        const asksPlace = ["translation,verseOfDay", "guidedPrayer", "guidedPrayer,part,translation,version"].includes(keys) && placeKeys === "book,chapter,first,last";
+        if (keys !== "day,part,planId,position,translation" && !asksPlace) state.violations.push(`read-bible-audio was sent "${keys}" "${placeKeys}"`);
+        if (keys !== "guidedPrayer" && !BIBLE_TRANSLATIONS.includes(body?.translation)) state.violations.push("read-bible-audio was sent an unknown translation");
         return readBibleAudioAnswer(state, body);
       }
       return json(200, { scripture: null });
@@ -1701,6 +1733,8 @@ function makeLiveWorld({
   scholarPlayer = "fake",
   readingPlayer = "fake",
   verseAudio = "fake",
+  // The real reading player names its files and lets go of a prayer through the real service.
+  guidedPrayer = readingPlayer,
   pushRegistration = "fake",
   groupFacts = "fake",
   wholeBible = "fake",
@@ -1841,6 +1875,19 @@ function makeLiveWorld({
   if (verseAudio === "fake") {
     fakes["@/services/verseAudio"] = { __esModule: true, clearVerseAudio: () => void (verseAudioCalls.clears += 1) };
   }
+  // Prompt 58: the guided prayer's words live in a folder of the phone's cache (expo-file-system again). A stand-in knows of no prayer, so
+  // no row is drawn, and counts what sign-out asks of it (supabase/tests/guided-prayer/app.cjs runs the real service with guidedPrayer:
+  // "real" and fakes of its own).
+  const guidedPrayerCalls = { looks: 0, forgets: 0 };
+  if (guidedPrayer === "fake") {
+    fakes["@/services/guidedPrayer"] = {
+      __esModule: true,
+      lookForPrayer: async () => void (guidedPrayerCalls.looks += 1),
+      knownPrayer: () => null,
+      subscribeGuidedPrayer: () => () => undefined,
+      forgetGuidedPrayer: () => void (guidedPrayerCalls.forgets += 1),
+    };
+  }
   // Step 39: the live talk's own sound (the players, the keep-awake tag and the playback mode) needs expo-audio and
   // expo-keep-awake. A stand-in records the calls in order; the talk service itself is real.
   const talkAudio = { calls: [] };
@@ -1974,6 +2021,7 @@ function makeLiveWorld({
     scholarAudio,
     readingAudio,
     verseAudioCalls,
+    guidedPrayerCalls,
     talkAudio,
     trialReminderCalls,
     readingReminderCalls,
@@ -2036,6 +2084,7 @@ module.exports = {
   readPlanAnswer,
   readBibleAudioAnswer,
   READING_PART_MS,
+  PRAYER_PART_MS,
   READING_PARTS,
   READING_PLAN_IDS,
   serverRow,

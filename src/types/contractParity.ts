@@ -112,6 +112,10 @@ export type ContractParity = [
   Expect<Same<App.ReadBibleAudioResponse, Server.ReadBibleAudioResponse>>,
   Expect<Same<App.ReadBibleAudioErrorCode, Server.ReadBibleAudioErrorCode>>,
   Expect<Same<App.ReadBibleAudioError, Server.ReadBibleAudioError>>,
+  // The guided prayer of the day (prompt 58).
+  Expect<Same<App.GuidedPrayerMoment, Server.GuidedPrayerMoment>>,
+  Expect<Same<App.GuidedPrayerRequest, Server.GuidedPrayerRequest>>,
+  Expect<Same<App.GuidedPrayerResponse, Server.GuidedPrayerResponse>>,
   // Reading groups (prompt 47).
   Expect<Same<App.ReadingGroupRequest, Server.ReadingGroupRequest>>,
   Expect<Same<App.ScreenedRefusal, Server.ScreenedRefusal>>,

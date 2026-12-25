@@ -112,10 +112,10 @@ export const SPEECH_VOICE = "en-US-Chirp3-HD-Aoede";
 export const SPEECH_EMAIL = SPEECH_ACCOUNT.account.clientEmail;
 const SPEECH_NAMES = ["GOOGLE_TTS_CREDENTIALS_B64", "TTS_VOICE_NAME", "TTS_SPEAKING_RATE"];
 
-// Listening to a plan's readings (prompt 46) and the four translations (prompt 43b): off in a fresh world; bibleAudioOn() and
-// bibleTranslationsOn() turn them on. The names are cleared with the speech secrets and put back with them. The bible-audio
+// Listening to a plan's readings (prompt 46), the four translations (prompt 43b) and the guided prayer (prompt 58): off in a fresh
+// world; bibleAudioOn(), bibleTranslationsOn() and guidedPrayerOn() turn them on. The names are cleared with the speech secrets and put back with them. The bible-audio
 // bucket takes 25 MiB a file.
-const AUDIO_NAMES = ["BIBLE_AUDIO_ENABLED", "BIBLE_TRANSLATIONS_ENABLED"];
+const AUDIO_NAMES = ["BIBLE_AUDIO_ENABLED", "BIBLE_TRANSLATIONS_ENABLED", "GUIDED_PRAYER_ENABLED"];
 export const BIBLE_AUDIO_MAX_BYTES = 26_214_400;
 
 // The Sign in with Apple secrets of the test world (step 35). They are off in a fresh world: appleOn(world) sets them. The two
@@ -557,7 +557,8 @@ export type World = {
   // conversation, and it goes with its account.
   voiceSessions: Row[];
   // Reading plans (prompt 45): a person's journeys and ticks (export-data reads them, delete-account deletes them, both go
-  // with the account), and the private reading-plans bucket: the files by name, and every file read-plan asked for.
+  // with the account), and the private reading-plans bucket: the files by name (a guided prayer's in guided-prayers/, prompt 58), every
+  // file asked for, and how many of the next asks fail with a server's error.
   journeys: Row[];
   readingTicks: Row[];
   // Prompt 54: the plans a person saved for later (export-data reads them, delete-account deletes them, gone with the account).
@@ -611,6 +612,7 @@ export type World = {
   expoReceipts: Map<string, Row>;
   plans: Map<string, Uint8Array>;
   planDownloads: string[];
+  planFailures: number;
   // Listening (prompt 46): the private bible-audio bucket (the files by path, and every file read-bible-audio stored, as
   // storage-js sent it).
   bibleAudio: Map<string, Uint8Array>;
@@ -3745,6 +3747,7 @@ export function installWorld(): World {
     expoReceipts: new Map(),
     plans: new Map(),
     planDownloads: [],
+    planFailures: 0,
     bibleAudio: new Map(),
     bibleAudioUploads: [],
     elevenAgents: new Set(),
@@ -4014,6 +4017,10 @@ export function installWorld(): World {
         if (url.pathname.startsWith("/storage/v1/object/reading-plans/") && request.method === "GET") {
           const path = decodeURIComponent(url.pathname.slice("/storage/v1/object/reading-plans/".length));
           world.planDownloads.push(path);
+          if (world.planFailures > 0) {
+            world.planFailures -= 1;
+            return jsonResponse(500, { statusCode: "500", error: "internal", message: "Internal server error" });
+          }
           const stored = world.plans.get(path);
           return stored
             ? new Response(new Uint8Array(stored), { status: 200, headers: { "Content-Type": "application/json" } })
@@ -4169,6 +4176,11 @@ export function speechOn(world: World): void {
 // Listening to a plan's readings (prompt 46): the server's switch on.
 export function bibleAudioOn(): void {
   Deno.env.set("BIBLE_AUDIO_ENABLED", "true");
+}
+
+// The guided prayer of the day (prompt 58): the server's switch on.
+export function guidedPrayerOn(): void {
+  Deno.env.set("GUIDED_PRAYER_ENABLED", "true");
 }
 
 // The four translations (prompt 43b): the server's switch on.

@@ -7,7 +7,8 @@ import type { PlaybackRate } from "@/types";
 import { safeStorage } from "./safeStorage";
 
 // What the reading player shows (prompt 46): the day being listened to, the reading heard and where it is, as
-// services/readingPlayer.ts writes it. Only the speed is kept on the phone; the rest is the session's. No words: a reading's
+// services/readingPlayer.ts writes it. Or the guided prayer (prompt 58): then `prayer` names it, `position` is the moment heard, and
+// there is no plan and no day, so no plan's screen takes it for its own. Only the speed is kept on the phone; the rest is the session's. No words: a reading's
 // label ("Genesis 24") and a plan's name, as the checklist shows them.
 //
 //   idle         nothing is loaded
@@ -29,6 +30,8 @@ export type ReadingPlayerStatus =
   | "done";
 
 export type ReadingPlayerState = {
+  // The guided prayer that is loaded, by its passage's key ("PSA-46-10-10"), or null.
+  prayer: string | null;
   journeyId: string | null;
   day: number | null;
   planName: string;
@@ -50,6 +53,7 @@ export type ReadingPlayerState = {
 };
 
 export const READING_PLAYER_IDLE = {
+  prayer: null,
   journeyId: null,
   day: null,
   planName: "",

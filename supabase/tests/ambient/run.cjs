@@ -1,4 +1,5 @@
-// The step 27 checks: the ambient bed under a devotional and Profile's preview. They run the app's real player store, ambient
+// The step 27 checks: the ambient bed under a devotional and Profile's preview, and since prompt 58 under a guided prayer, whose voice is
+// another player (supabase/tests/reading-plans/listen.cjs proves what that one asks for). They run the app's real player store, ambient
 // player, recorder and audio session in Node, on the step 26 fakes of expo-audio's iOS and Android players (playback/world.cjs),
 // with a virtual clock, so a fade, a preview or a whole loop takes no real time. The last checks read the shipped files: the
 // sound map, the license table and each loop's MP4 header.
@@ -70,6 +71,9 @@ const OFF = { ambientSound: "off", ambientVolume: 0.5 };
 const RAIN = { ambientSound: "soft-rain", ambientVolume: 0.5 };
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 const last = (list) => list[list.length - 1];
+// What a guided prayer wants under its voice (services/readingPlayer.ts), and what it wants once it is over or left.
+const PRAYER_BED = { sound: "gentle-piano", volume: 1, on: true };
+const PRAYER_OVER = { sound: "off", volume: 0, on: false };
 
 function rig(options) {
   return W.world(options);
@@ -711,6 +715,114 @@ const view = (store) => {
       assert.equal(service.isPreviewing(), false);
       assert.equal(view(store).status, "paused");
       assert.equal(w.live().calls.play, 0);
+    });
+
+    // ============================================================ F2. its two owners, the devotional and the guided prayer
+    await test(`${tag}: a prayer's player keeps the audio session while the prayer is paused and is let go of with it; the devotional's never keeps it, and neither plays in the other's`, async () => {
+      const w = rig({ platform });
+      const store = await loaded(w);
+      await heard(w, store);
+      store.getState().pause();
+      await W.advance(1000);
+      const devotionals = w.ambient();
+      assert.equal(devotionals.options.keepAudioSessionActive, false);
+      const service = w.ambientService();
+      service.setAmbientBed("prayer", PRAYER_BED);
+      await W.advance(1500);
+      const prayers = w.ambient();
+      assert.equal(devotionals.released, true);
+      assert.equal(prayers.options.keepAudioSessionActive, true);
+      assert.deepEqual([prayers.source, prayers.sound], [W.SOUNDS["gentle-piano"], true]);
+      assert.ok(near(prayers.volume, gainOf(w, 1)));
+      service.setAmbientBed("prayer", { ...PRAYER_BED, on: false });
+      await W.advance(60_000);
+      assert.deepEqual([prayers.sound, prayers.volume, prayers.released], [false, 0, false], "silent, and still there");
+      service.setAmbientBed("prayer", PRAYER_BED);
+      await W.advance(1500);
+      assert.deepEqual([w.ambient() === prayers, prayers.sound], [true, true], "the same player goes on");
+      service.setAmbientBed("prayer", PRAYER_OVER);
+      await W.advance(1500);
+      assert.equal(prayers.released, true, "over: the session is handed back, though a devotional has a sound");
+      await heard(w, store);
+      assert.equal(w.ambient().options.keepAudioSessionActive, false);
+      assert.deepEqual([w.ambient().source, w.ambient().sound], [W.SOUNDS["soft-rain"], true]);
+    });
+
+    await test(`${tag}: nothing the devotional's store reports turns a prayer's bed off`, async () => {
+      const w = rig({ platform });
+      const store = await loaded(w);
+      const service = w.ambientService();
+      service.setAmbientBed("prayer", PRAYER_BED);
+      await W.advance(1500);
+      const player = w.ambient();
+      store.getState().setRate(1.2);
+      store.getState().seekTo(30_000);
+      store.getState().setAmbient("morning-birds");
+      store.getState().setAmbientVolume(0.4);
+      await W.advance(1500);
+      store.getState().load(W.track(2), RAIN);
+      await W.advance(1500);
+      assert.deepEqual([w.ambient() === player, player.sound, player.source], [true, true, W.SOUNDS["gentle-piano"]]);
+      assert.ok(near(player.volume, gainOf(w, 1)));
+    });
+
+    await test(`${tag}: a call that stops a prayer's bed pauses the prayer, and its end goes on with the prayer, never with the devotional loaded before`, async () => {
+      const w = rig({ platform });
+      const store = await loaded(w);
+      await heard(w, store);
+      store.getState().pause();
+      await W.advance(1000);
+      const service = w.ambientService();
+      const asked = [];
+      service.setAmbientRemoteHandler("prayer", (command) => {
+        asked.push(command);
+        service.setAmbientBed("prayer", { ...PRAYER_BED, on: command === "play" });
+      });
+      service.setAmbientBed("prayer", PRAYER_BED);
+      await W.advance(3000);
+      const plays = w.live().calls.play;
+      const player = w.ambient();
+      player.systemPause();
+      await W.advance(5000);
+      assert.deepEqual(asked, ["pause"]);
+      player.systemPlay();
+      await W.advance(3000);
+      assert.deepEqual(asked, ["pause", "play"]);
+      assert.deepEqual([player.sound, near(player.volume, gainOf(w, 1))], [true, true], "it came back with the voice");
+      assert.deepEqual([view(store).status, w.live().calls.play], ["paused", plays], "the devotional never moved");
+    });
+
+    await test(`${tag}: a start from outside goes to the owner heard last: after a prayer that is over, the devotional heard since`, async () => {
+      const w = rig({ platform });
+      const store = await loaded(w);
+      const service = w.ambientService();
+      const asked = [];
+      service.setAmbientRemoteHandler("prayer", (command) => void asked.push(command));
+      service.setAmbientBed("prayer", PRAYER_BED);
+      await W.advance(3000);
+      service.setAmbientBed("prayer", PRAYER_OVER);
+      await W.advance(1500);
+      await heard(w, store);
+      store.getState().pause();
+      await W.advance(3000);
+      w.ambient().systemPlay();
+      await W.advance(1500);
+      assert.equal(view(store).status, "playing");
+      assert.deepEqual(asked, []);
+    });
+
+    await test(`${tag}: a preview never plays over a prayer, and a prayer that starts ends it`, async () => {
+      const w = rig({ platform });
+      const service = w.ambientService();
+      service.previewAmbient("morning-birds", 1);
+      await W.advance(1000);
+      service.setAmbientBed("prayer", PRAYER_BED);
+      assert.equal(service.isPreviewing(), false);
+      await W.advance(2000);
+      assert.deepEqual([w.ambient().source, w.ambient().options.keepAudioSessionActive], [W.SOUNDS["gentle-piano"], true]);
+      service.previewAmbient("morning-birds", 1);
+      assert.equal(service.isPreviewing(), false);
+      assert.equal(w.ambient().source, W.SOUNDS["gentle-piano"]);
     });
   }
 

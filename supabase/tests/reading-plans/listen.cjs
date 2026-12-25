@@ -1,4 +1,5 @@
-// The prompt 46 checks: listening to a day's readings on the phone. They run the app's real TypeScript (the reading player, its
+// The prompt 46 checks: listening to a day's readings on the phone; and since prompt 58 the guided prayer of the day, which the same
+// player plays. They run the app's real TypeScript (the reading player, its
 // store, the pure queue rules, the lock screen, the audio session, the read-bible-audio gateway and the reading repository on
 // the phone's database) in Node, on the journal-data world: the real supabase-js client against a fake Supabase whose
 // read-bible-audio answers as the real function does (two parts of thirty seconds per reading; a part it does not have is
@@ -40,7 +41,7 @@ process.on("exit", () => {
 
 // What must never reach the development log: an account, a token, a plan, a journey, a date, an identifier or a place in
 // the Bible.
-const FORBIDDEN_IN_LOGS = ["user_a", "user_b", "tokA", "Genesis", "Matthew", "Psalm", "balanced-", "traditional-", "2026-", "2027-"];
+const FORBIDDEN_IN_LOGS = ["user_a", "user_b", "tokA", "Genesis", "Matthew", "Psalm", "PSA", "Made-up words", "balanced-", "traditional-", "2026-", "2027-"];
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 function assertQuiet(lines) {
   for (const line of lines) {
@@ -188,6 +189,8 @@ function makeAudio(durationOf) {
     add(source) {
       this.calls.push(`add ${source.uri}`);
       if (this.released) throw new Error("the playlist was released");
+      // A queue that never ends would take the machine's memory before a check could say so (prompt 58's first trial took 4 GB).
+      if (this.sources.length >= 100) throw new Error("the queue never ends");
       this.sources.push(source);
       if (this.ended) {
         const previous = this.currentIndex;
@@ -259,13 +262,33 @@ function makeAudio(durationOf) {
   };
 }
 
+// How long a silence of a guided prayer lasts: read from the header of the file the app wrote, as a player reads it.
+function silenceMs(bytes) {
+  const word = (at) => bytes.toString("latin1", at, at + 4);
+  assert.deepEqual([word(0), word(8), word(12), word(36)], ["RIFF", "WAVE", "fmt ", "data"], "a silence is a WAV file");
+  const format = [bytes.readUInt32LE(16), bytes.readUInt16LE(20), bytes.readUInt16LE(22), bytes.readUInt32LE(24), bytes.readUInt32LE(28)];
+  assert.deepEqual(format, [16, 1, 1, 24_000, 48_000], "plain samples, one channel, 24 kHz: the voice's own format");
+  assert.deepEqual([bytes.readUInt16LE(32), bytes.readUInt16LE(34)], [2, 16], "16 bits");
+  assert.deepEqual([bytes.readUInt32LE(4), bytes.readUInt32LE(40)], [bytes.length - 8, bytes.length - 44], "the lengths it names are its own");
+  return (bytes.length - 44) / 48;
+}
+
 // ------------------------------------------------------------------ the rig: the fakes one check's world runs on
+const PRAYER_FOLDER = "file:///cache/prayer/";
+// The twenty painted scenes in their square crop (a bundled picture is a number).
+const SCENE_SQUARES = Array.from({ length: 20 }, (_, index) => 100 + index);
 function makeRig() {
   const { fs: files, script: fsScript, calls: fsCalls } = P.makePlaybackFs();
   const durations = new Map();
-  const audio = makeAudio((uri) => durations.get(uri) ?? W.READING_PART_MS);
+  const audio = makeAudio((uri) => {
+    if (uri.startsWith(PRAYER_FOLDER) && !durations.has(uri)) {
+      durations.set(uri, uri.includes("/quiet-") ? silenceMs(files.files.get(uri).bytes) : W.PRAYER_PART_MS);
+    }
+    return durations.get(uri) ?? W.READING_PART_MS;
+  });
   const player = { pauses: 0, stops: 0, status: "paused", listeners: new Set() };
-  const bed = { ambientStops: 0, previewStops: 0, previewing: false, listeners: new Set() };
+  // `calls` is what was asked of the sound under the voice, by its owner; `remote` what each owner does with a start or a stop from outside.
+  const bed = { calls: [], remote: {}, ambientStops: 0, previewStops: 0, previewing: false, listeners: new Set() };
   const sample = { stops: 0, playing: false, listeners: new Set() };
   const subscribe = (set) => (fn) => {
     set.add(fn);
@@ -275,7 +298,7 @@ function makeRig() {
     "expo-audio": audio.module,
     "expo-file-system": { File: files.File, Directory: files.Directory, Paths: files.Paths },
     "expo-asset": { Asset: { fromModule: () => ({ localUri: null, downloadAsync: async () => undefined }) } },
-    "@/constants/images": { images: {}, playerScenes: [], playerSceneSquares: [], readingLockScreenPicture: HERO_SQUARE },
+    "@/constants/images": { images: {}, playerScenes: [], playerSceneSquares: SCENE_SQUARES, readingLockScreenPicture: HERO_SQUARE },
     "@/store/playerStore": {
       __esModule: true,
       usePlayerStore: {
@@ -293,6 +316,8 @@ function makeRig() {
       stopAmbient: () => void (bed.ambientStops += 1),
       stopPreview: () => void (bed.previewStops += 1),
       isPreviewing: () => bed.previewing,
+      setAmbientBed: (owner, next) => void bed.calls.push({ owner, ...next }),
+      setAmbientRemoteHandler: (owner, handler) => void (bed.remote[owner] = handler),
       subscribePreview: subscribe(bed.listeners),
     },
     "@/services/samplePlayer": {
@@ -997,6 +1022,374 @@ async function playerChecks() {
   });
 }
 
+// ================================================================== the guided prayer of the day (prompt 58)
+// The words are made up here. A spoken part is ten seconds, as the fake server says, and a silence is as long as the file the app wrote.
+const PLACE = { book: "PSA", chapter: 46, first: 10, last: 10 };
+const KEY = "PSA-46-10-10";
+const [OLD, NEW] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+const say = (part) => ({ kind: "words", part, text: `Made-up words ${part}.` });
+const quiet = (ms) => ({ kind: "quiet", ms });
+const MOMENTS = [
+  say(1), quiet(1_000), { kind: "verse", part: 2 }, quiet(1_500), say(3), quiet(20_000),
+  say(4), quiet(20_000), say(5), quiet(30_000), say(6), quiet(2_000),
+];
+const CLOSING = 10;
+const prayerOf = (version = OLD) => ({ prayer: PLACE, date: "2026-12-24", reference: "Psalm 46:10", version, moments: MOMENTS });
+const putPrayer = (w, version = OLD) => void (w.server.state.guidedPrayers = { [KEY]: { version, moments: MOMENTS } });
+const partName = (part, version = OLD) => (part === 2 ? `BSB-${KEY}.wav` : `${KEY}-${version}-${part}.wav`);
+const inPrayerFolder = (uri) => uri.slice(PRAYER_FOLDER.length);
+const keptOfPrayer = (w) => [...w.rig.files.files.keys()].filter((uri) => uri.startsWith(PRAYER_FOLDER)).map(inPrayerFolder).sort();
+const toCome = (w) => live(w).sources.slice(live(w).currentIndex).map((source) => inPrayerFolder(source.uri));
+const events = (w) => w.analyticsCalls.map(([name]) => name);
+const chooseSound = (w, ambientSound, ambientVolume) => {
+  chooseTranslation(w, "BSB");
+  const prefs = w.use("@/store/profilePrefsStore").useProfilePrefsStore;
+  prefs.getState().saveSnapshot("user_a", { ...prefs.getState().byUser.user_a.server, ambientSound, ambientVolume });
+};
+// Whether the sound was asked for under the prayer, each change once.
+const bedTurns = (w) => w.rig.bed.calls.filter((call) => call.owner === "prayer").map((call) => call.on).filter((on, index, all) => on !== all[index - 1]);
+
+// The prayer started, its opening playing and the whole of it queued.
+async function prayed(w, version = OLD) {
+  await svc(w).startPrayer(prayerOf(version));
+  await playing(w);
+  await until(() => live(w).sources.length === MOMENTS.length, "the whole prayer queued");
+}
+const heardAt = (w, position, what) => until(() => state(w).position === position && state(w).status === "playing", what);
+
+async function prayerChecks() {
+  await test("prayer: every moment is heard in its order by itself, each silence its whole length, and the whole is queued while the opening plays; two events that say nothing, no tick, and no plan's screen takes it for its own", async (w) => {
+    putPrayer(w);
+    const began = [];
+    store(w).subscribe(({ position, status }) => {
+      const now = status === "playing" ? position : status;
+      if (began.at(-1)?.now !== now) began.push({ now, at: W.clock.now });
+    });
+    await prayed(w);
+    assert.equal(state(w).position, 0, "still the opening");
+    const { prayer, journeyId, day, planName, label } = state(w);
+    assert.deepEqual([prayer, journeyId, day, planName, label], [KEY, null, null, "", ""]);
+    assert.deepEqual(events(w), ["guided_prayer_started"]);
+    await W.advance(160_000);
+    const order = began.slice(began.findIndex(({ now }) => now === 0));
+    assert.deepEqual(order.map(({ now }) => now), [...MOMENTS.keys(), "done"]);
+    MOMENTS.forEach((moment, index) => {
+      const lasted = order[index + 1].at - order[index].at;
+      const whole = moment.kind === "quiet" ? moment.ms : W.PRAYER_PART_MS;
+      assert.ok(Math.abs(lasted - whole) <= 250, `moment ${index} lasted ${lasted} ms, not ${whole}`);
+    });
+    assert.deepEqual(w.analyticsCalls, [["guided_prayer_started", {}], ["guided_prayer_finished", {}]]);
+    assert.equal(live(w).playing, false);
+  });
+
+  await test("prayer: each part is asked for by its passage, the version of the words and its number, once; ours are kept by the words they say, the verse by its translation, and a silence once, all zeros", async (w) => {
+    putPrayer(w);
+    chooseTranslation(w, "KJV");
+    await prayed(w);
+    assert.deepEqual(calls(w), [1, 2, 3, 4, 5, 6].map((part) => ({ guidedPrayer: PLACE, version: OLD, part, translation: "KJV" })));
+    const silences = [1_000, 1_500, 2_000, 20_000, 30_000].map((ms) => `quiet-${ms}.wav`);
+    const parts = [1, 3, 4, 5, 6].map((part) => partName(part));
+    assert.deepEqual(keptOfPrayer(w), [`KJV-${KEY}.wav`, ...parts, ...silences].sort());
+    for (const name of silences) {
+      const { bytes } = w.rig.files.files.get(PRAYER_FOLDER + name);
+      assert.ok(bytes.subarray(44).equals(Buffer.alloc(bytes.length - 44)), `${name} holds a sound`);
+    }
+    assert.ok(w.rig.fsCalls.downloads.every((one) => one.to.startsWith(PRAYER_FOLDER) && one.to.endsWith(".part")), "downloaded whole, then moved");
+  });
+
+  await test("prayer: next goes to the next moment the screen shows, out of a silence too, and stops at the closing; previous returns to the last words spoken; what follows is queued again in order and nothing is asked twice", async (w) => {
+    putPrayer(w);
+    await prayed(w);
+    svc(w).previousInPrayer();
+    await W.settle(4);
+    assert.equal(state(w).position, 0, "nothing before the opening");
+    for (const [position, what] of [[2, "the verse"], [4, "the first invitation"], [5, "its silence"]]) {
+      svc(w).nextInPrayer();
+      await heardAt(w, position, what);
+    }
+    await W.advance(3_000);
+    svc(w).nextInPrayer();
+    await heardAt(w, 6, "out of the silence");
+    svc(w).previousInPrayer();
+    await heardAt(w, 4, "back over the silence to the first invitation");
+    const rest = [partName(3), "quiet-20000.wav", partName(4), "quiet-20000.wav", partName(5), "quiet-30000.wav", partName(6), "quiet-2000.wav"];
+    await until(() => JSON.stringify(toCome(w)) === JSON.stringify(rest), "the rest queued again in order");
+    assert.equal(calls(w).length, 6, "nothing asked for again");
+    await W.advance(W.PRAYER_PART_MS + 500);
+    assert.equal(state(w).position, 5, "and it goes on by itself");
+    svc(w).previousInPrayer();
+    await heardAt(w, 4, "from a silence, the words before it");
+    for (const position of [5, 6, 7, 8, 9, CLOSING]) {
+      svc(w).nextInPrayer();
+      await heardAt(w, position, `moment ${position}`);
+    }
+    svc(w).nextInPrayer();
+    await W.settle(10);
+    assert.equal(state(w).position, CLOSING, "nothing after the closing");
+    await W.advance(13_000);
+    assert.equal(state(w).status, "done");
+  });
+
+  await test("prayer: a pause in a silence keeps its place, the person's and the system's, and a start from the lock screen goes on", async (w) => {
+    putPrayer(w);
+    await prayed(w);
+    for (const position of [2, 4, 5]) {
+      svc(w).nextInPrayer();
+      await heardAt(w, position, "on to the silence");
+    }
+    await W.advance(5_000);
+    const { positionMs } = state(w);
+    assert.ok(positionMs >= 4_500, "five seconds of it heard");
+    svc(w).pauseReadings();
+    await W.advance(60_000);
+    assert.deepEqual([state(w).status, state(w).position, state(w).positionMs], ["paused", 5, positionMs]);
+    svc(w).playReadings();
+    await playing(w);
+    live(w).pause();
+    await W.settle(4);
+    assert.equal(state(w).status, "paused", "a call's stop is followed");
+    live(w).play();
+    await W.settle(4);
+    assert.equal(state(w).status, "playing", "and its end");
+    await W.advance(20_000 - positionMs - 500);
+    assert.equal(state(w).position, 5, "the silence is as long as it was");
+    await W.advance(1_000);
+    assert.equal(state(w).position, 6);
+  });
+
+  await test("prayer: one voice at a time: it quiets the others as it starts, and ends a day's readings; a devotional, a preview or a sample pauses it; the day's readings take the player from it", async (w) => {
+    putPrayer(w);
+    const { day } = await started(w);
+    const readings = live(w);
+    const quieted = [w.rig.player.pauses, w.rig.bed.ambientStops, w.rig.bed.previewStops, w.scholarAudio.stops, w.rig.sample.stops];
+    await prayed(w);
+    assert.equal(readings.released, true, "the readings are over");
+    const now = [w.rig.player.pauses, w.rig.bed.ambientStops, w.rig.bed.previewStops, w.scholarAudio.stops, w.rig.sample.stops];
+    assert.deepEqual(now, quieted.map((times) => times + 1), "a devotional, the bed, a preview, Scholar's Listen and a sample");
+    for (const start of ["devotionalPlays", "previewStarts", "sampleStarts"]) {
+      w.rig[start]();
+      await until(() => state(w).status === "paused", `paused by ${start}`);
+      assert.equal(live(w).playing, false);
+      Object.assign(w.rig, { player: Object.assign(w.rig.player, { status: "paused" }) });
+      w.rig.bed.previewing = false;
+      w.rig.sample.playing = false;
+      svc(w).playReadings();
+      await playing(w);
+    }
+    assert.deepEqual(kept(w).length, 3, "the day's parts stay on the phone");
+    const prayer = live(w);
+    await svc(w).startReadings(day);
+    await playing(w);
+    assert.equal(prayer.released, true);
+    assert.deepEqual([state(w).prayer, state(w).day, state(w).label], [null, DAY_N, "Genesis 48"]);
+    assert.ok(keptOfPrayer(w).length > 0, "and the prayer's stay");
+  });
+
+  await test("prayer: always at 1x, whatever speed the readings were given before or while it plays; the readings keep theirs", async (w) => {
+    putPrayer(w);
+    svc(w).setReadingRate(1.2);
+    await prayed(w);
+    assert.equal(live(w).playbackRate, 1);
+    svc(w).setReadingRate(0.8);
+    assert.equal(live(w).playbackRate, 1);
+    svc(w).pauseReadings();
+    svc(w).playReadings();
+    await playing(w);
+    assert.equal(live(w).playbackRate, 1);
+    await started(w);
+    assert.equal(live(w).playbackRate, 0.8);
+  });
+
+  await test("prayer: a second listen asks about each part and downloads nothing; offline the whole of it plays from the phone with no request, and the queue ends at its twelve moments", async (w) => {
+    putPrayer(w);
+    await prayed(w);
+    svc(w).stopReadings();
+    await prayed(w);
+    assert.equal(calls(w).length, 12, "the server's word on every part again");
+    assert.equal(w.rig.fsCalls.downloads.length, 6, "and no part downloaded twice");
+    svc(w).stopReadings();
+    setOnline(w, false);
+    await prayed(w);
+    await W.advance(5_000);
+    assert.equal(live(w).sources.length, MOMENTS.length, "twelve, never the same file again");
+    await W.advance(155_000);
+    assert.equal(state(w).status, "done");
+    assert.equal(live(w).sources.length, MOMENTS.length);
+    assert.equal(calls(w).length, 12, "offline nothing is asked");
+    assert.deepEqual(events(w).slice(-2), ["guided_prayer_started", "guided_prayer_finished"]);
+  });
+
+  await test("prayer: offline with nothing on the phone it says so at once; with a part missing it plays up to there, says so, and goes on from there once online", async (w) => {
+    putPrayer(w);
+    setOnline(w, false);
+    await svc(w).startPrayer(prayerOf());
+    await until(() => state(w).status === "offline", "offline at once");
+    assert.deepEqual(w.analyticsCalls, []);
+    setOnline(w, true);
+    svc(w).retryReadings();
+    await playing(w);
+    await until(() => live(w).sources.length === MOMENTS.length, "the whole prayer queued");
+    svc(w).stopReadings();
+    w.rig.files.files.delete(PRAYER_FOLDER + partName(4));
+    setOnline(w, false);
+    await svc(w).startPrayer(prayerOf());
+    await playing(w);
+    await W.advance(53_000);
+    await until(() => state(w).status === "offline", "offline at the missing part");
+    assert.equal(state(w).position, 5, "after the silence before it");
+    setOnline(w, true);
+    svc(w).retryReadings();
+    await heardAt(w, 6, "the missing part, once online");
+    await until(() => live(w).sources.length === MOMENTS.length, "and the rest behind it");
+  });
+
+  await test("prayer: corrected, taken away or switched off since: the server's word on the first part ends it before a sound, and the phone lets go of the words and the parts; the new words play", async (w) => {
+    putPrayer(w);
+    const service = w.use("@/services/guidedPrayer");
+    await service.lookForPrayer(PLACE);
+    await prayed(w);
+    svc(w).stopReadings();
+    const goneBefore = async (change, version, what) => {
+      change();
+      await svc(w).startPrayer(prayerOf(version));
+      await until(() => state(w).status === "unavailable", what);
+      assert.equal(live(w).sources.length, 0, `${what}: not a word of it is played from the phone`);
+      assert.equal(service.knownPrayer(PLACE), null, `${what}: the words are let go of`);
+      assert.deepEqual(keptOfPrayer(w), [], `${what}: and the parts`);
+    };
+    await goneBefore(() => putPrayer(w, NEW), OLD, "corrected");
+    await service.lookForPrayer(PLACE);
+    assert.equal(service.knownPrayer(PLACE).version, NEW, "asked anew");
+    await prayed(w, NEW);
+    assert.ok(keptOfPrayer(w).includes(partName(1, NEW)));
+    svc(w).stopReadings();
+    await goneBefore(() => void (w.server.state.guidedPrayers = {}), NEW, "taken away");
+    putPrayer(w, NEW);
+    await prayed(w, NEW);
+    svc(w).stopReadings();
+    await goneBefore(() => void (w.server.state.guidedPrayerOff = true), NEW, "switched off");
+    assert.equal(events(w).length, 3, "one for each listen that was heard");
+  });
+
+  await test("prayer: a part that is late: the voice waits while the sound under it goes on, then goes on by itself; one that cannot be had is said only when it is due, and asked for again", async (w) => {
+    putPrayer(w);
+    chooseSound(w, "gentle-piano", 0.7);
+    // The fourth part takes a minute: its place comes after fifty-two seconds and a half.
+    w.rig.fsScript.downloads.push({}, {}, {}, { ms: 60_000 });
+    await svc(w).startPrayer(prayerOf());
+    await playing(w);
+    await W.advance(53_000);
+    assert.deepEqual([state(w).status, state(w).position], ["loading", 5], "waiting after the first silence");
+    assert.deepEqual(bedTurns(w), [false, true], "the sound goes on");
+    await W.advance(8_000);
+    await heardAt(w, 6, "it goes on by itself");
+    assert.deepEqual(bedTurns(w), [false, true]);
+    svc(w).stopReadings();
+    w.rig.files.files.clear();
+    w.server.state.forceResponse = ({ body }) => (body?.part === 4 ? W.fnError(500, "INTERNAL") : undefined);
+    await svc(w).startPrayer(prayerOf());
+    await playing(w);
+    await W.advance(50_000);
+    assert.equal(state(w).status, "playing", "nothing is said while there is something to hear");
+    await W.advance(3_000);
+    await until(() => state(w).status === "failed", "said when it is due");
+    assert.deepEqual(bedTurns(w).at(-1), false, "and the sound goes");
+    w.server.state.forceResponse = null;
+    svc(w).retryReadings();
+    await heardAt(w, 6, "asked for again");
+  });
+
+  await test("prayer: the sound under it is the person's own, from the first word heard through every silence and the verse; it goes while paused, at the end and when the prayer is left; none under a day's readings", async (w) => {
+    putPrayer(w);
+    chooseSound(w, "gentle-piano", 0.7);
+    await svc(w).startPrayer(prayerOf());
+    assert.deepEqual(bedTurns(w), [false], "not before the voice");
+    await playing(w);
+    await until(() => live(w).sources.length === MOMENTS.length, "queued");
+    assert.deepEqual(w.rig.bed.calls.at(-1), { owner: "prayer", sound: "gentle-piano", volume: 0.7, on: true });
+    await W.advance(80_000);
+    assert.deepEqual(bedTurns(w), [false, true], "through the verse and the silences");
+    w.rig.bed.remote.prayer("pause");
+    assert.equal(state(w).status, "paused", "a stop that reached the sound is the prayer's");
+    assert.deepEqual(w.rig.bed.calls.at(-1), { owner: "prayer", sound: "gentle-piano", volume: 0.7, on: false }, "off, and still its own");
+    w.rig.bed.remote.prayer("play");
+    await playing(w);
+    assert.deepEqual(bedTurns(w), [false, true, false, true], "and so is a start");
+    await W.advance(80_000);
+    assert.equal(state(w).status, "done");
+    const gone = { owner: "prayer", sound: "off", volume: 0, on: false };
+    assert.deepEqual(w.rig.bed.calls.at(-1), gone, "let go of at the end");
+    await prayed(w);
+    svc(w).stopReadings();
+    assert.deepEqual(w.rig.bed.calls.at(-1), gone, "and when the prayer is left");
+    const before = w.rig.bed.calls.length;
+    await started(w);
+    await W.advance(20_000);
+    assert.ok(w.rig.bed.calls.slice(before).every((call) => !call.on && call.sound === "off"), "nothing plays under Scripture");
+  });
+
+  const pictures = [];
+  await test("prayer: the lock screen says the guided prayer and its reference on the date's scene, from its first word to its last, never the date or a word of it; it comes back after a devotional and goes when the prayer is left", async (w) => {
+    putPrayer(w);
+    await prayed(w);
+    const scene = SCENE_SQUARES[w.use("@/utils/verseOfDay").dayOfYear("2026-12-24") % SCENE_SQUARES.length];
+    const card = { title: "Guided prayer", artist: "GraceHush • Psalm 46:10", artworkUrl: `file:///assets/${scene}.jpg` };
+    await until(() => live(w).lockScreen.updates.length === 1, "the picture added");
+    assert.deepEqual(live(w).lockScreen.metadata, card);
+    assert.deepEqual(pictures, [scene]);
+    await W.advance(120_000);
+    assert.equal(live(w).lockScreen.updates.length, 1, "one card, whatever is heard");
+    const lock = w.use("@/services/lockScreen");
+    w.rig.devotionalPlays();
+    const devotional = { setActiveForLockScreen() {}, updateLockScreenMetadata() {}, clearLockScreenControls() {} };
+    lock.activateLockScreen(devotional, { title: "Hope for Your Sister", subtitle: "GraceHush", scenes: [] });
+    w.rig.player.status = "paused";
+    svc(w).playReadings();
+    await playing(w);
+    assert.equal(lock.ownsLockScreen(live(w)), true, "the prayer's again");
+    assert.deepEqual([live(w).lockScreen.metadata.title, live(w).lockScreen.metadata.artist], [card.title, card.artist]);
+    const old = live(w);
+    svc(w).stopReadings();
+    assert.deepEqual([old.lockScreen.cleared, old.released, live(w)], [1, true, null]);
+  }, {
+    fakes: {
+      "expo-asset": {
+        Asset: {
+          fromModule: (module) => {
+            pictures.push(module);
+            return { localUri: `file:///assets/${module}.jpg`, downloadAsync: async () => undefined };
+          },
+        },
+      },
+    },
+  });
+
+  await test("prayer: left before its closing was heard to the end it was started and never finished; heard to the end twice in one listen it was finished once", async (w) => {
+    putPrayer(w);
+    await prayed(w);
+    for (const position of [2, 4, 5, 6, 7, 8, 9, CLOSING]) {
+      svc(w).nextInPrayer();
+      await heardAt(w, position, `moment ${position}`);
+    }
+    await W.advance(W.PRAYER_PART_MS - 1_000);
+    svc(w).stopReadings();
+    await W.advance(5_000);
+    assert.deepEqual(events(w), ["guided_prayer_started"]);
+    await prayed(w);
+    await W.advance(80_000);
+    assert.deepEqual(events(w), ["guided_prayer_started", "guided_prayer_started"]);
+    await until(async () => { await W.advance(1_000); return state(w).position === CLOSING + 1; }, "the last breath");
+    svc(w).previousInPrayer();
+    await heardAt(w, CLOSING, "the closing once more");
+    // Back before it, so that it is queued anew and heard to its end again.
+    svc(w).previousInPrayer();
+    await heardAt(w, CLOSING - 2, "the last invitation");
+    await W.advance(55_000);
+    assert.equal(state(w).status, "done");
+    assert.deepEqual(events(w), ["guided_prayer_started", "guided_prayer_started", "guided_prayer_finished"]);
+  });
+}
+
 // ================================================================== the shipped files
 async function sourceChecks() {
   await ftest("source: the hero, Today's card and the plan's today card offer the listen disc while today has a reading left, the day's screen draws the player card and the ticks line, the recorder, the talk and sign-out quiet or clear the readings, the player logs nothing, the function is in config.toml, the bucket's migration and its self-test check exist, and the event is in the policy", async () => {
@@ -1064,6 +1457,7 @@ async function sourceChecks() {
 (async () => {
   await pureChecks();
   await playerChecks();
+  await prayerChecks();
   await sourceChecks();
   finished = true;
   const total = passed + failures.length;

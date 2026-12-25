@@ -80,3 +80,8 @@ example
 # supabase/functions/_shared/bible/build_text.ts from the Bible service's public downloads and uploaded by the owner to the
 # private bible-text bucket of each Supabase project. The text is public domain, but the repository does not need 24 MB of it.
 /bible-text/
+
+# The guided prayers of the day (prompt 58), one small file a passage, and what each reader said of them (review.json, never a name). They are
+# written on this machine and uploaded by the owner to the private reading-plans bucket (guided-prayers/). They stay out of the public
+# repository because a prayer is not for anyone to hear before a pastor and a counsellor have read it.
+/guided-prayers/
