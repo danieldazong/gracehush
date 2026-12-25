@@ -10,10 +10,7 @@ The second of the three prompts of release 1.7, after 55 (friends), in the Bible
 
 It needs one migration, new actions in the function `friends`, a new version of `export-data`, app code, and one small evaluation with the real screening (step 3). No dependency, no native change, no new build, no new switch: it is behind prompt 55's `FRIENDS_ENABLED`.
 
-Status: drafted 2026-12-21; reviewed 2026-12-23 against the app of that day and the reviewed prompt 55, on which it stands. It waits on:
-- prompt 55, built and walked through;
-- the owner's yes to the evaluation (about $0.07 of Gemini) and to the migration, then their part A below;
-- the walk-through.
+Status: built 2026-12-25, on the owner's yes to the migration and to the evaluation, which passed on its first run; its entry in `docs/build-log.md` says what was decided on the way and holds the words for the Terms and the policy. Drafted 2026-12-21, reviewed 2026-12-23. Part A is done and the walk-through B0 to B6 passed on development on 2026-12-25 (the entry after it in the log). The owner approved the words the same day. Its part B is in prompt 57.
 
 It goes to production with 55 and 57 (57, part B).
 
