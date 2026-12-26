@@ -7,10 +7,7 @@ The last of the nine prompts from the Bible.com comparison (51 to 59), at the en
 - the number only goes up, and nothing ever says what was missed;
 - a milestone is one kind line in the same quiet row: no badge, no push, nothing to close and nobody to compare with.
 
-Status: drafted 2026-12-21; reviewed 2026-12-23 against the app as prompts 43b and 51 and the text repairs left it. It is built last, after 58, and needs 54 (the phone's queue), 52 (local version 12), 57 (export version 13) and 58 (the end of a guided prayer). It waits on:
-- the owner's yes to the migration (step 1), before it is written;
-- the owner's look at the row on the iPhone (B3 of the walk-through);
-- the owner's yes to the copy (step 5) and to the privacy policy's words (step 6), before the 1.8 build.
+Status: built 2026-12-25, on the owner's yes to the migration, and on development since 2026-12-26: part A done and the walk-through B0 to B4 all passed. The owner approved the copy (step 5) and the privacy policy's words (step 6) the same day. Its two entries in `docs/build-log.md` say what was decided on the way and where it differs from this text. Drafted 2026-12-21; reviewed 2026-12-23 against the app as prompts 43b and 51 and the text repairs left it. It waits on production with release 1.8, on the owner's own words: the migration first, then `export-data` and `delete-account` from the release's commit, the site and the build.
 
 No switch, key, route or dependency is added, and no new development build is needed. The review tried steps 2 and 3 in a scratch copy of the app's real code, on the repository's own fakes, and step 4 over the fifteen real plan files.
 
