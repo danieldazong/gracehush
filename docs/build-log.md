@@ -4846,3 +4846,25 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
 - The other two yeses: the 14 small corrections in the Terms, the policy and the support page (the entry above), and the words of the older screens (the Bible tab, the plans, listening, groups with sharing and finding one). The heavy sheet's two lines in the groups still wait for the readers.
 - Checks: the two new ones failed first; then 1,577 and 52 Deno tests, the Deno check, lint and format, lint and typecheck, the Node suites that read the list (the short plans, the guided prayers, the verse of the day) and the parity check, every one passing. One timing check of Scholar's live voice failed beside the other parts and passed with its whole file alone; run by itself it fails on the untouched code too, because a cold start is slower than its limit. 26 planted faults (each of the ten gone, narrowed or widened, and all of them in the group a friend's card hides), every one caught.
 - Not live anywhere yet: the nine of prompt 54 and these ten reach development with the release's rehearsal and production with the release.
+
+**Two versions after 1.0.0, not one (2026-12-26, the owner's yes).**
+
+- What happened: the owner asked what a large company would approve, now that the readers' pages wait for two trained readers. The agent advised two versions in place of one, and the owner said yes. First the Bible: the Bible tab with its plans, listening, translations, verse of the day, highlights, search and count, and prayers of their own. Then reading groups, Friends and the guided prayer.
+- Why: nobody sees another person's words in the first, so it needs no reader but for one short answer about the list of prayers. The second holds the words for someone who may be in danger, and waits for the pastor and the licensed counselor. The price is a second review by Apple and a second upload of the website.
+- A reader's yes is their own: it comes in a message from the pastor or the licensed counselor, with their role, and clicks made on somebody else's account do not count.
+- What changed: the owner's checklist (29 steps for the first version, 11 for the second); the script for the website's words, which now makes the three corrections alone for the first version and ends in the same text whether it runs once or in two steps; the lawyer's page (one reading for both); the drafts for the App Store, whose first note tells Apple openly what is switched off. No code of the app changed.
+- Left, in order: the answers of the page's first stage; then its second stage.
+
+**The readers' question of prompt 42, answered: no (2026-12-26).**
+
+- What happened: the owner asked the pastor whether the list of prayers should also show the help line beside a prayer that needed care (Decision 10), and passed on the answer: no. It stays as it was built, with the help line on the prayer's reflection, one tap away. No code changed.
+- The first version waits for no other answer of the readers. The counselor is asked the same question with the second version's pages.
+
+**The lead's two answers: the short plans and the King James Version (2026-12-26).**
+
+- What happened: the lead asked for the agent's recommendation on both questions and agreed to it; the owner passed his answer on. (1) The 34 short plans are approved with one change: "Hearing God" (`short-20`) is called "Listening to God". Someone who hears voices may choose that plan, and the new name promises less; its days 2, 3 and 5 point to Scripture, away from a stranger's voice. (2) The King James Version is offered now, while GraceHush is sold in the United States only; before it is sold in the United Kingdom, Cambridge University Press's permission there is settled.
+- What changed: the plan's name in the app's words, its cover ("Listening / to God"), the server's list (which the account export reads) and the plan's file, built again by its script, where nothing but the title changed. The id stays `short-20`, so a plan that somebody follows, saved or shared is the same plan. The rules no longer wait for the lead on the King James Version, and the place that names where GraceHush is sold names its permission.
+- Found on the way: the plans' build tool, kept outside the repository, read two lists of the code in an older form and stopped, as it should. Both are read again: 68 ranges kept out of heavy moments, 66 books.
+- How it was checked: the plan suites failed on the old name first and pass with the new one; 42 Node suites (1,807 checks), 344 Deno tests with check, lint and format, lint, typecheck and the bundle for both platforms; the audio check of every plan's readings in the four translations; and the cover drawn at its two sizes.
+- Not live: the file reaches development with the release's rehearsal and production with the release. Until then an older file does no harm, because nothing shows or compares its title.
+- Left for the first version: the lawyer, the translations' look and listening, the listening document and ten short reflections. The second version waits for the pastor and the licensed counselor.
