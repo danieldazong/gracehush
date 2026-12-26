@@ -53,7 +53,7 @@ export const PLAN_CATALOG: readonly PlanInfo[] = [
   { kind: "short", id: "short-17", title: "New to faith", totalDays: 10 },
   { kind: "short", id: "short-18", title: "Who Jesus is", totalDays: 7 },
   { kind: "short", id: "short-19", title: "Learning to pray", totalDays: 7 },
-  { kind: "short", id: "short-20", title: "Hearing God", totalDays: 5 },
+  { kind: "short", id: "short-20", title: "Listening to God", totalDays: 5 },
   { kind: "short", id: "short-21", title: "The Holy Spirit", totalDays: 7 },
   { kind: "short", id: "short-22", title: "John", totalDays: 21 },
   { kind: "short", id: "short-23", title: "Philippians", totalDays: 4 },

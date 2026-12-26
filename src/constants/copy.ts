@@ -1621,7 +1621,7 @@ export const copy = {
         "short-17": { title: "New to faith", body: "Your first ten days with Jesus.", cover: { word: "New to\nfaith" } },
         "short-18": { title: "Who Jesus is", body: "Seven days to meet Him.", cover: { above: "Who", word: "Jesus is" } },
         "short-19": { title: "Learning to pray", body: "Seven days to start talking with God.", cover: { above: "Learning to", word: "Pray" } },
-        "short-20": { title: "Hearing God", body: "Five quiet days to listen.", cover: { word: "Hearing\nGod" } },
+        "short-20": { title: "Listening to God", body: "Five quiet days to listen.", cover: { word: "Listening\nto God" } },
         "short-21": { title: "The Holy Spirit", body: "Seven days with the Helper Jesus promised.", cover: { above: "The Holy", word: "Spirit" } },
         "short-22": { title: "John", body: "The life of Jesus, a chapter a day.", cover: { above: "The Gospel of", word: "John" } },
         "short-23": { title: "Philippians", body: "Paul’s glad letter from prison, to friends he hopes to see again.", cover: { above: "The letter to the", word: "Philippians" } },

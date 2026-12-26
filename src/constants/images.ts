@@ -393,7 +393,7 @@ export const shortPlanPictures: Record<ShortPlanId, PlanPicture> = {
   "short-17": painting(readingPace1Year, readingBannerPace1Year), // New to faith: the tree by the water
   "short-18": painting(readingOrderChronological, readingBannerChronological), // Who Jesus is: the road
   "short-19": scene(1), // Learning to pray
-  "short-20": scene(8), // Hearing God
+  "short-20": scene(8), // Listening to God
   "short-21": painting(readingPace6Months, readingBannerPace6Months), // The Holy Spirit: the sun over the hills
   "short-22": books, // John
   "short-23": books, // Philippians
