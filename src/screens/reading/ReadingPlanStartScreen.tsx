@@ -57,7 +57,7 @@ function stepsOf(withGroups: boolean): readonly StepKind[] {
 // its start (four steps either way). The steps are fixed when the wizard opens, so a switch's answer arriving meanwhile never
 // moves a step under the person.
 export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenProps<"ReadingPlanStart">) {
-  const { loading, journeys, today, setLead } = useReadingPlans();
+  const { loading, journeys, today, setLead, canStartWhole } = useReadingPlans();
   const groupsOpen = useGroupsOpen();
   const [steps] = useState(() => stepsOf(groupsOpen));
   const stepCount = steps.length;
@@ -67,6 +67,9 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   const [arrangement, setArrangement] = useState<PlanArrangement | null>(null);
   const [start, setStart] = useState<Start>("today");
   const [notice, setNotice] = useState<string | null>(null);
+  // With three plans through the whole Bible running the wizard says so from its first step, never only after its last (2026-12-26).
+  const [limitClosed, setLimitClosed] = useState(false);
+  const shownNotice = notice ?? (loading || canStartWhole || limitClosed ? null : copy.reading.notice.limit);
   const [starting, setStarting] = useState(false);
   const [reminderDenied, setReminderDenied] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
@@ -334,7 +337,15 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
       </View>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View className="screen__content gap-5 pt-5">
-          {notice !== null ? <NoticeBanner message={notice} onDismiss={() => setNotice(null)} /> : null}
+          {shownNotice !== null ? (
+            <NoticeBanner
+              message={shownNotice}
+              onDismiss={() => {
+                setNotice(null);
+                setLimitClosed(true);
+              }}
+            />
+          ) : null}
           {body}
         </View>
       </ScrollView>

@@ -17,44 +17,32 @@ type PlanDayRowProps = {
   day: PlanDay;
   // Every reading of the day is marked as read.
   read?: boolean;
-  // Opens the day. Without it (a plan not started yet) the row only says what the day holds.
-  onOpen?: () => void;
+  onOpen: () => void;
 };
 
-// One day of a short plan (prompt 54): "Day 3", its title and its passages by their places in the Bible. On the plan's own page it
-// opens the day, with a check once the day is read; on the page before the plan starts it is there to be read.
+// One day of a short plan (prompt 54): "Day 3", its title and its passages by their places in the Bible, which opens the day, before the
+// plan starts too (2026-12-26: a card that did nothing was taken for a button that failed). On the plan's own page a day read has a check.
 export function PlanDayRow({ day, read = false, onOpen }: PlanDayRowProps) {
   const label = words.day(day.day);
   const title = dayTitle(day);
   const passages = dayPassages(day);
-  const spoken = words.a11y.day(label, title, passages, read);
-  const row = (
-    <View className="card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5">
-      <View className="flex-1 gap-0.5">
-        <Text className="text-label-md text-mauve">{label}</Text>
-        <Text className="text-label-lg text-ink">{title}</Text>
-        <Text className="text-body-sm text-mauve">{passages}</Text>
-      </View>
-      {read ? <Icon name={icons.read} size={20} color={colors.plum} /> : null}
-      {onOpen !== undefined ? <Icon name={icons.chevron} size={18} color={colors.mauve} /> : null}
-    </View>
-  );
-  if (onOpen === undefined) {
-    return (
-      <View accessible accessibilityLabel={spoken}>
-        {row}
-      </View>
-    );
-  }
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={spoken}
+      accessibilityLabel={words.a11y.day(label, title, passages, read)}
       accessibilityHint={copy.reading.a11y.dayHint}
       onPress={onOpen}
       style={({ pressed }) => pressed && styles.pressed}
     >
-      {row}
+      <View className="card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5">
+        <View className="flex-1 gap-0.5">
+          <Text className="text-label-md text-mauve">{label}</Text>
+          <Text className="text-label-lg text-ink">{title}</Text>
+          <Text className="text-body-sm text-mauve">{passages}</Text>
+        </View>
+        {read ? <Icon name={icons.read} size={20} color={colors.plum} /> : null}
+        <Icon name={icons.chevron} size={18} color={colors.mauve} />
+      </View>
     </Pressable>
   );
 }

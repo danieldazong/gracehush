@@ -44,7 +44,7 @@ type ReadingPlayerCardProps = {
 export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardProps) {
   const state = useReadingPlayerStore();
   const [dragMs, setDragMs] = useState<number | null>(null);
-  const isThisDay = state.journeyId === day.journeyId && state.day === day.day;
+  const isThisDay = state.planId === day.planId && state.journeyId === day.journeyId && state.day === day.day;
   const status = isThisDay ? state.status : "idle";
   // The reading heard, said when it changes (Android reads the label's own live region).
   useAnnounce(status === "playing" || status === "paused" ? state.label : null);

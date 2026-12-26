@@ -207,6 +207,37 @@ Deno.test(
 );
 
 Deno.test(
+  "create and join: the three plans at a time are those through the whole Bible; short plans running take nobody's place, and three whole-Bible ones refuse as before",
+  flow(async (world) => {
+    for (const plan_id of ["short-01", "short-02", "short-07", "short-30"]) {
+      seedJourney(world, ME, { plan_id, starts_on: TODAY });
+    }
+    const made = await send(world, createNew({ planId: "traditional-order" }));
+    assertEquals(made.status, 200);
+    const open = seedGroup(world, OTHER, { plan_id: "balanced-1-year" });
+    const joined = await send(world, { action: "join", code: open.invite_code, displayName: "Dana R.", today: TODAY });
+    assertEquals(joined.status, 200);
+    assertEquals(world.journeys.filter((row) => row.user_id === ME && (row.group_id ?? null) !== null).length, 2);
+    // A third one through the whole Bible: no more of those, made or joined, whatever short ones run; and it is said before the
+    // kindness check, which asks a model.
+    seedJourney(world, ME, { plan_id: "chronological-6-month" });
+    const asked = world.kindnessCalls.length;
+    const refusedMake = await send(world, createNew({ planId: "balanced-4-year" }));
+    assertEquals([refusedMake.status, await failure(refusedMake)], [409, "PLAN_LIMIT"]);
+    const fourth = seedGroup(world, OTHER, { plan_id: "balanced-4-year" });
+    const refusedJoin = await send(world, {
+      action: "join",
+      code: fourth.invite_code,
+      displayName: "Dana R.",
+      today: TODAY,
+    });
+    assertEquals([refusedJoin.status, await failure(refusedJoin)], [409, "PLAN_LIMIT"]);
+    assertEquals(world.kindnessCalls.length, asked);
+    for (const line of world.logs) assert(!/short-0|short-3/.test(line), "the log names no plan");
+  }),
+);
+
+Deno.test(
   "create, a plan the person follows: one already read with a group, or one that is not theirs, makes nothing",
   flow(async (world) => {
     const elsewhere = seedGroup(world, OTHER);

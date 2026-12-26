@@ -52,7 +52,7 @@ type Door = "member" | "sent" | "notTaking" | "anyone" | "request" | "invitation
 // takes the code. The preview first (the group's name, its plan and its member count, nothing more), then what joining shares,
 // the name the person will appear as (Decision 6), the group rules and "Join the group" (the AI permission first, Decision 10).
 // A person already in the group lands in it. The server says why a join cannot be done (a code no longer valid, a full group,
-// the person's own plan from another year or in another group, three plans running), and the line shows here.
+// the person's own plan from another year or in another group, three plans through the whole Bible running), and the line shows here.
 // Prompt 50, while groups anyone can find are open: "Find a group" under the code's button, a preview that adds "Led by
 // {name}" and the description, and a found group's page (`groupId`, from Find): to a member "Open the group"; else "Join the
 // group" (anyone can join) or "Ask to join" (request to join), each the AI permission first, or the line that says a request

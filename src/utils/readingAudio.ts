@@ -11,7 +11,8 @@ export type ReadingToPlay = { position: number; label: string; read: boolean };
 
 // A day to listen to, as the Bible home's hero or a day's screen hands it over.
 export type DayToPlay = {
-  journeyId: string;
+  // Null while the plan is not started: its days are read and heard first (2026-12-26), and nothing is ticked.
+  journeyId: string | null;
   planId: string;
   // "Traditional order · 1 year": the lock screen's second line.
   // What the lock screen says of the plan: its name, or a short plan's day alone (planOnLockScreen).

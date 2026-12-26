@@ -55,7 +55,8 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const memberCap = (visibility: string): number =>
   visibility === "discoverable" ? GROUP_LIMITS.discoverableMembers : GROUP_LIMITS.members;
 
-// How many plans a person may follow at once (prompt 45); create_reading_group and join_reading_group hold the same number.
+// How many plans through the whole Bible a person may follow at once (prompt 45; a short plan never counts since 2026-12-26);
+// create_reading_group and join_reading_group hold the same number.
 export const PLANS_AT_ONCE = 3;
 
 // What a name and a post may hold, in characters (the migration's checks count the same way).

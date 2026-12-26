@@ -422,7 +422,7 @@ async function changeChecks() {
     assert.equal(rest(w, "reading_progress", "DELETE").length, 0, "no delete of a tick: the journey's own takes them");
   });
 
-  await test("rules: the server's two rules are checked on the phone first, with the notice the Bible tab shows and nothing sent: the same plan twice, and a fourth plan; a finished plan does not count", async (w) => {
+  await test("rules: the server's two rules are checked on the phone first, with the notice the Bible tab shows and nothing sent: the same plan twice, and a fourth plan through the whole Bible; a finished plan does not count, and neither does a short one", async (w) => {
     const r = repo(w);
     const copy = copyOf(w);
     await w.startEngine();
@@ -438,6 +438,19 @@ async function changeChecks() {
     await drained(w);
     assert.equal(rest(w, "reading_journeys", "POST").length, 3, "only the three starts were sent");
     assert.equal(w.server.state.readingJourneys.length, 3);
+    // Short plans start beside the three, as many as the person wants, here and on the server, and never one twice at once
+    // (2026-12-26); they open no place for a fourth of the others.
+    for (const short of ["short-02", "short-07", "short-30", "short-34"]) {
+      later();
+      assert.equal((await r.startReadingJourney(short, DAY(2026, 10, 25))).ok, true, short);
+    }
+    assert.deepEqual(await r.startReadingJourney("short-07", DAY(2026, 10, 25)), { ok: false, code: "INVALID", message: copy.reading.notice.duplicate });
+    assert.deepEqual(await r.startReadingJourney("balanced-2-year", DAY(2026, 1, 1)), fourth);
+    await drained(w);
+    assert.equal(w.server.state.readingJourneys.length, 7, "the server took the four short ones");
+    assert.equal(notices(w).getState().readingRefused, null);
+    for (const kept of (await r.readJourneys()).filter((one) => one.planId.startsWith("short-"))) await r.stopReadingJourney(kept.id);
+    await drained(w);
     // The first plan is finished (here and on the server): a fourth may start.
     const finishedAt = new Date(W.clock.now).toISOString();
     await readingDb(w).setJourneyFinished(a.data.id, finishedAt);
@@ -635,7 +648,7 @@ async function hookChecks() {
     assert.deepEqual(hooks.heroStateOf(s.lead), { kind: "reading", day: 298, title: "Genesis 48" });
     assert.deepEqual([s.lead.daysComplete, s.lead.percent, s.lead.todayComplete, s.lead.finished], [0, 0, false, false]);
     assert.deepEqual([s.lead.daysRead, s.lead.daysDue], [0, 298], "nothing read of the 298 days that have come round since 1 January, today included");
-    assert.equal(s.canStart, true);
+    assert.equal(s.canStartWhole, true);
     assert.deepEqual(s.today, DAY(2026, 10, 25));
     assert.equal(planCalls(w).length, 1, "the file once");
     assert.equal(readingStore(w).getState().leadJourneyId, j.id, "the newest plan leads when none was opened");
@@ -651,16 +664,27 @@ async function hookChecks() {
     const { data: k } = await r.startReadingJourney("balanced-6-month", DAY(2026, 7, 1));
     await until(() => h.result.current.journeys.length === 2 && h.result.current.journeys.every((v) => v.fileStatus === "ready"), "two plans with files");
     assert.equal(h.result.current.lead.journey.id, j.id);
-    assert.equal(h.result.current.canStart, true);
+    assert.equal(h.result.current.canStartWhole, true);
     h.result.current.setLead(k.id);
     await until(() => h.result.current.lead?.journey.id === k.id, "the opened plan leads");
     assert.deepEqual(hooks.heroStateOf(h.result.current.lead), { kind: "reading", day: 117, title: "Genesis 17 · Matthew 5" });
     assert.equal(planCalls(w).length, 2);
-    // Three unfinished plans: no more may start.
+    // A short plan takes none of the three places (2026-12-26); three unfinished plans through the whole Bible leave none.
     later();
-    await r.startReadingJourney("chronological-2-year", DAY(2026, 1, 1));
-    await until(() => h.result.current.journeys.length === 3, "three plans");
-    assert.equal(h.result.current.canStart, false);
+    const { data: short } = await r.startReadingJourney("short-02", DAY(2026, 10, 25));
+    await until(() => h.result.current.journeys.length === 3, "a short plan beside them");
+    assert.equal(h.result.current.canStartWhole, true);
+    // A plan just started is named before this list holds it: the lead is not handed back to an older one meanwhile.
+    later();
+    const { data: third } = await r.startReadingJourney("chronological-2-year", DAY(2026, 1, 1));
+    h.result.current.setLead(third.id);
+    await until(() => h.result.current.journeys.length === 4, "four plans");
+    await W.settle(6);
+    assert.equal(h.result.current.canStartWhole, false);
+    assert.equal(readingStore(w).getState().leadJourneyId, third.id, "the plan started last leads");
+    // And a plan that leaves the phone gives the lead up, to the newest that runs.
+    await r.stopReadingJourney(third.id);
+    await until(() => readingStore(w).getState().leadJourneyId === short.id, "the newest running plan leads");
     h.unmount();
     assert.equal(h.renders() > 3, true);
   });
@@ -1006,7 +1030,7 @@ async function shortChecks() {
       ["reading_day_completed", {}],
       ["reading_plan_finished", { arrangement: "short", span: "days" }],
     ]);
-    assert.deepEqual(hooks.nextJourneys(lead(), h.result.current), { again: true, another: true });
+    assert.deepEqual(hooks.nextJourneys(lead(), h.result.current), { again: true });
     last.unmount();
     h.unmount();
   });
@@ -1333,7 +1357,7 @@ async function shortChecks() {
 
   await ntest("source: Find a plan and a plan's page before it starts: on the root stack and tracked by name alone, their chips silent, no haptic, no search field, no count of people, and one way to open any plan", async () => {
     const types = read("src/navigation/types.ts");
-    has(types, "  ReadingPlanFind: { saved?: true } | undefined;", "Find");
+    has(types, "  ReadingPlanFind: { saved?: true; group?: PlanGroup } | undefined;", "Find");
     has(types, "  ReadingPlanPreview: { planId: string };", "a plan's page");
     const root = read("src/navigation/RootNavigator.tsx");
     for (const name of ["ReadingPlanFind", "ReadingPlanPreview"]) has(root, `name="${name}" component={${name}Screen}`, "on the root stack");
@@ -1355,12 +1379,16 @@ async function shortChecks() {
     has(find, "onSeeAll={() => choose(group)}", "its “See all” is its chip");
     has(find, "{cards(filter === \"saved\" ? saved : inGroup(filter), half)}", "two covers to a row");
     has(find, "scrollRef.current?.scrollTo({ y: 0, animated: false });", "what is chosen starts at its top");
-    has(find, "copy.reading.numbers.dayOf(running.today.day, plan.totalDays)", "a running plan says its day");
+    const hooks = read("src/hooks/useReadingPlans.ts");
+    for (const text of [find, preview]) has(text, "planCardLine(", "a plan's card says one thing wherever it is");
+    has(hooks, "copy.reading.numbers.dayOf(running.today.day, plan.totalDays)", "a running plan says its day");
     assert.ok(!shelf.includes("absolute"), "nothing over a cover: a saved plan's bookmark is in the line under it (2026-12-23; covers.cjs)");
     has(read("src/components/reading/ReadingHeroCard.tsx"), '.map((part) => part.replace(/\\.$/, ""))', "one full stop between what a screen reader hears");
     has(find, "useOpenPlan(", "Find opens a plan the one way");
-    has(preview, "startReadingJourney(plan.id, todayCalendar())", "it begins today");
-    has(preview, 'track("reading_plan_started", { ...planEventProps(plan), start: "today" })', "the event says it was a short one, and today");
+    // Its page and its days begin it the one way (2026-12-26; preview.cjs presses both).
+    for (const text of [preview, read("src/screens/reading/ReadingDayScreen.tsx")]) has(text, "useStartShortPlan(", "the one way a short plan starts");
+    has(hooks, "startReadingJourney(plan.id, todayCalendar())", "it begins today");
+    has(hooks, 'track("reading_plan_started", { ...planEventProps(plan), start: "today" })', "the event says it was a short one, and today");
     assert.ok(!preview.includes("ReadingGroup"), "never with a group");
     has(read("src/screens/reading/ReadingDayScreen.tsx"), "planName: planOnLockScreen(shown.plan, day),", "a listen from the day itself says the day of the plan too");
     const events = read("src/services/analyticsPolicy.ts");
@@ -1746,7 +1774,7 @@ async function sourceChecks() {
     has(types, "  BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;", "the chapter screen");
     has(types, "  ReadingPlanStart: { planId?: string } | undefined;", "the wizard (a plan's id since prompt 49)");
     has(types, "  ReadingPlan: { journeyId: string };", "the plan screen");
-    has(types, "  ReadingDay: { journeyId: string; day: number };", "the day screen");
+    has(types, "  ReadingDay: { journeyId: string; day: number } | { planId: string; day: number; journeyId?: string };", "the day screen, of a plan not started too (2026-12-26)");
     const root = read("src/navigation/RootNavigator.tsx");
     for (const name of ["BibleChapter", "ReadingPlanStart", "ReadingPlan", "ReadingDay"]) has(root, `name="${name}"`, "on the root stack");
     has(read("src/screens/journal/ReflectionScreen.tsx"), 'navigation.navigate("BibleChapter", { reference })', "a passage opens its chapter");
@@ -1756,7 +1784,7 @@ async function sourceChecks() {
       "the reading card between the deck and the capture bar",
     );
     has(read("src/components/GracehushTabBar.tsx"), 'const TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Bible", "Scholar"];', "no dock on the Bible tab");
-    has(read("src/screens/reading/ReadingDayScreen.tsx"), 'navigation.navigate("NewEntry", { mode: "write", origin: "today", title: shown.title, returnTo: "back" })', "a note about the reading is a New Entry that comes back here");
+    has(read("src/screens/reading/ReadingDayScreen.tsx"), 'navigation.navigate("NewEntry", { mode, origin: "today", title: shown.title, returnTo: "back" })', "a note about the reading, and since 2026-12-26 a spoken prayer, is a New Entry that comes back here (preview.cjs presses both)");
   });
 
   await ntest("source: the reminder service imports no expo-notifications and no analytics and logs only a step name in development; the new screens and components hold no raw color, call no fetch, and the pictures live in images.ts", async () => {
@@ -1898,7 +1926,8 @@ async function sourceChecks() {
   await ntest("source: the copy says only what the app does, in a caring voice: the notices, the reminder's title, the honest pace lines, and never a word of pressure", async () => {
     const copy = N.world().use("@/constants/copy").copy;
     assert.equal(copy.reading.notice.duplicate, "You’re already following this plan.");
-    assert.equal(copy.reading.notice.limit, "You can follow up to three plans at a time.");
+    assert.equal(copy.reading.notice.limit, "You can follow up to three plans through the whole Bible at a time. To start another, stop one first.");
+    assert.equal(copy.groups.join.planLimit, "You can follow up to three plans through the whole Bible at a time. To join, stop one first.");
     assert.equal(copy.notifications.readingReminder.title, "Today’s reading");
     assert.equal(copy.reading.wizard.pace["1_year"].title, "Bible in 1 year");
     assert.equal(copy.reading.wizard.remind, "Remind me each day");

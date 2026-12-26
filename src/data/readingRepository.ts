@@ -1,7 +1,7 @@
 import { randomUUID } from "expo-crypto";
 
 import { readPlan } from "@/api/journalApi";
-import { READING_PLAN_FILE_MAX_AGE_MS, READING_PLAN_REFRESH_MS, READING_PLANS_MAX_OPEN } from "@/constants/app";
+import { READING_PLAN_FILE_MAX_AGE_MS, READING_PLAN_REFRESH_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { calendarPlanById, planById } from "@/constants/readingPlans";
 import { getDeviceTimezone } from "@/data/mappers";
@@ -14,7 +14,7 @@ import { subscribe as subscribeSync, syncNow } from "@/services/syncEngine";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type { PlanBookmark, ReadingJourney, ReadingTick, ReadPlanResponse, RepoResult } from "@/types";
 import { dayOn, isoDate } from "@/utils/planCalendar";
-import { completedDays } from "@/utils/planProgress";
+import { completedDays, roomForWholeBible } from "@/utils/planProgress";
 import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 
 // The reading plans (prompt 45). The phone's copy is what every screen shows (db/readingDb.ts), and every change is made there
@@ -22,7 +22,7 @@ import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 // stopped offline as well as online, and nothing waits for the AI permission, because none of it goes to an AI. The server's
 // rows are read at most once a minute and laid under the phone's unsent changes. A plan's file comes from read-plan once and is
 // kept; it is asked for again when the kept copy is a week old and the phone is online. The server keeps the rules (at most three
-// unfinished plans, never the same plan twice), and the same rules are checked here first, so the usual case never reaches a
+// unfinished plans through the whole Bible, never the same plan twice), and the same rules are checked here first, so the usual case never reaches a
 // refusal; the engine tells the person when the server refuses anyway (store/noticeStore.ts). The plans saved for later (prompt
 // 54) go the same way: on the phone first, one waiting change per plan. On the mock data source nothing
 // is sent or asked: the phone's copy alone, with no plan file unless one is kept.
@@ -285,11 +285,12 @@ async function load(planId: string): Promise<RepoResult<ReadPlanResponse>> {
 // so it works offline. The server's two rules are checked here first (INVALID, with the notice the Bible tab would show). A plan
 // that was saved for later is taken off the saved ones: it runs now (prompt 54, Decision 11).
 export async function startReadingJourney(planId: string, startsOn: CalendarDay): Promise<RepoResult<ReadingJourney>> {
-  if (planById(planId) === null) return failure("NOT_FOUND", copy.reading.state.unavailablePlan);
+  const plan = planById(planId);
+  if (plan === null) return failure("NOT_FOUND", copy.reading.state.unavailablePlan);
   try {
     const open = (await readingDb.listJourneys()).filter((journey) => journey.finishedAt === null);
     if (open.some((journey) => journey.planId === planId)) return failure("INVALID", copy.reading.notice.duplicate);
-    if (open.length >= READING_PLANS_MAX_OPEN) return failure("INVALID", copy.reading.notice.limit);
+    if (plan.kind === "calendar" && !roomForWholeBible(open)) return failure("INVALID", copy.reading.notice.limit);
     const journey: ReadingJourney = {
       id: randomUUID(),
       planId,

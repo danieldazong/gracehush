@@ -6,6 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
 import { SelectionBar } from "@/components/bible/SelectionBar";
 import { Icon } from "@/components/Icon";
+import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
@@ -14,9 +15,10 @@ import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
-import { useReadingDay, type ReadingView } from "@/hooks/useReadingPlans";
+import { useReadingDay, type ReadingView, useStartShortPlan } from "@/hooks/useReadingPlans";
 import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackScreenProps } from "@/navigation/types";
+import { hearAsJourney } from "@/services/readingPlayer";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayLong } from "@/utils/format";
 import { planOnLockScreen, planReadLine } from "@/utils/planName";
@@ -27,6 +29,7 @@ const icons = {
   unread: { android: "radio_button_unchecked", ios: "circle" },
   read: { android: "check_circle", ios: "checkmark.circle.fill" },
   check: { android: "check", ios: "checkmark" },
+  speak: { android: "mic", ios: "mic.fill" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 const BOTTOM_AIR = 36;
 
@@ -36,10 +39,18 @@ const BOTTOM_AIR = 36;
 // 52). "Mark as complete" ticks every reading; a finished plan's days are read only. Opening a day of a running plan makes it the
 // plan opened last (a finished plan's never does, prompt 49). Nothing here is sent anywhere but the ticks, which say a day and a
 // position, never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard to
-// its end is ticked as a tap would tick it.
+// its end is ticked as a tap would tick it. Every day ends in the person's own prayer: "Speak your prayer" opens an entry with the
+// microphone, and "Write about this reading" one to write.
+//
+// Since 2026-12-26 a day opens before its plan starts too, by the plan alone: all of it is there but the ticks, and "Start this plan"
+// stands where "Mark as complete" will. Once the plan runs, started here or on another phone, the page goes on as that journey's day,
+// and a listen with it.
 export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"ReadingDay">) {
-  const { journeyId, day } = route.params;
-  const state = useReadingDay(journeyId, day);
+  const { params } = route;
+  const { day } = params;
+  const journeyId = params.journeyId ?? null;
+  const planId = "planId" in params ? params.planId : null;
+  const state = useReadingDay(journeyId, day, planId);
   const setLead = useReadingStore((state) => state.setLead);
   const insets = useSafeAreaInsets();
   // The finger is on the player's scrubber: the list holds still until it lifts.
@@ -51,15 +62,23 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   }, [state.status, navigation]);
 
   const view = state.status === "ready" ? state.view : null;
-  // A running plan's day opened makes the plan the lead; a finished plan's never does (prompt 49, Decision 5).
-  const running = view !== null && !view.finished;
+  const startedAs = state.status === "ready" ? state.startedAs : null;
   useEffect(() => {
-    if (running) setLead(journeyId);
+    if (planId === null || startedAs === null) return;
+    navigation.setParams({ journeyId: startedAs });
+    hearAsJourney(planId, startedAs);
+  }, [planId, startedAs, navigation]);
+  const toStart = view !== null && view.journey === null && view.plan.kind === "short" ? view.plan : null;
+  const { start, starting, notice, closeNotice } = useStartShortPlan(toStart);
+  // A running plan's day opened makes the plan the lead; a finished plan's never does (prompt 49, Decision 5).
+  const running = view !== null && view.journey !== null && !view.finished;
+  useEffect(() => {
+    if (running && journeyId !== null) setLead(journeyId);
   }, [running, journeyId, setLead]);
   // A minute with the day's words makes a day with the Bible (prompt 59), for the person who reads and forgets to tick.
   useBibleMinute(view !== null && view.readings.some((reading) => reading.passage.status === "ready"));
   const scrollRef = useRef<ScrollViewInstance>(null);
-  const selection = useVerseSelection(view === null ? "" : `${view.translation}/${journeyId}/${day}`, scrollRef);
+  const selection = useVerseSelection(view === null ? "" : `${view.translation}/${view.plan.id}/${day}`, scrollRef);
   const total = view?.plan.totalDays ?? null;
   // The days read of those that have come round (2026-12-18), shown with the bar once a day is read.
   const readLine = view === null ? null : planReadLine(view);
@@ -86,12 +105,15 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
     );
   } else {
     const { view: shown, setRead, completeDay, retryPassage } = state;
+    // An entry of the person's own, spoken or written, with the day's title in its name; saving it comes back here.
+    const ownWords = (mode: "speak" | "write") =>
+      navigation.navigate("NewEntry", { mode, origin: "today", title: shown.title, returnTo: "back" });
     // The day's date, and the era of a chronological plan. A short plan's day has neither (prompt 54).
     const eyebrow = [shown.date === null ? null : formatCalendarDayLong(shown.date), shown.planDay.era]
       .filter((part): part is string => part !== null)
       .join(" · ");
     const dayToPlay = {
-      journeyId,
+      journeyId: shown.journey?.id ?? null,
       planId: shown.plan.id,
       planName: planOnLockScreen(shown.plan, day),
       day,
@@ -123,6 +145,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               key={reading.position}
               reading={reading}
               selection={selection}
+              ticks={shown.journey !== null}
               readOnly={shown.finished}
               onToggle={() => setRead(reading.position, !reading.read)}
               onWholeChapter={() =>
@@ -132,7 +155,17 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
             />
           ))}
           <View className="mt-10 gap-4">
-            {shown.complete ? (
+            {shown.journey === null ? (
+              <View className="gap-3">
+                {notice !== null ? <NoticeBanner message={notice} onDismiss={closeNotice} /> : null}
+                <PrimaryButton
+                  label={words.find.start}
+                  accessibilityHint={words.find.a11y.startHint}
+                  loading={starting}
+                  onPress={start}
+                />
+              </View>
+            ) : shown.complete ? (
               <View
                 accessible
                 accessibilityLabel={words.day.complete}
@@ -147,12 +180,11 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
                 <Text className="text-center text-body-sm text-mauve">{words.listen.ticks}</Text>
               </View>
             ) : null}
+            <PrimaryButton label={words.day.speakPrayer} iconLeft={icons.speak} tone="ghost" onPress={() => ownWords("speak")} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={words.day.writeAbout}
-              onPress={() =>
-                navigation.navigate("NewEntry", { mode: "write", origin: "today", title: shown.title, returnTo: "back" })
-              }
+              onPress={() => ownWords("write")}
               style={({ pressed }) => pressed && styles.pressed}
             >
               <View className="min-h-11 items-center justify-center">
@@ -203,6 +235,8 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
 type ReadingProps = {
   reading: ReadingView;
   selection: VerseSelection;
+  // Whether the reading has a tick: not while its plan has not started.
+  ticks: boolean;
   readOnly: boolean;
   onToggle: () => void;
   onWholeChapter: () => void;
@@ -210,25 +244,27 @@ type ReadingProps = {
 };
 
 // One reading of the day: its label as a heading with the tick beside it, then its passage.
-function Reading({ reading, selection, readOnly, onToggle, onWholeChapter, onRetry }: ReadingProps) {
+function Reading({ reading, selection, ticks, readOnly, onToggle, onWholeChapter, onRetry }: ReadingProps) {
   const { label, verses, book, chapter } = reading.reading;
   const { passage } = reading;
   const marks = useChapterMarks(book, chapter);
   return (
     <View className="mt-6">
-      <View className="flex-row items-center gap-2">
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: reading.read, disabled: readOnly }}
-          accessibilityLabel={words.a11y.tick(label, reading.read)}
-          disabled={readOnly}
-          onPress={onToggle}
-          style={({ pressed }) => pressed && styles.pressed}
-        >
-          <View className="-ml-2 size-11 items-center justify-center">
-            <Icon name={reading.read ? icons.read : icons.unread} size={26} color={reading.read ? colors.plum : colors.mauve} />
-          </View>
-        </Pressable>
+      <View className="min-h-11 flex-row items-center gap-2">
+        {ticks ? (
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: reading.read, disabled: readOnly }}
+            accessibilityLabel={words.a11y.tick(label, reading.read)}
+            disabled={readOnly}
+            onPress={onToggle}
+            style={({ pressed }) => pressed && styles.pressed}
+          >
+            <View className="-ml-2 size-11 items-center justify-center">
+              <Icon name={reading.read ? icons.read : icons.unread} size={26} color={reading.read ? colors.plum : colors.mauve} />
+            </View>
+          </Pressable>
+        ) : null}
         <Text accessibilityRole="header" className="shrink text-section text-plum-deep">
           {label}
         </Text>

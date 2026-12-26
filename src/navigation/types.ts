@@ -2,6 +2,7 @@ import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import type { CompositeScreenProps, NavigatorScreenParams } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 
+import type { PlanGroup } from "@/constants/readingPlans";
 import type { EntryOrigin, ReflectionTab } from "@/types";
 
 // The four tabs, in the bar's order (the owner's, 2026-12-17): Today, Bible, Scholar, Prayers. Profile is on the root stack, opened
@@ -32,10 +33,12 @@ export type RootStackParamList = {
   // 49, "Begin the next journey") opens the wizard on its last step with that plan chosen, when it is known and does not run.
   ReadingPlanStart: { planId?: string } | undefined;
   ReadingPlan: { journeyId: string };
-  ReadingDay: { journeyId: string; day: number };
-  // Prompt 54: Find a plan, with every plan by group (`saved` opens it on the plans saved for later), and a short plan's page
-  // before it starts, by its catalog id. useOpenPlan() (hooks/useReadingPlans.ts) opens the right screen for any plan.
-  ReadingPlanFind: { saved?: true } | undefined;
+  // A day opens before its plan starts too (2026-12-26): then the plan names it, and once the plan is started from there `journeyId`
+  // joins it, so the page turns into the journey's day where it is.
+  ReadingDay: { journeyId: string; day: number } | { planId: string; day: number; journeyId?: string };
+  // Prompt 54: Find a plan, with every plan by group (`saved` opens it on the plans saved for later, `group` on one shelf's), and a
+  // short plan's page before it starts, by its catalog id. useOpenPlan() (hooks/useReadingPlans.ts) opens the right screen for any plan.
+  ReadingPlanFind: { saved?: true; group?: PlanGroup } | undefined;
   ReadingPlanPreview: { planId: string };
   // Reading groups (prompt 47). Create: on a plan being started in the wizard ("Read together": its plan and start), or on a plan
   // the person already follows ("Read this plan with others": its journey). Join: from an invitation link (its code) or from

@@ -834,7 +834,11 @@ function makeServer() {
       if (!allowed) {
         return pgError(403, "42501", 'new row violates row-level security policy for table "reading_journeys"');
       }
-      if (open.length >= state.readingOpenLimit) return pgError(400, "23514", "reading_journeys_open_limit");
+      // Three at a time through the whole Bible; a short plan never counts (20261226190000_short_plans_not_counted.sql).
+      const whole = (planId) => !planId.startsWith("short-");
+      if (whole(row.plan_id) && open.filter((kept) => whole(kept.plan_id)).length >= state.readingOpenLimit) {
+        return pgError(400, "23514", "reading_journeys_open_limit");
+      }
       state.readingJourneys.push({
         id: row.id,
         user_id: sub,
@@ -1895,13 +1899,14 @@ function makeLiveWorld({
   // stand-in counts what recorder.ts, talkAudio.ts and account.ts ask of it, and keeps each day a card asks it to start
   // (useReadingPlans' listenToDay; supabase/tests/reading-plans/listen.cjs runs the
   // real player with readingPlayer: "real" and fakes of its own).
-  const readingAudio = { pauses: 0, stops: 0, clears: 0, starts: [] };
+  const readingAudio = { pauses: 0, stops: 0, clears: 0, starts: [], handovers: [] };
   if (readingPlayer === "fake") {
     fakes["@/services/readingPlayer"] = {
       __esModule: true,
       startReadings: async (input) => void readingAudio.starts.push(input),
       pauseReadings: () => void (readingAudio.pauses += 1),
       stopReadings: () => void (readingAudio.stops += 1),
+      hearAsJourney: (planId, journeyId) => void readingAudio.handovers.push([planId, journeyId]),
       clearReadingAudio: async () => void (readingAudio.clears += 1),
     };
   }

@@ -299,23 +299,22 @@ async function planChecks() {
   });
 
   await test(
-    "the finish card: “Share with friends” stands last, after the ways on, the three-plans line or the group's; without a way to share there is none",
+    "the finish card: “Share with friends” stands last, after the ways on or the group's; without a way to share there is none; “Choose another plan” is there whatever runs",
     async (w) => {
       friendsOfAda(w);
       const { FinishCard } = w.use("@/components/reading/FinishCard");
       const { planById } = w.use("@/constants/readingPlans");
       const view = { plan: planById("short-13"), name: "Work and calling", journey: { groupId: null, startsOn: "2026-06-01" }, finishedOn: null };
       let shared = 0;
-      const draw = (props) => openScreen(w, FinishCard, { view, variant: "plan", again: true, another: true, onAgain: () => undefined, onAnother: () => undefined, ...props }).draw();
+      const draw = (props) => openScreen(w, FinishCard, { view, variant: "plan", again: true, onAgain: () => undefined, onAnother: () => undefined, ...props }).draw();
       const said = (nodes) => nodes.filter((node) => ["Pressable", "HeroPill"].includes(node.type)).map((node) => node.props.accessibilityLabel ?? node.props.label);
       const all = draw({ onShare: () => (shared += 1) });
       assert.deepEqual(said(all), ["Read it again", "Choose another plan", "Share with friends"]);
       only(all, "Share with friends").props.onPress();
       assert.equal(shared, 1);
       assert.deepEqual(said(draw({})), ["Read it again", "Choose another plan"]);
-      const full = draw({ again: false, another: false, onShare: () => undefined });
-      assert.deepEqual(said(full), ["Share with friends"]);
-      assert.ok(textOf(full).includes(words(w).reading.home.threePlans));
+      const full = draw({ again: false, onShare: () => undefined });
+      assert.deepEqual(said(full), ["Choose another plan", "Share with friends"]);
       w.use("@/store/groupStore").useGroupStore.getState().setStatus(true, W.clock.now, false);
       const group = draw({ view: { ...view, journey: { ...view.journey, groupId: "g" } }, onOpenGroup: () => undefined, onShare: () => undefined });
       assert.deepEqual(said(group), [words(w).reading.finish.openGroup, "Share with friends"]);

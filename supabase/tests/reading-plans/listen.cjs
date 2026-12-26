@@ -962,6 +962,52 @@ async function playerChecks() {
     assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]]);
   });
 
+  await test("a plan not started (2026-12-26): its day plays to its end, and nothing is ticked, kept or completed; it is a day with the Bible; the same day of another plan is another listen", async (w) => {
+    await svc(w).startReadings(dayOf(null));
+    await playing(w);
+    assert.deepEqual([state(w).planId, state(w).journeyId, state(w).day], [PLAN, null, DAY_N]);
+    await W.advance(120_000);
+    await until(() => state(w).status === "done", "done");
+    await madeOne(w, "heard to its end");
+    assert.deepEqual(await repo(w).readJourneys(), []);
+    assert.equal(await repo(w).countPendingReadingChanges(), 1, "the day with the Bible alone waits to be sent");
+    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]]);
+    await svc(w).startReadings(dayOf(null));
+    await playing(w);
+    await W.advance(5_000);
+    await svc(w).startReadings(dayOf(null, { planId: "traditional-order", planName: "Traditional order · 1 year" }));
+    assert.deepEqual([state(w).planId, state(w).positionMs, state(w).status], ["traditional-order", 0, "loading"], "from its own beginning");
+  }, IN_2027);
+
+  await test("a plan started while its day is heard (2026-12-26): the listen goes on without a break, and from there on a reading heard to its end is ticked on the journey; one heard before is the person's to mark; no other listen is touched", async (w) => {
+    await svc(w).startReadings(dayOf(null));
+    await playing(w);
+    await until(() => live(w).sources.length === 2, "one part queued ahead");
+    await W.advance(61_000);
+    await until(() => state(w).position === 1 && state(w).status === "playing", "the second reading");
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    const asked = calls(w).length;
+    svc(w).hearAsJourney("traditional-order", "9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f");
+    assert.equal(state(w).journeyId, null, "another plan's start is not this listen's");
+    svc(w).hearAsJourney(PLAN, journey.id);
+    svc(w).hearAsJourney(PLAN, "9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f");
+    assert.deepEqual([state(w).journeyId, state(w).status, state(w).position], [journey.id, "playing", 1], "the voice never stopped");
+    // The day's own play button plays this same listen on.
+    await svc(w).startReadings(dayOf(journey.id));
+    assert.equal(state(w).position, 1);
+    await W.advance(61_000);
+    await until(async () => (await ticks(w, journey.id)).length > 0, "its tick");
+    await until(() => state(w).status === "done", "done");
+    assert.deepEqual(await ticks(w, journey.id), [1]);
+    assert.equal(calls(w).length, asked, "nothing is asked for twice");
+    assert.deepEqual(w.analyticsCalls, [["reading_listen_started", { voice: "google" }]], "the day is not complete");
+    // A journey's listen belongs to it.
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    svc(w).hearAsJourney(PLAN, "9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f");
+    assert.equal(state(w).journeyId, journey.id);
+  });
+
   await test("the finish (prompt 49): the reading heard to its end that completes the plan's last day sends reading_day_completed, then reading_plan_finished with the plan's order and pace, once, and the plan is finished on the phone", async (w) => {
     await repo(w).loadPlanFile(PLAN);
     const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
@@ -1452,7 +1498,7 @@ async function sourceChecks() {
     const player = read("src/services/readingPlayer.ts");
     assert.ok(!player.includes("console."), "the player logs nothing");
     assert.ok(player.includes('track("reading_listen_started"') && player.includes('track("reading_day_completed", {})'));
-    assert.ok(player.includes("setReadingRead(input.journeyId, input.day, position, true)"), "a tick goes through the repository");
+    assert.ok(player.includes("setReadingRead(journeyId, input.day, position, true)"), "a tick goes through the repository");
     const playerStore = read("src/store/playerStore.ts");
     assert.ok(playerStore.includes("!ownsLockScreen(current)) activateLockScreen(current, track)"), "a devotional takes the lock screen back");
     assert.ok(read("supabase/config.toml").includes("[functions.read-bible-audio]"));

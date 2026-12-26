@@ -516,7 +516,7 @@ async function leadChecks() {
     again.unmount();
   });
 
-  await test("next: startablePlan names a catalog plan none of whose journeys runs (a finished one does not count) and nothing for a running or unknown plan; the card offers the same plan again only while it is free and both ways only while fewer than three plans run; Earlier journeys lists the finished ones, the latest finish first", async (w) => {
+  await test("next: startablePlan names a catalog plan none of whose journeys runs (a finished one does not count) and nothing for a running or unknown plan; the card offers the same plan again only while it is free and, for one through the whole Bible, while fewer than three of those run; Earlier journeys lists the finished ones, the latest finish first", async (w) => {
     const { startablePlan } = w.use("@/utils/planProgress");
     const runningOne = { planId: SIX, finishedAt: null };
     const finishedOne = { planId: SIX, finishedAt: "2026-06-30T00:00:00.000Z" };
@@ -528,13 +528,16 @@ async function leadChecks() {
     const { nextJourneys, finishedViews } = hooksOf(w);
     const view = (id, planId, finishedAt = null) => ({
       journey: { id, planId, startsOn: "2026-01-01", createdAt: "2026-01-01T00:00:00.000Z", finishedAt },
-      plan: { id: planId },
+      plan: { id: planId, kind: planId.startsWith("short-") ? "short" : "calendar" },
       finished: finishedAt !== null,
     });
     const done = view("f", SIX, "2026-06-30T10:00:00.000Z");
-    assert.deepEqual(nextJourneys(done, { journeys: [done], canStart: true }), { again: true, another: true });
-    assert.deepEqual(nextJourneys(done, { journeys: [done, view("n", SIX)], canStart: true }), { again: false, another: true }, "the plan runs again already");
-    assert.deepEqual(nextJourneys(done, { journeys: [done], canStart: false }), { again: false, another: false }, "three plans run");
+    assert.deepEqual(nextJourneys(done, { journeys: [done], canStartWhole: true }), { again: true });
+    assert.deepEqual(nextJourneys(done, { journeys: [done, view("n", SIX)], canStartWhole: true }), { again: false }, "the plan runs again already");
+    assert.deepEqual(nextJourneys(done, { journeys: [done], canStartWhole: false }), { again: false }, "three plans through the whole Bible run");
+    const short = view("s", "short-02", "2026-06-30T10:00:00.000Z");
+    assert.deepEqual(nextJourneys(short, { journeys: [short], canStartWhole: false }), { again: true }, "a short plan never counts (2026-12-26)");
+    assert.deepEqual(nextJourneys(short, { journeys: [short, view("t", "short-02")], canStartWhole: true }), { again: false });
     const older = view("o", "balanced-6-month", "2026-06-29T10:00:00.000Z");
     const newer = view("n2", "chronological-6-month", "2026-07-01T10:00:00.000Z");
     assert.deepEqual(finishedViews([older, view("r", "balanced-1-year"), newer, done]).map((item) => item.journey.id), ["n2", "f", "o"]);
@@ -736,12 +739,12 @@ async function sourceChecks() {
     has(home, "onAnother={findPlan}", "another plan: Find a plan");
     has(home, 'const findPlan = () => navigation.navigate("ReadingPlanFind");', "Find");
     has(home, "{...nextJourneys(lead, plans)}", "only the ways on that are open");
-    has(home, "{running.map((view) => (", "the running plans alone");
+    has(home, "{listed.map((view) => (", "the running plans alone, the three used last first (2026-12-26)");
+    has(home, "lastReadFirst(journeys.filter((view) => !view.finished), lead?.journey.id ?? null)", "never a finished one");
     assert.ok(!home.includes("{journeys.map((view) => ("), "never every journey");
     has(home, "{anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}", "the row while any journey is finished");
-    assert.ok(home.indexOf("{anyFinished ?") > home.indexOf("{running.map((view) => ("), "it ends the list");
-    assert.ok(home.indexOf("{anyFinished ?") < home.indexOf("{canStart ? null : ("), "before the three-plans line");
-    assert.ok(home.indexOf("<PlanShelf") > home.indexOf("{canStart ? null : ("), "Find a plan comes under the person's own plans");
+    assert.ok(home.indexOf("{anyFinished ?") > home.indexOf("words.home.showAll("), "it ends the list, after Show all");
+    assert.ok(home.indexOf("<PlanShelf") > home.indexOf("{anyFinished ?"), "Find a plan comes under the person's own plans");
     has(home, 'navigation.navigate("ReadingHistory")', "to Earlier journeys");
     has(home, "{words.home.inviteTitle}", "the invitation when nothing leads");
     for (const file of SCREENS) {
@@ -765,10 +768,15 @@ async function sourceChecks() {
   });
 
   await ntest("source: a plan's screen and a day's set the lead only for a running journey; a finished plan's screen shows the finish card in place of its readings, no reminder row, and Remove this journey with its own sheet, removing through stopReadingJourney", async () => {
-    for (const file of ["src/screens/reading/ReadingPlanScreen.tsx", "src/screens/reading/ReadingDayScreen.tsx"]) {
+    // Since 2026-12-26 a day opens before its plan starts: with no journey it leads nothing (preview.cjs opens one).
+    const runs = {
+      "src/screens/reading/ReadingPlanScreen.tsx": ["const running = view !== null && !view.finished;", "if (running) setLead(journeyId);"],
+      "src/screens/reading/ReadingDayScreen.tsx": ["const running = view !== null && view.journey !== null && !view.finished;", "if (running && journeyId !== null) setLead(journeyId);"],
+    };
+    for (const [file, [known, leads]] of Object.entries(runs)) {
       const text = read(file);
-      has(text, "const running = view !== null && !view.finished;", `${file}: known to run`);
-      has(text, "if (running) setLead(journeyId);", `${file}: only a running journey leads by being opened`);
+      has(text, known, `${file}: known to run`);
+      has(text, leads, `${file}: only a running journey leads by being opened`);
       assert.equal(text.split("setLead(").length - 1, 1, `${file}: the lead is set in one place`);
     }
     const plan = read("src/screens/reading/ReadingPlanScreen.tsx");
@@ -803,7 +811,7 @@ async function sourceChecks() {
     has(card, "accessibilityHint={hint}", "as its hint");
     has(card, "onShare === undefined ? null : <TextAction label={copy.friends.feed.share} dark={dark} onPress={onShare} />", "a way to share with friends only when the screen gives one (prompt 57)");
     has(card, "hint = words.earlierHint", "and View earlier journeys");
-    has(card, "copy.reading.home.threePlans", "neither way on: the three-plans line");
+    assert.ok(!card.includes("another:") && !card.includes("{another ?"), "Choose another plan is always there (2026-12-26)");
     has(card, "accessibilityLabel={spoken}", "the words one element");
     for (const icon of ['ios: "calendar"', 'android: "calendar_today"', 'ios: "books.vertical"', 'android: "library_books"', 'ios: "book"', 'android: "menu_book"', 'ios: "clock.arrow.circlepath"', 'android: "history"', 'ios: "xmark"', 'android: "close"']) {
       has(card, icon, "the icons");

@@ -30,10 +30,8 @@ type FinishCardProps = {
   // journeys under it. "today": in place of Today's reading card, white, with the painting and a close button. "plan": on a
   // finished plan's screen, a blush card with no painting.
   variant: "home" | "today" | "plan";
-  // Whether each way on shows (Decision 4): the same plan again while no journey of it runs, another plan while fewer than
-  // three run. With neither, the card says a person can follow up to three plans at a time.
+  // Whether the same plan is offered again (Decision 4; nextJourneys in hooks/useReadingPlans.ts). "Choose another plan" always is.
   again: boolean;
-  another: boolean;
   onAgain: () => void;
   onAnother: () => void;
   onEarlier?: () => void;
@@ -46,7 +44,7 @@ type FinishCardProps = {
   onShare?: () => void;
 };
 
-type ActionsProps = Pick<FinishCardProps, "again" | "another" | "onAgain" | "onAnother" | "onShare"> & {
+type ActionsProps = Pick<FinishCardProps, "again" | "onAgain" | "onAnother" | "onShare"> & {
   tone: "dark" | "light";
   // The group's way on in place of the two (Decision 21): the member's next journey has already started with the group.
   group: (() => void) | null;
@@ -66,7 +64,6 @@ export function FinishCard({
   view,
   variant,
   again,
-  another,
   onAgain,
   onAnother,
   onEarlier,
@@ -84,7 +81,7 @@ export function FinishCard({
   const body = short ? view.name : words.body;
   const spoken = [title, short ? `${body}.` : body, groupLine, dates].filter((part): part is string => part !== null).join(" ");
   const group = groupId === null || onOpenGroup === undefined ? null : () => onOpenGroup(groupId);
-  const actions = { again, another, onAgain, onAnother, onShare, group, short };
+  const actions = { again, onAgain, onAnother, onShare, group, short };
   const glance = view.plan.kind === "calendar" ? journeyGlance(view.plan) : null;
   const said = { spoken, title, body, dates, groupLine };
 
@@ -182,10 +179,9 @@ function Words({ spoken, title, body, dates, groupLine }: WordsProps) {
   );
 }
 
-// The ways on: "Begin the next journey" as the card's pill, then "Choose another plan" as a text button; with neither, the
-// three-plans line. A group journey's finish has one: "You’re already part of it." with "Open the group". "Share with friends" follows
+// The ways on: "Begin the next journey" as the card's pill, then "Choose another plan" as a text button. A group journey's finish has one: "You’re already part of it." with "Open the group". "Share with friends" follows
 // whichever there are.
-function Actions({ again, another, onAgain, onAnother, onShare, tone, group, short }: ActionsProps) {
+function Actions({ again, onAgain, onAnother, onShare, tone, group, short }: ActionsProps) {
   const dark = tone === "dark";
   const share = onShare === undefined ? null : <TextAction label={copy.friends.feed.share} dark={dark} onPress={onShare} />;
   if (group !== null) {
@@ -193,16 +189,6 @@ function Actions({ again, another, onAgain, onAnother, onShare, tone, group, sho
       <View className={dark ? "mt-4 items-start gap-2" : "items-start gap-2"}>
         <Text className={dark ? "text-body-sm text-white/80" : "text-body-sm text-mauve"}>{words.partOf}</Text>
         <HeroPill label={words.openGroup} tone={tone} onPress={group} hint={words.openGroupHint} />
-        {share}
-      </View>
-    );
-  }
-  if (!again && !another) {
-    return (
-      <View className={dark ? "mt-4 items-start gap-1" : "items-start gap-1"}>
-        <Text className={dark ? "text-body-sm text-white/80" : "text-body-sm text-mauve"}>
-          {copy.reading.home.threePlans}
-        </Text>
         {share}
       </View>
     );
@@ -217,7 +203,7 @@ function Actions({ again, another, onAgain, onAnother, onShare, tone, group, sho
           hint={short ? words.shortAgainHint : words.againHint}
         />
       ) : null}
-      {another ? <TextAction label={words.another} hint={words.anotherHint} dark={dark} onPress={onAnother} /> : null}
+      <TextAction label={words.another} hint={words.anotherHint} dark={dark} onPress={onAnother} />
       {share}
     </View>
   );

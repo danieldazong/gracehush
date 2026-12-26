@@ -446,7 +446,7 @@ function ticksOfDay(ticks: readonly { day: number; position: number }[], day: nu
 }
 
 // A reading played to its end: ticked on the phone through the repository, as a tap on its tick would be, unless the plan is
-// finished or the phone has it read already (by a tap during the listen, or before). When the phone then holds every reading
+// finished, not started yet, or the phone has it read already (by a tap during the listen, or before). When the phone then holds every reading
 // of the day, the day is complete: one event, with nothing in it. When the tick finished the plan (prompt 49), one more after
 // it, with the plan's order and pace alone, or that it was a short one (planEventProps). Heard to its end, a reading makes this a day with
 // the Bible (prompt 59), also when it was read before or its plan is finished.
@@ -457,9 +457,10 @@ function tick(current: Session, position: number): void {
     return;
   }
   void markBibleDay();
-  if (input.finished || current.read.has(position)) return;
+  const { journeyId } = input;
+  if (journeyId === null || input.finished || current.read.has(position)) return;
   current.read.add(position);
-  void tickOnPhone(input, position);
+  void tickOnPhone(input, journeyId, position);
 }
 
 // A guided prayer prayed: its closing played to its own end, once a listen. The one place that knows it: this is a day with the Bible
@@ -471,12 +472,12 @@ function finishPrayer(current: Session, closing: number): void {
   track("guided_prayer_finished", {});
 }
 
-async function tickOnPhone(input: DayToPlay, position: number): Promise<void> {
+async function tickOnPhone(input: DayToPlay, journeyId: string, position: number): Promise<void> {
   try {
-    const before = ticksOfDay(await readTicks(input.journeyId), input.day);
+    const before = ticksOfDay(await readTicks(journeyId), input.day);
     if (before.has(position)) return;
-    const finishedPlan = await setReadingRead(input.journeyId, input.day, position, true);
-    const after = ticksOfDay(await readTicks(input.journeyId), input.day);
+    const finishedPlan = await setReadingRead(journeyId, input.day, position, true);
+    const after = ticksOfDay(await readTicks(journeyId), input.day);
     if (input.readings.every((reading) => after.has(reading.position))) track("reading_day_completed", {});
     const plan = finishedPlan ? planById(input.planId) : null;
     if (plan !== null) track("reading_plan_finished", planEventProps(plan));
@@ -690,7 +691,12 @@ const isUnderWay = (status: ReadingPlayerState["status"]) => status === "playing
 export async function startReadings(input: DayToPlay): Promise<void> {
   if (input.readings.length === 0) return;
   const now = session?.input;
-  const sameDay = now !== undefined && !isPrayer(now) && now.journeyId === input.journeyId && now.day === input.day;
+  const sameDay =
+    now !== undefined &&
+    !isPrayer(now) &&
+    now.planId === input.planId &&
+    now.journeyId === input.journeyId &&
+    now.day === input.day;
   if (sameDay && isUnderWay(useReadingPlayerStore.getState().status)) {
     playReadings();
     return;
@@ -701,6 +707,15 @@ export async function startReadings(input: DayToPlay): Promise<void> {
     new Map(input.readings.map((reading) => [reading.position, reading.label])),
     new Set(input.readings.filter((reading) => reading.read).map((reading) => reading.position)),
   );
+}
+
+// A plan started while one of its days is heard (2026-12-26): the listen goes on as that journey's, so a reading that ends from here
+// on is ticked. What was heard before the plan began is not.
+export function hearAsJourney(planId: string, journeyId: string): void {
+  const current = session;
+  if (current === null || isPrayer(current.input) || current.input.planId !== planId || current.input.journeyId !== null) return;
+  current.input = { ...current.input, journeyId };
+  patch({ journeyId });
 }
 
 // Prays the guided prayer of the day from its opening (prompt 58). The same prayer already under way plays on.
@@ -750,7 +765,7 @@ async function begin(input: Listen, order: number[], labels: Map<number, string>
     ...READING_PLAYER_IDLE,
     ...(isPrayer(input)
       ? { prayer: prayerKey(input.prayer) }
-      : { journeyId: input.journeyId, day: input.day, planName: input.planName }),
+      : { planId: input.planId, journeyId: input.journeyId, day: input.day, planName: input.planName }),
     position: first,
     label: session.labels.get(first) ?? "",
     readingIndex: 0,

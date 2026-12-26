@@ -1408,7 +1408,8 @@ export const copy = {
       yourPlans: "Your reading plans",
       // Prompt 54: the invitation's button, in place of "Start a reading plan".
       findPlan: "Find a plan",
-      threePlans: "You can follow up to three plans at a time.",
+      // 2026-12-26: under the three plans read last, once more than three run.
+      showAll: (plans: number) => `Show all ${plans} plans`,
       browse: "Browse the Bible",
       continueAt: (chapter: string) => `Continue at ${chapter}`,
       inviteTitle: "Begin with a few minutes a day",
@@ -1508,6 +1509,8 @@ export const copy = {
     day: {
       markComplete: "Mark as complete",
       complete: "Day complete",
+      // 2026-12-26: every day ends in the person's own prayer, as the guided prayer does.
+      speakPrayer: "Speak your prayer",
       writeAbout: "Write about this reading",
       wholeChapter: "Read the whole chapter",
     },
@@ -1554,7 +1557,8 @@ export const copy = {
     },
     notice: {
       duplicate: "You’re already following this plan.",
-      limit: "You can follow up to three plans at a time.",
+      // The plans through the whole Bible alone (2026-12-26): a short plan never counts.
+      limit: "You can follow up to three plans through the whole Bible at a time. To start another, stop one first.",
       // Beyond the prompt's list: the server refused a start for another reason (a plan it does not have).
       failed: "We couldn’t start this plan. Try again later.",
       // The reminder's switch when notifications are off for GraceHush: the whole line opens the phone's Settings.
@@ -1588,6 +1592,8 @@ export const copy = {
       save: "Save for later",
       saved: "Saved",
       theDays: "The days",
+      // 2026-12-26: at the foot of a plan's page, the other plans of its shelf.
+      moreLikeThis: "More like this",
       day: (n: number) => `Day ${n}`,
       a11y: {
         loading: "Loading",
@@ -1719,7 +1725,7 @@ export const copy = {
       full: "This group is full.",
       otherYear: "You’re following this plan on your own from another year. To join, stop it first.",
       otherGroup: "You’re reading this plan with another group. To join, leave that group first.",
-      planLimit: "You can follow up to three plans at a time. To join, stop one first.",
+      planLimit: "You can follow up to three plans through the whole Bible at a time. To join, stop one first.",
       closed: "Reading groups aren’t open yet.",
       barred: (email: string) => `You can’t take part in reading groups. If you think this is a mistake, write to ${email}.`,
       // Beyond the prompt's list.

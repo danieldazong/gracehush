@@ -13,6 +13,7 @@ import { FriendsView } from "@/components/friends/FriendsView";
 import { ShareWithFriendsDialog } from "@/components/friends/ShareWithFriendsDialog";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
+import { PrimaryButton } from "@/components/PrimaryButton";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
 import { JourneyRow } from "@/components/reading/JourneyRow";
 import { PlanCard, SHELF_CARD_WIDTH } from "@/components/reading/PlanCard";
@@ -23,6 +24,7 @@ import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { ShareSheet } from "@/components/ShareSheet";
 import { Toast } from "@/components/Toast";
+import { READING_PLANS_SHOWN } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { playerScenes } from "@/constants/images";
 import { mayShareFinish, type ReadingPlanInfo } from "@/constants/readingPlans";
@@ -47,6 +49,7 @@ import { useNoticeStore } from "@/store/noticeStore";
 import { bibleBook } from "@/utils/bible";
 import { passageMark } from "@/utils/marks";
 import { planName } from "@/utils/planName";
+import { lastReadFirst } from "@/utils/planProgress";
 import { planShelf } from "@/utils/planShelf";
 import { dayOfYear } from "@/utils/verseOfDay";
 
@@ -60,15 +63,15 @@ const icons = {
 const BOTTOM_AIR = 36;
 
 // The Bible tab's home (prompt 45; prompt 43's chapter reader moved to BibleChapter, a screen pushed over the tabs; redrawn
-// 2026-12-18, art first). The plan opened last as the hero, every plan the person follows (up to three at a time), "Find a plan"
-// (prompt 54: one shelf of at most twelve cards, and Find behind "See all"), and the Bible itself, which continues at the last
+// 2026-12-18, art first). The plan opened last as the hero, the plans the person follows (the three read last, then "Show all"),
+// "Find a plan" (prompt 54: one shelf of at most twelve cards, and Find behind "See all"), and the Bible itself, which continues at the last
 // chapter read. The header names the tab, so the hero comes first, with no second title. Without a plan the hero gives way to an
 // invitation in the same card; a start the server refused for good is said here (the notice store) until it is dismissed. No
 // floating pen or mic here, and no event says what anyone reads. The hero's play button (prompt 46) starts the day's readings
 // aloud from the first not yet read and opens the day, where the player is. A finished plan that leads is celebrated in the
 // hero's place (prompt 49) until another plan leads; "Your reading plans" lists the running plans, and the finished ones are a
 // row away, on Earlier journeys. While reading groups are open (prompt 47), "Join a group" sits under the invitation's button and
-// at the end of the plans, even when three plans run, and a plan read with a group says "With {group name}". Under the hero,
+// at the end of the plans, and a plan read with a group says "With {group name}". Under the hero,
 // whatever it shows, is the verse of the day (prompt 51), and under it, on the days that have one, its guided prayer (prompt 58). What the person highlighted or saved in the Bible is one row above
 // "Browse the Bible", there only while there is some (prompt 52). First of all, under the header, is the pill that opens the Bible's
 // search (prompt 53); the whole Bible comes to the phone from here, so that search is ready when it opens. While Friends is open
@@ -84,7 +87,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
     if (chip === "friends") stopVerse();
   }, [chip]);
   const plans = useReadingPlans();
-  const { loading, journeys, lead, canStart, retryFile, saved, today } = plans;
+  const { loading, journeys, lead, retryFile, saved, today } = plans;
   const openPlan = useOpenPlan(journeys);
   const groupsOpen = useGroupsOpen();
   const myGroups = useMyGroups();
@@ -127,7 +130,9 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
 
   const findPlan = () => navigation.navigate("ReadingPlanFind");
   const openEarlier = () => navigation.navigate("ReadingHistory");
-  const running = journeys.filter((view) => !view.finished);
+  const running = lastReadFirst(journeys.filter((view) => !view.finished), lead?.journey.id ?? null);
+  const [allPlans, setAllPlans] = useState(false);
+  const listed = allPlans ? running : running.slice(0, READING_PLANS_SHOWN);
   const anyFinished = running.length < journeys.length;
   const shelf = loading ? null : planShelf({ saved, running: new Set(running.map((view) => view.plan.id)), today });
 
@@ -240,7 +245,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
                 <Text accessibilityRole="header" className="text-section text-plum-deep">
                   {words.home.yourPlans}
                 </Text>
-                {running.map((view) => (
+                {listed.map((view) => (
                   <JourneyRow
                     key={view.journey.id}
                     view={view}
@@ -248,10 +253,10 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
                     onOpen={() => navigation.navigate("ReadingPlan", { journeyId: view.journey.id })}
                   />
                 ))}
+                {listed.length < running.length ? (
+                  <PrimaryButton label={words.home.showAll(running.length)} tone="ghost" onPress={() => setAllPlans(true)} />
+                ) : null}
                 {anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}
-                {canStart ? null : (
-                  <Text className="text-center text-body-sm text-mauve">{words.home.threePlans}</Text>
-                )}
                 {groupsOpen ? (
                   <View className="items-center">
                     <JoinGroupLink tone="plum" onPress={joinGroup} />

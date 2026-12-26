@@ -1702,6 +1702,9 @@ function planYears(planId: unknown): number {
 const yearOf = (isoDate: unknown) => Number(String(isoDate).slice(0, 4));
 const openJourneys = (world: World, userId: unknown) =>
   world.journeys.filter((row) => row.user_id === userId && (row.finished_at ?? null) === null);
+// Three at a time through the whole Bible; a short plan never counts (20261226190000_short_plans_not_counted.sql).
+const noPlanLeft = (world: World, userId: unknown) =>
+  openJourneys(world, userId).filter((row) => !String(row.plan_id).startsWith("short-")).length >= 3;
 
 // The migration's leave_reading_group: the member leaves (or is removed); their journeys leave the group and keep their year
 // one (the open one is deleted with p_stop); a leader who goes hands the group to the member who joined first after them, and a
@@ -1847,7 +1850,7 @@ function groupRpc(world: World, name: string, request: Recorded): Response {
       startsOn = yearOne === null || yearOne === yearOf(linked.starts_on) ? linked.starts_on : `${yearOne}-01-01`;
     } else {
       if (openJourneys(world, user).some((row) => row.plan_id === args.p_plan)) return word("plan_running");
-      if (openJourneys(world, user).length >= 3) return word("plan_limit");
+      if (noPlanLeft(world, user)) return word("plan_limit");
       planId = args.p_plan;
       startsOn = args.p_starts_on;
     }
@@ -1953,7 +1956,7 @@ function joinGroup(world: World, user: unknown, args: Row): string {
     if ((ownYear - groupYear) % years !== 0) return "other_year";
     Object.assign(journey, { group_id: args.p_group, year_one: groupYear });
   } else {
-    if (openJourneys(world, user).length >= 3) return "plan_limit";
+    if (noPlanLeft(world, user)) return "plan_limit";
     const today = String(args.p_today);
     world.journeys.push({
       id: args.p_journey,

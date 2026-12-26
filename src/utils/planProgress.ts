@@ -1,5 +1,6 @@
+import { READING_PLANS_MAX_OPEN } from "@/constants/app";
 import { BIBLE_BOOKS } from "@/constants/bibleBooks";
-import { type CalendarPlan, planById, type ReadingPlanInfo } from "@/constants/readingPlans";
+import { type CalendarPlan, calendarPlanById, planById, type ReadingPlanInfo } from "@/constants/readingPlans";
 import type { ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
 import { sameDay } from "@/utils/planCalendar";
 import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
@@ -103,6 +104,26 @@ export function runningLead(journeys: readonly ReadingJourney[], leadId: string 
   const named = runs.find((journey) => journey.id === leadId);
   if (named !== undefined) return named;
   return [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+}
+
+// The running plans as the Bible home lists them (2026-12-26, when short plans stopped counting toward the three): the one that
+// leads, then the ones read or started last, so the few it shows are the few in use.
+export function lastReadFirst<T extends { journey: ReadingJourney; ticks: readonly ReadingTick[] }>(
+  views: readonly T[],
+  leadId: string | null,
+): T[] {
+  const lastUsed = (view: T) =>
+    view.ticks.reduce((last, tick) => Math.max(last, Date.parse(tick.readAt)), Date.parse(view.journey.createdAt));
+  const leads = (view: T) => Number(view.journey.id === leadId);
+  return [...views].sort((a, b) => leads(b) - leads(a) || lastUsed(b) - lastUsed(a));
+}
+
+// Whether one more plan through the whole Bible may start (prompt 45, Decision 6): at most READING_PLANS_MAX_OPEN of them run at a
+// time. A short plan never counts, and may always start (2026-12-26): nobody who needs five days on grief is told that they follow
+// too many plans.
+export function roomForWholeBible(journeys: readonly Pick<ReadingJourney, "planId" | "finishedAt">[]): boolean {
+  const running = journeys.filter((journey) => journey.finishedAt === null && calendarPlanById(journey.planId) !== null);
+  return running.length < READING_PLANS_MAX_OPEN;
 }
 
 // A plan the finish card may begin again, and the wizard open on (Decision 4): one the catalog has and no journey of it runs.

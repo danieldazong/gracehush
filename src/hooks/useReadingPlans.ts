@@ -2,7 +2,8 @@ import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
-import { READING_PASSAGES_AT_ONCE, READING_PLANS_MAX_OPEN } from "@/constants/app";
+import { READING_PASSAGES_AT_ONCE } from "@/constants/app";
+import { copy } from "@/constants/copy";
 import { type CalendarPlan, planById, type ReadingPlanInfo, type ShortPlan } from "@/constants/readingPlans";
 import { markBibleDay } from "@/data/bibleDaysRepository";
 import { bibleTranslationToRead, readChapter } from "@/data/bibleRepository";
@@ -15,6 +16,7 @@ import {
   readTicks,
   refreshReading,
   setReadingRead,
+  startReadingJourney,
   subscribeReading,
 } from "@/data/readingRepository";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -40,6 +42,7 @@ import { passageBlocks } from "@/utils/planPassage";
 import {
   completedDays,
   daysRead,
+  roomForWholeBible,
   runningLead,
   shortPlanDay,
   startablePlan,
@@ -287,8 +290,8 @@ export type ReadingPlansState = {
   // Today's reading card (prompt 49): the lead while it runs; its finish while it is finished and the card was not closed;
   // otherwise the newest running plan, or no card.
   todayPlan: { view: JourneyView; finish: boolean } | null;
-  // Whether one more plan may be started: at most READING_PLANS_MAX_OPEN unfinished at a time.
-  canStart: boolean;
+  // Whether one more plan through the whole Bible may start (utils/planProgress.ts). A short plan always may.
+  canStartWhole: boolean;
   // The plans saved for later, the newest first, by catalog id (prompt 54).
   saved: readonly string[];
   today: CalendarDay;
@@ -373,18 +376,23 @@ export function useReadingPlans(): ReadingPlansState {
     return view === undefined ? null : { view, finish: false };
   }, [lead, closedFinishes, journeys, leadId]);
 
+  // The store follows only when the plan it names has left the phone. A plan started a moment ago is named before this list holds it
+  // (every mounted screen reads its own), and must not lose the lead to an older one, so the phone is asked.
   useEffect(() => {
-    if (loaded !== null && lead !== null && lead.journey.id !== leadId) setLead(lead.journey.id);
+    if (loaded === null || lead === null || lead.journey.id === leadId) return;
+    void readJourneys().then((kept) => {
+      const named = useReadingStore.getState().leadJourneyId;
+      if (mounted.current && named === leadId && !kept.some((journey) => journey.id === leadId)) setLead(lead.journey.id);
+    });
   }, [loaded, lead, leadId, setLead]);
 
   const saved = useMemo(() => (loaded?.bookmarks ?? []).map((bookmark) => bookmark.planId), [loaded]);
-  const open = journeys.filter((view) => !view.finished).length;
   return {
     loading: loaded === null && !dbFailed,
     journeys,
     lead,
     todayPlan,
-    canStart: open < READING_PLANS_MAX_OPEN,
+    canStartWhole: roomForWholeBible(journeys.map((view) => view.journey)),
     saved,
     today,
     setLead,
@@ -392,14 +400,48 @@ export function useReadingPlans(): ReadingPlansState {
   };
 }
 
-// The finish card's two ways on (prompt 49, Decision 4): the same plan again while no journey of it runs, and another plan,
-// each only while fewer than three plans run.
+// The finish card's first way on (prompt 49, Decision 4): the same plan again, while no journey of it runs and, for a plan through the
+// whole Bible, while there is room for one more. Its second, "Choose another plan", is always there: a short plan always may start.
 export function nextJourneys(
   view: Pick<JourneyView, "plan">,
-  plans: { journeys: readonly Pick<JourneyView, "journey">[]; canStart: boolean },
-): { again: boolean; another: boolean } {
+  plans: { journeys: readonly Pick<JourneyView, "journey">[]; canStartWhole: boolean },
+): { again: boolean } {
   const free = startablePlan(view.plan.id, plans.journeys.map((item) => item.journey)) !== null;
-  return { again: plans.canStart && free, another: plans.canStart };
+  return { again: free && (view.plan.kind === "short" || plans.canStartWhole) };
+}
+
+// Starting a short plan (prompt 54: it has no wizard, and begins today): its page does, and any of its days opened before it starts
+// (2026-12-26). The plan leads from then on; the screens see its journey run and go on from there. A start that is refused says why.
+export function useStartShortPlan(plan: ShortPlan | null): {
+  start: () => void;
+  starting: boolean;
+  notice: string | null;
+  closeNotice: () => void;
+} {
+  const setLead = useReadingStore((state) => state.setLead);
+  const [starting, setStarting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  async function start(): Promise<void> {
+    if (plan === null || starting) return;
+    setStarting(true);
+    const result = await startReadingJourney(plan.id, todayCalendar());
+    if (!result.ok) {
+      setStarting(false);
+      setNotice(result.message);
+      return;
+    }
+    setLead(result.data.id);
+    track("reading_plan_started", { ...planEventProps(plan), start: "today" });
+  }
+  return { start: () => void start(), starting, notice, closeNotice: () => setNotice(null) };
+}
+
+// What a short plan's card says under its title: "Day 3 of 7" while it runs and its day is known, else its days.
+export function planCardLine(plan: ShortPlan, journeys: readonly JourneyView[]): string {
+  const running = journeys.find((view) => view.plan.id === plan.id && !view.finished);
+  return running?.today.kind === "day"
+    ? copy.reading.numbers.dayOf(running.today.day, plan.totalDays)
+    : copy.reading.find.days(plan.totalDays);
 }
 
 // Opens the right screen for any plan of the catalog (prompt 54): its own page while it runs, a short plan's page before it
@@ -432,7 +474,8 @@ export type PassageState =
 export type ReadingView = { position: number; reading: PlanReading; read: boolean; passage: PassageState };
 
 export type ReadingDayView = {
-  journey: ReadingJourney;
+  // Null while the plan is not started: the day is read and heard, and nothing is ticked.
+  journey: ReadingJourney | null;
   plan: ReadingPlanInfo;
   name: string;
   planDay: PlanDay;
@@ -458,6 +501,8 @@ export type ReadingDayState =
   | {
       status: "ready";
       view: ReadingDayView;
+      // The journey of a plan that was not started when its day was opened and runs now, started here or on another phone.
+      startedAs: string | null;
       setRead: (position: number, read: boolean) => void;
       completeDay: () => void;
       retryPassage: (position: number) => void;
@@ -472,10 +517,18 @@ const NO_TICKS: ReadonlySet<number> = new Set();
 // nothing about the plan or the day, and a plan finished by it one `reading_plan_finished` after it, with the plan's order and
 // pace alone (prompt 49), or that it was a short one and never which (prompt 54). A reading marked as read and a day marked complete
 // make this a day with the Bible (prompt 59); a tick taken back does nothing to it.
-export function useReadingDay(journeyId: string, day: number): ReadingDayState {
+//
+// Since 2026-12-26 a short plan's days open before it starts: `planId` names the plan and there is no journey, so there is nothing to
+// tick, and the readings and their sound are all there. The plan's own file stays with the day once its journey runs, so nothing on
+// the page loads again.
+export function useReadingDay(journeyId: string | null, day: number, planId: string | null = null): ReadingDayState {
   const plans = useReadingPlans();
   const view = plans.journeys.find((item) => item.journey.id === journeyId) ?? null;
-  const planDay = view?.file?.days[day - 1] ?? null;
+  const { state: ownFile, retry: retryOwnFile } = usePlanFile(planId);
+  const named = planId === null ? null : planById(planId);
+  const sample = journeyId === null && named?.kind === "short" ? named : null;
+  const file = view?.file ?? (ownFile.status === "ready" ? ownFile.file : null);
+  const planDay = file?.days[day - 1] ?? null;
   const canSend = useOfflineStore(selectCanSend);
   // True while mounted: an answer that arrives after the component is gone is dropped.
   const mounted = useRef(false);
@@ -493,6 +546,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
   const [local, setLocal] = useState<Map<number, boolean>>(() => new Map());
 
   const reloadTicks = useCallback(async () => {
+    if (journeyId === null) return;
     const ticks = await readTicks(journeyId);
     if (mounted.current) setTicked(ticksByDay(ticks).get(day) ?? NO_TICKS);
   }, [journeyId, day]);
@@ -593,7 +647,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
 
   const setRead = useCallback(
     (position: number, read: boolean) => {
-      if (view === null || view.finished || planDay === null || isRead(position) === read) return;
+      if (journeyId === null || view === null || view.finished || planDay === null || isRead(position) === read) return;
       const wasComplete = completeWith(isRead);
       haptics.selection();
       change([position], read, () => setReadingRead(journeyId, day, position, read));
@@ -606,7 +660,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
   );
 
   const completeDay = useCallback(() => {
-    if (view === null || view.finished || planDay === null || completeWith(isRead)) return;
+    if (journeyId === null || view === null || view.finished || planDay === null || completeWith(isRead)) return;
     const positions = planDay.readings.map((_, position) => position);
     haptics.selection();
     change(positions, true, () => completeReadingDay(journeyId, day, positions));
@@ -614,11 +668,12 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
     track("reading_day_completed", {});
   }, [view, planDay, completeWith, isRead, change, journeyId, day]);
 
-  if (view === null) return plans.loading ? { status: "loading" } : { status: "missing" };
-  if (view.file === null) {
-    const retry = () => plans.retryFile(view.plan.id);
-    if (view.fileStatus === "loading") return { status: "loading" };
-    return view.fileStatus === "offline" ? { status: "offline", retry } : { status: "unavailable", retry };
+  const dayPlan = view?.plan ?? sample;
+  if (dayPlan === null) return journeyId !== null && plans.loading ? { status: "loading" } : { status: "missing" };
+  if (file === null) {
+    const status = view === null ? ownFile.status : view.fileStatus;
+    const retry = view === null ? retryOwnFile : () => plans.retryFile(dayPlan.id);
+    return status === "offline" || status === "unavailable" ? { status, retry } : { status: "loading" };
   }
   if (planDay === null) return { status: "missing" };
   const readings: ReadingView[] = planDay.readings.map((reading, position) => ({
@@ -630,23 +685,24 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
   const shownIn = readings.map((item) => item.passage).find((passage) => passage.status === "ready");
   return {
     status: "ready",
+    startedAs: sample === null ? null : (plans.journeys.find((item) => item.plan.id === sample.id && !item.finished)?.journey.id ?? null),
     view: {
-      journey: view.journey,
-      plan: view.plan,
-      name: view.name,
+      journey: view?.journey ?? null,
+      plan: dayPlan,
+      name: planName(dayPlan),
       planDay,
       title: dayTitle(planDay),
       date:
-        view.plan.kind === "short"
+        view === null || view.plan.kind === "short"
           ? null
           : dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day, view.journey.yearOne),
       readings,
       translation: shownIn?.status === "ready" ? shownIn.translation : bibleTranslationToRead(),
       complete: completeWith(isRead),
-      finished: view.finished,
-      daysRead: view.daysRead,
-      daysDue: view.daysDue,
-      percent: view.percent,
+      finished: view?.finished ?? false,
+      daysRead: view?.daysRead ?? 0,
+      daysDue: view?.daysDue ?? dayPlan.totalDays,
+      percent: view?.percent ?? 0,
     },
     setRead,
     completeDay,

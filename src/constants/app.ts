@@ -250,9 +250,10 @@ export const TALK_RESUME_WORDS = "Okay, go on.";
 // Reading plans (prompt 45). A plan's file comes from read-plan once and is kept on the phone; it is asked for again when
 // the kept one is older than READING_PLAN_FILE_MAX_AGE_MS and the phone is online. The person's plans and ticks are read
 // from the server at most once every READING_PLAN_REFRESH_MS (on the Bible tab, Today, a plan screen and the foreground).
-// READING_PLANS_MAX_OPEN is the server's rule (a trigger refuses a fourth): the app only chooses which line the Bible home
-// shows under the plans. The daily reminder is planned READING_REMINDER_DAYS days ahead, at READING_REMINDER_DEFAULT until
-// the person picks a time.
+// READING_PLANS_MAX_OPEN is the server's rule for the plans through the whole Bible (a trigger refuses a fourth): the app says so
+// first. A short plan never counts (2026-12-26). READING_PLANS_SHOWN is how many of the plans a person follows the Bible home lists
+// before "Show all". The daily reminder is planned READING_REMINDER_DAYS days ahead, at READING_REMINDER_DEFAULT until the person
+// picks a time.
 export const READ_PLAN_TIMEOUT_MS = 15_000;
 // Listening to the readings (prompt 46): a part the server has not made yet takes the voice up to about 20 seconds, within the
 // function's own 45-second deadline for the speech.
@@ -260,6 +261,7 @@ export const READ_BIBLE_AUDIO_TIMEOUT_MS = 60_000;
 export const READING_PLAN_REFRESH_MS = 60_000;
 export const READING_PLAN_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const READING_PLANS_MAX_OPEN = 3;
+export const READING_PLANS_SHOWN = 3;
 // "Find a plan" on the Bible home (prompt 54): how many cards its one shelf holds, and how many of them can be saved plans.
 export const PLAN_SHELF_MAX = 12;
 export const PLAN_SHELF_SAVED_MAX = 4;

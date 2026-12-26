@@ -32,6 +32,8 @@ export type ReadingPlayerStatus =
 export type ReadingPlayerState = {
   // The guided prayer that is loaded, by its passage's key ("PSA-46-10-10"), or null.
   prayer: string | null;
+  // The day's plan and the journey it is read in, which a plan not started yet does not have.
+  planId: string | null;
   journeyId: string | null;
   day: number | null;
   planName: string;
@@ -54,6 +56,7 @@ export type ReadingPlayerState = {
 
 export const READING_PLAYER_IDLE = {
   prayer: null,
+  planId: null,
   journeyId: null,
   day: null,
   planName: "",

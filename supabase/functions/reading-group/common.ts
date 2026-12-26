@@ -142,10 +142,14 @@ function planYears(planId: string): number {
 
 const yearOf = (isoDate: string) => Number(String(isoDate).slice(0, 4));
 
+// Whether a person's unfinished plans leave no room for one more through the whole Bible: a short plan never counts.
+export const noPlanLeft = (open: JourneyRow[]): boolean =>
+  open.filter((row) => planInfo(row.plan_id)?.kind !== "short").length >= PLANS_AT_ONCE;
+
 // join_reading_group's own rules for the person's unfinished journeys, as its words.
 export function joinRule(group: GroupRow, open: JourneyRow[]): "other_group" | "other_year" | "plan_limit" | null {
   const journey = open.find((row) => row.plan_id === group.plan_id);
-  if (journey === undefined) return open.length >= PLANS_AT_ONCE ? "plan_limit" : null;
+  if (journey === undefined) return noPlanLeft(open) ? "plan_limit" : null;
   if ((journey.group_id ?? null) !== null) return "other_group";
   const own = journey.year_one ?? yearOf(journey.starts_on);
   return (own - yearOf(group.starts_on)) % planYears(group.plan_id) === 0 ? null : "other_year";

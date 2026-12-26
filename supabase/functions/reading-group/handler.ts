@@ -5,13 +5,7 @@ import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { AppError } from "../_shared/errors.ts";
 import { makeInviteCode, normalizeCode } from "../_shared/groups/code.ts";
-import {
-  discoverableEnabled,
-  GROUP_LIMITS,
-  GROUP_TEXT,
-  groupsEnabled,
-  PLANS_AT_ONCE,
-} from "../_shared/groups/constants.ts";
+import { discoverableEnabled, GROUP_LIMITS, GROUP_TEXT, groupsEnabled } from "../_shared/groups/constants.ts";
 import { hasLink } from "../_shared/groups/links.ts";
 import {
   type Body,
@@ -48,6 +42,7 @@ import {
   type JourneyRow,
   type Listing,
   listingField,
+  noPlanLeft,
   ok,
   pictureOrNone,
   previewOf,
@@ -213,7 +208,7 @@ async function create(
     } else {
       const open = await readOpenJourneys(admin, context, me);
       if (open.some((row) => row.plan_id === plan.planId)) throw ruleRefusal("create", "plan_running");
-      if (open.length >= PLANS_AT_ONCE) throw ruleRefusal("create", "plan_limit");
+      if (noPlanLeft(open)) throw ruleRefusal("create", "plan_limit");
     }
     await refuseCreatedToday(admin, context, me);
   });

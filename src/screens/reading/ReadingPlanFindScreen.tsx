@@ -11,7 +11,7 @@ import { ReadingHeroFrame } from "@/components/reading/ReadingHeroFrame";
 import { copy } from "@/constants/copy";
 import { PLAN_GROUPS, type PlanGroup, SHORT_PLANS, type ShortPlan } from "@/constants/readingPlans";
 import { colors, layout } from "@/constants/theme";
-import { useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
+import { planCardLine, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { planName } from "@/utils/planName";
 
@@ -22,14 +22,15 @@ const BOTTOM_AIR = 36;
 type Filter = "all" | "saved" | PlanGroup;
 
 // Find a plan (prompt 54, Decision 8; the covers lead since 2026-12-23, the owner's yes), pushed from the Bible home's "See all",
-// from the invitation and from a finish card's "Choose another plan": every plan of the catalog. Under "All" the whole Bible comes
+// from the invitation, from a finish card's "Choose another plan" and, on one shelf's plans (`group`), from the foot of a plan's page:
+// every plan of the catalog. Under "All" the whole Bible comes
 // first, a wide card that opens the wizard, then a shelf of covers for each group. A chip, or a shelf's "See all", shows that
 // group whole, two covers to a row; "Saved" is there while a plan is saved for later. A plan that runs says its day and opens its
 // own page. The titles are on the phone, so it works offline. Nothing counts people, rates or ranks.
 export function ReadingPlanFindScreen({ navigation, route }: RootStackScreenProps<"ReadingPlanFind">) {
   const plans = useReadingPlans();
   const openPlan = useOpenPlan(plans.journeys);
-  const [chosen, setChosen] = useState<Filter>(route.params?.saved === true ? "saved" : "all");
+  const [chosen, setChosen] = useState<Filter>(route.params?.saved === true ? "saved" : (route.params?.group ?? "all"));
   const scrollRef = useRef<ScrollViewInstance>(null);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -49,14 +50,6 @@ export function ReadingPlanFindScreen({ navigation, route }: RootStackScreenProp
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }
 
-  // "Day 3 of 7" for a plan that runs, once its day is known; else its days.
-  function lineOf(plan: ShortPlan): string {
-    const running = plans.journeys.find((view) => view.plan.id === plan.id && !view.finished);
-    return running?.today.kind === "day"
-      ? copy.reading.numbers.dayOf(running.today.day, plan.totalDays)
-      : words.days(plan.totalDays);
-  }
-
   const inGroup = (group: PlanGroup) => SHORT_PLANS.filter((plan) => plan.group === group);
   const cards = (list: readonly ShortPlan[], cardWidth: number) =>
     list.map((plan) => (
@@ -64,7 +57,7 @@ export function ReadingPlanFindScreen({ navigation, route }: RootStackScreenProp
         key={plan.id}
         plan={plan}
         title={planName(plan)}
-        line={lineOf(plan)}
+        line={planCardLine(plan, plans.journeys)}
         saved={isSaved.has(plan.id)}
         width={cardWidth}
         onPress={() => openPlan(plan.id)}
