@@ -122,6 +122,17 @@ export const BIBLE_SEARCH_LIMIT = 100;
 export const BIBLE_SEARCH_DEBOUNCE_MS = 150;
 // The highlights' four colors (prompt 52), in the order the selection's bar and the list of highlights show them.
 export const MARK_COLORS: readonly MarkColor[] = ["rose", "gold", "sage", "lavender"];
+// The days with the Bible (prompt 59). A minute with its words on the screen makes a day; none is from before BIBLE_DAYS_FROM, when there
+// were no reading plans (the database's own check); and the newest BIBLE_DAYS_ASKED that the phone asks the server for hold any whole
+// year. The days of a year that are a milestone, which the count's row says for BIBLE_MILESTONE_SHOWN_DAYS days: no 365, because one
+// quiet day in January would put it out of reach.
+export const BIBLE_MINUTE_MS = 60_000;
+export const BIBLE_DAYS_FROM = "2026-12-01";
+export const BIBLE_DAYS_ASKED = 400;
+export const BIBLE_MILESTONE_DAYS: readonly number[] = [7, 30, 100, 200, 300];
+export const BIBLE_MILESTONE_SHOWN_DAYS = 7;
+// For this many days after a heavy moment the row says the number alone.
+export const BIBLE_YEAR_QUIET_DAYS = 7;
 // The longest passage that is shared as a picture (prompt 52), in characters: every single verse but one, and four in five
 // passages of three. A longer one is shared as text.
 export const VERSE_PICTURE_MAX_CHARS = 500;

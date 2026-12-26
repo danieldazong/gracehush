@@ -1253,11 +1253,11 @@ async function fileChecks() {
       "- **Your highlights and saved verses.** Which Bible verses you highlight or save: the verse’s place, the color, and when you saved it. No one else sees them.",
       "When you share your word for today or a Bible verse as a picture, the app draws that picture on your phone",
       "So are your highlights and saved verses, so they show offline; signing out removes them too.",
-      "- To keep your journal, prayers, reading plans, highlights and saved verses, and settings,",
-      "generated content, reading plans, highlights and saved verses, reading groups and what you post",
+      "- To keep your journal, prayers, reading plans, days with the Bible, highlights and saved verses, and settings,",
+      "generated content, reading plans, days with the Bible, highlights and saved verses, reading groups and what you post",
       "We keep your highlights and saved verses until you remove them or delete your account.",
-      "your highlights and saved verses (each by its place in the Bible) and your reading plans",
-      "the records of your live talks, your highlights and saved verses, your reading plans,",
+      "your highlights and saved verses (each by its place in the Bible), your days with the Bible (their dates) and your reading plans",
+      "the records of your live talks, your highlights and saved verses, your days with the Bible, your reading plans,",
     ]) {
       has(policy, words, "the policy");
     }

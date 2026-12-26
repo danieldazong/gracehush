@@ -1,3 +1,4 @@
+import type { BibleTestament } from "@/constants/bibleBooks";
 import type { ShortPlanId } from "@/constants/readingPlans";
 import type { AmbientSound, BibleTranslation, MarkColor, OutboxStatus, PlaybackError, PlaybackRate, TimeSlot } from "@/types";
 import type { CoverWords } from "@/utils/coverLayout";
@@ -1350,6 +1351,28 @@ export const copy = {
       kept: "The whole Bible is on this phone",
       a11y: {
         count: (n: number) => `${n} ${n === 1 ? "verse" : "verses"}`,
+      },
+    },
+    // The count of the year (prompt 59): the Bible home's last row and its sheet. Never "in a row", "so far", "keep going", "missed" or
+    // "behind", never a goal, a share of the year or the date of the last day.
+    year: {
+      count: (n: number) => `${n} days with the Bible this year`,
+      // The row's second line, for a week after a milestone.
+      days: "Each one was time with God.",
+      testament: {
+        old: "You’ve read the whole Old Testament.",
+        new: "You’ve read the whole New Testament.",
+      } satisfies Record<BibleTestament, string>,
+      hint: "Shows which days count",
+      sheet: {
+        title: "Your days with the Bible",
+        count: (n: number) => `${n} days this year`,
+        what: "A day counts when you keep a chapter open for a minute, mark a reading as read, or listen to a passage to the end.",
+        up: "This number only goes up. A quiet day never takes anything away.",
+        private: "GraceHush keeps the date, never what you read. No one else sees it.",
+        milestone: (n: number) => `${n} days`,
+        old: "The whole Old Testament",
+        new: "The whole New Testament",
       },
     },
     a11y: {

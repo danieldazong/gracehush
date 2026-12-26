@@ -141,6 +141,13 @@
 -- take back, and only the person who shared sees whose it is; a friend sees the newest 20 of their friends' and always their own; all of it
 -- ends with the friendship; the bell has one line for each friend and kind, read from what is there, and goes when its cause goes; and
 -- everything goes with Friends and with the account. Run it after that migration.
+--
+-- 2026-12-25 (prompt 59, supabase/migrations/20261225210000_bible_days.sql): checks 242 to 246 prove the days with the Bible: the one
+-- request the app sends adds the dates that are not there and skips the ones that are, a first run's list too; a date up to one day
+-- after UTC's is taken, none further ahead and none before December 2026, whatever time zone a request sets for itself; another
+-- account sees none of a person's days and adds the same date for itself; the app never changes or takes away a day and never writes
+-- whose it is, and neither a visitor nor a session with no claims touches one; and the table holds a person and a date alone, which
+-- the server reads and deletes and which go with the account. Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -594,6 +601,19 @@ declare
   -- The friendships of a began long ago, so none of them is news in the bell.
   long_friends constant text := $q$update public.friendships set created_at = now() - interval '40 days' where user_low = 'selftest_a'$q$;
   unfriend_b constant text := $q$delete from public.friendships where user_high = 'selftest_b'$q$;
+  -- Prompt 59: add_days is the app's one write of its days with the Bible, as the API makes it from a list of dates (with format: the
+  -- list, as JSON); list_days makes such a list of dates, each so many days from UTC's today. two_days: a has yesterday and today, and
+  -- b today. days_seen lists the self-test's days its reader can see: whose, and how many days from today.
+  utc_today constant date := (now() at time zone 'utc')::date;
+  add_days constant text := $q$insert into public.bible_days (day) select b.day from json_to_recordset(%L::json) as b (day date)
+    on conflict (user_id, day) do nothing$q$;
+  list_days constant text := $q$select coalesce(json_agg(json_build_object('day', ((now() at time zone 'utc')::date + n)::text)), '[]')
+    from unnest(%L::integer[]) n$q$;
+  two_days constant text := $q$insert into public.bible_days (user_id, day) values
+    ('selftest_a', (now() at time zone 'utc')::date - 1), ('selftest_a', (now() at time zone 'utc')::date),
+    ('selftest_b', (now() at time zone 'utc')::date)$q$;
+  days_seen constant text := $q$select coalesce(string_agg(right(user_id, 1) || ':' || (day - (now() at time zone 'utc')::date), ' '
+    order by user_id, day), 'none') from public.bible_days where user_id like 'selftest\_%'$q$;
   marks_seen constant text := $q$select coalesce(string_agg(concat_ws(' ', user_id, book, chapter || ':' || verse,
       coalesce(color, '-'), coalesce(to_char(saved_at at time zone 'UTC', 'HH24:MI'), '-')), ', ' order by user_id), 'none')
     from public.bible_marks where user_id like 'selftest\_%'$q$;
@@ -5303,6 +5323,88 @@ begin
           ('selftest_a', 'PSA', 150, 1, 176, null), ('selftest_a', null, null, null, null, 'traditional-order')$q$) = 'ok:3'
     and pg_temp.try_as('service_role', no_claims, friends_setup, $q$insert into public.friend_shares (user_id, plan_id)
         values ('selftest_a', 'no-such-plan')$q$) = '23503');
+
+  -- Prompt 59. The same list again is nothing and no error, and one date the server has never refuses the rest: a plain insert of a
+  -- list would be refused whole (23505), and the phone would take that for saved.
+  insert into rls_results values (242, 'a day with the Bible is added by the one request the app sends: once, alone or in a list that holds a known date',
+    pg_temp.try_as('authenticated', claims_a, null, format(add_days, '[{"day":"2026-12-24"}]')) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, two_days, format(add_days, json_build_array(json_build_object('day', utc_today))::text)) = 'ok:0'
+    and pg_temp.value_as('authenticated', claims_a, array[two_days, format(in_app, claims_a),
+      format(add_days, json_build_array(json_build_object('day', utc_today - 3), json_build_object('day', utc_today - 1),
+        json_build_object('day', utc_today), json_build_object('day', utc_today + 1))::text)], days_seen) = 'ok:a:-3 a:-1 a:0 a:1'
+    and pg_temp.value_as('authenticated', claims_a, array[format(in_app, claims_a),
+      format(add_days, json_build_array(json_build_object('day', utc_today), json_build_object('day', utc_today))::text)], days_seen) = 'ok:a:0'
+    and pg_temp.try_as('authenticated', claims_a, two_days,
+      format('insert into public.bible_days (day) values (%L), (%L)', utc_today, utc_today - 5)) = '23505');
+
+  -- The phone's own date can be one ahead of the server's (UTC+14). A request can put its session in any time zone, even one a whole
+  -- day from UTC: the check must not move with it. The last two clauses: one date that is refused refuses its list.
+  insert into rls_results values (243, 'a date up to one day after UTC''s is taken, none further ahead and none before December 2026, whatever time zone the request sets',
+    pg_temp.try_as('authenticated', claims_a, null, format(add_days, json_build_array(json_build_object('day', utc_today + 1))::text)) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, null, format(add_days, json_build_array(json_build_object('day', utc_today + 2))::text)) = '23514'
+    and pg_temp.try_as('authenticated', claims_a, $q$set local timezone to '24'$q$,
+      format(add_days, json_build_array(json_build_object('day', utc_today + 2))::text)) = '23514'
+    and pg_temp.try_as('authenticated', claims_a, $q$set local timezone to '-24'$q$,
+      format(add_days, json_build_array(json_build_object('day', utc_today + 1))::text)) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, null, format(add_days, '[{"day":"2031-05-03"}]')) = '23514'
+    and pg_temp.try_as('authenticated', claims_a, null, format(add_days, '[{"day":"2026-12-01"}]')) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, null, format(add_days, '[{"day":"2026-11-30"}]')) = '23514'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      format(add_days, json_build_array(json_build_object('day', utc_today), json_build_object('day', '1970-01-01'))::text)) = '23514'
+    and pg_temp.value_as('authenticated', claims_a, array[two_days], days_seen) = 'ok:a:-1 a:0');
+
+  insert into rls_results values (244, 'another account sees none of a person''s days with the Bible, and adds the same date for itself',
+    pg_temp.value_as('authenticated', claims_b, array[two_days], days_seen) = 'ok:b:0'
+    and pg_temp.value_as('authenticated', claims_a, array[two_days], days_seen) = 'ok:a:-1 a:0'
+    and pg_temp.value_as('service_role', no_claims, array[
+      format(in_app, claims_a), format(add_days, json_build_array(json_build_object('day', utc_today))::text),
+      format(in_app, claims_b), format(add_days, json_build_array(json_build_object('day', utc_today))::text)], days_seen) = 'ok:a:0 b:0');
+
+  -- The number only goes up: there is no way for the app to move or remove a day, its own included. Naming oneself is refused like naming
+  -- another: the token alone says whose a day is.
+  insert into rls_results values (245, 'the app never changes or takes away a day with the Bible and never writes whose it is, and a visitor or a session with no claims touches none',
+    pg_temp.try_as('authenticated', claims_a, two_days, 'update public.bible_days set day = day - 7') = '42501'
+    and pg_temp.try_as('authenticated', claims_a, two_days, 'delete from public.bible_days') = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.bible_days (user_id, day) values ('selftest_a', '2026-12-24')$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_a, null,
+      $q$insert into public.bible_days (user_id, day) values ('selftest_b', '2026-12-24')$q$) = '42501'
+    and pg_temp.try_as('anon', no_claims, two_days, 'select day from public.bible_days') = '42501'
+    and pg_temp.try_as('anon', no_claims, null, format(add_days, '[{"day":"2026-12-24"}]')) = '42501'
+    and pg_temp.try_as('anon', no_claims, two_days, 'update public.bible_days set day = day - 7') = '42501'
+    and pg_temp.try_as('anon', no_claims, two_days, 'delete from public.bible_days') = '42501'
+    and pg_temp.value_as('authenticated', no_claims, array[two_days], days_seen) = 'ok:none'
+    and pg_temp.try_as('authenticated', no_claims, null, format(add_days, '[{"day":"2026-12-24"}]')) = '42501');
+
+  -- The columns are listed whole: a time, a book, a chapter or a plan beside the date would show there. The last two clauses list every
+  -- right that a visitor, the app or everyone ('-') holds on the table and on a single column, as check 188 does.
+  insert into rls_results values (246, 'the table holds a person and a date alone; the server reads and deletes them, they go with the account, both policies name the person, and no app role holds any other right',
+    (select string_agg(a.attname::text, ' ' order by a.attnum) from pg_attribute a
+      where a.attrelid = 'public.bible_days'::regclass and a.attnum > 0 and not a.attisdropped) = 'user_id day'
+    and pg_temp.value_as('service_role', no_claims, array[two_days], days_seen) = 'ok:a:-1 a:0 b:0'
+    and pg_temp.try_as('service_role', no_claims, two_days, $q$delete from public.bible_days where user_id = 'selftest_a'$q$) = 'ok:2'
+    and pg_temp.value_as('service_role', no_claims, array[
+      $q$insert into public.users_profile (id) values ('selftest_rp')$q$,
+      $q$insert into public.bible_days (user_id, day) values ('selftest_rp', '2026-12-24')$q$,
+      $q$delete from public.users_profile where id = 'selftest_rp'$q$],
+      $q$select count(*)::text from public.bible_days where user_id = 'selftest_rp'$q$) = 'ok:0'
+    and (select relrowsecurity from pg_class where oid = 'public.bible_days'::regclass)
+    and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'bible_days') = 2
+    and not exists (select 1 from pg_policies
+                    where schemaname = 'public' and tablename = 'bible_days'
+                      and (roles <> '{authenticated}'::name[]
+                        or (cmd <> 'INSERT' and coalesce(qual, '') not like '%requesting_user_id%')
+                        or (cmd <> 'SELECT' and coalesce(with_check, '') not like '%requesting_user_id%')))
+    and coalesce((select string_agg(x.grantee::regrole || ' ' || x.privilege_type, ', ' order by x.grantee, x.privilege_type)
+                    from pg_class c cross join lateral aclexplode(c.relacl) x
+                   where c.oid = 'public.bible_days'::regclass
+                     and x.grantee::regrole::text in ('-', 'anon', 'authenticated')), 'none') = 'authenticated SELECT'
+    and coalesce((select string_agg(g.held, ', ' order by g.held)
+                    from (select x.grantee::regrole || ' ' || x.privilege_type || ' '
+                                 || string_agg(a.attname, ' ' order by a.attnum) as held
+                            from pg_attribute a cross join lateral aclexplode(a.attacl) x
+                           where a.attrelid = 'public.bible_days'::regclass
+                           group by x.grantee, x.privilege_type) g), 'none') = 'authenticated INSERT day');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

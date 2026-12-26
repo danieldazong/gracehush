@@ -39,6 +39,30 @@ export type Database = {
   }
   public: {
     Tables: {
+      bible_days: {
+        Row: {
+          day: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          day: string
+          user_id?: string
+        }
+        Update: {
+          day?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bible_days_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bible_marks: {
         Row: {
           book: string

@@ -103,12 +103,13 @@ const data: UserData = {
   groupRequests: [],
   bibleMarks: [],
   friends: null,
+  bibleDays: [],
 };
 
 Deno.test("json: schema version 7, each group with its name, plan and dates, and the person's own posts under it", () => {
   const json = JSON.parse(buildJson(data, { exportedAt: EXPORTED, zone: "Africa/Lagos", included: new Map() }));
-  assertEquals(json.schemaVersion, 13);
-  assertEquals(Object.keys(json).slice(-4), ["readingGroups", "groupRequests", "bibleMarks", "friends"]);
+  assertEquals(json.schemaVersion, 14);
+  assertEquals(Object.keys(json).slice(-5), ["readingGroups", "groupRequests", "bibleMarks", "friends", "bibleDays"]);
   assertEquals(json.readingGroups.length, 4);
   assertEquals(Object.keys(json.readingGroups[0]), [
     "group_id",

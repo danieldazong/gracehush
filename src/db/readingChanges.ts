@@ -12,14 +12,16 @@ import type { BibleMark, MarkColor } from "@/types";
 // journey's finish starts behind it, because the server allows one unfinished journey of a plan. Since version 11 (prompt 54) the
 // table has no list of kinds and a change may have no journey: a plan saved for later, or taken off, is one row per plan
 // ("bookmark:{planId}"), held behind nothing. Since prompt 52 a highlighted or saved verse is one too: one row per verse
-// ("mark:{book}:{chapter}:{verse}") with the verse's whole state, so the last change made to it is the one that is sent. Plan
-// ids, places in the Bible, days and dates only: nothing sealed. The sync engine sends due rows before the prayer changes and the
+// ("mark:{book}:{chapter}:{verse}") with the verse's whole state, so the last change made to it is the one that is sent. Since
+// prompt 59 the days with the Bible are too: one row for the days added together, named after the first of them
+// ("bible_day:{date}"). Plan ids, places in the Bible, days and dates only: nothing sealed. The sync engine sends due rows before the prayer changes and the
 // outbox, and never holds them for the AI permission: they go to no AI (services/syncEngine.ts).
 
-export type ReadingChangeKind = "start" | "finish" | "stop" | "tick" | "untick" | "bookmark" | "mark";
+export type ReadingChangeKind = "start" | "finish" | "stop" | "tick" | "untick" | "bookmark" | "mark" | "bible_day";
 
 // What a change carries besides its key: a start's plan and first day (and its group and year one, prompt 47), a finish's time,
-// a tick's time, a bookmark's plan and whether it is saved, a mark's place, color and save. A stop and an untick carry nothing.
+// a tick's time, a bookmark's plan and whether it is saved, a mark's place, color and save, the days with the Bible that were added
+// together. A stop and an untick carry nothing.
 export type ReadingChangeValue = {
   planId?: string;
   startsOn?: string;
@@ -29,11 +31,12 @@ export type ReadingChangeValue = {
   readAt?: string;
   saved?: boolean;
   mark?: BibleMark;
+  days?: string[];
 };
 
 export type PendingReadingChange = {
   key: string;
-  // Null for a change that has no journey (a bookmark, a mark).
+  // Null for a change that has no journey (a bookmark, a mark, days with the Bible).
   journeyId: string | null;
   kind: ReadingChangeKind;
   day: number | null;
@@ -108,6 +111,7 @@ function readValue(json: string): ReadingChangeValue {
     if (typeof parsed.saved === "boolean") value.saved = parsed.saved;
     const mark = readMark(parsed.mark);
     if (mark !== null) value.mark = mark;
+    if (Array.isArray(parsed.days)) value.days = parsed.days.filter((day): day is string => typeof day === "string");
     return value;
   } catch {
     return {};
@@ -218,6 +222,13 @@ export function enqueueBookmark(planId: string, saved: boolean, now: number = Da
 // A verse as it is now (prompt 52): its color and its save together. A verse with neither is a delete.
 export function enqueueMark(mark: BibleMark, now: number = Date.now()): Promise<void> {
   return serial(() => upsert(markKey(mark), null, "mark", null, null, { mark }, now));
+}
+
+// Days with the Bible that this phone added together (prompt 59), the earliest first: nearly always one, and at the count's start all
+// the earlier ones. The row is named after the first of them, not after today: a start's list would lose its place to the day's own
+// row. A day is added to the phone's list once, so it waits in one row alone.
+export function enqueueBibleDays(days: readonly string[], now: number = Date.now()): Promise<void> {
+  return serial(() => upsert(`bible_day:${days[0]}`, null, "bible_day", null, null, { days: [...days] }, now));
 }
 
 // The change that has waited longest among the ones that are due: not paused, and not a change of a journey whose start still

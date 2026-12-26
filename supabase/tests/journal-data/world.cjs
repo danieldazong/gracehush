@@ -572,6 +572,12 @@ function makeServer() {
     // writes the five columns with an upsert on the key (the person and the place) and deletes. `markWrites` keeps what was sent.
     bibleMarks: [],
     markWrites: [],
+    // Prompt 59 (supabase/migrations/20261225210000_bible_days.sql): the days with the Bible, in database shape. The app inserts the date
+    // alone, one or a list, and skips the ones that are there. `dayRequests` keeps the dates of each insert, and `serverNow` is the
+    // server's own clock when a check sets the phone's wrong (null: the same).
+    bibleDays: [],
+    dayRequests: [],
+    serverNow: null,
     // 2026-11-18: Scholar is for Pro alone. The free plan and a free trial are refused by their plan, a trial with the day its
     // plan begins (serverPlanEnds: the server's subscription_expires_at). A Pro account spends credits (scholar_credits in
     // database shape, supabase/migrations/20261118120000_scholar_credits.sql) from a window that renews scholarWindowMs after
@@ -616,6 +622,7 @@ function makeServer() {
       reading_progress: [],
       plan_bookmarks: [],
       bible_marks: [],
+      bible_days: [],
     },
     // What a process-entry call with no scripted answer makes of the entry.
     makeEntry: readyResult,
@@ -719,6 +726,7 @@ function makeServer() {
     reading_progress: "readingProgress",
     plan_bookmarks: "planBookmarks",
     bible_marks: "bibleMarks",
+    bible_days: "bibleDays",
   };
 
   // A PostgREST error body, as supabase-js hands it to the app (the status is the response's).
@@ -745,6 +753,32 @@ function makeServer() {
     const row = { user_id: sub, book, chapter, verse, color, saved_at: savedAt === null ? null : `${savedAt.slice(0, -1)}000+00:00` };
     const same = (kept) => kept.user_id === sub && kept.book === book && kept.chapter === chapter && kept.verse === verse;
     state.bibleMarks = [...state.bibleMarks.filter((kept) => !same(kept)), row];
+    return new Response(null, { status: 201 });
+  }
+
+  // Prompt 59: the app's one write of its days with the Bible, as the migration's grant and check and the API answer it: a list is taken
+  // whole or refused whole, and only an insert that ignores duplicates may hold a day that is there.
+  function insertDays(url, body, headers, sub) {
+    const rows = Array.isArray(body) ? body : [body];
+    const prefer = headers.prefer ?? "";
+    state.dayRequests.push(rows.map((row) => row?.day));
+    if (rows.length === 0 || rows.some((row) => Object.keys(row ?? {}).join() !== "day") || prefer.includes("resolution=merge-duplicates")) {
+      state.violations.push("bible_days: not the date alone");
+      return pgError(403, "42501", "permission denied for table bible_days");
+    }
+    const limit = new RealDate((state.serverNow ?? clock.now) + 86_400_000).toISOString().slice(0, 10);
+    if (rows.some(({ day }) => day < "2026-12-01" || day > limit)) {
+      return pgError(400, "23514", 'new row for relation "bible_days" violates check constraint "bible_days_day_check"');
+    }
+    const kept = new Set(state.bibleDays.filter((row) => row.user_id === sub).map((row) => row.day));
+    const skips = prefer.includes("resolution=ignore-duplicates") && [null, "user_id,day"].includes(url.searchParams.get("on_conflict"));
+    if (!skips && rows.some(({ day }) => kept.has(day))) {
+      return pgError(409, "23505", 'duplicate key value violates unique constraint "bible_days_pkey"');
+    }
+    for (const { day } of rows) {
+      if (!kept.has(day)) state.bibleDays.push({ user_id: sub, day });
+      kept.add(day);
+    }
     return new Response(null, { status: 201 });
   }
 
@@ -985,6 +1019,7 @@ function makeServer() {
       state.violations.push(`no user filter on ${table}`);
     }
     if (method === "POST" && table === "bible_marks") return upsertMark(url, body, headers, sub);
+    if (method === "POST" && table === "bible_days") return insertDays(url, body, headers, sub);
     if (method === "POST") {
       if (table !== "reading_journeys" && table !== "reading_progress" && table !== "plan_bookmarks") {
         state.violations.push(`${method} ${table}`);
@@ -1671,6 +1706,7 @@ function makeServer() {
       "reading_progress",
       "plan_bookmarks",
       "bible_marks",
+      "bible_days",
     ];
     for (const table of GROUP_TABLES) {
       if (url.pathname === `/rest/v1/${table}`) return groupRest(table, method, url, headers, body, sub);

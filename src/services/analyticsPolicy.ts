@@ -138,6 +138,9 @@ export type AnalyticsEvent =
   // day, how long, or a silence.
   | { name: "guided_prayer_started"; props: Record<string, never> }
   | { name: "guided_prayer_finished"; props: Record<string, never> }
+  // Prompt 59, Decision 13: this phone's own mark made the days with the Bible of this year a milestone, once and nothing more: never the
+  // number, the date or what was read, and never a testament. It is sent the same after a heavy moment, so it tells nothing of one.
+  | { name: "bible_milestone_reached"; props: Record<string, never> }
   // Prompt 43b: the Bible translation chosen in the Bible tab, one of the four codes. Never what is read.
   | { name: "bible_translation_changed"; props: { translation: BibleTranslation } };
 
@@ -281,6 +284,7 @@ const EVENT_PROPS: {
   friend_reaction_sent: {},
   guided_prayer_started: {},
   guided_prayer_finished: {},
+  bible_milestone_reached: {},
   bible_translation_changed: { translation: oneOf(BIBLE_TRANSLATIONS) },
 };
 

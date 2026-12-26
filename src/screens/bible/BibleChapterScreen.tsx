@@ -12,6 +12,7 @@ import { colors } from "@/constants/theme";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
 import { getKnownBibleTranslation, updateProfile } from "@/data/journalRepository";
 import { useBibleChapter } from "@/hooks/useBibleChapter";
+import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
 import { useVerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
@@ -53,7 +54,8 @@ function bookAlone(params: RootStackParamList["BibleChapter"]): string | null {
 // server sent. No event says what anyone reads. One chevron: in the picker's chapters it goes back to the books, in the books
 // with a chapter open it goes back to the chapter, and otherwise it closes the screen, as it does at the chapters of a book the
 // search opened (prompt 53). Since prompt 43b a chip at the header's right end, shown while the server offers a choice, names the
-// translation and opens the sheet that chooses another: the open chapter is read again in it.
+// translation and opens the sheet that chooses another: the open chapter is read again in it. A minute with the words on the screen makes
+// a day with the Bible (prompt 59): the date alone, never which chapter.
 export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"BibleChapter">) {
   const params = route.params;
   const last = useBibleStore((state) => state.last);
@@ -84,6 +86,8 @@ export function BibleChapterScreen({ navigation, route }: RootStackScreenProps<"
   // The books show the first time (nothing read yet), for a chapter the Bible does not have, and while the picker is open.
   const nothingOpen = state.phase === "idle" || state.phase === "notFound";
   const step: PickerStep | null = picker ?? (nothingOpen ? { step: "books" } : null);
+  // The next chapter on its way is still reading: the minute goes on.
+  useBibleMinute(step === null && (state.phase === "ready" || state.phase === "loading"));
   const marks = useChapterMarks(ready?.bookId ?? null, ready?.chapter ?? null);
   // Another chapter, another translation or the books end the selection.
   const selection = useVerseSelection(

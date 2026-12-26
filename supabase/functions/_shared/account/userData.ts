@@ -21,7 +21,8 @@ import { AppError } from "../errors.ts";
 // another person's name or id. Prompt 56: what they asked friends to pray for, oldest first, with its answer and the days friends prayed,
 // and the days they prayed for a friend's request: never who prayed, or a friend's words, name or id. Prompt 57: what they shared with
 // friends, oldest first, as its place or its plan with the dates friends put a heart on it, and the dates of the hearts they gave: never
-// whose heart, or what a friend shared.
+// whose heart, or what a friend shared. Prompt 59: the dates on which they spent time with the Bible, oldest first; the table holds nothing
+// else of a day.
 
 export const ROW_PAGE_SIZE = 500;
 const SLOT_ORDER = ["morning", "afternoon", "evening"];
@@ -76,6 +77,7 @@ export type UserData = {
   groupRequests: UserGroupRequest[];
   bibleMarks: UserRow[];
   friends: UserFriends | null;
+  bibleDays: string[];
 };
 
 // How many groups, or prayer requests, one read names.
@@ -85,7 +87,7 @@ const WAITING_POST_COLUMNS = "id, group_id, user_id, day, parent_id, body, creat
 
 // Every row of the person in one table, in pages of ROW_PAGE_SIZE, ordered by `order` (each column ascending), so no row is
 // read twice or skipped between pages. The default order fits the tables with a creation time and an id; a tick of a reading
-// plan and a marked verse have neither, so each is ordered by its own key. `columns`: every column, unless the export keeps
+// plan, a marked verse and a day with the Bible have neither, so each is ordered by its own key. `columns`: every column, unless the export keeps
 // fewer (prompt 50's requests, prompt 52's marks).
 async function readAll(
   admin: SupabaseClient,
@@ -266,6 +268,7 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
     ["book", "chapter", "verse"],
     "book, chapter, verse, color, saved_at",
   );
+  const days = await readAll(admin, "bible_days", userId, ["day"], "day");
   const memberships = await readAll(admin, "reading_group_members", userId, ["joined_at", "group_id"]);
   // The posts that wait are read first: one the leader approves between the two reads is then in both, and is kept once.
   const waiting = await readAll(admin, "reading_group_waiting_posts", userId, undefined, WAITING_POST_COLUMNS);
@@ -356,5 +359,6 @@ export async function collectUserData(admin: SupabaseClient, userId: string): Pr
     // order, which has 1 John before Genesis.
     bibleMarks: marks.sort((a, b) => bookPlace(a.book) - bookPlace(b.book)),
     friends,
+    bibleDays: days.map((row) => String(row.day)),
   };
 }

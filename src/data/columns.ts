@@ -1,4 +1,5 @@
 import type {
+  BibleDayRow,
   BibleMarkRow,
   DailyAffirmationRow,
   JournalEntryRow,
@@ -73,7 +74,10 @@ export const TICK_COLUMNS = "journey_id, day, position, read_at" as const;
 export const BOOKMARK_COLUMNS = "plan_id, created_at" as const;
 // The highlighted and saved verses (prompt 52): the place, the color and the time of the save.
 export const MARK_COLUMNS = "book, chapter, verse, color, saved_at" as const;
+// The days with the Bible (prompt 59): the date, and nothing else.
+export const BIBLE_DAY_COLUMNS = "day" as const;
 export type JourneyRow = Omit<ReadingJourneyRow, "user_id">;
 export type TickRow = Omit<ReadingProgressRow, "user_id">;
 export type BookmarkRow = Omit<PlanBookmarkRow, "user_id">;
 export type MarkRow = Omit<BibleMarkRow, "user_id">;
+export type DayRow = Omit<BibleDayRow, "user_id">;

@@ -242,6 +242,13 @@ export async function isHeavyMoment(entryId: string): Promise<boolean> {
   return entry?.isCrisis === true;
 }
 
+// Whether this phone holds a heavy moment made since a moment (prompt 59): for a week after one, the year's count says no milestone. It is
+// asked for that row alone, and nothing about it is sent, logged or explained.
+export async function hadHeavyMomentSince(since: Date): Promise<boolean> {
+  if (getDataSource() === "mock") return readEntries().some((entry) => entry.isCrisis && Date.parse(entry.createdAt) >= since.getTime());
+  return (await live.readCachedEntriesSince(since)).some((entry) => entry.isCrisis);
+}
+
 export async function readCachedEntry(id: string): Promise<JournalEntry | null> {
   return getDataSource() === "mock" ? null : live.readCachedEntry(id);
 }

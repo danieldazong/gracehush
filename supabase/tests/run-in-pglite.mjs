@@ -68,6 +68,7 @@ const APPROVAL = migrations.find((name) => name.includes("group_post_approval"))
 const FRIENDS = migrations.find((name) => name.endsWith("_friends.sql"));
 const ASKED = migrations.find((name) => name.endsWith("_prayer_requests.sql"));
 const SHARED = migrations.find((name) => name.endsWith("_friend_shares.sql"));
+const DAYS = migrations.find((name) => name.endsWith("_bible_days.sql"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 if (!read(`migrations/${BASELINE}`).endsWith(read("schema.sql"))) {
@@ -272,6 +273,7 @@ for (const model of SHARD === 1 ? MODELS : []) {
             (select count(*) from public.reading_progress)::int as reading_progress,
             (select count(*) from public.plan_bookmarks)::int as plan_bookmarks,
             (select count(*) from public.bible_marks)::int as bible_marks,
+            (select count(*) from public.bible_days)::int as bible_days,
             (select count(*) from public.reading_groups)::int as reading_groups,
             (select count(*) from public.reading_group_members)::int as reading_group_members,
             (select count(*) from public.reading_group_posts)::int as reading_group_posts,
@@ -1314,6 +1316,25 @@ if (process.argv.includes("--negative")) {
     ["half a place", "off", (sql) => sql.replace("(plan_id is null and num_nulls(book, chapter, first_verse, last_verse) = 0\n", "(plan_id is null\n"), [241], SHARED],
     ["a verse beside a plan", "off", (sql) => sql.replace("or (plan_id is not null and num_nonnulls(book, chapter, first_verse, last_verse) = 0))", "or plan_id is not null)"), [241], SHARED],
     ["ON: what friends share keeps the API roles' default grants", "on", dropLine("revoke all on public.friend_shares, public.friend_share_hearts from public, anon, authenticated;\n"), [230], SHARED],
+    // Prompt 59.
+    ["row level security off on the days", "off", (sql) => sql.replace("alter table public.bible_days enable row level security;", "alter table public.bible_days disable row level security;"), [244, 245, 246], DAYS],
+    ["a person sees everyone's days", "off", (sql) => sql.replace(/(create policy bible_days_select_own [^;]+? using )[^;]+;/, "$1(true);"), [244, 246], DAYS],
+    ["the insert policy on days does not name the person", "off", (sql) => sql.replace(/(create policy bible_days_insert_own [^;]+? with check )[^;]+;/, "$1(true);"), [246], DAYS],
+    ["the app may say whose a day is", "off", (sql) => sql.replace("grant insert (day) on public.bible_days to authenticated;", "grant insert (user_id, day) on public.bible_days to authenticated;"), [245, 246], DAYS],
+    ["any date is a day", "off", (sql) => sql.replace(",\n  constraint bible_days_day_check\n    check (day >= date '2026-12-01' and day <= (now() at time zone 'utc')::date + 1)", ""), [243], DAYS],
+    ["the check of a day follows the request's own time zone", "off", (sql) => sql.replace("(now() at time zone 'utc')::date + 1", "current_date + 1"), [243], DAYS],
+    ["a day may be two ahead", "off", (sql) => sql.replace("(now() at time zone 'utc')::date + 1", "(now() at time zone 'utc')::date + 2"), [243], DAYS],
+    ["a phone ahead of UTC is refused", "off", (sql) => sql.replace("(now() at time zone 'utc')::date + 1", "(now() at time zone 'utc')::date"), [242, 243], DAYS],
+    ["a day from before there were plans", "off", (sql) => sql.replace("date '2026-12-01'", "date '2026-11-01'"), [243], DAYS],
+    ["a day is kept twice", "off", (sql) => sql.replace("  primary key (user_id, day),\n", ""), [242], DAYS],
+    ["the app may change a day", "off", (sql) => sql.replace("grant insert (day) on public.bible_days to authenticated;", "grant insert (day), update (day) on public.bible_days to authenticated;"), [245, 246], DAYS],
+    ["the app may delete a day", "off", (sql) => sql.replace("grant select on public.bible_days to authenticated;", "grant select, delete on public.bible_days to authenticated;"), [245, 246], DAYS],
+    ["the days outlive the account (no cascade)", "off", (sql) => sql.replace("references public.users_profile (id) on delete cascade", "references public.users_profile (id)"), [246], DAYS],
+    ["the time of a day is kept too", "off", (sql) => sql.replace("  day     date not null,\n", "  day     date not null,\n  created_at timestamptz not null default now(),\n"), [246], DAYS],
+    ["the chapter that was read is kept too", "off", (sql) => sql.replace("  day     date not null,\n", "  day     date not null,\n  chapter text,\n"), [246], DAYS],
+    ["a visitor may read the days", "off", (sql) => sql + "\ngrant select on public.bible_days to anon;", [245, 246], DAYS],
+    ["the server may not read the days", "off", dropLine("grant select, insert, update, delete on public.bible_days to service_role;"), [246], DAYS],
+    ["ON: the days keep the API roles' default grants", "on", dropLine("revoke all on public.bible_days from public, anon, authenticated;"), [245, 246], DAYS],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],

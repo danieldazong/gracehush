@@ -264,6 +264,8 @@ const COLUMNS: Record<string, string[]> = {
   plan_bookmarks: ["user_id", "plan_id", "created_at"],
   // Prompt 52 (supabase/migrations/20261224120000_bible_marks.sql): the verses highlighted or saved, one row a verse.
   bible_marks: ["user_id", "book", "chapter", "verse", "color", "saved_at"],
+  // Prompt 59 (supabase/migrations/20261225210000_bible_days.sql): the dates with the Bible, one row a day.
+  bible_days: ["user_id", "day"],
   // Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): reading groups, as the migration shapes them.
   reading_groups: [
     "id",
@@ -566,6 +568,8 @@ export type World = {
   // Prompt 52: the verses a person highlighted or saved (export-data reads them, delete-account deletes them, gone with the
   // account).
   bibleMarks: Row[];
+  // Prompt 59.
+  bibleDays: Row[];
   // Prompt 47: reading groups, their members, posts, hearts and reports, and the people's blocks. The five functions of the
   // migration (create_reading_group, join_reading_group, leave_reading_group, release_reading_groups and
   // bar_from_reading_groups) are served as PostgREST serves an RPC, with the migration's rules (groupRpc below).
@@ -2634,6 +2638,8 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.planBookmarks
     : table === "bible_marks"
     ? world.bibleMarks
+    : table === "bible_days"
+    ? world.bibleDays
     : table === "reading_groups"
     ? world.groups
     : table === "reading_group_members"
@@ -2965,6 +2971,7 @@ function rest(world: World, table: string, request: Recorded): Response {
           world.readingTicks,
           world.planBookmarks,
           world.bibleMarks,
+          world.bibleDays,
         ]
       ) {
         const kept = list.filter((row) => !gone.has(row.user_id));
@@ -3721,6 +3728,7 @@ export function installWorld(): World {
     readingTicks: [],
     planBookmarks: [],
     bibleMarks: [],
+    bibleDays: [],
     groups: [],
     groupMembers: [],
     groupPosts: [],
@@ -4260,6 +4268,8 @@ export function unscopedRequests(world: World, userId: string): string[] {
       "reading_group_waiting_posts",
       // Prompt 52: the verses they highlighted or saved.
       "bible_marks",
+      // Prompt 59: their days with the Bible.
+      "bible_days",
       // Prompt 55: their name for friends.
       "friend_profiles",
       // Prompt 56: what they asked friends to pray for.

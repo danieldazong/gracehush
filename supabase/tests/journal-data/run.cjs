@@ -1693,7 +1693,8 @@ async function engineChecks() {
     // Word Deck's calendar, 2026-11-17), version 5's two columns (prompt 42), version 6's table (the Bible's kept chapters,
     // prompt 43), version 7's column (where an entry was saved from, prompt 44), version 8's four tables (the reading plans,
     // prompt 45), version 9's table (the person's reading groups, prompt 47; its three columns are on version 8's tables),
-    // version 11's table (the plans saved for later, prompt 54) and version 12's (the highlighted and saved verses, prompt 52).
+    // version 11's table (the plans saved for later, prompt 54), version 12's (the highlighted and saved verses, prompt 52) and version
+    // 13's (the days with the Bible, prompt 59).
     await db.execAsync("ALTER TABLE outbox DROP COLUMN origin");
     await db.execAsync("ALTER TABLE outbox DROP COLUMN uploaded");
     await db.execAsync("ALTER TABLE outbox DROP COLUMN kind");
@@ -1702,11 +1703,11 @@ async function engineChecks() {
     await db.execAsync("ALTER TABLE entries_cache DROP COLUMN is_prayer");
     await db.execAsync("DROP TABLE word_calendar");
     await db.execAsync("DROP TABLE bible_chapters");
-    for (const table of ["bible_marks", "plan_bookmarks", "reading_groups", "reading_changes", "reading_progress", "reading_journeys", "reading_plans"]) await db.execAsync(`DROP TABLE ${table}`);
+    for (const table of ["bible_days", "bible_marks", "plan_bookmarks", "reading_groups", "reading_changes", "reading_progress", "reading_journeys", "reading_plans"]) await db.execAsync(`DROP TABLE ${table}`);
     await db.execAsync("PRAGMA user_version = 1");
     await database.closeUserDatabase();
     await database.openUserDatabase("user_a");
-    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 12);
+    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 13);
     const names = (await database.getDb().getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
     assert.ok(names.includes("word_calendar"), "version 4's table is made");
     assert.ok(names.includes("bible_chapters"), "version 6's table is made");

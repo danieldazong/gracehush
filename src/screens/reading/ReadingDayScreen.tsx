@@ -12,6 +12,7 @@ import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
 import { useReadingDay, type ReadingView } from "@/hooks/useReadingPlans";
 import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
@@ -55,6 +56,8 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   useEffect(() => {
     if (running) setLead(journeyId);
   }, [running, journeyId, setLead]);
+  // A minute with the day's words makes a day with the Bible (prompt 59), for the person who reads and forgets to tick.
+  useBibleMinute(view !== null && view.readings.some((reading) => reading.passage.status === "ready"));
   const scrollRef = useRef<ScrollViewInstance>(null);
   const selection = useVerseSelection(view === null ? "" : `${view.translation}/${journeyId}/${day}`, scrollRef);
   const total = view?.plan.totalDays ?? null;

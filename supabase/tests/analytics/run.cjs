@@ -452,6 +452,7 @@ async function policyChecks() {
       ["friend_reaction_sent", {}],
       ["guided_prayer_started", {}],
       ["guided_prayer_finished", {}],
+      ["bible_milestone_reached", {}],
       ["bible_translation_changed", { translation: "BSB" }],
       ["bible_translation_changed", { translation: "KJV" }],
       ["bible_translation_changed", { translation: "WEB" }],
@@ -506,6 +507,11 @@ async function policyChecks() {
       assert.notEqual(kept, null, name);
       for (const key of Object.keys(given)) assert.equal(key in kept.properties, false, `${name} ${key}`);
     }
+    // Prompt 59: this phone's own mark made a milestone of the year, and nothing of it: never the number, the date or what was read.
+    const reached = { days: 30, count: 30, date: "2027-03-14", on: "2027-03-14", kind: "new", testament: "new", book: "JHN", chapter: 3, planId: "traditional-order", quiet: true };
+    const milestone = sanitizeEvent(message("bible_milestone_reached", reached));
+    assert.notEqual(milestone, null);
+    for (const key of Object.keys(reached)) assert.equal(key in milestone.properties, false, `bible_milestone_reached ${key}`);
     assert.notEqual(added, null);
     for (const key of ["userId", "displayName", "code", "by", "friends"]) assert.equal(key in added.properties, false, `friend_added ${key}`);
     // Never an event for a heavy post, a refused post, a report or a block; nor for a push, a sharing switch or a notification
@@ -1535,8 +1541,8 @@ async function contractChecks() {
     // and prompt 49 reading_plan_finished; prompt 47 reading_group_created, reading_group_joined and group_post_sent; prompt 48
     // encouragement_sent; prompt 50 group_join_requested; prompt 43b bible_translation_changed; prompt 55 friend_added; prompt 56
     // prayer_request_shared, prayer_prayed and prayer_request_answered; prompt 57 friend_share_sent and friend_reaction_sent; prompt 58
-    // guided_prayer_started and guided_prayer_finished (42 in all).
-    assert.equal(names.length, 42, names.join(","));
+    // guided_prayer_started and guided_prayer_finished; prompt 59 bible_milestone_reached (43 in all).
+    assert.equal(names.length, 43, names.join(","));
     for (const name of names) assert.ok(!/crisis|support|sign/.test(name), name);
   });
 }

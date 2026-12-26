@@ -199,11 +199,11 @@ Deno.test(
 Deno.test(
   "cap: with room for one more file, the person's own recording wins over every devotional",
   flow(async (world) => {
-    // The three texts take well under 15,000 bytes here, so 35,000 holds them and one 20,000-byte file, never two.
-    const recording = reflect(world, 5, { recording: 20_000 });
-    reflect(world, 1, { devotional: 20_000 });
-    reflect(world, 2, { devotional: 20_000 });
-    exportLimits.maxBytes = 35_000;
+    // The three texts take well under 20,000 bytes here, so 50,000 holds them and one 30,000-byte file, never two.
+    const recording = reflect(world, 5, { recording: 30_000 });
+    reflect(world, 1, { devotional: 30_000 });
+    reflect(world, 2, { devotional: 30_000 });
+    exportLimits.maxBytes = 50_000;
     const answer = await ok(await ask(world));
     assertEquals(answer.partial, true);
     assertEquals(audioNames(zipOf(world)), [

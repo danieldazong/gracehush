@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 
 import { READING_PASSAGES_AT_ONCE, READING_PLANS_MAX_OPEN } from "@/constants/app";
 import { type CalendarPlan, planById, type ReadingPlanInfo, type ShortPlan } from "@/constants/readingPlans";
+import { markBibleDay } from "@/data/bibleDaysRepository";
 import { bibleTranslationToRead, readChapter } from "@/data/bibleRepository";
 import { getDeviceTimezone } from "@/data/mappers";
 import {
@@ -469,7 +470,8 @@ const NO_TICKS: ReadonlySet<number> = new Set();
 // shows at once and is saved on the phone; the day is complete when every reading is ticked, and "Mark as complete" ticks the
 // rest. A changed tick is one selection haptic; a day that becomes complete here is one `reading_day_completed` event, with
 // nothing about the plan or the day, and a plan finished by it one `reading_plan_finished` after it, with the plan's order and
-// pace alone (prompt 49), or that it was a short one and never which (prompt 54).
+// pace alone (prompt 49), or that it was a short one and never which (prompt 54). A reading marked as read and a day marked complete
+// make this a day with the Bible (prompt 59); a tick taken back does nothing to it.
 export function useReadingDay(journeyId: string, day: number): ReadingDayState {
   const plans = useReadingPlans();
   const view = plans.journeys.find((item) => item.journey.id === journeyId) ?? null;
@@ -595,6 +597,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
       const wasComplete = completeWith(isRead);
       haptics.selection();
       change([position], read, () => setReadingRead(journeyId, day, position, read));
+      if (read) void markBibleDay();
       if (!wasComplete && completeWith((other) => (other === position ? read : isRead(other)))) {
         track("reading_day_completed", {});
       }
@@ -607,6 +610,7 @@ export function useReadingDay(journeyId: string, day: number): ReadingDayState {
     const positions = planDay.readings.map((_, position) => position);
     haptics.selection();
     change(positions, true, () => completeReadingDay(journeyId, day, positions));
+    void markBibleDay();
     track("reading_day_completed", {});
   }, [view, planDay, completeWith, isRead, change, journeyId, day]);
 

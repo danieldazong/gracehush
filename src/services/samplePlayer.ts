@@ -14,9 +14,10 @@ import { usePlayerStore } from "@/store/playerStore";
 //
 // Since prompt 51 it also plays a file on the phone, known by a key: the verse of the day read aloud (services/verseAudio.ts),
 // which can be paused part-way. And a sample stops when a devotional starts to play or Scholar's Listen starts: two voices never
-// speak at once (the readings and a live talk stop it themselves).
+// speak at once (the readings and a live talk stop it themselves). Since prompt 59 a file can say what to do when it was heard to its own
+// end (`onEnd`): never when it is stopped, paused, cut by another sound or fails.
 
-export type SampleFile = { key: string; uri: string };
+export type SampleFile = { key: string; uri: string; onEnd?: () => void };
 // How a sample is known: a bundled sound's require() number, or a file's key.
 type SampleId = number | string;
 
@@ -65,8 +66,10 @@ function release() {
   }
 }
 
-function onStatus(status: AudioStatus) {
-  if (status.error || status.didJustFinish) stopSample();
+function onStatus(status: AudioStatus, onEnd: (() => void) | undefined) {
+  if (!status.error && !status.didJustFinish) return;
+  stopSample();
+  if (!status.error) onEnd?.();
 }
 
 export function isSamplePlaying(): boolean {
@@ -111,7 +114,7 @@ export async function playSample(sound: number | SampleFile = sampleDevotional):
     });
     player = created;
     subscription = created.addListener("playbackStatusUpdate", (status) => {
-      if (player === created) onStatus(status);
+      if (player === created) onStatus(status, typeof sound === "number" ? undefined : sound.onEnd);
     });
     created.play();
   } catch {

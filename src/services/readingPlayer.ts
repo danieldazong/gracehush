@@ -8,6 +8,7 @@ import { BIBLE_TRANSLATIONS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { playerSceneSquares } from "@/constants/images";
 import { planById } from "@/constants/readingPlans";
+import { markBibleDay } from "@/data/bibleDaysRepository";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
 import { getKnownAmbient, getKnownBibleTranslation } from "@/data/journalRepository";
 import { readTicks, setReadingRead } from "@/data/readingRepository";
@@ -447,23 +448,26 @@ function ticksOfDay(ticks: readonly { day: number; position: number }[], day: nu
 // A reading played to its end: ticked on the phone through the repository, as a tap on its tick would be, unless the plan is
 // finished or the phone has it read already (by a tap during the listen, or before). When the phone then holds every reading
 // of the day, the day is complete: one event, with nothing in it. When the tick finished the plan (prompt 49), one more after
-// it, with the plan's order and pace alone, or that it was a short one (planEventProps).
+// it, with the plan's order and pace alone, or that it was a short one (planEventProps). Heard to its end, a reading makes this a day with
+// the Bible (prompt 59), also when it was read before or its plan is finished.
 function tick(current: Session, position: number): void {
   const { input } = current;
   if (isPrayer(input)) {
     if (position === closingMoment(input.moments)) finishPrayer(current, position);
     return;
   }
+  void markBibleDay();
   if (input.finished || current.read.has(position)) return;
   current.read.add(position);
   void tickOnPhone(input, position);
 }
 
-// A guided prayer prayed: its closing played to its own end, once a listen. The one place that knows it (prompt 59 counts the day here).
-// The event says that one was, and nothing more.
+// A guided prayer prayed: its closing played to its own end, once a listen. The one place that knows it: this is a day with the Bible
+// (prompt 59), because the prayer reads the verse. The event says that one was prayed, and nothing more.
 function finishPrayer(current: Session, closing: number): void {
   if (current.read.has(closing)) return;
   current.read.add(closing);
+  void markBibleDay();
   track("guided_prayer_finished", {});
 }
 

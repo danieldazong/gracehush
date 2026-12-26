@@ -83,12 +83,13 @@ Deno.test(
       groupRequests: [],
       bibleMarks: [],
       friends: null,
+      bibleDays: [],
     });
     // Prompt 47: the memberships and the posts are read too; with no membership, no group is. Prompt 48: and the encouragements
     // sent and received. Prompt 50: and the requests to join sent; with none, no group is read for them.
     // Prompt 54: and the plans saved for later. Prompt 52: and the verses highlighted or saved. Prompt 50c: and the posts that wait.
-    // Prompt 55: and the person's row in Friends; with none, no friendship and no request is.
-    assertEquals(world.requests.length, 16);
+    // Prompt 55: and the person's row in Friends; with none, no friendship and no request is. Prompt 59: and the days with the Bible.
+    assertEquals(world.requests.length, 17);
   }),
 );
 
@@ -539,5 +540,26 @@ Deno.test(
     seedDevotional(world, USER);
     world.fail.rowsRead = 1;
     await expectAppError(() => collectUserData(createAdmin(), USER), "INTERNAL", "db:export_read");
+  }),
+);
+
+Deno.test(
+  "collect (prompt 59): the days with the Bible are their dates alone, oldest first, page by page, and nobody else's",
+  flow(async (world) => {
+    const days = Array.from(
+      { length: 501 },
+      (_, at) => new Date(Date.UTC(2026, 11, 1 + at)).toISOString().slice(0, 10),
+    );
+    for (const day of [...days].reverse()) world.bibleDays.push({ user_id: USER, day });
+    world.bibleDays.push({ user_id: "user_other", day: "2027-01-01" });
+    const data = await collectUserData(createAdmin(), USER);
+    assertEquals(data.bibleDays, days);
+    const pages = world.requests.filter((request) => request.url.pathname === "/rest/v1/bible_days");
+    assertEquals(pages.map((request) => request.url.searchParams.get("offset")), ["0", "500"]);
+    assert(
+      pages.every((request) => request.url.searchParams.get("select") === "day"),
+      "the date and nothing else is read",
+    );
+    assertEquals(unscopedRequests(world, USER), []);
   }),
 );

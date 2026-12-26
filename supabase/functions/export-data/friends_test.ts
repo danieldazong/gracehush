@@ -27,6 +27,7 @@ const data: UserData = {
   readingGroups: [],
   groupRequests: [],
   bibleMarks: [],
+  bibleDays: [],
   friends: {
     name: "Dana R.",
     joined_at: "2026-12-01T08:00:00.000Z",
@@ -78,8 +79,8 @@ const jsonOf = (from: UserData) =>
 
 Deno.test("json: friends is the person's name and dates, null for a person who is not in Friends", () => {
   const json = jsonOf(data);
-  assertEquals(json.schemaVersion, 13);
-  assertEquals(Object.keys(json).at(-1), "friends");
+  assertEquals(json.schemaVersion, 14);
+  assertEquals(Object.keys(json).at(-2), "friends");
   assertEquals(json.friends, {
     name: "Dana R.",
     joined_at: "2026-12-01T08:00:00.000Z",

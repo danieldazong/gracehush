@@ -12,12 +12,15 @@ type BibleRowProps = {
   // A second line under the first: a plan's length in the search.
   line?: string;
   hint?: string;
+  // A blush card with a white disc: the count of the year in a milestone's week (prompt 59).
+  tone?: "white" | "blush";
   onPress: () => void;
 };
 
-// One row of the Bible tab that opens something: the Bible itself and what the person marked in it on the home, and a passage, a
-// book or a plan the search found (prompt 53). One button, at least 60 high, and its words wrap.
-export function BibleRow({ icon, label, line, hint, onPress }: BibleRowProps) {
+// One row of the Bible tab that opens something: the Bible itself, what the person marked in it and the count of their year on the
+// home, and a passage, a book or a plan the search found (prompt 53). One button, at least 60 high, and its words wrap.
+export function BibleRow({ icon, label, line, hint, tone = "white", onPress }: BibleRowProps) {
+  const blush = tone === "blush";
   return (
     <Pressable
       accessibilityRole="button"
@@ -26,8 +29,8 @@ export function BibleRow({ icon, label, line, hint, onPress }: BibleRowProps) {
       onPress={onPress}
       style={({ pressed }) => pressed && styles.pressed}
     >
-      <View className="card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5">
-        <View className="size-10 items-center justify-center rounded-full bg-blush">
+      <View className={`card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5 ${blush ? "card--blush" : ""}`}>
+        <View className={`size-10 items-center justify-center rounded-full ${blush ? "bg-card" : "bg-blush"}`}>
           <Icon name={icon} size={20} color={colors.plum} />
         </View>
         <View className="flex-1 gap-0.5">

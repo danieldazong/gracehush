@@ -72,12 +72,15 @@ import { ENCOURAGEMENT_LINES, isEncouragementLine } from "../_shared/push/words.
 // Prompt 57: `friends` also holds what the person shared with their friends, oldest first (a verse's reference or a plan's name, when, and
 // when friends put a heart on it), and when they put a heart on what a friend shared: never whose heart it was, or what the friend shared.
 // In the Markdown both end the same section. Schema version 13.
+//
+// Prompt 59: `bibleDays` holds the dates on which the person spent time with the Bible, oldest first, as "2027-03-14" and nothing else:
+// GraceHush keeps no more of a day. In the Markdown they are the last section, how many there were in each year. Schema version 14.
 
 export const DOWNLOAD_NAME = "gracehush-journal.zip";
 export const README_NAME = "README.txt";
 export const JSON_NAME = "journal.json";
 export const MARKDOWN_NAME = "journal.md";
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 // A ZIP as fflate's zipSync writes it, with no extra fields and no data descriptors: per file a local header of 30 bytes and a
 // central directory record of 46 bytes, each followed by the file's name, and one end record of 22 bytes for the whole archive.
@@ -321,6 +324,7 @@ export function buildJson(
     groupRequests,
     bibleMarks,
     friends,
+    bibleDays: data.bibleDays,
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -680,6 +684,12 @@ export function buildMarkdown(data: UserData, options: { exportedAt: string; zon
     lines.push("", "# Highlights and saved verses", "");
     for (const row of data.bibleMarks) lines.push(markLine(row, options.zone));
   }
+  if (data.bibleDays.length > 0) {
+    const years = new Map<string, number>();
+    for (const day of data.bibleDays) years.set(day.slice(0, 4), (years.get(day.slice(0, 4)) ?? 0) + 1);
+    lines.push("", "# Days with the Bible", "");
+    for (const [year, days] of years) lines.push(`- ${year}: ${count(days, "day", "days")}`);
+  }
   return `${lines.join("\n")}\n`;
 }
 
@@ -713,6 +723,7 @@ export function buildReadme(options: {
     "- Requests to join: the reading groups you asked to join, when you asked and the answer, in journal.json.",
     "- Friends: the name your friends see, when each friendship began, each friend request you sent, what you asked friends to pray for, with its answer and the days they prayed, the days you prayed for them, what you shared with them, with the dates of the hearts on it, and the dates of the hearts you gave, at the end of journal.md and in journal.json. Your friends’ names, what they asked prayer for and what they shared are not in it.",
     "- Highlights and saved verses: the place of each Bible verse you highlighted or saved, its color and when you saved it, at the end of journal.md and in journal.json.",
+    "- Days with the Bible: the dates on which you spent time with the Bible in GraceHush, in journal.json, and how many there were in each year at the end of journal.md.",
     "",
     `This export holds ${count(options.entries, "entry", "entries")} and ${
       count(options.included, "audio file", "audio files")

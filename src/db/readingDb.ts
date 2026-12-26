@@ -133,6 +133,12 @@ export async function putTick(tick: ReadingTick): Promise<void> {
   );
 }
 
+// When the ticks on this phone were made, every plan's: what the count of the days with the Bible starts from (prompt 59).
+export async function listTickTimes(): Promise<string[]> {
+  const rows = await getDb().getAllAsync<{ read_at: string }>("SELECT DISTINCT read_at FROM reading_progress");
+  return rows.map((row) => row.read_at);
+}
+
 export async function removeTick(journeyId: string, day: number, position: number): Promise<void> {
   await getDb().runAsync(
     "DELETE FROM reading_progress WHERE journey_id = ? AND day = ? AND position = ?",

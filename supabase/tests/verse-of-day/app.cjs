@@ -504,6 +504,50 @@ async function voiceChecks() {
     assert.equal(scholar.getScholarListenState().phase, "idle");
   });
 
+  await test("the day with the Bible (prompt 59): the verse heard to its own end makes it, after a pause too; paused, cut by another voice, failed, left behind or stopped half way it does not", async (w) => {
+    const days = () => w.use("@/db/bibleDays").listBibleDays();
+    const again = async (home) => {
+      home.now.listen.toggle();
+      await until(() => home.now.listen.listening === "playing" && sample(w) !== null, "the verse again");
+    };
+    const home = await openPlaying(w);
+    home.now.listen.toggle();
+    await until(() => home.now.listen.listening === "idle", "paused");
+    await again(home);
+    w.rig.devotional.setState({ status: "playing" });
+    await until(() => home.now.listen.listening === "idle", "cut by the devotional");
+    w.rig.devotional.setState({ status: "paused" });
+    await again(home);
+    w.rig.audio.live().emit({ error: "broken" });
+    await until(() => home.now.listen.listening === "idle", "failed");
+    await again(home);
+    w.setFocused(false);
+    await until(() => sample(w) === null, "left behind");
+    w.setFocused(true);
+    await W.settle();
+    await again(home);
+    w.rig.audio.live().emit({ error: "broken", didJustFinish: true });
+    await until(() => home.now.listen.listening === "idle", "failed at its end");
+    await W.settle(20);
+    assert.deepEqual(await days(), []);
+    await again(home);
+    home.now.listen.toggle();
+    await until(() => home.now.listen.listening === "idle", "paused");
+    await again(home);
+    w.rig.audio.live().emit({ didJustFinish: true });
+    await until(() => home.now.listen.listening === "idle", "heard");
+    await W.settle(40);
+    assert.deepEqual(await days(), ["2027-02-03"]);
+    home.unmount();
+  });
+
+  await test("the day with the Bible: a voice's preview heard to its end makes none", async (w) => {
+    await w.use("@/services/samplePlayer").playSample(7);
+    w.rig.audio.live().emit({ didJustFinish: true });
+    await W.settle(40);
+    assert.deepEqual([sample(w), await w.use("@/db/bibleDays").listBibleDays()], [null, []]);
+  });
+
   await test("one voice: the verse stops when a devotional starts to play and when Scholar's Listen starts", async (w) => {
     const home = await openPlaying(w);
     const first = w.rig.audio.live();

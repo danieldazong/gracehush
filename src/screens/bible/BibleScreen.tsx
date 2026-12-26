@@ -8,6 +8,7 @@ import { BibleRow } from "@/components/bible/BibleRow";
 import { GuidedPrayerRow } from "@/components/bible/GuidedPrayerRow";
 import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
 import { VerseSheet } from "@/components/bible/VerseSheet";
+import { YearRow } from "@/components/bible/YearRow";
 import { FriendsView } from "@/components/friends/FriendsView";
 import { ShareWithFriendsDialog } from "@/components/friends/ShareWithFriendsDialog";
 import { Icon } from "@/components/Icon";
@@ -72,7 +73,8 @@ const BOTTOM_AIR = 36;
 // "Browse the Bible", there only while there is some (prompt 52). First of all, under the header, is the pill that opens the Bible's
 // search (prompt 53); the whole Bible comes to the phone from here, so that search is ready when it opens. While Friends is open
 // (prompt 55), two chips stand over all of it: "For you", which is this home, and "Friends", with how many people wait for an answer. A
-// finished plan's hero offers to share it with them (prompt 57), after a question that names it.
+// finished plan's hero offers to share it with them (prompt 57), after a question that names it. The last thing is how many days of this
+// year the person spent with the Bible (prompt 59), there from their seventh.
 export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
   useBringWholeBible();
   const { open: friendsOpen, chip } = useBibleChip();
@@ -302,6 +304,7 @@ export function BibleScreen({ navigation }: MainTabScreenProps<"Bible">) {
                 onPress={() => navigation.navigate("BibleChapter", last === null ? undefined : { ...last })}
               />
             </View>
+            <YearRow plans={journeys} />
           </View>
         </ScrollView>
       )}

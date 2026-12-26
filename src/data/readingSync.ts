@@ -1,3 +1,4 @@
+import { insertBibleDays } from "@/data/bibleDaysRemote";
 import { deleteMark, upsertMark } from "@/data/marksRemote";
 import {
   deleteBookmark,
@@ -13,10 +14,10 @@ import * as readingChanges from "@/db/readingChanges";
 import * as readingDb from "@/db/readingDb";
 import type { ReadingRefusal } from "@/types";
 
-// What the sync engine does with one reading-plan change (prompt 45), or one highlighted or saved verse (prompt 52), which waits
-// in the same queue: the request it stands for, and what happens to the phone when the server refuses it for good. A change that
-// reached the server before, whose answer was lost, is no refusal: a journey, a tick or a saved plan that is already there counts
-// as saved. The engine decides retry, pause or drop (services/syncPolicy.ts); this knows the tables.
+// What the sync engine does with one reading-plan change (prompt 45), one highlighted or saved verse (prompt 52) or the days with the
+// Bible (prompt 59), which wait in the same queue: the request it stands for, and what happens to the phone when the server refuses
+// it for good. A change that reached the server before, whose answer was lost, is no refusal: a journey, a tick or a saved plan that
+// is already there counts as saved. The engine decides retry, pause or drop (services/syncPolicy.ts); this knows the tables.
 
 export type ReadingSendOutcome = { kind: "saved" } | { kind: "failed"; status: number; code: string; message: string };
 
@@ -37,6 +38,9 @@ function request(change: readingChanges.PendingReadingChange): Promise<ReadingWr
     const { mark } = value;
     if (mark === undefined) return Promise.resolve(unreadable);
     return mark.color === null && mark.savedAt === null ? deleteMark(mark) : upsertMark(mark);
+  }
+  if (change.kind === "bible_day") {
+    return value.days === undefined || value.days.length === 0 ? Promise.resolve(unreadable) : insertBibleDays(value.days);
   }
   // Every other change is a journey's.
   if (journeyId === null) return Promise.resolve(unreadable);

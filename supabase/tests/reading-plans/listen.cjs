@@ -921,6 +921,39 @@ async function playerChecks() {
     assert.deepEqual(w.analyticsCalls.at(-1), ["reading_day_completed", {}]);
   });
 
+  // Prompt 59: the dates the phone holds as days with the Bible (none is from before December 2026, so these checks have a later date).
+  const IN_2027 = { now: Date.parse("2027-03-14T12:00:00Z") };
+  const daysWith = (w) => w.use("@/db/bibleDays").listBibleDays();
+  const madeOne = (w, what) => until(async () => (await daysWith(w)).length === 1, what);
+  await test("the day with the Bible (prompt 59): a reading heard to its own end makes it, one skipped or stopped does not", async (w) => {
+    await started(w);
+    await svc(w).nextReading();
+    await W.advance(5_000);
+    svc(w).pauseReadings();
+    await W.advance(120_000);
+    svc(w).stopReadings();
+    await W.advance(120_000);
+    assert.deepEqual(await daysWith(w), []);
+    await svc(w).startReadings(dayOf((await repo(w).readJourneys())[0].id));
+    await playing(w);
+    await W.advance(61_000);
+    await madeOne(w, "heard to its end");
+    assert.deepEqual(await daysWith(w), ["2027-03-14"]);
+  }, IN_2027);
+  await test("the day with the Bible: a finished plan's reading and one read before make it too, though they tick nothing", async (w) => {
+    await started(w, { finished: true });
+    await W.advance(61_000);
+    await madeOne(w, "a finished plan");
+    await w.use("@/db/database").getDb().runAsync("DELETE FROM bible_days");
+    const [journey] = await repo(w).readJourneys();
+    const read = [{ position: 0, label: "Genesis 48", read: true }, { position: 1, label: "Matthew 18", read: true }];
+    await svc(w).startReadings(dayOf(journey.id, { readings: read }));
+    await playing(w);
+    await W.advance(61_000);
+    await madeOne(w, "heard again");
+    assert.deepEqual(await repo(w).readTicks(journey.id), []);
+  }, IN_2027);
+
   await test("finished plan: the day plays and nothing is ticked, with no completion", async (w) => {
     const { journey } = await started(w, { finished: true });
     await W.advance(120_000);
@@ -1364,8 +1397,9 @@ async function prayerChecks() {
     },
   });
 
-  await test("prayer: left before its closing was heard to the end it was started and never finished; heard to the end twice in one listen it was finished once", async (w) => {
+  await test("prayer: left before its closing was heard to the end it was started and never finished; heard to the end twice in one listen it was finished once; only heard to its end is it a day with the Bible (prompt 59), for all the parts that ended before", async (w) => {
     putPrayer(w);
+    const days = () => w.use("@/db/bibleDays").listBibleDays();
     await prayed(w);
     for (const position of [2, 4, 5, 6, 7, 8, 9, CLOSING]) {
       svc(w).nextInPrayer();
@@ -1378,7 +1412,9 @@ async function prayerChecks() {
     await prayed(w);
     await W.advance(80_000);
     assert.deepEqual(events(w), ["guided_prayer_started", "guided_prayer_started"]);
+    assert.deepEqual(await days(), []);
     await until(async () => { await W.advance(1_000); return state(w).position === CLOSING + 1; }, "the last breath");
+    await until(async () => (await days()).length === 1, "prayed");
     svc(w).previousInPrayer();
     await heardAt(w, CLOSING, "the closing once more");
     // Back before it, so that it is queued anew and heard to its end again.
@@ -1387,7 +1423,7 @@ async function prayerChecks() {
     await W.advance(55_000);
     assert.equal(state(w).status, "done");
     assert.deepEqual(events(w), ["guided_prayer_started", "guided_prayer_started", "guided_prayer_finished"]);
-  });
+  }, { now: Date.parse("2026-12-24T12:00:00Z") });
 }
 
 // ================================================================== the shipped files

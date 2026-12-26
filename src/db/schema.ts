@@ -8,7 +8,8 @@
 // counts, flags and times (word_calendar holds ids, a slot and times, and no words). bible_chapters (version 6, kept per
 // translation since version 10) holds the Bible as the server read it: public text, so it is not sealed; nor are the reading
 // plans' tables (version 8, and the saved plans' since version 11), which hold plan ids, days, positions and dates, and the
-// highlighted and saved verses (version 12), which are places in the Bible and times.
+// highlighted and saved verses (version 12), which are places in the Bible and times, and the days with the Bible (version 13), which
+// are dates.
 export const MIGRATIONS: readonly (readonly string[])[] = [
   // Version 1.
   [
@@ -228,4 +229,7 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (book, chapter, verse)
     )`,
   ],
+  // Version 13 (prompt 59, the count of the year). bible_days: the dates on which the person spent time with the Bible, "2027-03-14",
+  // the server's and this phone's together (db/bibleDays.ts). A date and nothing else, only ever added: nothing sealed.
+  ["CREATE TABLE bible_days (day TEXT PRIMARY KEY NOT NULL)"],
 ];

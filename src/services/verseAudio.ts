@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 import { readBibleAudio } from "@/api/journalApi";
 import { MIN_READING_PART_BYTES, VERSE_AUDIO_FOLDER } from "@/constants/audio";
 import type { VersePlace } from "@/constants/verseOfDay";
+import { markBibleDay } from "@/data/bibleDaysRepository";
 import { stopAmbient, stopPreview } from "@/services/ambientPlayer";
 import { pauseReadings } from "@/services/readingPlayer";
 import { playSample, stopSample } from "@/services/samplePlayer";
@@ -16,7 +17,8 @@ import type { BibleTranslation } from "@/types";
 // (read-bible-audio); the phone asks for it by its place and the translation the card shows, never by a date, and keeps that one
 // file in Paths.cache/verse/, so a second listen makes no request. It plays as a sample does (services/samplePlayer.ts): it
 // belongs to the Bible home, with no lock screen, and stops when the home loses focus, when the app leaves the front and when
-// another voice starts. Nothing here logs or counts: what a person listens to is theirs.
+// another voice starts. Heard to its end it makes this a day with the Bible (prompt 59: the date, never that it was the verse). Nothing
+// here logs: what a person listens to is theirs.
 
 export type VerseToHear = { place: VersePlace; translation: BibleTranslation };
 // Why it cannot be heard: no connection, or anything else (the server's switch is off, its calendar does not have the passage,
@@ -94,7 +96,7 @@ export async function playVerse(verse: VerseToHear): Promise<VerseFailure | null
   if (asked !== generation) return null;
   if (typeof file === "string") return file;
   quietOthers();
-  await playSample({ key: verseKey(verse), uri: file.uri });
+  await playSample({ key: verseKey(verse), uri: file.uri, onEnd: () => void markBibleDay() });
   return null;
 }
 

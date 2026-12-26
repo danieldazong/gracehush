@@ -31,8 +31,8 @@ const GROUP_TABLES = [
 ] as const;
 // Deleted one by one when the profile's cascade left rows behind. A Scholar message goes before its conversation (step 38), a
 // reading plan's ticks before the plan itself (prompt 45), and an affirmation before its entry. The credits (2026-11-18), the
-// free conversation (2026-11-20), the record of live talks (step 39), the saved plans (prompt 54) and the marked verses (prompt
-// 52) depend on nothing but the profile.
+// free conversation (2026-11-20), the record of live talks (step 39), the saved plans (prompt 54), the marked verses (prompt 52) and
+// the days with the Bible (prompt 59) depend on nothing but the profile.
 const TABLES = [
   "scholar_messages",
   "scholar_conversations",
@@ -44,6 +44,7 @@ const TABLES = [
   "reading_journeys",
   "plan_bookmarks",
   "bible_marks",
+  "bible_days",
   "daily_affirmations",
   "journal_entries",
   "deleted_devotionals",

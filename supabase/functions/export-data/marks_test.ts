@@ -43,6 +43,7 @@ const data: UserData = {
     mark("JUD", 1, 24, null, SAVED_LATE),
   ],
   friends: null,
+  bibleDays: [],
 };
 
 // The words of a verse, as the Bible's store in the test world has them.
@@ -72,8 +73,8 @@ Deno.test("json: schema version 10, each marked verse as its place, its color an
   const rows = data.bibleMarks.map((row) => ({ user_id: USER, text: wordsOf("JHN_3", 16), ...row }));
   const text = buildJson({ ...data, bibleMarks: rows }, { exportedAt: EXPORTED, zone: "UTC", included: new Map() });
   const json = JSON.parse(text);
-  assertEquals(json.schemaVersion, 13);
-  assertEquals(Object.keys(json).at(-2), "bibleMarks");
+  assertEquals(json.schemaVersion, 14);
+  assertEquals(Object.keys(json).at(-3), "bibleMarks");
   assertEquals(Object.keys(json.bibleMarks[0]), ["book", "chapter", "verse", "color", "saved_at"]);
   assertEquals(json.bibleMarks, [
     { book: "GEN", chapter: 28, verse: 15, color: "sage", saved_at: null },
@@ -87,7 +88,7 @@ Deno.test("json: schema version 10, each marked verse as its place, its color an
   assertEquals(JSON.parse(none).bibleMarks, []);
 });
 
-Deno.test("markdown: the last section, one line a verse: its reference, and its color, the day it was saved or both", () => {
+Deno.test("markdown: the last section but the days, one line a verse: its reference, and its color, the day it was saved or both", () => {
   const md = buildMarkdown(data, { exportedAt: EXPORTED, zone: "UTC" });
   const section = [
     "",

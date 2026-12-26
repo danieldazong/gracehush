@@ -18,7 +18,8 @@ import { deleteUserRows, removeUserFiles } from "./lifecycle.ts";
 const USER = "user_test";
 
 // One Scholar conversation of the person's (step 38), with one message, a day of usage and (step 39) the record of one live talk.
-// Prompt 45: one reading plan with two ticks. Prompt 54: one plan saved for later. Prompt 52: one marked verse.
+// Prompt 45: one reading plan with two ticks. Prompt 54: one plan saved for later. Prompt 52: one marked verse. Prompt 59: one day
+// with the Bible.
 function seedReading(world: World, userId: string): void {
   world.planBookmarks.push({ user_id: userId, plan_id: "short-05", created_at: world.now() });
   world.bibleMarks.push({
@@ -29,6 +30,7 @@ function seedReading(world: World, userId: string): void {
     color: "rose",
     saved_at: world.now(),
   });
+  world.bibleDays.push({ user_id: userId, day: "2026-12-24" });
   const journeyId = crypto.randomUUID();
   world.journeys.push({
     id: journeyId,
@@ -245,10 +247,14 @@ Deno.test(
     assertEquals(world.planBookmarks.map((row) => row.user_id), ["user_other"]);
     // The verses they highlighted or saved (prompt 52) go with the profile, and the table is counted after it like the others.
     assertEquals(world.bibleMarks.map((row) => row.user_id), ["user_other"]);
-    const counted = world.requests.filter((request) =>
-      request.method === "HEAD" && request.url.pathname === "/rest/v1/bible_marks"
-    );
-    assertEquals(counted.map((request) => request.url.searchParams.get("user_id")), [`eq.${USER}`]);
+    // And so do the days they spent with the Bible (prompt 59).
+    assertEquals(world.bibleDays.map((row) => row.user_id), ["user_other"]);
+    for (const table of ["bible_marks", "bible_days"]) {
+      const counted = world.requests.filter((request) =>
+        request.method === "HEAD" && request.url.pathname === `/rest/v1/${table}`
+      );
+      assertEquals(counted.map((request) => request.url.searchParams.get("user_id")), [`eq.${USER}`], table);
+    }
     // Reading groups (prompt 47): the groups the person led are handed to the member who joined first, or deleted when no one
     // else is in them, before anything else; then everything of theirs goes, with the replies to their posts and the
     // reports of those posts, and nothing of anyone else's.
@@ -354,12 +360,12 @@ Deno.test(
     seedReading(world, USER);
     seedGroups(world, USER);
     world.cascade = false;
-    assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 14 });
+    assertEquals(await deleteUserRows(createAdmin(), USER), { profiles: 1, leftover: 15 });
     assertEquals([world.entries.length, world.affirmations.length, world.deletedDevotionals.length], [0, 0, 0]);
     assertEquals([world.conversations.length, world.messages.length, world.scholarUsage.length], [0, 0, 0]);
     assertEquals([world.scholarCredits.length, world.scholarFree.length, world.voiceSessions.length], [0, 0, 0]);
     assertEquals([world.journeys.length, world.readingTicks.length, world.planBookmarks.length], [0, 0, 0]);
-    assertEquals(world.bibleMarks.length, 0);
+    assertEquals([world.bibleMarks.length, world.bibleDays.length], [0, 0]);
     // Reading groups (prompt 47) are cleared before the profile goes: hearts, posts, the reports the person made and the
     // reports of them, the blocks either way, the requests to join (prompt 50), then the memberships, and since prompt 55 their
     // place among friends. They were not left behind, so they are no leftover.
@@ -397,6 +403,7 @@ Deno.test(
       "reading_journeys:user_id",
       "plan_bookmarks:user_id",
       "bible_marks:user_id",
+      "bible_days:user_id",
       "daily_affirmations:user_id",
       "journal_entries:user_id",
       "deleted_devotionals:user_id",

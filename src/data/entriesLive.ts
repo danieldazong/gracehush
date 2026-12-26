@@ -232,14 +232,17 @@ export async function hydrateWords(entryIds: readonly string[]): Promise<boolean
 }
 
 // The week's count of devotionals, from the entries this phone has: a finished entry that holds a devotional and is not a heavy
-// moment, which is never counted (the server's rule, step 22). `since` is the start of the week. The query allows a margin, because created_at is compared as
-// text, and the exact test is made on the dates.
+// moment, which is never counted (the server's rule, step 22). `since` is the start of the week.
 export async function countDevotionalsSince(since: Date): Promise<number> {
+  return (await readCachedEntriesSince(since)).filter((entry) => !entry.isCrisis && entry.devotional !== null).length;
+}
+
+// The entries this phone has that were made since a moment. The query allows a margin, because created_at is compared as text, and the
+// exact test is made on the dates.
+export async function readCachedEntriesSince(since: Date): Promise<JournalEntry[]> {
   const bound = new Date(since.getTime() - 36 * 3_600_000).toISOString();
   const entries = await safely(() => cache.listEntriesSince(bound), []);
-  return entries.filter(
-    (entry) => !entry.isCrisis && entry.devotional !== null && Date.parse(entry.createdAt) >= since.getTime(),
-  ).length;
+  return entries.filter((entry) => Date.parse(entry.createdAt) >= since.getTime());
 }
 
 // Remembers one entry (the passage of a reflection that was just confirmed).

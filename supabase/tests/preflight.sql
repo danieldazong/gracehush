@@ -523,6 +523,37 @@ from (
                || case when exists (select 1 from information_schema.columns
                                      where table_schema = 'public' and table_name = 'friend_profiles'
                                        and column_name = 'inbox_seen_at') then 'there' else 'MISSING' end
+        end),
+    -- Prompt 59: the app reads a person's own days and adds the date alone; it changes and deletes none. Catalog reads only.
+    (36, 'days with the Bible (prompt 59)',
+        case
+          when to_regclass('public.bible_days') is null then 'absent'
+          else 'exists, row level security '
+               || case when (select relrowsecurity from pg_class where oid = to_regclass('public.bible_days'))
+                       then 'on' else 'OFF' end
+               || ', policies: '
+               || (select count(*) from pg_policies where schemaname = 'public' and tablename = 'bible_days')::text
+               || ' of 2, columns: '
+               || (select string_agg(a.attname::text, ' ' order by a.attnum) from pg_attribute a
+                    where a.attrelid = to_regclass('public.bible_days') and a.attnum > 0 and not a.attisdropped)
+               || ', the app may read: '
+               || case when has_table_privilege('authenticated', 'public.bible_days', 'select') then 'yes' else 'NO' end
+               || ', insert: '
+               || coalesce((select string_agg(a.attname::text, ' ' order by a.attnum) from pg_attribute a
+                             where a.attrelid = to_regclass('public.bible_days') and a.attnum > 0 and not a.attisdropped
+                               and has_column_privilege('authenticated', a.attrelid, a.attnum, 'insert')), 'NOTHING')
+               || ', change or delete: '
+               || case when has_any_column_privilege('authenticated', 'public.bible_days', 'update')
+                         or has_table_privilege('authenticated', 'public.bible_days', 'delete')
+                       then 'YES' else 'no' end
+               || ', visitors may touch it: '
+               || case when has_any_column_privilege('anon', 'public.bible_days', 'select, insert, update')
+                         or has_table_privilege('anon', 'public.bible_days', 'delete')
+                       then 'YES' else 'no' end
+               || ', the server may read and delete: '
+               || case when has_table_privilege('service_role', 'public.bible_days', 'select')
+                        and has_table_privilege('service_role', 'public.bible_days', 'delete')
+                       then 'yes' else 'NO' end
         end)
 ) as checks (position, item, found)
 order by position;

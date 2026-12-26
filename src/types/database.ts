@@ -16,6 +16,7 @@ export type ReadingJourneyRow = GeneratedTables["reading_journeys"]["Row"];
 export type ReadingProgressRow = GeneratedTables["reading_progress"]["Row"];
 export type PlanBookmarkRow = GeneratedTables["plan_bookmarks"]["Row"];
 export type BibleMarkRow = GeneratedTables["bible_marks"]["Row"];
+export type BibleDayRow = GeneratedTables["bible_days"]["Row"];
 export type ReadingGroupRow = GeneratedTables["reading_groups"]["Row"];
 export type ReadingGroupMemberRow = GeneratedTables["reading_group_members"]["Row"];
 export type ReadingGroupPostRow = GeneratedTables["reading_group_posts"]["Row"];
@@ -70,6 +71,9 @@ export type PlanBookmarkInsert = Pick<GeneratedTables["plan_bookmarks"]["Insert"
 export type BibleMarkWrite = Required<
   Pick<GeneratedTables["bible_marks"]["Insert"], "book" | "chapter" | "verse" | "color" | "saved_at">
 >;
+// A day with the Bible (prompt 59, supabase/migrations/20261225210000_bible_days.sql): the app adds the date alone (user_id is the
+// token’s), and never changes or deletes one.
+export type BibleDayInsert = Pick<GeneratedTables["bible_days"]["Insert"], "day">;
 
 // The shape supabase-js wants: the generated database with the app's five tables narrowed. `Insert: never` makes
 // `.insert()` and `.upsert()` on a table the app may not insert into a type error. Scholar's two tables (step 38) are the
@@ -123,6 +127,10 @@ export type Database = Omit<GeneratedDatabase, "public"> & {
       };
       bible_marks: Omit<GeneratedTables["bible_marks"], "Insert" | "Update"> & {
         Insert: BibleMarkWrite;
+        Update: never;
+      };
+      bible_days: Omit<GeneratedTables["bible_days"], "Insert" | "Update"> & {
+        Insert: BibleDayInsert;
         Update: never;
       };
       // Reading groups (prompt 47): the app reads its groups, their members, posts and hearts under row level security, inserts
