@@ -98,7 +98,7 @@
 --
 -- 2026-12-23 (prompt 54, supabase/migrations/20261223180000_short_plans.sql): checks 179 to 183 prove the short plans and the
 -- plans saved for later: a short plan is 3 to 40 days with the span of days and a calendar plan keeps its five day counts; a
--- short plan starts, is ticked and counts among the three like any other, and no group is ever made on one or moved to one,
+-- short plan starts and is ticked like any other, and no group is ever made on one or moved to one,
 -- while an unknown plan stays the foreign key's to refuse; a person saves a plan once, sees and takes off their own alone; the
 -- app writes the plan of a saved plan and nothing else; and saved plans go with the account. Check 106 counts 49 plans since.
 -- Run it after that migration.
@@ -148,6 +148,11 @@
 -- account sees none of a person's days and adds the same date for itself; the app never changes or takes away a day and never writes
 -- whose it is, and neither a visitor nor a session with no claims touches one; and the table holds a person and a date alone, which
 -- the server reads and deletes and which go with the account. Run it after that migration.
+--
+-- 2026-12-26 (supabase/migrations/20261226190000_short_plans_not_counted.sql): checks 247 and 248 prove that a short plan never counts
+-- among the three plans at a time: it starts beside three whole-Bible plans and beside any number of short ones, takes nobody's place
+-- in a group, and leaves the three as they were for the plans through the whole Bible. Check 179 also holds that a short plan is known
+-- by its id. Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -612,6 +617,16 @@ declare
   two_days constant text := $q$insert into public.bible_days (user_id, day) values
     ('selftest_a', (now() at time zone 'utc')::date - 1), ('selftest_a', (now() at time zone 'utc')::date),
     ('selftest_b', (now() at time zone 'utc')::date)$q$;
+  -- 2026-12-26: a person's plans that run at once: three through the whole Bible, or four short ones (the person's letter goes in).
+  three_whole constant text := $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+    ('e3000000-0000-4000-8000-000000000001', 'selftest_%1$s', 'chronological-1-year', current_date),
+    ('e3000000-0000-4000-8000-000000000002', 'selftest_%1$s', 'balanced-1-year', current_date),
+    ('e3000000-0000-4000-8000-000000000003', 'selftest_%1$s', 'balanced-6-month', current_date)$q$;
+  four_short constant text := $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
+    ('e3000000-0000-4000-8000-000000000004', 'selftest_%1$s', 'short-01', current_date),
+    ('e3000000-0000-4000-8000-000000000005', 'selftest_%1$s', 'short-02', current_date),
+    ('e3000000-0000-4000-8000-000000000006', 'selftest_%1$s', 'short-03', current_date),
+    ('e3000000-0000-4000-8000-000000000007', 'selftest_%1$s', 'short-04', current_date)$q$;
   days_seen constant text := $q$select coalesce(string_agg(right(user_id, 1) || ':' || (day - (now() at time zone 'utc')::date), ' '
     order by user_id, day), 'none') from public.bible_days where user_id like 'selftest\_%'$q$;
   marks_seen constant text := $q$select coalesce(string_agg(concat_ws(' ', user_id, book, chapter || ':' || verse,
@@ -4170,27 +4185,28 @@ begin
   -- ===== Short plans and the plans saved for later (prompt 54) =====
 
   -- The catalog's own rules: 3 to 40 days for a short plan, whose span is 'days', and the five day counts for the others, which
-  -- never have it.
+  -- never have it. Since 2026-12-26 a short plan's id begins with 'short-', and no other plan's does.
   all_ok := true;
   foreach stmt in array array[
-    $q$('selftest-plan', 'short', 'days', 2)$q$, $q$('selftest-plan', 'short', 'days', 41)$q$,
-    $q$('selftest-plan', 'short', '1_year', 7)$q$, $q$('selftest-plan', 'traditional', '1_year', 7)$q$,
+    $q$('short-98', 'short', 'days', 2)$q$, $q$('short-98', 'short', 'days', 41)$q$,
+    $q$('short-98', 'short', '1_year', 7)$q$, $q$('selftest-plan', 'traditional', '1_year', 7)$q$,
     $q$('selftest-plan', 'traditional', 'days', 365)$q$, $q$('selftest-plan', 'topical', '1_year', 365)$q$,
-    $q$('selftest-plan', 'traditional', 'weeks', 365)$q$]
+    $q$('selftest-plan', 'traditional', 'weeks', 365)$q$,
+    $q$('selftest-plan', 'short', 'days', 7)$q$, $q$('short-98', 'traditional', '1_year', 365)$q$]
   loop
     outcome := pg_temp.try_as('service_role', no_claims, null, 'insert into public.reading_plans values ' || stmt);
     all_ok := all_ok and outcome = '23514';
   end loop;
-  insert into rls_results values (179, 'a short plan is 3 to 40 days with the span of days, and a calendar plan keeps its five day counts',
+  insert into rls_results values (179, 'a short plan is 3 to 40 days with the span of days and is known by its id, and a calendar plan keeps its five day counts',
     all_ok
     and pg_temp.try_as('service_role', no_claims, null, $q$insert into public.reading_plans values
-      ('selftest-plan', 'short', 'days', 3), ('selftest-plan-2', 'short', 'days', 40),
+      ('short-98', 'short', 'days', 3), ('short-99', 'short', 'days', 40),
       ('selftest-plan-3', 'balanced', '4_years', 1460)$q$) = 'ok:3');
 
-  -- A short plan is a journey like any other: the app starts it, ticks it and finishes it, and it counts among the three. It is
-  -- never read with a group, whoever asks: not from the plan, not from a journey, not by moving a group to it. A calendar plan
+  -- A short plan is a journey like any other: the app starts it, ticks it and finishes it (what it counts for is checks 247 and
+  -- 248). It is never read with a group, whoever asks: not from the plan, not from a journey, not by moving a group to it. A calendar plan
   -- still is, and a plan the catalog lacks is still the foreign key's to refuse.
-  insert into rls_results values (180, 'a short plan is started, ticked and counted among the three like any other, and is never read with a group',
+  insert into rls_results values (180, 'a short plan is started and ticked like any other, and is never read with a group',
     pg_temp.try_as('authenticated', claims_a, null,
       $q$insert into public.reading_journeys (id, plan_id, starts_on)
          values ('e1000000-0000-4000-8000-000000000001', 'short-01', current_date)$q$) = 'ok:1'
@@ -4199,13 +4215,6 @@ begin
            ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'short-01', current_date)$q$,
       $q$insert into public.reading_progress (journey_id, day, position, read_at)
          values ('e1000000-0000-4000-8000-000000000001', 7, 0, now())$q$) = 'ok:1'
-    and pg_temp.try_as('authenticated', claims_a,
-      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values
-           ('e1000000-0000-4000-8000-000000000001', 'selftest_a', 'traditional-order', current_date),
-           ('e1000000-0000-4000-8000-000000000004', 'selftest_a', 'short-01', current_date),
-           ('e1000000-0000-4000-8000-000000000005', 'selftest_a', 'short-02', current_date)$q$,
-      $q$insert into public.reading_journeys (id, plan_id, starts_on)
-         values ('e1000000-0000-4000-8000-000000000006', 'short-03', current_date)$q$) = '23514'
     and pg_temp.try_as('service_role', no_claims, null,
       $q$select public.create_reading_group('selftest_a', '9a000000-0000-4000-8000-000000000011', 'G', 'A', null, 'TESTGGG8',
            'e1000000-0000-4000-8000-000000000001', 'short-01', current_date)$q$) = '23514'
@@ -5405,6 +5414,54 @@ begin
                             from pg_attribute a cross join lateral aclexplode(a.attacl) x
                            where a.attrelid = 'public.bible_days'::regclass
                            group by x.grantee, x.privilege_type) g), 'none') = 'authenticated INSERT day');
+
+  -- ===== A short plan never counts among the three at a time (2026-12-26) =====
+
+  -- It starts beside three whole-Bible plans, for the app and for the server, and beside any number of short ones; it takes no
+  -- whole-Bible plan's place; a fourth of those is refused as before, with short ones running too; and one short plan still never
+  -- runs twice at once.
+  insert into rls_results values (247, 'a short plan never counts among the three at a time: it starts beside them, and leaves the three to the plans through the whole Bible',
+    pg_temp.try_as('authenticated', claims_a, format(three_whole, 'a'),
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e3000000-0000-4000-8000-000000000009', 'short-02', current_date)$q$) = 'ok:1'
+    and pg_temp.try_as('service_role', no_claims, format(three_whole, 'a'),
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e3000000-0000-4000-8000-000000000009', 'selftest_a', 'short-02', current_date)$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, format(four_short, 'a'),
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e3000000-0000-4000-8000-000000000009', 'short-34', current_date)$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, format(four_short, 'a'),
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e3000000-0000-4000-8000-000000000009', 'traditional-order', current_date)$q$) = 'ok:1'
+    and pg_temp.try_as('authenticated', claims_a, format(three_whole, 'a') || ';' || format(four_short, 'a'),
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e3000000-0000-4000-8000-000000000009', 'traditional-order', current_date)$q$) = '23514'
+    and pg_temp.try_as('service_role', no_claims, format(three_whole, 'a') || ';' || format(four_short, 'a'),
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e3000000-0000-4000-8000-000000000009', 'selftest_a', 'traditional-order', current_date)$q$) = '23514'
+    and pg_temp.try_as('authenticated', claims_a, format(four_short, 'a'),
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e3000000-0000-4000-8000-000000000009', 'short-01', current_date)$q$) = '23505');
+
+  -- The server's two functions count the same way: with four short plans running a person makes a group and joins one; with three
+  -- whole-Bible plans beside them neither.
+  insert into rls_results values (248, 'short plans take nobody''s place where a group is made or joined, and three whole-Bible plans still do',
+    pg_temp.call_then(array[groups_setup, format(four_short, 'b')],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', 'balanced-2-year', current_date)$q$,
+      group_count) = 'ok|3'
+    and pg_temp.call_then(array[groups_setup, format(four_short, 'd')],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'ok|4'
+    and pg_temp.call_then(array[groups_setup, format(four_short, 'b'), format(three_whole, 'b')],
+      $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
+           'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', 'balanced-2-year', current_date)$q$,
+      group_count) = 'plan_limit|2'
+    and pg_temp.call_then(array[groups_setup, format(four_short, 'd'), format(three_whole, 'd')],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      g1_members) = 'plan_limit|3');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

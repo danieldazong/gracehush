@@ -69,6 +69,7 @@ const FRIENDS = migrations.find((name) => name.endsWith("_friends.sql"));
 const ASKED = migrations.find((name) => name.endsWith("_prayer_requests.sql"));
 const SHARED = migrations.find((name) => name.endsWith("_friend_shares.sql"));
 const DAYS = migrations.find((name) => name.endsWith("_bible_days.sql"));
+const COUNTED = migrations.find((name) => name.endsWith("_short_plans_not_counted.sql"));
 
 // The baseline migration is supabase/schema.sql under a short header: if one changes, the other must change with it.
 if (!read(`migrations/${BASELINE}`).endsWith(read("schema.sql"))) {
@@ -781,11 +782,11 @@ if (process.argv.includes("--negative")) {
     ["the private checks in the public schema", "off", (sql) => sql.replace("create schema if not exists private;\nrevoke all on schema private from public, anon;\ngrant usage on schema private to authenticated, service_role;\n", "").replaceAll("private.", "public."), [128, 137], GROUPS],
     ["a private check runs as the caller", "off", (sql) => sql.replace("create or replace function private.blocked_either_way(p_other text)\nreturns boolean\nlanguage sql\nstable\nsecurity definer", "create or replace function private.blocked_either_way(p_other text)\nreturns boolean\nlanguage sql\nstable\nsecurity invoker"), [119, 137], GROUPS],
     ["a private check without its empty search path", "off", (sql) => sql.replace("create or replace function private.reported_by_me(p_post uuid)\nreturns boolean\nlanguage sql\nstable\nsecurity definer\nset search_path = ''\n", "create or replace function private.reported_by_me(p_post uuid)\nreturns boolean\nlanguage sql\nstable\nsecurity definer\n"), [137], GROUPS],
-    ["the app may create a group by itself", "off", (sql) => sql + "\ngrant execute on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date) to authenticated;", [129], GROUPS],
+    ["the app may create a group by itself", "off", (sql) => sql + "\ngrant execute on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date) to authenticated;", [129], COUNTED],
     // 2026-12-20: the discoverable groups migration (prompt 50) makes join_reading_group again (Decision 10's two caps) and sets
     // its grants again, so the join variants break that copy: broken in this migration alone, they would be written over and
     // never caught.
-    ["the app may join a group by itself", "off", (sql) => sql + "\ngrant execute on function public.join_reading_group(text, uuid, text, text, date, uuid) to authenticated;", [129], DISCOVER],
+    ["the app may join a group by itself", "off", (sql) => sql + "\ngrant execute on function public.join_reading_group(text, uuid, text, text, date, uuid) to authenticated;", [129], COUNTED],
     ["the app may remove a member by itself", "off", (sql) => sql + "\ngrant execute on function public.leave_reading_group(text, uuid, boolean, boolean) to authenticated;", [129], GROUPS],
     ["visitors may bar a person", "off", (sql) => sql + "\ngrant execute on function public.bar_from_reading_groups(text) to anon;", [129], GROUPS],
     ["no rule for replies (no trigger)", "off", (sql) => sql.replace("create trigger reading_group_posts_reply_check\n  before insert or update of parent_id, group_id, day on public.reading_group_posts\n  for each row execute function public.reading_group_posts_reply_check();", ""), [130], GROUPS],
@@ -793,19 +794,19 @@ if (process.argv.includes("--negative")) {
     ["a reply on another day", "off", (sql) => sql.replace("and p.group_id = new.group_id and p.day = new.day and", "and p.group_id = new.group_id and"), [130], GROUPS],
     ["a reply in another group", "off", (sql) => sql.replace("where p.id = new.parent_id and p.group_id = new.group_id and", "where p.id = new.parent_id and"), [130], GROUPS],
     ["replies outlive their post", "off", (sql) => sql.replace("  parent_id  uuid        references public.reading_group_posts (id) on delete cascade,", "  parent_id  uuid        references public.reading_group_posts (id),"), [130], GROUPS],
-    ["create takes a plan the person already follows", "off", (sql) => sql.replace("    if exists (select 1 from public.reading_journeys r\n               where r.user_id = p_user and r.plan_id = p_plan and r.finished_at is null) then\n      return 'plan_running';\n    end if;\n", ""), [131], GROUPS],
-    ["create takes a code already in use", "off", (sql) => sql.replace("  if exists (select 1 from public.reading_groups g where g.invite_code = p_code) then\n    return 'code_taken';\n  end if;\n", ""), [131], GROUPS],
-    ["create moves a journey from its group", "off", (sql) => sql.replace("    if j.group_id is not null then return 'journey_grouped'; end if;\n", ""), [131], GROUPS],
-    ["create starts the group on a journey's own start when it kept another year one", "off", (sql) => sql.replace("    g_start := case when j.year_one is null or j.year_one = extract(year from j.starts_on)::integer\n                    then j.starts_on else make_date(j.year_one, 1, 1) end;", "    g_start := j.starts_on;"), [131], GROUPS],
+    ["create takes a plan the person already follows", "off", (sql) => sql.replace("    if exists (select 1 from public.reading_journeys r\n               where r.user_id = p_user and r.plan_id = p_plan and r.finished_at is null) then\n      return 'plan_running';\n    end if;\n", ""), [131], COUNTED],
+    ["create takes a code already in use", "off", (sql) => sql.replace("  if exists (select 1 from public.reading_groups g where g.invite_code = p_code) then\n    return 'code_taken';\n  end if;\n", ""), [131], COUNTED],
+    ["create moves a journey from its group", "off", (sql) => sql.replace("    if j.group_id is not null then return 'journey_grouped'; end if;\n", ""), [131], COUNTED],
+    ["create starts the group on a journey's own start when it kept another year one", "off", (sql) => sql.replace("    g_start := case when j.year_one is null or j.year_one = extract(year from j.starts_on)::integer\n                    then j.starts_on else make_date(j.year_one, 1, 1) end;", "    g_start := j.starts_on;"), [131], COUNTED],
     // Retargeted to the discoverable groups migration's copy of join_reading_group (see above). Its door has the same "removed"
     // line, so that variant names the join's own next line.
-    ["the 51st member joins", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 200 else 51 end) then"), [132], DISCOVER],
-    ["a removed member joins again", "off", (sql) => sql.replace("  if found and m.removed_at is not null then return 'removed'; end if;\n  if found and m.left_at is null then return 'member'; end if;\n  if (select count(*)", "  if found and m.left_at is null then return 'member'; end if;\n  if (select count(*)"), [132], DISCOVER],
-    ["a joined journey's year one from the day of joining", "off", (sql) => sql.replace("values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, g_year);", "values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, extract(year from p_today)::integer);"), [132], DISCOVER],
-    ["a join before the group's start starts that day", "off", (sql) => sql.replace("greatest(g.starts_on, p_today)", "p_today"), [132], DISCOVER],
-    ["a journey on another day than the group is linked", "off", (sql) => sql.replace("    if (coalesce(j.year_one, extract(year from j.starts_on)::integer) - g_year) % years <> 0 then\n      return 'other_year';\n    end if;\n", ""), [132], DISCOVER],
-    ["a journey that reads with another group is taken", "off", (sql) => sql.replace("    if j.group_id is not null then return 'other_group'; end if;\n", ""), [132], DISCOVER],
-    ["a join past three running plans (the function's own answer)", "off", (sql) => sql.replace("      return 'plan_limit';\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id", "      null;\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id"), [132], DISCOVER],
+    ["the 51st member joins", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 200 else 51 end) then"), [132], COUNTED],
+    ["a removed member joins again", "off", (sql) => sql.replace("  if found and m.removed_at is not null then return 'removed'; end if;\n  if found and m.left_at is null then return 'member'; end if;\n  if (select count(*)", "  if found and m.left_at is null then return 'member'; end if;\n  if (select count(*)"), [132], COUNTED],
+    ["a joined journey's year one from the day of joining", "off", (sql) => sql.replace("values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, g_year);", "values (p_journey, p_user, g.plan_id, greatest(g.starts_on, p_today), p_group, extract(year from p_today)::integer);"), [132], COUNTED],
+    ["a join before the group's start starts that day", "off", (sql) => sql.replace("greatest(g.starts_on, p_today)", "p_today"), [132], COUNTED],
+    ["a journey on another day than the group is linked", "off", (sql) => sql.replace("    if (coalesce(j.year_one, extract(year from j.starts_on)::integer) - g_year) % years <> 0 then\n      return 'other_year';\n    end if;\n", ""), [132], COUNTED],
+    ["a journey that reads with another group is taken", "off", (sql) => sql.replace("    if j.group_id is not null then return 'other_group'; end if;\n", ""), [132], COUNTED],
+    ["a join past three running plans (the function's own answer)", "off", (sql) => sql.replace("      return 'plan_limit';\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id", "      null;\n    end if;\n    insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)\n      values (p_journey, p_user, g.plan_id"), [132], COUNTED],
     ["leaving deletes the journey without stop", "off", (sql) => sql.replace("  if coalesce(p_stop, false) then\n", "  if true then\n"), [133], GROUPS],
     ["leaving keeps the journey in the group", "off", (sql) => sql.replace("  update public.reading_journeys set group_id = null where user_id = p_user and group_id = p_group;\n", ""), [133, 134], GROUPS],
     ["a leader who leaves keeps the group", "off", (sql) => sql.replace("    update public.reading_groups set leader_id = next_leader where id = p_group;\n", ""), [133, 134], GROUPS],
@@ -825,7 +826,7 @@ if (process.argv.includes("--negative")) {
     // Prompt 50 makes the report's target rule again (a report may be about the group itself), so the break is made there.
     ["a report of a post and a member at once", "off", (sql) => sql.replace("check (num_nonnulls(post_id, reported_user_id) <= 1)", "check (num_nonnulls(post_id, reported_user_id) >= 0)"), [138], DISCOVER],
     ["ON: the group tables keep the API roles' default grants", "on", dropLine("revoke all on public.reading_groups, public.reading_group_members, public.reading_group_posts, public.reading_group_hearts,\n  public.reading_group_reports, public.user_blocks from public, anon, authenticated;"), [123, 128], GROUPS],
-    ["ON: the group functions keep the API roles' default grants", "on", dropLine("revoke all on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date)\n  from public, anon, authenticated;"), [129], GROUPS],
+    ["ON: the group functions keep the API roles' default grants", "on", dropLine("revoke all on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date)\n  from public, anon, authenticated;"), [129], GROUPS, { also: { [COUNTED]: dropLine("revoke all on function public.create_reading_group(text, uuid, text, text, text, text, uuid, text, date)\n  from public, anon, authenticated;") } }],
     // Prompt 48: sharing, encouragement and push tokens (their own migration).
     ["a finished day kept while its switch is off", "off", (sql) => sql.replace("check (share_finished_days or finished_on is null)", "check (true)"), [139], SHARING],
     ["a count of days kept while its switch is off", "off", (sql) => sql.replace("check ((share_progress or days_read is null) and (days_read is null or days_read between 0 and 1460))", "check (days_read is null or days_read between 0 and 1460)"), [139], SHARING],
@@ -878,9 +879,9 @@ if (process.argv.includes("--negative")) {
     ["the app may write a group's listing", "off", (sql) => sql + "\ngrant update (visibility, join_rule, description) on public.reading_groups to authenticated;", [151], DISCOVER],
     ["a discoverable group shown to anyone signed in", "off", (sql) => sql + "\ncreate policy reading_groups_select_discoverable on public.reading_groups for select to authenticated using (visibility = 'discoverable');", [136, 152], DISCOVER],
     ["the app cannot read its group's listing", "off", (sql) => sql + "\nrevoke select on public.reading_groups from authenticated;\ngrant select (id, name, plan_id, starts_on, leader_id, invite_code, created_at) on public.reading_groups to authenticated;", [152], DISCOVER],
-    ["a discoverable group holds 50", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 50 else 50 end) then"), [153], DISCOVER],
-    ["a discoverable group takes a 201st member", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 201 else 50 end) then"), [153], DISCOVER],
-    ["a group made private keeps the cap of 200", "off", (sql) => sql.replace("(case when g.visibility = 'discoverable' then 200 else 50 end)", "200"), [132, 153], DISCOVER],
+    ["a discoverable group holds 50", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 50 else 50 end) then"), [153], COUNTED],
+    ["a discoverable group takes a 201st member", "off", (sql) => sql.replace("then 200 else 50 end) then", "then 201 else 50 end) then"), [153], COUNTED],
+    ["a group made private keeps the cap of 200", "off", (sql) => sql.replace("(case when g.visibility = 'discoverable' then 200 else 50 end)", "200"), [132, 153], COUNTED],
     ["a welcome leaves its request waiting", "off", (sql) => sql.replace("    update public.reading_group_requests set decided_at = now(), decision = 'welcomed' where id = p_request;\n", ""), [154], DISCOVER],
     ["a welcome starts the journey on the server's day", "off", (sql) => sql.replace("q.display_name, p_picture_url, p_today, p_journey);", "q.display_name, p_picture_url, current_date, p_journey);"), [154], DISCOVER],
     ["a welcome keeps no picture", "off", (sql) => sql.replace("q.display_name, p_picture_url, p_today, p_journey);", "q.display_name, null, p_today, p_journey);"), [154], DISCOVER],
@@ -973,7 +974,7 @@ if (process.argv.includes("--negative")) {
     ["the ask runs as its owner", "off", (sql) => sql.replace("p_display_name text, p_picture_url text)\nreturns text\nlanguage plpgsql\nsecurity invoker", "p_display_name text, p_picture_url text)\nreturns text\nlanguage plpgsql\nsecurity definer"), [164], DISCOVER],
     ["the listing function without its empty search path", "off", (sql) => sql.replace("p_join_rule text, p_description text)\nreturns text\nlanguage plpgsql\nsecurity invoker\nset search_path = ''\n", "p_join_rule text, p_description text)\nreturns text\nlanguage plpgsql\nsecurity invoker\n"), [164], REPORTS],
     ["the last-post trigger runs as its owner", "off", (sql) => sql.replace("returns trigger\nlanguage plpgsql\nsecurity invoker", "returns trigger\nlanguage plpgsql\nsecurity definer"), [164], DISCOVER],
-    ["join runs as its owner", "off", (sql) => sql.replace("p_display_name text, p_picture_url text, p_today date, p_journey uuid)\nreturns text\nlanguage plpgsql\nsecurity invoker", "p_display_name text, p_picture_url text, p_today date, p_journey uuid)\nreturns text\nlanguage plpgsql\nsecurity definer"), [137, 164], DISCOVER],
+    ["join runs as its owner", "off", (sql) => sql.replace("p_display_name text, p_picture_url text, p_today date, p_journey uuid)\nreturns text\nlanguage plpgsql\nsecurity invoker", "p_display_name text, p_picture_url text, p_today date, p_journey uuid)\nreturns text\nlanguage plpgsql\nsecurity definer"), [137, 164], COUNTED],
     ["two waiting requests by one person in a group", "off", dropLine("create unique index if not exists reading_group_requests_waiting_key\n  on public.reading_group_requests (group_id, user_id)\n  where decided_at is null;\n"), [165], DISCOVER],
     ["one request per person and group, ever", "off", (sql) => sql.replace("  on public.reading_group_requests (group_id, user_id)\n  where decided_at is null;", "  on public.reading_group_requests (group_id, user_id);"), [165], DISCOVER],
     ["one waiting request per person, in every group", "off", (sql) => sql.replace("  on public.reading_group_requests (group_id, user_id)\n  where decided_at is null;", "  on public.reading_group_requests (user_id)\n  where decided_at is null;"), [165], DISCOVER],
@@ -1335,6 +1336,15 @@ if (process.argv.includes("--negative")) {
     ["a visitor may read the days", "off", (sql) => sql + "\ngrant select on public.bible_days to anon;", [245, 246], DAYS],
     ["the server may not read the days", "off", dropLine("grant select, insert, update, delete on public.bible_days to service_role;"), [246], DAYS],
     ["ON: the days keep the API roles' default grants", "on", dropLine("revoke all on public.bible_days from public, anon, authenticated;"), [245, 246], DAYS],
+    // A short plan never counts among the three (2026-12-26, its own migration), checks 247 and 248, and 179 for the id that says so.
+    ["a short plan is refused beside three whole-Bible plans", "off", (sql) => sql.replace("if new.finished_at is null and new.plan_id not like 'short-%'\n", "if new.finished_at is null\n"), [247], COUNTED],
+    ["short plans use up the three", "off", (sql) => sql.replace("j.finished_at is null and j.plan_id not like 'short-%') >= 3", "j.finished_at is null) >= 3"), [247], COUNTED],
+    ["a fourth whole-Bible plan starts", "off", (sql) => sql.replace("j.plan_id not like 'short-%') >= 3", "j.plan_id not like 'short-%') >= 4"), [110, 247], COUNTED],
+    ["the limit looks the plan up in the catalog, which the app may not read", "off", (sql) => sql.replace("if new.finished_at is null and new.plan_id not like 'short-%'\n", "if new.finished_at is null and not exists (select 1 from public.reading_plans p where p.id = new.plan_id and p.arrangement = 'short')\n"), [109, 247], COUNTED],
+    ["a group made counts short plans", "off", (sql) => sql.replace(/(create_reading_group[\s\S]*?r\.finished_at is null) and r\.plan_id not like 'short-%'\) >= 3/, "$1) >= 3"), [248], COUNTED],
+    ["a group joined counts short plans", "off", (sql) => sql.replace(/(create or replace function public\.join_reading_group[\s\S]*?r\.finished_at is null) and r\.plan_id not like 'short-%'\) >= 3/, "$1) >= 3"), [248], COUNTED],
+    ["a group is made past three whole-Bible plans", "off", (sql) => sql.replace("      return 'plan_limit';\n    end if;\n    g_plan := p_plan;", "      null;\n    end if;\n    g_plan := p_plan;"), [131, 248], COUNTED],
+    ["a short plan may have any id", "off", (sql) => sql.replace("check ((arrangement = 'short') = (id like 'short-%'))", "check (true)"), [179], COUNTED],
     // Not a broken migration: the hosted project before the day's first Realtime connection. Nothing may fail, the checks that need
     // a message table say skipped, and a change is still saved (59).
     ["no message table today (nobody has connected yet)", "off", null, { skipped: [60, 61, 62], passed: [59, 63, 64] }, REALTIME, { stub: NO_MESSAGE_TABLE_TODAY }],
