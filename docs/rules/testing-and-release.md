@@ -165,6 +165,8 @@ Reading groups (prompt 47), before 1.5 is submitted. Apple's guideline 1.2 (user
 
 **The days with the Bible (prompt 59), before 1.8 is submitted.** There is no switch, so the policy's words are in the file with the code and go live with the release, in the same upload as prompt 58's. The migration reaches production before `export-data`, `delete-account` and the build (a day marked without the table stays on the phone and is sent at a later look). App Privacy does not change: a date kept with the account is Sensitive Info and Other Usage Data, both listed since 2026-11-25 for App Functionality and linked to the person, and its event is Product Interaction.
 
+**A feature is on before the build that carries it goes to Apple** (guideline 2.3.1: nothing hidden or dormant): its server switch is on in production and the review note names it, or the feature's words come out of the note and the listing and it is not switched on later without a new submission.
+
 **The website (prompt 47).** `node docs/site/build.cjs "<effective date>"` checks everything before it writes anything. It stops:
 - while `APP_STORE_URL` in `src/constants/app.ts` is null;
 - when `docs/site/facts.json` has no `appleTeamId`, or it is not 10 capital letters and digits;
