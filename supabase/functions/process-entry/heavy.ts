@@ -149,6 +149,18 @@ export const DENIED_PASSAGES: readonly DeniedRange[] = [
   // Discipline and punishment.
   { book: "HEB", chapter: 12, from: 5, to: 11 },
   { book: "PRO", chapter: 3, from: 11, to: 12 },
+  // Ten more, found while the short plans were read (the owner's yes of 2026-12-26): a life laid down or lost, paradise today, the
+  // body offered up, forgiving someone who does harm, and the rod.
+  { book: "JHN", chapter: 8, from: 21, to: 24 },
+  { book: "JHN", chapter: 10, from: 17, to: 18 },
+  { book: "JHN", chapter: 11, from: 16, to: 16 },
+  { book: "JHN", chapter: 12, from: 24, to: 25 },
+  { book: "JHN", chapter: 15, from: 13, to: 13 },
+  { book: "LUK", chapter: 6, from: 37, to: 38 },
+  { book: "LUK", chapter: 23, from: 39, to: 43 },
+  { book: "2SA", chapter: 7, from: 14, to: 14 },
+  { book: "ROM", chapter: 12, from: 1, to: 1 },
+  { book: "GAL", chapter: 5, from: 24, to: 24 },
 ];
 
 // True when any verse of the passage falls in one of the ranges (a whole chapter when the range names no verses).

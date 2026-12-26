@@ -235,7 +235,7 @@ const meets = ({ book, chapter, verses }, range) => {
 };
 
 test("the plans on what people carry, and Psalms for hard days, hold no passage kept from a heavy moment and none of the seven someone who wants to die could hear as an invitation", () => {
-  assert.ok(DENIED_PASSAGES.length >= 58, `${DENIED_PASSAGES.length} denied passages were read`);
+  assert.ok(DENIED_PASSAGES.length >= 68, `${DENIED_PASSAGES.length} denied passages were read`);
   const carried = everyReading.filter(({ info }) => info.group === "feelings" || info.id === HARD_DAYS);
   assert.equal(copy.reading.find.plans[HARD_DAYS].title, "Psalms for hard days");
   assert.equal(new Set(carried.map(({ info }) => info.id)).size, 11);

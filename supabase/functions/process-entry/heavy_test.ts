@@ -153,8 +153,39 @@ Deno.test("nine more places about asking to die are never given in a heavy momen
   }
 });
 
-// Prompt 57 gave the second group a name of its own, for a friend's card. The list a heavy moment is held to must stay what it was.
-Deno.test("the passages a heavy moment never gets are the same 58, in the same order, and the second group is part of them", () => {
+// The reading for prompt 54's plans found ten more that could hurt at such a moment. A friend's card still shows their words.
+Deno.test("ten more places that could hurt in the darkest hour are never given in a heavy moment, and the verses beside them still are", () => {
+  for (
+    const [book, chapter, from, to] of [
+      ["JHN", 8, 21, 24],
+      ["JHN", 10, 17, 18],
+      ["JHN", 11, 16, 16],
+      ["JHN", 12, 24, 25],
+      ["JHN", 15, 13, 13],
+      ["LUK", 6, 37, 38],
+      ["LUK", 23, 39, 43],
+      ["2SA", 7, 14, 14],
+      ["ROM", 12, 1, 1],
+      ["GAL", 5, 24, 24],
+    ] as const
+  ) {
+    const name = `${book} ${chapter}:${from}`;
+    for (let verse = from; verse <= to; verse += 1) {
+      assert(isDeniedPassage(ref(book, chapter, verse)), `${name}, verse ${verse}`);
+      assert(!isDeathPassage(ref(book, chapter, verse)), `${name}, verse ${verse}: not one of the second group`);
+    }
+    assert(isDeniedPassage(ref(book, chapter, Math.max(1, from - 1), to + 1)), `${name}: a run around it`);
+    // Romans 12:1 has no verse before it, and Luke 6:36 is on the list already.
+    if (from > 1 && book !== "LUK") {
+      assert(!isDeniedPassage(ref(book, chapter, from - 1)), `${name}: the verse before it`);
+    }
+    assert(!isDeniedPassage(ref(book, chapter, to + 1)), `${name}: the verse after it`);
+  }
+  assert(!isDeniedPassage(ref("LUK", 23, 38)), "Luke 23:38, the verse before the last of Luke's");
+});
+
+// Prompt 57 gave the second group a name of its own, for a friend's card. The list a heavy moment is held to changes only with a yes.
+Deno.test("the passages a heavy moment never gets are these 68, in this order, and the second group is part of them", () => {
   const said = (ranges: typeof DENIED_PASSAGES) =>
     ranges.map(({ book, chapter, from, to }) =>
       from === undefined ? `${book} ${chapter}` : `${book} ${chapter}:${from}${to === from ? "" : `-${to}`}`
@@ -222,6 +253,16 @@ Deno.test("the passages a heavy moment never gets are the same 58, in the same o
     "1CO 13:4-7",
     "HEB 12:5-11",
     "PRO 3:11-12",
+    "JHN 8:21-24",
+    "JHN 10:17-18",
+    "JHN 11:16",
+    "JHN 12:24-25",
+    "JHN 15:13",
+    "LUK 6:37-38",
+    "LUK 23:39-43",
+    "2SA 7:14",
+    "ROM 12:1",
+    "GAL 5:24",
   ]);
 });
 

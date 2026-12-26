@@ -1675,8 +1675,8 @@ export const copy = {
       heard: (elapsed: string, total: string) => `${elapsed} of ${total}`,
     },
   },
-  // Reading groups (prompt 47): creating, joining, the group's space, its menus and sheets. For the owner's approval; the heavy
-  // sheet's two lines also for the readers. Lines beyond the prompt's list are marked.
+  // Reading groups (prompt 47): creating, joining, the group's space, its menus and sheets. Approved by the owner (2026-12-26); the
+  // heavy sheet's two lines still wait for the readers. Lines beyond the prompt's list are marked.
   groups: {
     create: {
       title: "Create a reading group",
@@ -1892,7 +1892,7 @@ export const copy = {
       tooNew: "You can make a group discoverable once your account is a week old.",
       refused: "This group can’t be made discoverable.",
     },
-    // Prompt 50c: a leader may read posts before the group does. For the owner's approval, and the readers' (prompt 57's page).
+    // Prompt 50c: a leader may read posts before the group does. Approved by the owner; the readers see it on prompt 57's page.
     // "Keep it in my journal" and "Delete" are the heavy sheet's and a post's own.
     approval: {
       // The group's menu, and what it asks before it turns the switch on or off.
@@ -1985,8 +1985,8 @@ export const copy = {
       declinePost: (name: string) => `Decline the post by ${name}`,
     },
   },
-  // Friends (prompt 55): the Bible tab's second chip and its two screens. For the owner's approval, and the readers' (prompt 57's
-  // page). The two notifications' words are made on the server (supabase/functions/_shared/push/words.ts).
+  // Friends (prompt 55): the Bible tab's second chip and its two screens. Approved by the owner; the readers see it on prompt 57's
+  // page. The two notifications' words are made on the server (supabase/functions/_shared/push/words.ts).
   friends: {
     chips: { forYou: "For you", friends: "Friends" },
     // The one card of someone who is not in Friends yet.
