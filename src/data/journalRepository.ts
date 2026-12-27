@@ -44,6 +44,7 @@ import type {
   AmbientDefault,
   BibleTranslation,
   CurrentWord,
+  HelpKind,
   HomeEntry,
   InputType,
   JournalEntry,
@@ -392,6 +393,13 @@ export async function getEntry(id: string): Promise<HomeEntry | null> {
   const finished = await live.readCachedEntryByClientId(id);
   if (finished !== null) return finished;
   return live.fetchEntry(id);
+}
+
+// The help line to show while a reflection this phone sent is still being written (2026-12-27): the server marks a heavy moment's entry
+// as soon as its screening has found it, 15 to 45 seconds before its reflection is there. Null for any other entry, with no answer, and
+// with the mock data.
+export async function findWaitingHelp(clientEntryId: string): Promise<HelpKind | null> {
+  return getDataSource() === "mock" ? null : live.fetchWaitingHelp(clientEntryId);
 }
 
 async function findPendingItem(clientEntryId: string): Promise<OutboxItem | null> {

@@ -328,7 +328,9 @@ export async function savePrayer(
 }
 
 // A heavy prayer's flag and help line, saved right after the screening and before its reflection is written (Decision 10), so
-// that New Prayer, watching its entry for three seconds, can land on the Reflection screen. Only the claimed row changes.
+// that New Prayer, watching its entry for three seconds, can land on the Reflection screen. Since 2026-12-27 every heavy moment's
+// (handler.ts markAtOnce), so the phone shows the help line while the reflection is being written. Only the claimed row changes, and
+// only while it is being written: a finished one keeps the line it was saved with.
 export async function markHeavy(
   admin: SupabaseClient,
   userId: string,

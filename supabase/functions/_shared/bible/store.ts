@@ -151,6 +151,17 @@ async function bookOf(
   return { book: loaded, cached: false };
 }
 
+// The six books that 87 of 100 passages and verses of a reflection come from, two thirds of them the Psalms alone (the 995 of the
+// evaluation runs, counted on 2026-12-27).
+export const USUAL_BOOKS: readonly UsfmBookId[] = ["PSA", "ISA", "PHP", "LAM", "MAT", "JAS"];
+
+// Reads the usual books ahead, while the model writes (process-entry, 2026-12-27): a book's first read takes an instance 0.3 to 2
+// seconds, and the passage and the verses the model then names are mostly here already. It is a wish: nobody waits for it, it
+// never throws, and a book that did not come is read when it is asked for.
+export function readAhead(translation: BibleTranslation): void {
+  for (const book of USUAL_BOOKS) bookOf(translation, book).catch(() => null);
+}
+
 function chapterOf(bookId: UsfmBookId, chapter: number): boolean {
   const count = bookById(bookId)?.chapters ?? 0;
   return Number.isInteger(chapter) && chapter >= 1 && chapter <= count;

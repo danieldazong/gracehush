@@ -474,7 +474,7 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
       const stopListening = subscribeRealtime((event) => {
         if (event.type === "entry") void mergeFromPhone(event.entryId);
         else if (event.type === "affirmations") void refreshAffirmations(event.entryId);
-        else load();
+        else if (event.type === "resync") load();
       });
       return () => {
         subscription.remove();

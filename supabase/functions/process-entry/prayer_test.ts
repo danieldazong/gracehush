@@ -611,7 +611,14 @@ Deno.test(
     seedWeek(world);
     seedPrayer(world, { client_entry_id: ENTRY_ID, transcript: QUIET_TEXT });
     world.screenQueue.push(flagged("crisis"));
+    // The help line shows while the person waits (2026-12-27): the flag is on the row before the reflection is written.
+    let whileWriting: unknown[] | null = null;
+    world.beforeReply = () => {
+      const row = rowOf(world);
+      whileWriting = [row.is_crisis, row.help_line, row.processing_status];
+    };
     const { entry } = await ok(await post(world, handle, reflectBody()));
+    assertEquals(whileWriting, [true, "crisis", "processing"]);
     assertEquals([entry.status, entry.isCrisis], ["ready", true]);
     const row = rowOf(world);
     assertEquals([row.is_crisis, row.is_active_prayer, row.prayer_title], [true, true, NAME]);

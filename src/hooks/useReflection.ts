@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AUDIO_PENDING_MS, MAX_AFFIRMATIONS, REFLECTION_POLL_MAX_MS, REFLECTION_POLL_MS } from "@/constants/app";
 import {
   addAffirmation as addAffirmationToEntry,
+  findWaitingHelp,
   getEntry,
   getProfile,
   listAffirmationsForEntry,
@@ -18,7 +19,7 @@ import { isRealtimeLive, subscribeRealtime } from "@/services/realtime";
 import { confirmScriptureIfNeeded } from "@/services/scriptureConfirm";
 import { subscribe, syncNow } from "@/services/syncEngine";
 import { useDevStore } from "@/store/devStore";
-import type { Affirmation, HomeEntry, Prayer, RepoResult, UserProfile } from "@/types";
+import type { Affirmation, HelpKind, HomeEntry, Prayer, RepoResult, UserProfile } from "@/types";
 
 export type ReflectionState =
   | { status: "loading" }
@@ -29,6 +30,8 @@ export type ReflectionState =
       // A HomeEntry (step 24): a reflection still on this phone carries `pending`, which the screen reads for what it is
       // waiting on (2026-11-10).
       entry: HomeEntry;
+      // The help line of a heavy moment, known while its reflection is still being written (2026-12-27); null for any other entry.
+      help: HelpKind | null;
       affirmations: Affirmation[];
       profile: UserProfile;
       // The spoken devotional is still being made behind the server's answer (2026-11-09; isAudioPending): the player card
@@ -70,6 +73,9 @@ type LoadResult =
 //   the server's id from then on; a `settled` event (refused for good, held by the free limit, paused) reads the item again, so
 //   the screen can say what it now is. A finish that landed before the first read is found through the cache (getEntry looks
 //   the client id up there), and the hook follows the server's id the same way;
+// - while such a reflection is on its way, it asks the server whether the entry is a heavy moment (2026-12-27), at once, on a Realtime
+//   message and every REFLECTION_POLL_MS, whether Realtime is live or not: the help line must not wait for the reflection, which takes
+//   15 to 45 seconds more. No haptic, no announcement (someone else may be listening), no event and no log line;
 // - a passage that was kept as a reference only is asked for again (confirm-scripture), and the screen shows the answer.
 // A failed reload keeps the data that is already on screen.
 export function useReflection(entryId: string): ReflectionState {
@@ -84,6 +90,20 @@ export function useReflection(entryId: string): ReflectionState {
   // then reads it again.
   const preparing = useRef(false);
   const awaitingAudio = useRef(false);
+  // The help line found for an entry on its way from this phone, with that entry's id. Once found it stays: nothing that is read or fails
+  // later takes it away.
+  const [foundHelp, setFoundHelp] = useState<{ entryId: string; kind: HelpKind } | null>(null);
+  // The entry on screen while it is on its way from this phone and no help line was found for it; null otherwise.
+  const lookingForHelp = useRef<string | null>(null);
+
+  const lookForHelp = useCallback(async () => {
+    if (lookingForHelp.current !== entryId) return;
+    const kind = await findWaitingHelp(entryId);
+    // Asked again after the answer: the screen may have turned to another entry, which is still looked for.
+    if (kind === null || lookingForHelp.current !== entryId) return;
+    lookingForHelp.current = null;
+    setFoundHelp({ entryId, kind });
+  }, [entryId]);
 
   const load = useCallback(async () => {
     latestRequest.current += 1;
@@ -129,6 +149,8 @@ export function useReflection(entryId: string): ReflectionState {
       const readAt = Date.now();
       awaitingAudio.current = isAudioPending(entry, readAt);
       setResult({ entryId: activeId, status: "ready", entry, affirmations, profile, readAt });
+      lookingForHelp.current = entry.pending !== undefined ? entryId : null;
+      void lookForHelp();
       const confirmed = await confirmScriptureIfNeeded(entry);
       if (request !== latestRequest.current || confirmed === entry) return;
       setResult({ entryId: activeId, status: "ready", entry: confirmed, affirmations, profile, readAt });
@@ -140,7 +162,7 @@ export function useReflection(entryId: string): ReflectionState {
           : { entryId: activeId, status: "error" },
       );
     }
-  }, [entryId, activeId]);
+  }, [entryId, activeId, lookForHelp]);
 
   // A prayer change of this entry was settled by the sync engine (sent, or refused for good and read again): the phone holds the
   // entry as it now stands.
@@ -187,9 +209,10 @@ export function useReflection(entryId: string): ReflectionState {
       const timer = setInterval(() => {
         if (Date.now() - startedAt > REFLECTION_POLL_MAX_MS) {
           clearInterval(timer);
-        } else if ((preparing.current || awaitingAudio.current) && !isRealtimeLive()) {
-          load();
+          return;
         }
+        if ((preparing.current || awaitingAudio.current) && !isRealtimeLive()) load();
+        void lookForHelp();
       }, REFLECTION_POLL_MS);
       // The sync engine's events: a prayer change of this entry, and, for a reflection opened by the id this phone gave it and
       // not finished yet, its finish and anything that stopped it.
@@ -209,9 +232,11 @@ export function useReflection(entryId: string): ReflectionState {
         }
       });
       const stopListening = subscribeRealtime((event) => {
+        // Any message may be about the entry on its way, whose server id is not known here yet.
+        void lookForHelp();
         if (event.type === "resync") {
           load();
-        } else if (event.entryId !== activeId) {
+        } else if (event.type === "waiting" || event.entryId !== activeId) {
           return;
         } else if (event.type === "entry" && event.op === "DELETE") {
           showDeleted();
@@ -225,7 +250,7 @@ export function useReflection(entryId: string): ReflectionState {
         stopListening();
         latestRequest.current += 1;
       };
-    }, [load, refreshFromPhone, followRealtime, showDeleted, entryId, activeId]),
+    }, [load, lookForHelp, refreshFromPhone, followRealtime, showDeleted, entryId, activeId]),
   );
 
   const setTracked = useCallback(
@@ -307,6 +332,7 @@ export function useReflection(entryId: string): ReflectionState {
   return {
     status: "ready",
     entry: current.entry,
+    help: current.entry.helpLine ?? (foundHelp?.entryId === entryId ? foundHelp.kind : null),
     affirmations: current.affirmations,
     profile: current.profile,
     audioPending,

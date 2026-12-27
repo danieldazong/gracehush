@@ -507,6 +507,8 @@ export type World = {
     groupRpc: number;
     // Prompt 50: a call of set_reading_group_listing that fails (the other functions keep groupRpc).
     listingRpc: number;
+    // 2026-12-27: the early write of a heavy moment's flag and help line (lifecycle.ts markHeavy) that fails.
+    markHeavy: number;
   };
   // RevenueCat (step 30): GET /v1/subscribers/{id} with a secret key. A queued reply answers first; otherwise the customer
   // stored here for that app user id (200), or, as the real API does for an id it has never seen, a new empty customer (201).
@@ -659,6 +661,9 @@ export type World = {
   // A table whose inserts are answered only after a delay (POST /rest/v1/<table>), so a test can hold a save open: what a caller
   // does before the save has ended (a talk speaks its answer while it is saved, step 39) can then be seen.
   slowInsert: { table: string; ms: number } | null;
+  // How long (ms) the early write of a heavy moment's flag and help line takes before it is applied (lifecycle.ts markHeavy, 2026-12-27),
+  // so a test can see that the reflection does not wait for it.
+  slowMark: number;
   // False makes deleting a profile leave its entries, affirmations and records behind: a cascade that did not happen.
   cascade: boolean;
   logs: string[];
@@ -2403,6 +2408,12 @@ function discoverRpc(world: World, name: string, request: Recorded): Response {
   throw new PgError(404, "PGRST202", `Could not find the function public.${name}`);
 }
 
+// The early write of a heavy moment's flag and help line (lifecycle.ts markHeavy): those two columns and nothing else.
+function isEarlyMark(table: string, request: Recorded): boolean {
+  return table === "journal_entries" && request.method === "PATCH" &&
+    Object.keys(request.json as Row).sort().join() === "help_line,is_crisis";
+}
+
 type Filter = { column: string; op: string; value: string; negate: boolean };
 
 // PostgREST writes a filter as `column=op.value`, and a negated one as `column=not.op.value` (`not.is.null`).
@@ -2897,6 +2908,10 @@ function rest(world: World, table: string, request: Recorded): Response {
     if (table === "users_profile" && world.fail.profileUpdate > 0) {
       world.fail.profileUpdate -= 1;
       throw new PgError(500, "XX000", "the profile could not be updated");
+    }
+    if (world.fail.markHeavy > 0 && isEarlyMark(table, request)) {
+      world.fail.markHeavy -= 1;
+      throw new PgError(500, "XX000", "the row could not be marked");
     }
     unknownColumns(request.json as Row);
     const targets = rows.filter((row) => matches(row, filters));
@@ -3699,6 +3714,7 @@ export function installWorld(): World {
       talksRead: 0,
       groupRpc: 0,
       listingRpc: 0,
+      markHeavy: 0,
     },
     revenuecat: new Map(),
     revenuecatQueue: [],
@@ -3780,6 +3796,7 @@ export function installWorld(): World {
     beforeReply: null,
     afterRest: null,
     slowInsert: null,
+    slowMark: 0,
     cascade: true,
     logs: [],
     background: [],
@@ -4002,6 +4019,9 @@ export function installWorld(): World {
           const slow = world.slowInsert;
           if (slow !== null && slow.table === table && request.method === "POST") {
             await new Promise((resolve) => setTimeout(resolve, slow.ms));
+          }
+          if (world.slowMark > 0 && isEarlyMark(table, recorded)) {
+            await new Promise((resolve) => setTimeout(resolve, world.slowMark));
           }
           const answered = rest(world, table, recorded);
           world.afterRest?.(table, recorded);

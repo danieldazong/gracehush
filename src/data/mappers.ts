@@ -19,7 +19,7 @@ import type {
   TimeSlot,
   UserProfile,
 } from "@/types";
-import type { AffirmationRow, ConversationRow, EntryRow, MessageRow } from "@/data/columns";
+import type { AffirmationRow, ConversationRow, EntryRow, HeavyMarkRow, MessageRow } from "@/data/columns";
 import type { UserProfileRow } from "@/types/database";
 import { affirmationPosition } from "@/utils/affirmationOrder";
 
@@ -63,6 +63,11 @@ const ERROR_CODES: readonly StoredErrorCode[] = [
 // The allowed value equal to `value`, else null. Unknown strings never reach the app models.
 function pick<T extends string>(allowed: readonly T[], value: string | null | undefined): T | null {
   return allowed.find((item) => item === value) ?? null;
+}
+
+// 2026-11-11: the help line a heavy moment shows; null for every other entry. One saved before the column existed shows the 988 line.
+export function toHelpLine(row: HeavyMarkRow): HelpKind | null {
+  return row.is_crisis === true ? (pick(HELP_KINDS, row.help_line) ?? "crisis") : null;
 }
 
 // "08:00:00" to "08:00".
@@ -199,8 +204,7 @@ export function toJournalEntry(row: EntryRow): JournalEntry {
     dominantEmotion: finished ? (row.dominant_emotion ?? null) : null,
     status,
     isCrisis: row.is_crisis === true,
-    // 2026-11-11: the help line a heavy moment shows. One saved before the column existed shows the 988 line.
-    helpLine: row.is_crisis === true ? (pick(HELP_KINDS, row.help_line) ?? "crisis") : null,
+    helpLine: toHelpLine(row),
     scripture: finished ? toScripture(row) : null,
     devotional: finished ? toDevotional(row) : null,
     prayer: toPrayer(row),

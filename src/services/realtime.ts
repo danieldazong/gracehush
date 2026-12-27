@@ -32,6 +32,9 @@ import type { Database } from "@/types/database";
 export type RealtimeEvent =
   | { type: "entry"; entryId: string; op: "INSERT" | "UPDATE" | "DELETE" }
   | { type: "affirmations"; entryId: string }
+  // An entry this phone is sending changed on the server. It is not read (the sync engine brings the server's answer), but the server may
+  // have marked it as a heavy moment, which Reflection asks about while it waits (2026-12-27).
+  | { type: "waiting" }
   // The channel came back after dropping while the app stayed in front: what changed meanwhile was not heard, so the screens load
   // again from the server.
   | { type: "resync" };

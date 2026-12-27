@@ -1,4 +1,5 @@
 import { createAdmin } from "../_shared/admin.ts";
+import { readAhead } from "../_shared/bible/store.ts";
 import { servedTranslation, translationsOn } from "../_shared/bible/translations.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { confirmPaidPlan } from "../_shared/billing/expiry.ts";
@@ -415,12 +416,23 @@ async function run(req: Request, context: Context): Promise<Response> {
     if (count >= PRAYERS_PER_DAY) throw new AppError("RATE_LIMITED", "prayer_day_limit");
   }
 
+  // A heavy moment's flag and help line go on the row the moment the screening has found it (2026-12-27), so that the phone shows
+  // the help line while the person waits for the reflection, which takes 15 to 45 seconds more. The reflection never waits for
+  // this write and never fails with it; one that arrives late changes nothing (markHeavy touches only a row still being written).
+  function markAtOnce(entryId: string, helpLine: HelpKind): Promise<void> {
+    return markHeavy(admin, user.userId, entryId, helpLine).catch(() => undefined);
+  }
+
   // Writes and saves the reflection of a claimed row, from its screened words: an entry's, a heavy prayer's, or a saved prayer's
   // when the person asked for one ("Reflect on this"). The caller has screened the words and handles a failure.
   async function writeReflection(job: ReflectionJob): Promise<EntryRow> {
     const { entryId, words, helpLine } = job;
     let heavy = job.heavy;
     const deadlineAt = context.startedAt + GEMINI_DEADLINE_MS;
+
+    // The Bible's usual books are read while the model writes, so its passage and verses are mostly here when it names them
+    // (store.ts readAhead). The passage is always chosen in the BSB; the reader's own translation follows once it is known.
+    readAhead("BSB");
 
     // The person's last ten reflections, read while the profile and the limit are, so that the model can vary its title, its
     // first word and its passage (step 32). Since step 36 only their first words, their titles' main words and their passages
@@ -437,6 +449,11 @@ async function run(req: Request, context: Context): Promise<Response> {
       : listRecentAffirmations(admin, user.userId, entryId).catch((): RecentAffirmationRow[] => []);
 
     await job.checkLimit();
+
+    // Read now rather than after the writing, for the books of the reader's translation. A read that fails is met where the
+    // translation is needed.
+    const readersTranslation = heavy ? Promise.resolve<BibleTranslation>("BSB") : reflectionTranslation();
+    readersTranslation.then((code) => code === "BSB" ? undefined : readAhead(code), () => undefined);
 
     const recent: RecentReflection[] = (await recentReflections).map((row) => ({
       title: row.devotional_title,
@@ -508,7 +525,7 @@ async function run(req: Request, context: Context): Promise<Response> {
     // the person's translation (or, for a heavy moment, is one a heavy moment never gets), one small follow-up request chooses
     // another, and if none can be found the reflection is saved without a passage (a heavy moment with the fallback's). Chosen
     // in the BSB and shown in the person's translation (prompt 43b); a heavy moment is the BSB alone.
-    const translation: BibleTranslation = heavy ? "BSB" : await reflectionTranslation();
+    const translation: BibleTranslation = heavy ? "BSB" : await readersTranslation;
     const scripture = await resolveScripture({
       ref: reflection.scripture,
       title: reflection.title,
@@ -622,6 +639,7 @@ async function run(req: Request, context: Context): Promise<Response> {
       const heavy = screening.status === "crisis";
       if (screening.status === "crisis") context.crisisSource = screening.source;
       const helpLine: HelpKind = screening.status === "crisis" ? screening.help : "crisis";
+      const marked = heavy ? markAtOnce(entryId, helpLine) : null;
 
       // The reflection is written from the screened words alone, never from the recording again. A recording a safety filter
       // blocked before its words were read has none, and gets the written fallback.
@@ -652,6 +670,7 @@ async function run(req: Request, context: Context): Promise<Response> {
             : { is_active_prayer: false, prayer_title: null, prayer_category: null, prayer_summary: null },
       });
       saved = true;
+      await marked;
       // Speech, best effort, from the row that was just saved, behind the answer. It never throws and never changes the status.
       return await speakThenRespond(row);
     } catch (error) {
@@ -758,6 +777,7 @@ async function run(req: Request, context: Context): Promise<Response> {
       const heavy = screening.status === "crisis";
       if (screening.status === "crisis") context.crisisSource = screening.source;
       const helpLine: HelpKind = screening.status === "crisis" ? screening.help : "crisis";
+      const marked = heavy ? markAtOnce(claimed.id, helpLine) : null;
       const row = await writeReflection({
         entryId: claimed.id,
         before: claimed.created_at,
@@ -769,6 +789,7 @@ async function run(req: Request, context: Context): Promise<Response> {
         prayerColumns: () => ({ prayer_category: null, prayer_summary: null }),
       });
       saved = true;
+      await marked;
       context.reason = "reflect";
       return await speakThenRespond(row);
     } catch (error) {

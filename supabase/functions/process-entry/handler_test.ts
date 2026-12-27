@@ -1,3 +1,5 @@
+import { createAdmin } from "../_shared/admin.ts";
+import { clearBibleStore, USUAL_BOOKS } from "../_shared/bible/store.ts";
 import { MESSAGE_BY_CODE, STATUS_BY_CODE } from "../_shared/errors.ts";
 import { FREE_DEVOTIONALS_PER_WEEK } from "../_shared/limits/constants.ts";
 import { weekWindow } from "../_shared/limits/weekly.ts";
@@ -40,6 +42,7 @@ import type { ProcessEntryError, ProcessEntryLimitError, ProcessEntryResponse } 
 import { GEMINI_URL, MAX_ATTEMPTS, timing } from "./gemini.ts";
 import { handle } from "./handler.ts";
 import { heavyFallback } from "./heavy.ts";
+import { markHeavy } from "./lifecycle.ts";
 import { HEAVY_MOMENT_BLOCK } from "./prompt.ts";
 
 // The same reply for every attempt a call may make (an empty screening queue answers "clear", so a failure must fill it).
@@ -749,6 +752,118 @@ Deno.test(
     for (const line of world.logs) {
       for (const word of ["abuse", "harm_others", "emergency", "self_harm"]) assert(!String(line).includes(word), word);
     }
+  }),
+);
+
+// 2026-12-27: the phone shows the help line while the person waits for the reflection, so the flag and the line go on the row as
+// soon as the screening has answered, and not with the finished reflection many seconds later.
+Deno.test(
+  "a heavy moment's flag and help line are on the row before its reflection is written; a clear entry's row says nothing",
+  flow([], async (world) => {
+    const cases: [GeminiReply | null, string, string | null, string][] = [
+      [null, PHRASE_TEXT, "crisis", "Lately"],
+      [flagged("crisis", { categories: ["abuse_or_danger_now"] }), QUIET_TEXT, "abuse", "Somewhere"],
+      [flagged("crisis", { categories: ["medical_emergency"] }), QUIET_TEXT, "emergency", "Before"],
+      [flagged("uncertain", { categories: ["harm_to_others"] }), QUIET_TEXT, "harm_others", "Quiet"],
+      [null, QUIET_TEXT, null, "Another"],
+    ];
+    for (const [index, [screened, text, help, first]] of cases.entries()) {
+      if (screened !== null) world.screenQueue.push(screened);
+      const affirmations = affirmationSet(index + 1);
+      world.geminiQueue.push(
+        geminiOk(
+          help === null
+            ? readyOutput({ affirmations })
+            : heavyOutput({ devotional_text: devotionalStartingWith(first), affirmations }),
+        ),
+      );
+      const clientEntryId = `${String(index + 1).repeat(8)}-0000-4000-8000-000000000000`;
+      let whileWriting: unknown[] | null = null;
+      world.beforeReply = () => {
+        const row = world.entries.find((item) => item.client_entry_id === clientEntryId);
+        whileWriting = [row?.is_crisis === true, row?.help_line ?? null, row?.processing_status];
+      };
+      const body = await ok(await post(world, handle, textBody({ clientEntryId, text })));
+      assertEquals(whileWriting, [help !== null, help, "processing"], `while it is written: ${help}`);
+      assertEquals([body.entry.status, body.entry.isCrisis, body.entry.helpLine], ["ready", help !== null, help]);
+    }
+    assertEquals(unscopedRequests(world, USER), []);
+  }),
+);
+
+Deno.test(
+  "the early flag of a heavy moment never holds its reflection or fails it, and never touches a finished row",
+  flow([geminiOk(heavyOutput())], async (world) => {
+    world.fail.markHeavy = 1;
+    const response = await post(world, handle, textBody({ text: PHRASE_TEXT }));
+    assertEquals(response.status, 200);
+    const json = await ok(response);
+    assertEquals(world.fail.markHeavy, 0, "the early write was tried");
+    assertHeavy(world, json, PHRASE_TEXT);
+    assertEquals([lastLog(world).code, lastLog(world).status], [null, 200]);
+    // One that arrives after the reflection is saved changes nothing: the finished row keeps its own line.
+    const before = { ...world.entries[0] };
+    await markHeavy(createAdmin(), USER, String(world.entries[0].id), "abuse");
+    assertEquals([world.entries[0].help_line, world.entries[0].updated_at], [before.help_line, before.updated_at]);
+    // A slow one is still on its way when the writing starts.
+    world.slowMark = 300;
+    let markedBeforeWriting: boolean | null = null;
+    world.beforeReply = () => markedBeforeWriting = world.entries[1].is_crisis === true;
+    world.geminiQueue.push(
+      geminiOk(heavyOutput({ devotional_text: devotionalStartingWith("Somewhere"), affirmations: affirmationSet(2) })),
+    );
+    const clientEntryId = "22222222-0000-4000-8000-000000000000";
+    const slow = await ok(await post(world, handle, textBody({ clientEntryId, text: PHRASE_TEXT })));
+    assertEquals(markedBeforeWriting, false, "the reflection did not wait for it");
+    assertEquals([slow.entry.status, slow.entry.isCrisis, slow.entry.helpLine], ["ready", true, "crisis"]);
+  }),
+);
+
+// 2026-12-27: a book of the Bible costs a third of a second to two seconds the first time an instance reads it. The six that most
+// passages come from are read while the model writes, so the passage and the verses it names are already here.
+Deno.test(
+  "the usual books are read while the reflection is written: the Berean's, and the reader's translation beside it, but never for a heavy moment",
+  flow([], async (world) => {
+    bibleTranslationsOn();
+    chooses(world, "KJV");
+    const names = (code: string) => USUAL_BOOKS.map((book) => `${code}-${book}.json`).sort();
+    let whileWriting: string[] = [];
+    const watch = () => world.beforeReply = () => whileWriting = [...new Set(bibleFiles(world))].sort();
+    clearBibleStore();
+    watch();
+    world.geminiQueue.push(geminiOk(inFixtures()));
+    await ok(await post(world, handle, textBody()));
+    assertEquals(whileWriting.filter((name) => name.startsWith("BSB-")), names("BSB"), "asked for as the model is");
+    // The reflection itself needs John and the Psalms alone: the others came ahead, in the reader's translation too.
+    const read = bibleFiles(world);
+    for (const name of [...names("BSB"), ...names("KJV"), "BSB-JHN.json", "KJV-JHN.json"]) {
+      assert(read.includes(name), name);
+    }
+    assertEquals(read.length, new Set(read).size, "no book is read twice");
+    // A heavy moment is the Berean's alone.
+    clearBibleStore();
+    world.bibleCalls.length = 0;
+    watch();
+    world.geminiQueue.push(
+      geminiOk(heavyOutput({ devotional_text: devotionalStartingWith("Lately"), affirmations: affirmationSet(3) })),
+    );
+    const heavy = textBody({ clientEntryId: "22222222-0000-4000-8000-000000000000", text: PHRASE_TEXT });
+    assertEquals((await ok(await post(world, handle, heavy))).entry.isCrisis, true);
+    assertEquals(whileWriting, names("BSB"));
+    assert(bibleFiles(world).every((name) => name.startsWith("BSB-")), "the KJV is never read");
+  }),
+);
+
+Deno.test(
+  "the books read ahead are a wish: with none of them to be had, the reflection reads what it needs itself, or goes without its text",
+  flow([], async (world) => {
+    world.geminiQueue.push(geminiOk(inFixtures()));
+    clearBibleStore();
+    for (const book of USUAL_BOOKS) world.bible.set(`${book}/1`, { kind: "status", status: 500 });
+    const json = await ok(await post(world, handle, textBody()));
+    assertEquals([json.entry.status, json.entry.scripture?.reference], ["ready", "John 3:16–17"]);
+    assert(json.entry.scripture?.verified, "John is read when it is asked for");
+    assertEquals(lastLog(world).code, null);
   }),
 );
 
@@ -2078,7 +2193,10 @@ Deno.test(
         throw new TypeError("the database went away after the save");
       }
       const reply = await real(input, init);
-      if (request.method === "PATCH" && (await request.clone().text()).includes('"is_crisis":true')) saved = true;
+      // Its flag alone went on the row before (2026-12-27): saved is the row with its reflection.
+      if (request.method === "PATCH" && (await request.clone().text()).includes('"processing_status":"ready"')) {
+        saved = true;
+      }
       return reply;
     };
     let response: Response;
@@ -2093,6 +2211,35 @@ Deno.test(
     assertEquals(world.entries[0].is_crisis, true);
 
     // The same request answers it as the reflection it is.
+    const again = await post(world, handle, textBody({ text: PHRASE_TEXT }));
+    assertEquals(again.status, 200);
+    assertHeavy(world, await ok(again), PHRASE_TEXT);
+  }),
+);
+
+Deno.test(
+  "saved u3) a heavy moment whose reflection cannot be saved keeps its flag and its help line on the failed row, and is whole when it is sent again",
+  flow([
+    geminiOk(heavyOutput()),
+    geminiOk(heavyOutput({ devotional_text: devotionalStartingWith("Another"), affirmations: affirmationSet(1) })),
+  ], async (world) => {
+    const real = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const isSave = request.method === "PATCH" &&
+        (await request.clone().text()).includes('"processing_status":"ready"');
+      if (isSave) throw new TypeError("the database went away before the save");
+      return await real(input, init);
+    };
+    let response: Response;
+    try {
+      response = await post(world, handle, textBody({ text: PHRASE_TEXT }));
+    } finally {
+      globalThis.fetch = real;
+    }
+    assertEquals(response.status, 500);
+    const [row] = world.entries;
+    assertEquals([row.processing_status, row.is_crisis, row.help_line], ["failed", true, "crisis"]);
     const again = await post(world, handle, textBody({ text: PHRASE_TEXT }));
     assertEquals(again.status, 200);
     assertHeavy(world, await ok(again), PHRASE_TEXT);
@@ -2932,6 +3079,9 @@ Deno.test(
     assertEquals(json.entry.scripture?.translation, "BSB");
     assertEquals(world.entries[0].scripture_translation, "BSB");
     assert(world.affirmations.every((row) => row.verse_translation === "BSB"));
-    assert(bibleFiles(world).every((name) => name.startsWith("BSB-")), "the KJV is never read");
+    // Here the model alone found it, in an entry the screening had called clear: the KJV's usual books were read ahead by then
+    // (2026-12-27), and nothing of them is used. One the screening finds never reads another translation ("the usual books").
+    const other = bibleFiles(world).filter((name) => !name.startsWith("BSB-"));
+    assert(other.every((name) => USUAL_BOOKS.some((book) => name === `KJV-${book}.json`)), other.join());
   }),
 );

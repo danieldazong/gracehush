@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { FadeIn } from "@/components/FadeIn";
+import { HelpLine } from "@/components/HelpLine";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
+import type { HelpKind } from "@/types";
 
 const { states, footer } = copy.reflection;
 
@@ -21,12 +24,14 @@ type MessageViewProps = {
   title: string;
   body?: string;
   busy?: boolean;
+  // A heavy moment's help line (2026-12-27), above the buttons: it never waits for the reflection.
+  help?: HelpKind | null;
   // The buttons.
   children: ReactNode;
 };
 
 // "Still preparing", "failed", "not found" and "error" differ only in their strings and buttons.
-export function MessageView({ title, body, busy = false, children }: MessageViewProps) {
+export function MessageView({ title, body, busy = false, help = null, children }: MessageViewProps) {
   return (
     <CenteredScroll>
       <View className="items-center gap-3">
@@ -35,6 +40,13 @@ export function MessageView({ title, body, busy = false, children }: MessageView
           {title}
         </Text>
         {body ? <Text className="text-center text-body text-mauve">{body}</Text> : null}
+        {help ? (
+          <FadeIn duration={240}>
+            <View className="pt-3">
+              <HelpLine kind={help} />
+            </View>
+          </FadeIn>
+        ) : null}
         <View className="mt-3 w-full max-w-[320px] gap-2">{children}</View>
       </View>
     </CenteredScroll>
@@ -68,12 +80,18 @@ export function ReflectionLoading() {
   );
 }
 
+type WaitingViewProps = {
+  // The help line of a heavy moment (useReflection), or null.
+  help: HelpKind | null;
+  onReturn: () => void;
+};
+
 // Pending, uploading and processing entries. Reflection reads an entry that a server is preparing again every few seconds
 // while it is in front (useReflection, step 25), and follows the sync engine for a reflection this phone handed to it
 // (2026-11-10), so this view turns into the reflection by itself.
-export function ReflectionPreparing({ onReturn }: { onReturn: () => void }) {
+export function ReflectionPreparing({ help, onReturn }: WaitingViewProps) {
   return (
-    <MessageView title={states.preparing.title} body={states.preparing.body} busy>
+    <MessageView title={states.preparing.title} body={states.preparing.body} help={help} busy>
       <PrimaryButton label={footer.returnToJournal} onPress={onReturn} />
     </MessageView>
   );
@@ -81,18 +99,18 @@ export function ReflectionPreparing({ onReturn }: { onReturn: () => void }) {
 
 // A reflection this phone handed to this screen that the server refused for a reason only the person can fix (2026-11-10):
 // the reason, and the way back to Journal, where its card offers Review (edit and resend, or delete).
-export function ReflectionRefused({ reason, onReturn }: { reason: string; onReturn: () => void }) {
+export function ReflectionRefused({ reason, help, onReturn }: WaitingViewProps & { reason: string }) {
   return (
-    <MessageView title={states.refused.title} body={`${reason} ${states.refused.body}`}>
+    <MessageView title={states.refused.title} body={`${reason} ${states.refused.body}`} help={help}>
       <PrimaryButton label={footer.returnToJournal} onPress={onReturn} />
     </MessageView>
   );
 }
 
 // A failed entry, and a finished one without a devotional (which real data cannot produce).
-export function ReflectionFailed({ onReturn }: { onReturn: () => void }) {
+export function ReflectionFailed({ help, onReturn }: WaitingViewProps) {
   return (
-    <MessageView title={states.failed.title} body={states.failed.body}>
+    <MessageView title={states.failed.title} body={states.failed.body} help={help}>
       <PrimaryButton label={footer.returnToJournal} onPress={onReturn} />
     </MessageView>
   );

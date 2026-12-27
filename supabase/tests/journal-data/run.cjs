@@ -12,6 +12,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const W = require("./world.cjs");
+const { drawWith, makeRig, openScreen } = require("../bible-marks/screens.cjs");
 
 const {
   makeLiveWorld,
@@ -2614,7 +2615,25 @@ async function reflectionChecks() {
     assert.equal(journalReads(w).length, before, "left behind, nothing is read");
   });
 
-  await test("reflection: an entry that is only in this phone's outbox is never read from the server", async (w) => {
+  // 2026-12-27: while a reflection is on its way, the screen asks the server one thing: whether its entry is marked as a heavy
+  // moment, so the help line shows long before the reflection is written.
+  const markReads = (w) => journalReads(w).filter((r) => query(r).get("select") === "is_crisis,help_line");
+  const claimed = (clientEntryId, extra = {}) =>
+    serverRow(1, {
+      client_entry_id: clientEntryId,
+      processing_status: "processing",
+      transcript: null,
+      devotional_script: null,
+      devotional_title: null,
+      closing_prayer: null,
+      scripture_reference: null,
+      scripture_text: null,
+      scripture_verified: false,
+      dominant_emotion: null,
+      ...extra,
+    });
+
+  await test("reflection: an entry that is only in this phone's outbox is never read from the server, but for its heavy mark", async (w) => {
     const outbox = w.use("@/db/outbox");
     await outbox.enqueue(text("c-wait"));
     await outbox.markSending("c-wait", clock.now);
@@ -2623,11 +2642,229 @@ async function reflectionChecks() {
     assert.equal(state.entry.status, "processing");
     assert.equal(state.entry.isLocalOnly, true);
     await advance(30_000);
-    assert.equal(journalReads(w).length, 0);
+    assert.equal(journalReads(w).length, markReads(w).length, "never the entry itself");
     assert.equal(affirmationReads(w).length, 0, "no affirmations exist for a reflection the server has not seen");
     assert.deepEqual(state.affirmations, []);
+    assert.equal(handle.result.current.help, null, "and no help line for an entry nobody marked");
     handle.unmount();
   });
+
+  await test("reflection: a heavy moment on its way has its help line as soon as the server has marked it, looked for when the screen opens and every 5 seconds by the id this phone gave it; once there it stays", async (w) => {
+    const outbox = w.use("@/db/outbox");
+    await outbox.enqueue(text("c-heavy"));
+    await outbox.markSending("c-heavy", clock.now);
+    const handle = await render(w, "c-heavy");
+    const opened = await until(handle, (s) => s.status === "ready" && markReads(w).length === 1, "the first look");
+    assert.equal(opened.help, null, "the server has not seen the entry yet");
+    const row = claimed("c-heavy");
+    w.server.state.entries.push(row, claimed("c-other", { id: serverRow(2).id, is_crisis: true, help_line: "emergency" }));
+    await advance(5_000);
+    assert.equal(markReads(w).length, 2, "looked for again after 5 s");
+    assert.equal(handle.result.current.help, null, "the server has the entry and has not marked it; another entry's mark is not this one's");
+    w.server.state.offline = true;
+    await advance(5_000);
+    assert.equal(handle.result.current.help, null, "no answer is no mark");
+    w.server.state.offline = false;
+    Object.assign(row, { is_crisis: true, help_line: "abuse" });
+    await advance(5_000);
+    const marked = await until(handle, (s) => s.help === "abuse", "the help line for what this person is living through");
+    assert.equal(marked.entry.isLocalOnly, true, "while the reflection is still on its way");
+    assert.equal(marked.entry.status, "processing");
+    const looks = markReads(w).length;
+    await advance(20_000);
+    assert.equal(handle.result.current.help, "abuse", "it stays");
+    assert.equal(markReads(w).length, looks, "and nobody asks again");
+    for (const read of markReads(w)) assert.equal(query(read).get("client_entry_id"), "eq.c-heavy");
+    assert.equal(journalReads(w).length, markReads(w).length, "two columns and never the entry");
+    assert.equal(await w.use("@/db/cache").getEntryByClientId("c-heavy"), null, "and nothing is written on the phone");
+    assert.deepEqual(w.hapticsCalls, [], "and nothing is felt");
+    handle.unmount();
+    const left = markReads(w).length;
+    await advance(60_000);
+    assert.equal(markReads(w).length, left, "left behind, nothing is asked");
+    // Opened again from Today's card: the line is there at once, with no wait for the next look.
+    const { useReflection } = w.use("@/hooks/useReflection");
+    let shownId = "c-heavy";
+    const again = w.renderHook(() => useReflection(shownId));
+    await until(again, (s) => s.status === "ready" && s.help === "abuse", "the help line on a new visit");
+    // The same screen turned to another entry that is on its way (a tapped notification): the line of the first is not the second's.
+    await outbox.enqueue(text("c-next"));
+    shownId = "c-next";
+    again.rerender();
+    const next = await until(again, (s) => s.status === "ready" && s.entry.id === "c-next", "the other entry");
+    assert.equal(next.help, null);
+    again.unmount();
+  });
+
+  await test("reflection: a look for one entry that is answered after the screen turned to another shows nothing on it, and the other is still looked for", async (w) => {
+    const outbox = w.use("@/db/outbox");
+    for (const id of ["c-one", "c-two"]) await outbox.enqueue(text(id));
+    const second = claimed("c-two", { id: serverRow(2).id });
+    w.server.state.entries.push(claimed("c-one", { is_crisis: true, help_line: "abuse" }), second);
+    const { useReflection } = w.use("@/hooks/useReflection");
+    let release;
+    w.server.state.gate = new Promise((resolve) => (release = resolve));
+    let shownId = "c-one";
+    const handle = w.renderHook(() => useReflection(shownId));
+    await until(handle, (s) => s.status === "ready" && markReads(w).length === 1, "the first entry, asked about");
+    shownId = "c-two";
+    handle.rerender();
+    await until(handle, (s) => s.status === "ready" && s.entry.id === "c-two" && markReads(w).length === 2, "the second entry, asked about");
+    release();
+    w.server.state.gate = null;
+    await settle(20);
+    assert.equal(handle.result.current.help, null, "the first entry's line is not the second's");
+    Object.assign(second, { is_crisis: true, help_line: "emergency" });
+    await advance(5_000);
+    await until(handle, (s) => s.help === "emergency", "the second entry's own line");
+    handle.unmount();
+  });
+
+  await test("reflection: the help line stays through a failed attempt and the next one, and the finished reflection brings its own; no tap, and nothing more is asked", async (w) => {
+    seedServer(w, 0);
+    await w.startEngine();
+    const engine = w.use("@/services/syncEngine");
+    const answers = [];
+    const waitFor = () => new Promise((resolve) => answers.push(resolve));
+    w.server.state.functions["process-entry"].push(waitFor, waitFor);
+    await w.use("@/db/outbox").enqueue(text("c-heavy"));
+    engine.syncNow("submit");
+    const handle = await render(w, "c-heavy");
+    await until(handle, (s) => s.status === "ready" && answers.length === 1, "the entry being sent");
+    w.server.state.entries.push(claimed("c-heavy", { is_crisis: true, help_line: "harm_others" }));
+    await advance(5_000);
+    await until(handle, (s) => s.help === "harm_others", "the help line");
+    answers[0](fnError(503, "AI_UNAVAILABLE"));
+    await until(handle, (s) => s.entry.pending?.status === "queued", "the attempt failed and the item waits for the next");
+    assert.equal(handle.result.current.help, "harm_others", "the item was read again, and the line stays");
+    for (let i = 0; i < 12 && answers.length < 2; i += 1) await advance(5_000);
+    assert.equal(answers.length, 2, "the engine tried again");
+    const made = crisisResult(text("c-heavy"));
+    w.server.state.entries.splice(0, w.server.state.entries.length, { ...made.row, help_line: "harm_others" });
+    w.server.state.affirmations.push(...made.affirmations);
+    answers[1](json(200, { ...made.response, entry: { ...made.response.entry, helpLine: "harm_others" } }));
+    const shown = await until(handle, (s) => s.status === "ready" && s.entry.status === "ready", "the finished reflection");
+    assert.equal(shown.entry.isCrisis, true);
+    assert.equal(shown.entry.helpLine, "harm_others", "with its own help line");
+    assert.deepEqual(w.hapticsCalls, [], "no tap for a heavy moment");
+    const asked = markReads(w).length;
+    await advance(60_000);
+    assert.equal(markReads(w).length, asked, "a finished reflection is not asked about");
+    handle.unmount();
+  });
+
+  await test("reflection: an entry another phone sent, or a heavy prayer, that is still being written has the help line of its own row; a clear one has none; the mock data asks nobody", async (w) => {
+    w.server.state.entries.push(
+      claimed("c-far", { is_crisis: true, help_line: "emergency" }),
+      claimed("c-old", { id: serverRow(2).id, is_crisis: true, help_line: null }),
+      claimed("c-clear", { id: serverRow(3).id }),
+    );
+    for (const [n, help] of [
+      [1, "emergency"],
+      [2, "crisis"],
+      [3, null],
+    ]) {
+      const handle = await render(w, serverRow(n).id);
+      const state = await until(handle, (s) => s.status === "ready", "the entry");
+      assert.deepEqual([state.entry.status, state.help], ["processing", help]);
+      handle.unmount();
+    }
+    assert.equal(markReads(w).length, 0, "the row itself says so");
+    w.use("@/store/devStore").useDevStore.getState().setDataSource("mock");
+    const { findWaitingHelp } = w.use("@/data/journalRepository");
+    assert.equal(await findWaitingHelp("c-far"), null);
+    assert.equal(markReads(w).length, 0);
+  });
+
+  await test("reflection: the look for a heavy mark ends after two minutes", async (w) => {
+    const outbox = w.use("@/db/outbox");
+    await outbox.enqueue(text("c-long"));
+    await outbox.markSending("c-long", clock.now);
+    const handle = await render(w, "c-long");
+    await until(handle, (s) => s.status === "ready" && markReads(w).length === 1, "the first look");
+    await advance(10 * 60_000);
+    assert.equal(markReads(w).length, 25, "once at the start and 5 s apart for 120 s");
+    handle.unmount();
+  });
+
+  // The screen itself, drawn with the real hook: what the person sees while they wait.
+  const rig = makeRig();
+  const drawn = {
+    ...rig.fakes,
+    "@/components/ConfirmDialog": { __esModule: true, ConfirmDialog: "ConfirmDialog" },
+    "@/components/DeleteReflectionDialog": { __esModule: true, DeleteReflectionDialog: "DeleteReflectionDialog" },
+    "@/components/DeleteReflectionLink": { __esModule: true, DeleteReflectionLink: "DeleteReflectionLink" },
+    "@/components/FadeIn": { __esModule: true, FadeIn: "FadeIn" },
+    "@/components/HelpLine": { __esModule: true, HelpLine: "HelpLine" },
+    "@/components/MiniPlayerCard": { __esModule: true, MiniPlayerCard: "MiniPlayerCard" },
+    "@/components/ReflectionCarousel": { __esModule: true, ReflectionCarousel: "ReflectionCarousel" },
+    "@/components/ScriptureCard": { __esModule: true, ScriptureCard: "ScriptureCard" },
+    "@/components/ShareSheet": { __esModule: true, ShareSheet: "ShareSheet" },
+    "@/components/TranscriptRow": { __esModule: true, TranscriptRow: "TranscriptRow" },
+    "@/components/profile/SettingsRow": { __esModule: true, SettingsRow: "SettingsRow" },
+    "@/hooks/useDeleteReflection": { __esModule: true, useDeleteReflection: () => ({ ask: () => true, dialog: {} }) },
+    "@/hooks/useShareSheet": { __esModule: true, useShareSheet: () => ({ share: () => undefined, sheet: {} }) },
+  };
+  // What is on the page in reading order: its words, the help line by its kind, and the buttons by their labels.
+  const reading = (nodes) =>
+    nodes.flatMap((node) => {
+      if (node.type === "text") return [node.text];
+      if (node.type === "HelpLine") return [`help: ${node.props.kind}`];
+      if (node.type === "PrimaryButton") return [`button: ${node.props.label}`];
+      return [];
+    });
+
+  await test("reflection: the waiting screen shows the help line between its words and the way back, the moment the mark is known, and nothing about it before", async (w) => {
+    w.rig = rig;
+    drawWith(w, rig);
+    const outbox = w.use("@/db/outbox");
+    await outbox.enqueue(text("c-heavy"));
+    await outbox.markSending("c-heavy", clock.now);
+    const { ReflectionScreen } = w.use("@/screens/journal/ReflectionScreen");
+    const { states, footer } = w.use("@/constants/copy").copy.reflection;
+    const screen = openScreen(w, ReflectionScreen, { route: { params: { entryId: "c-heavy" } } });
+    const words = [states.preparing.title, states.preparing.body];
+    const back = `button: ${footer.returnToJournal}`;
+    let nodes = await screen.shown((all) => reading(all).includes(words[0]), "the waiting screen");
+    assert.deepEqual(reading(nodes).slice(-3), [...words, back], "no help line yet");
+    w.server.state.entries.push(claimed("c-heavy", { is_crisis: true, help_line: "abuse" }));
+    await advance(5_000);
+    nodes = await screen.shown((all) => all.some((node) => node.type === "HelpLine"), "the help line");
+    assert.deepEqual(reading(nodes).slice(-4), [...words, "help: abuse", back]);
+    screen.close();
+  }, { fakes: drawn });
+
+  await test("reflection: a heavy entry that could not be finished still has its help line on the screen, and a clear one never has any", async (w) => {
+    w.rig = rig;
+    drawWith(w, rig);
+    const { ReflectionScreen } = w.use("@/screens/journal/ReflectionScreen");
+    const { states, footer } = w.use("@/constants/copy").copy.reflection;
+    const back = `button: ${footer.returnToJournal}`;
+    w.server.state.entries.push(
+      claimed("c-failed", { processing_status: "failed", error_code: "AI_UNAVAILABLE", is_crisis: true, help_line: "crisis" }),
+      claimed("c-clear", { id: serverRow(2).id, processing_status: "failed", error_code: "AI_UNAVAILABLE" }),
+    );
+    for (const [n, help] of [
+      [1, ["help: crisis"]],
+      [2, []],
+    ]) {
+      const screen = openScreen(w, ReflectionScreen, { route: { params: { entryId: serverRow(n).id } } });
+      const nodes = await screen.shown((all) => reading(all).includes(states.failed.title), "the entry that failed");
+      assert.deepEqual(reading(nodes).slice(-3 - help.length), [states.failed.title, states.failed.body, ...help, back].slice(-3 - help.length));
+      screen.close();
+    }
+    // Refused for good on this phone, after the server had marked it.
+    const outbox = w.use("@/db/outbox");
+    await outbox.enqueue(text("c-refused"));
+    await outbox.markSending("c-refused", clock.now);
+    await outbox.markNeedsAction("c-refused", "TOO_SHORT", clock.now);
+    w.server.state.entries.push(claimed("c-refused", { id: serverRow(3).id, processing_status: "failed", is_crisis: true, help_line: "crisis" }));
+    const screen = openScreen(w, ReflectionScreen, { route: { params: { entryId: "c-refused" } } });
+    const nodes = await screen.shown((all) => all.some((node) => node.type === "HelpLine"), "the help line of a refused entry");
+    assert.deepEqual(reading(nodes).slice(-2), ["help: crisis", back]);
+    assert.ok(reading(nodes).includes(states.refused.title));
+    screen.close();
+  }, { fakes: drawn });
 
   // 2026-11-10: New Entry hands a reflection to Reflection after its three seconds, by the id this phone gave it. The hook shows
   // the item being prepared, turns it into the reflection on the engine's finish (with the success tap New Entry used to give),
@@ -2768,7 +3005,7 @@ async function reflectionChecks() {
     lacks(later, "leaveToJournal", "no handoff to Journal any more");
     const screen = read("src/screens/journal/ReflectionScreen.tsx");
     has(screen, 'state.entry.pending?.status === "needs_action"', "a refusal has its own branch");
-    has(screen, "<ReflectionRefused reason={copy.problems.reason(state.entry.pending.lastErrorCode)} onReturn={returnToJournal} />", "the refused view with its reason");
+    has(screen, "reason={copy.problems.reason(state.entry.pending.lastErrorCode)}", "the refused view with its reason");
     has(screen, 'navigation.replace("Paywall", { source: "limit", entryId: held.pending?.serverEntryId ?? held.id });', "the free limit opens the Paywall with the entry the server saved");
     const card = read("src/components/JournalCard.tsx");
     for (const gone of ["PreparingProgress", "progressFill", "ProcessingStage", "stage="]) lacks(card, gone, "no progress bar and no stage on the Journal card");

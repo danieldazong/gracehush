@@ -3,7 +3,7 @@ import { installWorld, type World } from "../../process-entry/testing/fakes.ts";
 import type { BibleBlock } from "../../process-entry/contracts.ts";
 import { buildBookFile, parseBookFile, versesOf } from "./bookFile.ts";
 import { BSB_BOOKS, type UsfmBookId } from "./books.ts";
-import { BOOKS_KEPT, readBlocks, readVerses, signBooks } from "./store.ts";
+import { BOOKS_KEPT, readAhead, readBlocks, readVerses, signBooks, USUAL_BOOKS } from "./store.ts";
 
 // The one reader of the Bible on the server (prompt 43b): a book's file from the private bible-text bucket, checked strictly and
 // kept. The fake world builds every file from the fixtures with the build's own functions; world.bibleCalls holds each download.
@@ -221,4 +221,29 @@ Deno.test("signBooks answers nothing when a book, its mark or its link is missin
       assertEquals(await signBooks("BSB"), null, what);
     });
   }
+});
+
+Deno.test("readAhead brings the usual books once, all at the same time, and a read that comes meanwhile waits for the same download", async () => {
+  await withWorld(async (world) => {
+    readAhead("BSB");
+    readAhead("BSB");
+    const read = await readVerses("BSB", "PSA", 23);
+    assert(read.ok && read.verses.get(1) !== undefined);
+    for (const book of USUAL_BOOKS) assert((await readBlocks("BSB", book, 1)).ok, book);
+    assertEquals(downloads(world).sort(), USUAL_BOOKS.map((book) => `BSB-${book}.json`).sort());
+    // Two translations of them fit beside each other in what an instance keeps.
+    assert(USUAL_BOOKS.length * 2 <= BOOKS_KEPT);
+  });
+});
+
+Deno.test("readAhead never throws and keeps nothing of a book that did not come: it is read again when it is asked for", async () => {
+  await withWorld(async (world) => {
+    world.bible.set("LAM/1", { kind: "network" });
+    world.bible.set("JAS/1", { kind: "status", status: 404 });
+    readAhead("BSB");
+    assert((await readBlocks("BSB", "PSA", 1)).ok);
+    assertEquals(await readBlocks("BSB", "LAM", 1), { ok: false, kind: "UNAVAILABLE" });
+    world.bible.delete("LAM/1");
+    assert((await readBlocks("BSB", "LAM", 1)).ok, "nothing of the failure was kept");
+  });
 });

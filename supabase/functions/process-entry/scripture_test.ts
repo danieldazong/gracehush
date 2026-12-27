@@ -459,7 +459,10 @@ Deno.test(
     assertEquals((await post(world, handle, textBody())).status, 200);
     const second = await post(world, handle, textBody({ clientEntryId: "9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f" }));
     assertEquals(second.status, 200);
-    assertEquals(world.bibleCalls.length, 1);
+    // The usual books are read ahead (2026-12-27), each once too.
+    const files = world.bibleCalls.map((call) => call.url.pathname.split("/").pop());
+    assertEquals(files.filter((name) => name === "BSB-PHP.json").length, 1);
+    assertEquals(files.length, new Set(files).size);
     assertEquals(world.entries.length, 2);
     assert(world.entries.every((row) => row.scripture_verified === true));
   }),

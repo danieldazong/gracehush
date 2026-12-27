@@ -22,6 +22,10 @@ import type {
 export const ENTRY_COLUMNS =
   "id, client_entry_id, input_type, transcript, dominant_emotion, processing_status, error_code, is_crisis, help_line, scripture_reference, scripture_text, scripture_translation, scripture_verified, devotional_title, validation_line, devotional_script, closing_prayer, devotional_audio_path, devotional_duration_ms, is_active_prayer, is_answered, answered_at, answered_notes, prayer_title, prayer_category, prayer_summary, created_at, updated_at, prayed_at" as const;
 
+// What the app asks about a reflection that is still on its way (2026-12-27): whether the server has marked its entry as a heavy moment,
+// and the help line it chose. Never a word of the entry.
+export const HEAVY_MARK_COLUMNS = "is_crisis, help_line" as const;
+
 // Step 37: verse_reference and verse_text, the Bible verse under the affirmation (both or neither; null before step 37).
 // 2026-11-09: position, its place among the reflection's affirmations (1 to 10), and time_slot is null for an added one.
 // Prompt 43b: verse_translation, the translation the verse was made in (the BSB before 1.6).
@@ -30,6 +34,7 @@ export const AFFIRMATION_COLUMNS =
 
 // What toJournalEntry and toAffirmation (src/data/mappers.ts) read. A full row of either table is one of these too.
 export type EntryRow = Omit<JournalEntryRow, "audio_path" | "user_id">;
+export type HeavyMarkRow = Pick<JournalEntryRow, "is_crisis" | "help_line">;
 export type AffirmationRow = Pick<
   DailyAffirmationRow,
   | "id"

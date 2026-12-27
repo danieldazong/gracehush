@@ -3,8 +3,10 @@ import { copy } from "@/constants/copy";
 import {
   AFFIRMATION_COLUMNS,
   ENTRY_COLUMNS,
+  HEAVY_MARK_COLUMNS,
   type AffirmationRow,
   type EntryRow,
+  type HeavyMarkRow,
   type PrayerPatch,
 } from "@/data/columns";
 import { getSupabase, getSupabaseUserId } from "@/services/supabaseClient";
@@ -114,6 +116,23 @@ export async function selectEntry(id: string): Promise<RepoResult<EntryRow | nul
   if (error !== null) return fail("journal_entries", status, error, copy.journal.error.message);
   lastError = null;
   return { ok: true, data: data === null ? null : withCanonicalTimes(data) };
+}
+
+// Whether the server has marked an entry this phone sent as a heavy moment, by the id this phone gave it (2026-12-27). Null when the
+// server does not have the entry yet.
+export async function selectHeavyMark(clientEntryId: string): Promise<RepoResult<HeavyMarkRow | null>> {
+  const supabase = getSupabase();
+  const userId = getSupabaseUserId();
+  if (supabase === null || userId === null) return unauthorized(copy.journal.error.message);
+  const { data, error, status } = await supabase
+    .from("journal_entries")
+    .select(HEAVY_MARK_COLUMNS)
+    .eq("client_entry_id", clientEntryId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error !== null) return fail("journal_entries", status, error, copy.journal.error.message);
+  lastError = null;
+  return { ok: true, data };
 }
 
 // The affirmations of one entry (three to ten for a finished reflection, in position order; none for any other).

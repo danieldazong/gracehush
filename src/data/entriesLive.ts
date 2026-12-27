@@ -12,18 +12,19 @@ import {
   selectAffirmationsForEntries,
   selectEntriesPage,
   selectEntry,
+  selectHeavyMark,
   selectPrayerRows,
   updateAffirmationFavorite,
   updatePrayerColumns,
 } from "@/data/entriesRemote";
-import { toAffirmation, toJournalEntry } from "@/data/mappers";
+import { toAffirmation, toHelpLine, toJournalEntry } from "@/data/mappers";
 import { applyPrayerPatch, trackPatch } from "@/data/prayerPatches";
 import { getNewestReadyEntry, isListedEntry } from "@/data/selectors";
 import * as cache from "@/db/cache";
 import { isDatabaseOpen } from "@/db/database";
 import * as mutations from "@/db/mutations";
 import * as calendar from "@/db/wordCalendar";
-import type { Affirmation, CurrentWord, JournalEntry, RepoResult } from "@/types";
+import type { Affirmation, CurrentWord, HelpKind, JournalEntry, RepoResult } from "@/types";
 import { byPosition } from "@/utils/affirmationOrder";
 import { deckWordsOf, selectPoolEntries, type DeckHistoryRow, type DeckReflection } from "@/utils/wordDeck";
 
@@ -297,6 +298,13 @@ export async function fetchEntry(id: string, keep: () => boolean = always): Prom
   const cached = await readCachedEntry(id);
   if (cached !== null) return cached;
   throw new Error(result.code);
+}
+
+// The help line of a heavy moment whose reflection the server is still writing (2026-12-27), by the id this phone gave the entry. Null
+// for an entry that is not marked, and with no answer. Nothing is written: the sync engine brings the entry itself.
+export async function fetchWaitingHelp(clientEntryId: string): Promise<HelpKind | null> {
+  const result = await selectHeavyMark(clientEntryId);
+  return result.ok && result.data !== null ? toHelpLine(result.data) : null;
 }
 
 // A saved prayer whose reflection is being written (repository's markReflecting, prompt 42): the cached copy says so until the

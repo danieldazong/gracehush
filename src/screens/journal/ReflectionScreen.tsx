@@ -508,7 +508,11 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
     // A reflection this phone handed to this screen that the server refused for a reason only the person can fix (2026-11-10):
     // the reason, and the way back to Journal, where its card offers Review.
     body = (
-      <ReflectionRefused reason={copy.problems.reason(state.entry.pending.lastErrorCode)} onReturn={returnToJournal} />
+      <ReflectionRefused
+        reason={copy.problems.reason(state.entry.pending.lastErrorCode)}
+        help={state.help}
+        onReturn={returnToJournal}
+      />
     );
   } else if (state.entry.pending?.status === "limit_reached") {
     // The effect above is opening the Paywall: nothing of the reflection meanwhile.
@@ -518,7 +522,7 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
     state.entry.status === "uploading" ||
     state.entry.status === "processing"
   ) {
-    body = <ReflectionPreparing onReturn={returnToJournal} />;
+    body = <ReflectionPreparing help={state.help} onReturn={returnToJournal} />;
   } else if (state.entry.status === "ready" && state.entry.isCrisis && state.entry.devotional === null) {
     body = (
       <WordsOnlyView
@@ -537,7 +541,7 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
     // the server put the prayer back as it was.
     body = <ReflectionPrayerKept onReturn={returnToPrayers} />;
   } else if (state.entry.status === "failed" || state.entry.devotional === null) {
-    body = <ReflectionFailed onReturn={returnToJournal} />;
+    body = <ReflectionFailed help={state.help} onReturn={returnToJournal} />;
   } else {
     body = (
       <ReadyView

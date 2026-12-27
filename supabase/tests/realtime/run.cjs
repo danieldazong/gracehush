@@ -771,7 +771,7 @@ async function handlerChecks() {
     assert.equal(seen.length, 2, "and the notifications are planned again");
   });
 
-  await test("handler: an entry the sync engine is sending is not read", async (w) => {
+  await test("handler: an entry the sync engine is sending is not read, and the screen that waits for it is told", async (w) => {
     const { toJournalEntry } = w.use("@/data/mappers");
     seedServer(w, 1, () => ({ processing_status: "processing", client_entry_id: "c0000000-0000-4000-8000-000000000001" }));
     await cache(w).upsertEntry(toJournalEntry(withMs(serverOf(w, 1))));
@@ -779,10 +779,15 @@ async function handlerChecks() {
     assert.equal(await outbox(w).markSending("c0000000-0000-4000-8000-000000000001", clock.now), true);
     const rt = await fakeChannels(w);
     const channel = await startLive(w, rt);
+    const events = collect(w);
+    await advance(1_000);
+    channel.deliver("entry_changed", touch(w, 1, { is_crisis: true, help_line: "crisis" }));
     await advance(1_000);
     channel.deliver("entry_changed", touch(w, 1, { processing_status: "ready" }));
     await advance(1_000);
-    assert.equal(entryReads(w, idOf(1)), 0, "the engine writes the server's answer itself");
+    assert.equal(entryReads(w), 0, "the engine writes the server's answer itself");
+    assert.equal((await cache(w).getEntry(idOf(1))).status, "processing", "and nothing is written here");
+    assert.deepEqual(events, [{ type: "waiting" }, { type: "waiting" }]);
   });
 
   await test("handler: a queued reflection this phone gave up waiting for is made due and the engine woken when its entry finishes", async (w) => {
@@ -866,6 +871,54 @@ async function screenChecks() {
     await advance(1_000);
     await untilState(handle, (s) => s.status === "not-found", "the not-found state");
     handle.unmount();
+  });
+
+  // 2026-12-27: the server marks a heavy moment's entry the moment its screening has found it.
+  await test("reflection: a live message brings the help line of a heavy moment still being written at once, whether it comes with the entry's first message or after it; Today and Prayers load nothing for it", async (w) => {
+    const markReads = () => w.server.state.requests.filter((r) => r.path === "/rest/v1/journal_entries" && r.search.includes("select=is_crisis")).length;
+    const rt = await fakeChannels(w);
+    const channel = await startLive(w, rt);
+    for (const [n, together] of [
+      [1, true],
+      [2, false],
+    ]) {
+      const clientId = `c0000000-0000-4000-8000-00000000000${n}`;
+      await outbox(w).enqueue({ clientEntryId: clientId, inputType: "text", text: `the words of entry ${n}` });
+      await outbox(w).markSending(clientId, clock.now);
+      const handle = w.renderHook(w.use("@/hooks/useReflection").useReflection, clientId);
+      const journal = w.renderHook(w.use("@/hooks/useJournalHome").useJournalHome);
+      const prayers = w.renderHook(w.use("@/hooks/usePrayers").usePrayers);
+      await untilState(handle, (s) => s.status === "ready", "the entry on its way");
+      await untilState(journal, (s) => s.status === "ready", "Today");
+      await untilState(prayers, (s) => s.status === "ready", "Prayers");
+      await settle(10);
+      const row = serverRow(n, { processing_status: "processing", client_entry_id: clientId, devotional_title: null, devotional_script: null, updated_at: stamp(clock.now) });
+      w.server.state.entries.push(row);
+      if (together) Object.assign(row, { is_crisis: true, help_line: "crisis" });
+      channel.deliver("entry_changed", entryMessage(row.id, "INSERT", "processing", row.updated_at));
+      await advance(400);
+      if (!together) {
+        await settle(10);
+        assert.equal(handle.result.current.help, null, "not marked yet");
+        await advance(200);
+        const pages = w.server.state.requests.filter((r) => r.search.includes("order=created_at")).length;
+        channel.deliver("entry_changed", touch(w, n, { is_crisis: true, help_line: "crisis" }));
+        await advance(400);
+        await untilState(handle, (s) => s.help === "crisis", "the help line, before the next look");
+        assert.equal(w.server.state.requests.filter((r) => r.search.includes("order=created_at")).length, pages, "no list was loaded again");
+      }
+      await untilState(handle, (s) => s.help === "crisis", "the help line, within half a second of the message");
+      assert.equal(handle.result.current.entry.isLocalOnly, true, "while the reflection is still on its way");
+      // A message about anything else costs a screen that waits for nothing no look.
+      handle.unmount();
+      const looks = markReads();
+      channel.deliver("entry_changed", touch(w, n, { is_crisis: true }));
+      await advance(1_000);
+      assert.equal(markReads(), looks);
+      journal.unmount();
+      prayers.unmount();
+      await outbox(w).remove(clientId);
+    }
   });
 
   await test("journal: an inserted entry joins the top and the count, a failed one leaves both, an update replaces it, and the newest reflection's affirmations are read again from the phone", async (w) => {

@@ -126,7 +126,10 @@ async function reactToEntry(entryId: string, slot: EntrySlot): Promise<void> {
       if (cached.status === "ready" || cached.status === "prayer") await wakeQueued(cached.clientEntryId);
       return;
     }
-    if (await isBeingSent(cached)) return;
+    if (await isBeingSent(cached)) {
+      if (context.isCurrent()) context.emit({ type: "waiting" });
+      return;
+    }
   }
   const held = cached !== null || loadedInPlayer(entryId);
   const entry = await fetchEntry(entryId, context.isCurrent);
