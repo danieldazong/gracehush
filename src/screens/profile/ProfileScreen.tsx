@@ -31,7 +31,7 @@ import { SettingsRow } from "@/components/profile/SettingsRow";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
 import { Skeleton } from "@/components/Skeleton";
 import { UserAvatar } from "@/components/UserAvatar";
-import { PRIVACY_POLICY_URL, SUPPORT_EMAIL, TERMS_URL } from "@/constants/app";
+import { HEALTH_DATA_POLICY_URL, PRIVACY_POLICY_URL, SUPPORT_EMAIL, TERMS_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { analyticsEnv } from "@/constants/env";
 import { colors } from "@/constants/theme";
@@ -1017,6 +1017,15 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
                 trailing={externalMark}
                 onPress={() => openLink(() => openLegalPage(PRIVACY_POLICY_URL), "page")}
                 accessibilityLabel={text.about.privacyPolicy}
+                accessibilityHint={text.about.pageHint}
+              />
+              <SettingsRow
+                icon={icons.lock}
+                iconTone="bare"
+                title={text.about.healthDataPolicy}
+                trailing={externalMark}
+                onPress={() => openLink(() => openLegalPage(HEALTH_DATA_POLICY_URL), "page")}
+                accessibilityLabel={text.about.healthDataPolicy}
                 accessibilityHint={text.about.pageHint}
               />
               <SettingsRow

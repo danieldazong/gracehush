@@ -384,6 +384,27 @@ const row = ({
     assert.deepEqual(Object.keys(copy.profile.account), ["friend"], "no member-since string is left in the copy");
     assert.equal(copy.profile.account.friend, "Friend");
   });
+  // 2026-12-27: Washington's My Health My Data Act wants this policy behind a link of its own, never inside the Privacy Policy.
+  await test("profile: About holds the three policies as pages of the website, each with its own row, the consumer health data policy between the other two", async () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const root = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
+    const code = fs.readFileSync(path.join(root, "src/screens/profile/ProfileScreen.tsx"), "utf8").replace(/\r\n/g, "\n");
+    const about = code.slice(code.indexOf("<SettingsGroup title={text.groups.about}>"));
+    const rows = [...about.matchAll(/title=\{text\.about\.(\w+)\}\n\s+trailing=\{externalMark\}\n\s+onPress=\{\(\) => openLink\(\(\) => openLegalPage\((\w+)\), "page"\)\}\n\s+accessibilityLabel=\{text\.about\.(\w+)\}\n\s+accessibilityHint=\{text\.about\.pageHint\}/g)];
+    assert.deepEqual(rows.map((row) => row.slice(1)), [
+      ["privacyPolicy", "PRIVACY_POLICY_URL", "privacyPolicy"],
+      ["healthDataPolicy", "HEALTH_DATA_POLICY_URL", "healthDataPolicy"],
+      ["terms", "TERMS_URL", "terms"],
+    ]);
+    const { env } = await onboarding(undefined);
+    const app = env.use("@/constants/app");
+    assert.deepEqual(
+      [app.PRIVACY_POLICY_URL, app.HEALTH_DATA_POLICY_URL, app.TERMS_URL],
+      ["https://gracehush.com/privacy/", "https://gracehush.com/health-data/", "https://gracehush.com/terms/"],
+    );
+    assert.equal(env.use("@/constants/copy").copy.profile.about.healthDataPolicy, "Consumer Health Data Privacy Policy");
+  });
   await test("verse: the card sets a verse as one flowing paragraph (whitespace only), with balanced breaks, and the share message keeps the lines", async () => {
     const fs = require("node:fs");
     const path = require("node:path");

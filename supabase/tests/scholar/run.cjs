@@ -3682,6 +3682,12 @@ function historySourceChecks() {
     assert.match(read("src/navigation/RootNavigator.tsx"), /<Stack\.Screen name="ScholarHistory" component=\{ScholarHistoryScreen\} \/>/);
   });
 
+  sourceCheck("tab: under the AI reminder the last line of the Scholar tab says who Scholar is for (2026-12-27)", () => {
+    const tab = read("src/screens/scholar/ScholarScreen.tsx");
+    assert.match(tab, /\{copy\.scholar\.aiLine\}<\/Text>\s*<Text className="px-4 text-center text-body-sm text-mauve">\{copy\.scholar\.adultsLine\}<\/Text>\s*<\/View>\s*<\/ScrollView>/);
+    assert.ok(read("src/constants/copy.ts").includes('adultsLine: "Scholar is for adults. AI companions may not be suitable for some minors."'));
+  });
+
   sourceCheck("history: the list is virtualised with sticky headings, loads on scroll, searches by title and asks before it deletes", () => {
     const screen = read("src/screens/scholar/ScholarHistoryScreen.tsx");
     assert.match(screen, /<FlatList/, "a virtualised list, so a hundred conversations cost no more than thirty");

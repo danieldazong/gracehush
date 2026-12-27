@@ -254,6 +254,7 @@ export function ScholarScreen() {
             </>
           ) : null}
           <Text className="px-4 pt-1 text-center text-body-sm text-mauve">{copy.scholar.aiLine}</Text>
+          <Text className="px-4 text-center text-body-sm text-mauve">{copy.scholar.adultsLine}</Text>
         </View>
       </ScrollView>
       <LinearGradient

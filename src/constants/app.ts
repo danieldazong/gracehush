@@ -198,6 +198,8 @@ export const MANAGE_SUBSCRIPTION_URL = {
 // Apple and Google both require the two policy pages to be reachable inside the app. They are the pages built from docs/ by
 // docs/site/build.cjs and hosted at gracehush.com.
 export const PRIVACY_POLICY_URL = "https://gracehush.com/privacy/";
+// The policy that Washington's My Health My Data Act wants behind a link of its own (2026-12-27).
+export const HEALTH_DATA_POLICY_URL = "https://gracehush.com/health-data/";
 export const TERMS_URL = "https://gracehush.com/terms/";
 export const SUPPORT_EMAIL = "support@nouvrix.com";
 // The web page where someone can ask for their account and its data to be deleted without the app (Google Play's Data safety

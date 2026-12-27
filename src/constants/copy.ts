@@ -2318,6 +2318,7 @@ export const copy = {
       help: "Help & Feedback",
       helpHint: "Opens your email app",
       privacyPolicy: "Privacy Policy",
+      healthDataPolicy: "Consumer Health Data Privacy Policy",
       terms: "Terms of Use",
       pageHint: "Opens in a browser",
       signOut: "Sign Out",
@@ -2582,6 +2583,8 @@ export const copy = {
     // Under the composer, always on screen, and the AI reminder in the list: at the start of every conversation and again three
     // hours or more after the last one (2026-11-11, the public page and New York's companion law).
     aiLine: "Scholar is AI and can be wrong. It isn’t a pastor or counselor.",
+    // Under it on the Scholar tab (2026-12-27): what California's companion chatbot law (SB 243) asks an app to say.
+    adultsLine: "Scholar is for adults. AI companions may not be suitable for some minors.",
     chips: {
       after: ["Explain it more simply", "Help me pray about this", "Show me a passage"],
       reflection: ["Why this passage?", "Help me pray about this", "What can I do today?"],
