@@ -171,6 +171,8 @@ Reading groups (prompt 47), before 1.5 is submitted. Apple's guideline 1.2 (user
 
 **The update itself (2026-12-27).** Before a release goes to a store, the live version's own code fills a phone (its database, keychain, settings, recordings, one waiting item in every state, a prayer changed with no signal), and the release's code opens the same phone: every word is kept, everything that waited is sent once, and nobody begins again at onboarding. The rehearsal is `rehearse/phone-upgrade.cjs` in the owner's production tools, beside the database's own (`upgrade.mjs`), run with a worktree of each commit. The live commit moves on with every release.
 
+**The live server, after every production deploy (2026-12-27).** It is used once as a phone with the App Store's version uses it, by `live-check.cjs` in the owner's production tools: that version's own code from git, a reflection with its voice, a heavy moment, a Scholar answer, a brand-new account, everything deleted again. The owner types the address, the code from the email and the yes to the deletion. Someone's word that the app works is no proof on its own: the server's log or this check is.
+
 **The website (prompt 47).** `node docs/site/build.cjs "<effective date>"` checks everything before it writes anything. It stops:
 - while `APP_STORE_URL` in `src/constants/app.ts` is null;
 - when `docs/site/facts.json` has no `appleTeamId`, or it is not 10 capital letters and digits;
