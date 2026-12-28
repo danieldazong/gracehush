@@ -9,7 +9,7 @@ import type { BibleTranslation, PlaybackRate, ReadingTick } from "@/types";
 // and whether it is read already.
 export type ReadingToPlay = { position: number; label: string; read: boolean };
 
-// A day to listen to, as the Bible home's hero or a day's screen hands it over.
+// A day to listen to, as the hero of My plans or a day's screen hands it over.
 export type DayToPlay = {
   // Null while the plan is not started: its days are read and heard first (2026-12-26), and nothing is ticked.
   journeyId: string | null;

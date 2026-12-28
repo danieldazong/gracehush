@@ -97,7 +97,7 @@ export function journeyGlance(plan: CalendarPlan): JourneyGlance {
 }
 
 // The plan that leads by default (prompt 49, Decision 7): the one named while it runs, else the newest running one by when it
-// was started, else none. A finished journey never leads by default: the reminder, Today's card and the Bible home's fallback
+// was started, else none. A finished journey never leads by default: the reminder, Today's card and the fallback of My plans
 // all follow this.
 export function runningLead(journeys: readonly ReadingJourney[], leadId: string | null): ReadingJourney | null {
   const runs = journeys.filter((journey) => journey.finishedAt === null);
@@ -106,8 +106,8 @@ export function runningLead(journeys: readonly ReadingJourney[], leadId: string 
   return [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
 }
 
-// The running plans as the Bible home lists them (2026-12-26, when short plans stopped counting toward the three): the one that
-// leads, then the ones read or started last, so the few it shows are the few in use.
+// The running plans as My plans lists them (2026-12-26, when short plans stopped counting toward the three): the one that leads, then
+// the ones read or started last.
 export function lastReadFirst<T extends { journey: ReadingJourney; ticks: readonly ReadingTick[] }>(
   views: readonly T[],
   leadId: string | null,

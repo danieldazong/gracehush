@@ -238,9 +238,9 @@ test("source: a plan is drawn as its cover wherever plans are listed; the cover 
   assert.ok(read("src/components/reading/JourneyRow.tsx").includes("<PlanCover plan={view.plan} size={80} />"), "a followed plan: 80");
   const find = read("src/screens/reading/ReadingPlanFindScreen.tsx");
   assert.ok(find.includes("Math.floor((width - 2 * side - CARD_GAP) / 2)"), "Find: two to a row");
-  const home = read("src/screens/bible/BibleScreen.tsx");
-  for (const screen of [find, home]) assert.ok(screen.includes("<PlanCard"), "both screens draw the one card");
-  assert.ok(find.includes("saved={isSaved.has(plan.id)}") && home.includes("saved={card.saved}"), "and say what is saved");
+  const tab = read("src/screens/plans/PlansScreen.tsx");
+  for (const screen of [find, tab]) assert.ok(screen.includes("<PlanCard"), "both screens draw the one card");
+  assert.ok(find.includes("saved={isSaved.has(plan.id)}") && tab.includes("saved={saved}"), "and say what is saved");
 });
 
 // ------------------------------------------------------------------ report

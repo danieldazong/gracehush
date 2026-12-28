@@ -3532,12 +3532,12 @@ async function todayChecks() {
     has(feed, "sharing={wordShare.preparing ? sharingId : null}", "only while a picture is being made");
     has(feed, "saveFailed={ready.favoriteFailed}", "a heart that could not be saved says so");
     has(feed, "if (ready && !hasNoEntries) {", "and only a person with a reflection has one");
-    const order = ["{greeting}", "<OfflineBanner", "<NoticeBanner", "{wordStack}", "{wayIn}", "<AnalyticsConsentCard", "<ListenAgainCard", "{copy.journal.section.title}"].map((marker) => {
+    const order = ["{greeting}", "<OfflineBanner", "<NoticeBanner", "{wordStack}", "{wayIn}", "<AnalyticsConsentCard", "<VerseOfDayCard", "<GuidedPrayerRow", "<ReadingCard />", "<ListenAgainCard", "{copy.journal.section.title}"].map((marker) => {
       const at = feed.indexOf("      " + marker) >= 0 ? feed.indexOf("      " + marker) : feed.indexOf(marker);
       assert.ok(at >= 0, "the header holds " + marker);
       return at;
     });
-    assert.deepEqual([...order].sort((a, b) => a - b), order, "greeting and week, status, the word, the way in, consent, listen again, the history");
+    assert.deepEqual([...order].sort((a, b) => a - b), order, "greeting and week, status, the word, the way in, consent, the verse of the day and its prayer, the plan, listen again, the history");
 
     const hero = read("src/components/today/TodayHero.tsx");
     has(hero, "const ORB = 104;", "a large target");
@@ -3623,13 +3623,9 @@ async function todayChecks() {
     has(stack, "marginHorizontal: -side, marginTop: -ROOM_TOP, marginBottom: -ROOM_BOTTOM", "given back by negative margins");
     has(stack, 'className="flex-row items-center gap-3" style={styles.heading}', "the heading row over the room");
     has(stack, "heading: { zIndex: 1 },", "so the link back to today keeps its touch area");
-    // Prompt 45: the reading card of the plan opened last sits between the deck and the capture bar, and draws nothing for a
-    // person without a plan, so for them the capture bar is still right under the deck, 24 below it.
-    has(
-      feed,
-      "{wordStack}\n      {/* The plan opened last (prompt 45), for a person who follows one; nothing otherwise. */}\n      <ReadingCard />\n      {wayIn}",
-      "the reading card between the deck and the capture bar",
-    );
+    // The capture bar is right under the deck for everyone, 24 below it: since 2026-12-28 the reading card (prompt 45), which stood
+    // between them for a person who follows a plan, is under the verse of the day.
+    has(feed, "      {wordStack}\n      {wayIn}\n", "the capture bar right under the deck");
     has(feed, '<View className="gap-6 pb-6">', "in the header's 24 gaps");
     has(stack, "const PEEK = 7;\nconst PEEK_NARROW = 5;\nconst NARROW = 360;", "each card behind peeks 7 out, 5 on a narrow phone");
     has(stack, "const SCALES = [1, 0.95, 0.9, 0.85] as const;", "each a little smaller");
@@ -3721,7 +3717,7 @@ async function todayChecks() {
     assert.equal(card.split("numberOfLines={1}").length - 1, 2, "the title and the line under it are each one line");
 
     const dock = read("src/components/GracehushTabBar.tsx");
-    has(dock, 'TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Bible", "Scholar"]', "the dock is hidden where a screen has its own way in, and on the Bible (prompt 43: reading needs the whole screen); it opens New Prayer on Prayers alone (prompt 42)");
+    has(dock, 'TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Bible", "Plans", "Scholar"]', "the dock is hidden where a screen has its own way in, and on the Bible and its plans (prompt 43: reading needs the whole screen); it opens New Prayer on Prayers alone (prompt 42)");
     has(dock, "label: copy.tabs.bible", "the Bible is a tab (prompt 43; the second since 2026-12-17)");
     has(dock, 'activeIcon: { android: "menu_book", ios: "book.fill" }', "with the book pair, filled when active on iOS");
     lacks(dock, "copy.tabs.profile", "Profile is no longer a tab");
@@ -3730,21 +3726,21 @@ async function todayChecks() {
     const tabs = read("src/navigation/MainTabs.tsx");
     has(tabs, 'initialRouteName="Journal"', "the route keeps its name");
     has(tabs, '<Tab.Screen name="Journal" component={JournalFeedScreen} />', "so navigation and analytics keep working");
-    // The owner's order (2026-12-17): Today · Bible · Scholar · Prayers (Today · Prayers · Bible · Scholar from prompt 43 until
-    // then), and Profile on the root stack, opened from the profile picture.
+    // The owner's order (2026-12-17) with Plans beside the Bible since 2026-12-28, and Profile on the root stack, opened from the
+    // profile picture.
     const tabOrder = [...tabs.matchAll(/<Tab\.Screen name="(\w+)"/g)].map((match) => match[1]);
-    assert.deepEqual(tabOrder, ["Journal", "Bible", "Scholar", "Prayers"], "the tab bar reads Today, Bible, Scholar, Prayers");
+    assert.deepEqual(tabOrder, ["Journal", "Bible", "Plans", "Scholar", "Prayers"], "the tab bar reads Today, Bible, Plans, Scholar, Prayers");
     const types = read("src/navigation/types.ts");
     const tabList = /export type MainTabParamList = \{([^]*?)\r?\n\};/.exec(types)?.[1] ?? "";
     assert.ok(tabList.includes("Journal"), "the tab list was found");
     lacks(tabList, "Profile", "Profile is not a tab");
-    // Prompt 45: the Bible tab is the reading plans' home and takes no params; a chapter opens on BibleChapter, a root screen.
+    // The tab opens at the person's own place and takes no params; a chapter named by another screen opens over the tabs.
     has(tabList, "Bible: undefined;", "the Bible tab takes no params");
-    has(types, "  BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;", "a chapter or a reflection's reference opens on the root stack");
+    has(types, "  BibleChapter: { bookId?: string; chapter?: number; reference?: string };", "a chapter or a reflection's reference opens on the root stack");
     has(types, "  Profile: undefined;", "Profile is a screen on the root stack");
     has(types, "    prefill?: string;", "a conversation can open with a verse's question in its composer");
     has(read("src/navigation/RootNavigator.tsx"), '<Stack.Screen name="Profile" component={ProfileScreen} />', "pushed over the tabs");
-    has(read("src/components/ScreenHeader.tsx"), 'onPress={() => navigation.navigate("Profile")}', "the picture opens Profile on every tab");
+    has(read("src/components/ScreenHeader.tsx"), 'onPress={() => navigation.navigate("Profile")}', "the picture opens Profile on every tab but the Bible");
   });
 }
 
@@ -3962,7 +3958,7 @@ async function bibleChecks() {
     assert.deepEqual(await chapters.getKeptChapter("BSB", "GEN", 33), bibleBlocks(33));
   });
 
-  await test("bible hook: a chapter opens and becomes the last one read; offline, a retry opens it once the phone is back", async (w) => {
+  await test("bible hook: a chapter opens, and the person's place in the Bible tab is the screens' to move, never the hook's; offline, a retry opens it once the phone is back", async (w) => {
     const { useBibleChapter } = w.use("@/hooks/useBibleChapter");
     const store = w.use("@/store/bibleStore").useBibleStore;
     let handle = w.renderHook(useBibleChapter, null, null, null, "BSB");
@@ -3974,28 +3970,24 @@ async function bibleChecks() {
     assert.equal(handle.result.current.state.phase, "loading");
     let shown = await until(handle, (s) => s.state.phase === "ready", "John 3");
     assert.deepEqual({ place: `${shown.state.chapter.bookId} ${shown.state.chapter.chapter}`, highlight: shown.state.chapter.highlight }, { place: "JHN 3", highlight: null });
-    assert.deepEqual(store.getState().last, { bookId: "JHN", chapter: 3 });
     handle.unmount();
 
     net(w, false);
     handle = w.renderHook(useBibleChapter, "JHN", 4, null, "BSB");
     await until(handle, (s) => s.state.phase === "offline", "offline");
-    assert.deepEqual(store.getState().last, { bookId: "JHN", chapter: 3 }, "a chapter that did not open is not the last one read");
     net(w, true);
     handle.result.current.retry();
     assert.equal(handle.result.current.state.phase, "offline", "until the retry renders");
     await until(handle, (s) => s.state.phase === "ready", "John 4 after the retry");
-    assert.deepEqual(store.getState().last, { bookId: "JHN", chapter: 4 });
+    assert.equal(store.getState().last, null);
     handle.unmount();
   });
 
   await test("bible hook: a reference opens its chapter with the passage marked; a missing chapter and a Bible that cannot be read are states of their own", async (w) => {
     const { useBibleChapter } = w.use("@/hooks/useBibleChapter");
-    const store = w.use("@/store/bibleStore").useBibleStore;
     let handle = w.renderHook(useBibleChapter, null, null, "Philippians 4:6–7", "BSB");
     const shown = await until(handle, (s) => s.state.phase === "ready", "Philippians 4");
     assert.deepEqual(shown.state.chapter.highlight, { start: 6, end: 7 });
-    assert.deepEqual(store.getState().last, { bookId: "PHP", chapter: 4 }, "the chapter, never the reference");
     handle.unmount();
 
     handle = w.renderHook(useBibleChapter, "JHN", 22, null, "BSB");
@@ -4017,7 +4009,7 @@ async function bibleChecks() {
     assert.deepEqual(bibleCalls(w).map((call) => call.body.translation), ["BSB", "BSB", "BSB", "KJV"]);
   });
 
-  await test("bible: the last chapter read is kept on the phone as a place alone, and a damaged one is no place", async (w) => {
+  await test("bible: the person's place is kept on the phone as a book and a chapter alone, and a damaged one is no place", async (w) => {
     const store = w.use("@/store/bibleStore").useBibleStore;
     store.getState().setLast({ bookId: "PHP", chapter: 4 });
     await settle(2);

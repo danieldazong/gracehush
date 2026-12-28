@@ -230,7 +230,7 @@ type ReadyViewProps = {
   addAffirmation: AddAffirmationFooter;
   // Talk it through with Scholar (step 38): this reflection's conversation, or a new one about it.
   onOpenScholar: () => void;
-  // "Read the whole chapter" (prompt 43): the Bible tab at the passage's chapter, with the passage marked.
+  // "Read the whole chapter" (prompt 43): the Bible at the passage's chapter, with the passage marked.
   onReadChapter: (reference: string) => void;
 };
 

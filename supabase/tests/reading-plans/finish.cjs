@@ -567,8 +567,14 @@ async function loaderChecks() {
     const saved = JSON.parse(env.storage.get("gracehush.reading"));
     assert.equal(saved.state.closedFinishes.length, 50, "saved with the rest");
     store.getState().setLead("j54");
+    // Which of the Plans tab's chips shows (2026-12-28) is this session's alone.
+    assert.equal(store.getState().plansChip, "mine");
+    store.getState().setPlansChip("find");
+    await tick();
+    assert.equal(env.storage.get("gracehush.reading").includes("plansChip"), false, "never saved: the tab opens on My plans");
     store.getState().forget();
-    assert.deepEqual([store.getState().closedFinishes, store.getState().leadJourneyId], [[], null], "sign-out clears it");
+    const { closedFinishes, leadJourneyId, plansChip } = store.getState();
+    assert.deepEqual([closedFinishes, leadJourneyId, plansChip], [[], null, "mine"], "sign-out clears it");
     const mixed = await loaded(envOf({ leadJourneyId: "a", reminderOn: true, reminderTime: "07:00", closedFinishes: ["x", 3, null, "y", { id: "z" }] }));
     assert.deepEqual(mixed.getState().closedFinishes, ["x", "y"], "strings only");
     assert.equal(mixed.getState().leadJourneyId, "a", "the rest as before");
@@ -602,7 +608,7 @@ async function loaderChecks() {
     assert.deepEqual(small.use("@/utils/planProgress").journeyGlance({ totalDays: 7 }), { days: 7, books: 2, chapters: 51 });
   });
 
-  await ntest("policy: reading_plan_finished carries its order and pace and nothing else: an unknown value drops it, a third property is stripped, ReadingHistory is not a tracked screen, and the policy holds 43 events (prompt 47 added the groups' three, prompt 48 encouragement, prompt 50 a request to join, prompt 43b the translation chosen, prompt 55 two people who became friends, prompt 56 the prayer requests' three, prompt 57 a share and a heart, prompt 58 a guided prayer begun and heard to its end, prompt 59 a milestone of the year)", async () => {
+  await ntest("policy: reading_plan_finished carries its order and pace and nothing else: an unknown value drops it, a third property is stripped, and the policy holds 43 events (prompt 47 added the groups' three, prompt 48 encouragement, prompt 50 a request to join, prompt 43b the translation chosen, prompt 55 two people who became friends, prompt 56 the prayer requests' three, prompt 57 a share and a heart, prompt 58 a guided prayer begun and heard to its end, prompt 59 a milestone of the year)", async () => {
     const policy = makeEnv().use("@/services/analyticsPolicy");
     const message = (properties) => ({ uuid: "u-1", event: "reading_plan_finished", properties, timestamp: new Date(0) });
     const out = policy.sanitizeEvent(message({ arrangement: "chronological", span: "4_years" }));
@@ -614,8 +620,6 @@ async function loaderChecks() {
     assert.equal(policy.sanitizeEvent(message({ arrangement: "classic", span: "6_months" })), null, "an unknown order");
     assert.equal(policy.sanitizeEvent(message({ arrangement: "balanced", span: "5_years" })), null, "an unknown pace");
     assert.equal(policy.sanitizeEvent(message({ arrangement: "balanced" })), null, "both are needed");
-    assert.equal(policy.screenToTrack("ReadingHistory"), null, "Earlier journeys is not tracked, like Your Entries");
-    assert.equal(policy.TRACKED_SCREENS.includes("ReadingHistory"), false);
     const names = [...read("src/services/analyticsPolicy.ts").matchAll(/name: "([a-z_]+)"/g)].map((match) => match[1]);
     assert.equal(names.length, 43, names.join(","));
     assert.ok(names.includes("reading_plan_finished"));
@@ -723,29 +727,24 @@ async function reminderChecks() {
 
 // ================================================================== the shipped files (Verification 3, 7, 8 and 9)
 const SCREENS = [
-  "src/screens/bible/BibleScreen.tsx",
+  "src/screens/plans/PlansScreen.tsx",
   "src/components/today/ReadingCard.tsx",
   "src/components/reading/FinishCard.tsx",
   "src/screens/reading/ReadingPlanScreen.tsx",
-  "src/screens/reading/ReadingHistoryScreen.tsx",
 ];
 
 async function sourceChecks() {
-  await ntest("source: the Bible home: the finish card is the hero while the finished plan leads, its ways on open the wizard (the same plan by its id), Your reading plans lists the running plans alone and ends with Earlier journeys while any journey is finished, and the invitation shows when nothing leads", async () => {
-    const home = read("src/screens/bible/BibleScreen.tsx");
+  await ntest("source: the Plans tab: the finish card is the hero while the finished plan leads, its ways on open the wizard (the same plan by its id), Find plans and Completed, the plans under it are the running ones alone, and the invitation shows when nothing leads (tabs/app.cjs presses them)", async () => {
+    const home = read("src/screens/plans/PlansScreen.tsx");
     has(home, "} else if (lead !== null && lead.finished) {", "the finished lead");
     assert.match(home, /<FinishCard\s+view=\{lead\}\s+variant="home"/, "the home look");
     has(home, "onAgain={() => openPlan(lead.plan.id)}", "the same plan: the wizard with it chosen, or a short plan's own page (prompt 54)");
-    has(home, "onAnother={findPlan}", "another plan: Find a plan");
-    has(home, 'const findPlan = () => navigation.navigate("ReadingPlanFind");', "Find");
+    has(home, 'onAnother={() => onChip("find")}', "another plan: Find plans");
+    has(home, 'onEarlier={() => onChip("completed")}', "the earlier journeys: Completed");
     has(home, "{...nextJourneys(lead, plans)}", "only the ways on that are open");
-    has(home, "{listed.map((view) => (", "the running plans alone, the three used last first (2026-12-26)");
+    has(home, "{others.map((view) => (", "the running plans alone, the one read last first (2026-12-26)");
     has(home, "lastReadFirst(journeys.filter((view) => !view.finished), lead?.journey.id ?? null)", "never a finished one");
     assert.ok(!home.includes("{journeys.map((view) => ("), "never every journey");
-    has(home, "{anyFinished ? <EarlierJourneysRow label={words.finish.earlier} onPress={openEarlier} /> : null}", "the row while any journey is finished");
-    assert.ok(home.indexOf("{anyFinished ?") > home.indexOf("words.home.showAll("), "it ends the list, after Show all");
-    assert.ok(home.indexOf("<PlanShelf") > home.indexOf("{anyFinished ?"), "Find a plan comes under the person's own plans");
-    has(home, 'navigation.navigate("ReadingHistory")', "to Earlier journeys");
     has(home, "{words.home.inviteTitle}", "the invitation when nothing leads");
     for (const file of SCREENS) {
       assert.ok(!read(file).includes("startReadingJourney"), `${file}: no journey starts here, only on a plan's own page or in the wizard`);
@@ -762,8 +761,9 @@ async function sourceChecks() {
     assert.match(card, /<FinishCard\s+view=\{lead\}\s+variant="today"/, "the today look");
     has(card, "onClose={() => closeFinish(lead.journey.id)}", "Close closes it for good");
     has(card, "onAgain={() => openPlan(lead.plan.id)}", "the same plan, the one way any plan is opened");
-    has(card, 'onAnother={() => navigation.navigate("ReadingPlanFind")}', "another plan: Find a plan");
-    has(card, 'onEarlier={() => navigation.navigate("ReadingHistory")}', "to Earlier journeys");
+    has(card, 'onAnother={() => openPlans("find")}', "another plan: Find plans");
+    has(card, 'onEarlier={() => openPlans("completed")}', "the earlier journeys: Completed");
+    has(card, '    setPlansChip(chip);\n    navigation.navigate("Plans");\n', "each on its chip of the Plans tab");
     assert.ok(!card.includes("useReadingPlans().lead") && !card.includes("const { lead"), "Today follows todayPlan, not the lead");
   });
 
@@ -820,24 +820,21 @@ async function sourceChecks() {
     assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(card), "no raw color");
   });
 
-  await ntest("source: navigation: ReadingPlanStart takes a plan's id and opens on its last step for a free plan, ReadingHistory is registered beside Entries, and Earlier journeys lists the finished journeys, the latest finish first, each opening its plan, from the phone alone", async () => {
+  await ntest("source: navigation: ReadingPlanStart takes a plan's id and opens on its last step for a free plan; the finished journeys have no screen of their own any more: Completed lists them, the latest finish first, each opening its plan, from the phone alone", async () => {
     const types = read("src/navigation/types.ts");
-    has(types, "ReadingPlanStart: { planId?: string } | undefined;", "the wizard's param");
-    has(types, "ReadingHistory: undefined;", "the screen");
-    const navigator = read("src/navigation/RootNavigator.tsx");
-    has(navigator, '<Stack.Screen name="ReadingHistory" component={ReadingHistoryScreen} />', "registered");
-    assert.equal(navigator.indexOf('name="ReadingHistory"') - navigator.indexOf('name="Entries"') > 0, true, "beside Entries");
+    has(types, "ReadingPlanStart: { planId?: string; span?: PlanSpan } | undefined;", "the wizard's params");
+    for (const file of ["src/navigation/types.ts", "src/navigation/RootNavigator.tsx"]) assert.ok(!read(file).includes("ReadingHistory"), `${file}: Earlier journeys is gone (2026-12-28)`);
     const wizard = read("src/screens/reading/ReadingPlanStartScreen.tsx");
     has(wizard, "const preset = startablePlan(route.params?.planId, journeys.map((view) => view.journey));", "a free plan named");
     has(wizard, "setStep(stepCount - 1);", "opens on the last step");
     has(wizard, 'setHow("alone");', "reading alone (prompt 47)");
     has(wizard, "if (presetting && !loading) {", "once the plans are read");
-    const history = read("src/screens/reading/ReadingHistoryScreen.tsx");
-    has(history, "finishedViews(journeys)", "the finished journeys, the latest finish first");
-    has(history, 'navigation.navigate("ReadingPlan", { journeyId: view.journey.id })', "each opens its plan");
-    has(history, "{words.finish.earlier}", "its title");
-    has(history, "{words.finish.earlierEmpty}", "when there is none");
-    assert.ok(!/from "@\/api\//.test(history) && !history.includes("fetch("), "from the phone alone");
+    const plans = read("src/screens/plans/PlansScreen.tsx");
+    const completed = plans.slice(plans.indexOf("function Completed("));
+    has(completed, "finishedViews(journeys)", "the finished journeys, the latest finish first");
+    has(completed, 'navigation.navigate("ReadingPlan", { journeyId: view.journey.id })', "each opens its plan");
+    has(completed, "{words.home.noneCompleted}", "when there is none");
+    assert.ok(!/from "@\/api\//.test(plans) && !plans.includes("fetch("), "from the phone alone");
     const row = read("src/components/reading/JourneyRow.tsx");
     has(row, "journeyDates(view)", "a finished journey's row says when it ran");
     has(row, "words.finish.daysRead(", "and its days read");
@@ -877,7 +874,8 @@ async function sourceChecks() {
     }
     const frame = read("src/components/reading/ReadingHeroFrame.tsx");
     has(frame, 'picture = "hero"', "the hero's painting unless a card names another");
-    has(frame, "<ReadingPicture picture={picture} height={180} shape=\"top\" />", "180 high");
+    has(frame, "const PICTURE_HEIGHT = 180;", "180 high");
+    has(frame, "<ReadingPicture picture={picture} height={PICTURE_HEIGHT} shape=\"top\" />", "across the card's top");
   });
 
   await ntest("copy: the finish's words as the prompt gives them, the old whole-plan words gone, no group word, no pressure, no emoji, and the privacy policy says what is sent and how a finished plan is removed", async () => {
@@ -890,7 +888,7 @@ async function sourceChecks() {
     assert.equal(f.again, "Begin the next journey");
     assert.equal(f.againHint, "Opens the start of a new journey on this plan");
     assert.equal(f.another, "Choose another plan");
-    assert.equal(f.anotherHint, "Opens Find a plan");
+    assert.equal(f.anotherHint, "Opens Find plans");
     // Prompt 54: a short plan's finish.
     assert.deepEqual([f.shortTitle(5), f.shortAgain, f.shortAgainHint], ["All 5 days read.", "Read it again", "Opens the plan"]);
     assert.equal(f.glance, "Your journey at a glance");
@@ -898,14 +896,12 @@ async function sourceChecks() {
     assert.equal(f.tile("1,189", f.labels.chapters), "1,189 chapters");
     assert.equal(f.viewEarlier, "View earlier journeys");
     assert.equal(f.earlierHint, "Opens the plans you have finished");
-    assert.equal(f.earlier, "Earlier journeys");
     assert.equal(f.daysRead("181"), "181 days read");
-    assert.equal(f.earlierEmpty, "Your finished journeys will show here.");
     assert.equal(f.close, "Close");
     assert.equal(f.closeHint, "Takes this card off Today");
     assert.equal(f.remove, "Remove this journey");
     assert.equal(f.removeTitle("Traditional order · 6 months"), "Remove Traditional order · 6 months?");
-    assert.equal(f.removeBody, "It leaves your earlier journeys, with the readings you marked. You can read the plan again at any time.");
+    assert.equal(f.removeBody, "It leaves your completed plans, with the readings you marked. You can read the plan again at any time.");
     assert.equal(f.removeConfirm, "Remove");
     assert.equal(f.keep, "Keep it");
     assert.deepEqual([copy.reading.state.finished, copy.reading.state.startAnother], [undefined, undefined], "the old words are gone");
@@ -928,10 +924,10 @@ async function sourceChecks() {
     }
     has(read("src/components/reading/FinishCard.tsx"), "const groupId = groupsOpen && onOpenGroup !== undefined ? view.journey.groupId : null;", "the group's look only for a journey read with a group, while groups are open");
     const privacy = read("docs/privacy-policy.md");
-    has(privacy, "that you started a reading plan (its order, its pace and whether you began today or at the plan’s beginning, never the day), that you completed a day of one (nothing more: not which plan, not which day) and that you finished one (its order and its pace, nothing more)", "the finish among the events");
+    has(privacy, "that you started a reading plan (its order, its pace and whether you began today, on a day you picked or at the plan’s beginning, never the day), that you completed a day of one (nothing more: not which plan, not which day) and that you finished one (its order and its pace, nothing more)", "the finish among the events");
     // Prompt 54: short plans, and the plans saved for later.
     has(privacy, "and when it is a short plan, only that it is a short one, never which one or what it is about", "a short plan among the events");
-    has(privacy, "the five reading plan screens,", "the screens counted");
+    has(privacy, "the six reading plan screens,", "the screens counted, the Plans tab with them");
     for (const words of [
       "and the plans you save for later (which plan, and when you saved it)",
       "and a plan you saved for later until you start it, take it off your saved plans or delete your account",

@@ -1,3 +1,4 @@
+import { SHORT_PLANS_OFFERED } from "@/constants/app";
 import { READING_PLANS, type ReadingPlanInfo, SHORT_PLANS } from "@/constants/readingPlans";
 import { MOVABLE, VERSE_OF_DAY, type VersePlace } from "@/constants/verseOfDay";
 import { bookIndex } from "@/utils/bible";
@@ -112,11 +113,13 @@ const wordsOf = (text: string): string[] => (bare(text).match(WORD) ?? []);
 const holds = (words: readonly string[], wanted: readonly string[]): boolean =>
   wanted.every((word) => words.some((other) => other.startsWith(word)));
 
-// The plans whose name has every word typed, by its beginning, then the short plans whose sentence does: three at most.
+// The plans whose name has every word typed, by its beginning, then the short plans whose sentence does: three at most. A short plan is
+// found only while they are offered.
 export function findPlans(text: string): ReadingPlanInfo[] {
   const wanted = wordsOf(text);
   if (wanted.length === 0 || wanted.every((word) => word.length === 1)) return [];
-  const named = [...SHORT_PLANS, ...READING_PLANS].filter((plan) => holds(wordsOf(planName(plan)), wanted));
-  const told = SHORT_PLANS.filter((plan) => !named.includes(plan) && holds(wordsOf(planAbout(plan)), wanted));
+  const short = SHORT_PLANS_OFFERED ? SHORT_PLANS : [];
+  const named = [...short, ...READING_PLANS].filter((plan) => holds(wordsOf(planName(plan)), wanted));
+  const told = short.filter((plan) => !named.includes(plan) && holds(wordsOf(planAbout(plan)), wanted));
   return [...named, ...told].slice(0, PLANS_AT_MOST);
 }

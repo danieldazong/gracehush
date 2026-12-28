@@ -5,17 +5,23 @@ import { READING_CLOSED_FINISHES_KEPT, READING_REMINDER_DEFAULT } from "@/consta
 
 import { safeStorage } from "./safeStorage";
 
-// The reading plans' settings on this phone (prompt 45): which plan the person opened last (it leads the Bible tab's hero, Today's
-// card and the reminder), the daily reminder's switch and time, and (prompt 49) the finished journeys whose celebration was
-// closed on Today. Ids and a time of day, no words. The plans themselves live in the database (db/readingDb.ts). What a person
-// reads is theirs, so it goes at sign-out (signOutCleanup), as the Bible's last chapter does.
+// The Plans tab's chips (2026-12-28): the plans the person follows, the ones there are, the finished ones, and Friends while it is open.
+export type PlansChip = "mine" | "find" | "completed" | "friends";
+
+// The reading plans' settings on this phone (prompt 45): which plan the person opened last (it leads My plans, Today's card and the
+// reminder), the daily reminder's switch and time, and (prompt 49) the finished journeys whose celebration was closed on Today. Ids
+// and a time of day, no words. In memory alone: which of the Plans tab's chips shows (it opens on My plans), so that a screen or a
+// notification can lead to one. The plans themselves live in the database (db/readingDb.ts). What a person reads is theirs, so it
+// goes at sign-out (signOutCleanup), as the Bible's last chapter does.
 type ReadingState = {
+  plansChip: PlansChip;
   leadJourneyId: string | null;
   reminderOn: boolean;
   // "HH:mm" on the phone's clock.
   reminderTime: string;
   // The journeys whose finish card was closed on Today, the latest READING_CLOSED_FINISHES_KEPT: it never comes back there.
   closedFinishes: string[];
+  setPlansChip: (chip: PlansChip) => void;
   setLead: (journeyId: string | null) => void;
   setReminderOn: (on: boolean) => void;
   setReminderTime: (time: string) => void;
@@ -32,10 +38,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export const useReadingStore = create<ReadingState>()(
   persist(
     (set) => ({
+      plansChip: "mine",
       leadJourneyId: null,
       reminderOn: false,
       reminderTime: READING_REMINDER_DEFAULT,
       closedFinishes: [],
+      setPlansChip: (plansChip) => set({ plansChip }),
       setLead: (leadJourneyId) => set((state) => (state.leadJourneyId === leadJourneyId ? state : { leadJourneyId })),
       setReminderOn: (reminderOn) => set({ reminderOn }),
       setReminderTime: (reminderTime) => set(TIME.test(reminderTime) ? { reminderTime } : {}),
@@ -46,7 +54,13 @@ export const useReadingStore = create<ReadingState>()(
             : { closedFinishes: [...state.closedFinishes, journeyId].slice(-READING_CLOSED_FINISHES_KEPT) },
         ),
       forget: () =>
-        set({ leadJourneyId: null, reminderOn: false, reminderTime: READING_REMINDER_DEFAULT, closedFinishes: [] }),
+        set({
+          plansChip: "mine",
+          leadJourneyId: null,
+          reminderOn: false,
+          reminderTime: READING_REMINDER_DEFAULT,
+          closedFinishes: [],
+        }),
     }),
     {
       name: "gracehush.reading",

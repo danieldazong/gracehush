@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { readChapter, readReference, type BibleChapter } from "@/data/bibleRepository";
-import { useBibleStore } from "@/store/bibleStore";
 import type { BibleTranslation } from "@/types";
 
-// The chapter the Bible tab shows (prompt 43): by its book and number, or by a reference (read on the phone since prompt
+// The chapter a view of the Bible shows (prompt 43): by its book and number, or by a reference (read on the phone since prompt
 // 53, its passage marked), in the translation asked for (prompt 43b: a new one reads the open chapter again). The state follows what
-// is asked: a new chapter is loading until its answer comes, and an answer for a chapter no longer asked for is dropped. A
-// chapter that opens becomes the last one read.
+// is asked: a new chapter is loading until its answer comes, and an answer for a chapter no longer asked for is dropped.
 export type BibleChapterState =
   | { phase: "idle" }
   | { phase: "loading" }
@@ -38,7 +36,6 @@ export function useBibleChapter(
         : readChapter(bookId ?? "", chapter ?? 0, translation);
     void work.then((result) => {
       if (!current) return;
-      if (result.ok) useBibleStore.getState().setLast({ bookId: result.data.bookId, chapter: result.data.chapter });
       const state: Settled = result.ok
         ? { phase: "ready", chapter: result.data }
         : result.code === "NETWORK"

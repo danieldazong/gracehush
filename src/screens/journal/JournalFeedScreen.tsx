@@ -16,6 +16,9 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AnalyticsConsentCard } from "@/components/AnalyticsConsentCard";
+import { GuidedPrayerRow } from "@/components/bible/GuidedPrayerRow";
+import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
+import { VerseSheet } from "@/components/bible/VerseSheet";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
@@ -48,6 +51,7 @@ import {
 } from "@/data/selectors";
 import { useAiPermission } from "@/hooks/useAiPermission";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useDayVerse } from "@/hooks/useDayVerse";
 import { useEntryActions, type EntryNotice } from "@/hooks/useEntryActions";
 import { useJournalHome } from "@/hooks/useJournalHome";
 import { useShareSheet } from "@/hooks/useShareSheet";
@@ -193,6 +197,7 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
   const barClearance = useTabBarClearance();
   const shareSheet = useShareSheet();
   const wordShare = useWordShare();
+  const day = useDayVerse();
   const paddingBottom = barClearance + BOTTOM_AIR;
   const focused = useIsFocused();
   // Blocks a second tap before New Entry has taken focus, as the dock did. It resets when the tab is in front again.
@@ -420,12 +425,15 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
       ) : null}
       {noticeMessage !== null ? <NoticeBanner message={noticeMessage} onDismiss={clearTodayNotice} /> : null}
       {wordStack}
-      {/* The plan opened last (prompt 45), for a person who follows one; nothing otherwise. */}
-      <ReadingCard />
       {wayIn}
       {ready && askConsent ? (
         <AnalyticsConsentCard onShare={() => chooseAnalytics("granted")} onNotNow={() => chooseAnalytics("declined")} />
       ) : null}
+      {/* The verse of the day (prompt 51), here alone since 2026-12-28 (the lead), and its guided prayer (prompt 58) on the days that have one. */}
+      <VerseOfDayCard {...day.card} />
+      <GuidedPrayerRow verse={day.verse} onOpen={(date) => navigation.navigate("GuidedPrayer", { date })} />
+      {/* The plan opened last (prompt 45), for a person who follows one; nothing otherwise. */}
+      <ReadingCard />
       {listenEntry && listenTrack ? (
         <ListenAgainCard
           title={listenTrack.title}
@@ -513,7 +521,10 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
         }
       />
       <Toast message={copy.journal.synced} visible={syncedVisible} />
+      <Toast message={day.notice.message} visible={day.notice.visible} tone="note" />
       <ShareSheet text={shareSheet.text} whatsApp={shareSheet.whatsApp} onClose={shareSheet.close} />
+      <VerseSheet {...day.sheet} />
+      <ShareSheet {...day.panel} />
       <EntrySheets {...entryActions.sheets} />
     </SafeAreaView>
   );

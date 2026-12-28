@@ -160,7 +160,7 @@ export type JourneyView = {
   percent: number;
   todayComplete: boolean;
   finished: boolean;
-  // The day the plan was finished, on the phone's calendar (prompt 49): the finish card's and Earlier journeys' dates.
+  // The day the plan was finished, on the phone's calendar (prompt 49): the finish card's and Completed's dates.
   finishedOn: CalendarDay | null;
   ticks: ReadingTick[];
 };
@@ -233,7 +233,7 @@ function shortStanding(plan: ShortPlan, file: ReadPlanResponse | null, ticks: Re
   return { todayState: { kind: "day", day }, due, todayComplete: done, nextDay: done ? next : null };
 }
 
-// The hero's state, from a plan's view: what the Bible tab's hero, Today's card and the plan screen's card say.
+// The hero's state, from a plan's view: what the hero of My plans, Today's card and the plan screen's card say.
 export type HeroState =
   | { kind: "reading"; day: number; title: string }
   // `next`: a short plan's day that is ready next ("Day 2 is ready when you are.").
@@ -264,7 +264,7 @@ export function heroStateOf(view: JourneyView): HeroState {
   return { kind: "reading", day: view.today.day, title: view.todayTitle ?? "" };
 }
 
-// Listening from a card (prompt 46; since 2026-12-18 the round play button of the Bible home's hero, Today's card and a plan's
+// Listening from a card (prompt 46; since 2026-12-18 the round play button of the hero of My plans, Today's card and a plan's
 // today card): the day's readings not yet read, aloud from the first, through the reading player. The caller then opens the
 // day's screen, where the player is. A day the plan's file does not have starts nothing.
 export function listenToDay(view: JourneyView, day: number): void {
@@ -284,7 +284,7 @@ export type ReadingPlansState = {
   loading: boolean;
   // Every journey on this phone, the oldest first, finished ones included.
   journeys: JourneyView[];
-  // The plan opened last while it is on this phone, finished or not (the Bible home's hero); when none is, the newest running
+  // The plan opened last while it is on this phone, finished or not (the hero of My plans); when none is, the newest running
   // plan, or none (prompt 49: never an old finished one).
   lead: JourneyView | null;
   // Today's reading card (prompt 49): the lead while it runs; its finish while it is finished and the card was not closed;
@@ -299,7 +299,7 @@ export type ReadingPlansState = {
   retryFile: (planId: string) => void;
 };
 
-// The person's plans, for the Bible tab's home, Today's card, the wizard and the plan screen.
+// The person's plans, for the Plans tab, Today's card, the wizard and the plan screen.
 export function useReadingPlans(): ReadingPlansState {
   const dbReady = useOfflineStore((state) => state.dbReady);
   const dbFailed = useOfflineStore((state) => state.dbFailed);
@@ -431,6 +431,7 @@ export function useStartShortPlan(plan: ShortPlan | null): {
       return;
     }
     setLead(result.data.id);
+    useReadingStore.getState().setPlansChip("mine");
     track("reading_plan_started", { ...planEventProps(plan), start: "today" });
   }
   return { start: () => void start(), starting, notice, closeNotice: () => setNotice(null) };
@@ -456,7 +457,7 @@ export function useOpenPlan(journeys: readonly Pick<JourneyView, "journey">[]): 
   };
 }
 
-// The finished journeys, the latest finish first: Earlier journeys (Decision 5).
+// The finished journeys, the latest finish first (prompt 49, Decision 5): Completed's.
 export function finishedViews<T extends Pick<JourneyView, "journey" | "finished">>(journeys: readonly T[]): T[] {
   return journeys
     .filter((view) => view.finished)
@@ -508,7 +509,7 @@ export type ReadingDayState =
       retryPassage: (position: number) => void;
     };
 
-type Wanted = { reading: PlanReading; position: number };
+type Wanted = { reading: PlanReading; position: number; stamp: string };
 const NO_TICKS: ReadonlySet<number> = new Set();
 
 // One day of a plan: its readings with their passages (loaded a few at a time, the first ones first) and their ticks. A tick
@@ -521,7 +522,15 @@ const NO_TICKS: ReadonlySet<number> = new Set();
 // Since 2026-12-26 a short plan's days open before it starts: `planId` names the plan and there is no journey, so there is nothing to
 // tick, and the readings and their sound are all there. The plan's own file stays with the day once its journey runs, so nothing on
 // the page loads again.
-export function useReadingDay(journeyId: string | null, day: number, planId: string | null = null): ReadingDayState {
+//
+// The passages are read in `translation` (the person's; since 2026-12-28 it can be changed on the page): a new one asks for each again, and
+// the words on the page stay until its own come.
+export function useReadingDay(
+  journeyId: string | null,
+  day: number,
+  planId: string | null,
+  translation: BibleTranslation,
+): ReadingDayState {
   const plans = useReadingPlans();
   const view = plans.journeys.find((item) => item.journey.id === journeyId) ?? null;
   const { state: ownFile, retry: retryOwnFile } = usePlanFile(planId);
@@ -566,18 +575,20 @@ export function useReadingDay(journeyId: string | null, day: number, planId: str
     const wanted: Wanted[] = [];
     planDay.readings.forEach((reading, position) => {
       const state = passages.get(position);
-      const stamp = `${attempts.get(position) ?? 0}:${state?.status === "offline" && canSend ? "online" : ""}`;
+      const stamp = `${translation}:${attempts.get(position) ?? 0}:${state?.status === "offline" && canSend ? "online" : ""}`;
       if (asked.current.get(position) === stamp) return;
       asked.current.set(position, stamp);
-      wanted.push({ reading, position });
+      wanted.push({ reading, position, stamp });
     });
     if (wanted.length === 0) return;
     const queue = [...wanted];
     const work = async (): Promise<void> => {
       const item = queue.shift();
       if (item === undefined) return;
-      const result = await readChapter(item.reading.book, item.reading.chapter);
+      const result = await readChapter(item.reading.book, item.reading.chapter, translation);
       if (!mounted.current) return;
+      // Asked again since, in another translation say: this answer is no longer wanted.
+      if (asked.current.get(item.position) !== item.stamp) return work();
       const state: PassageState = result.ok
         ? {
             status: "ready",
@@ -593,7 +604,7 @@ export function useReadingDay(journeyId: string | null, day: number, planId: str
       await work();
     };
     for (let lane = 0; lane < READING_PASSAGES_AT_ONCE; lane += 1) void work();
-  }, [planDay, attempts, canSend, passages]);
+  }, [planDay, attempts, canSend, passages, translation]);
 
   const retryPassage = useCallback((position: number) => {
     setPassages((shown) => {

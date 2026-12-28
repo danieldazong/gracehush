@@ -158,3 +158,10 @@ export function dayTitle(day: Pick<PlanDay, "summary" | "oldTestament" | "second
 export function dayPassages(day: Pick<PlanDay, "readings">): string {
   return day.readings.map((reading) => reading.label).join(" · ");
 }
+
+// The year a person looks for a Bible plan for around New Year (2026-12-28, after Bible.com's): the coming one from December 15, this
+// one through January 31, and null on any other day.
+export function newYearOf({ year, month, day }: CalendarDay): number | null {
+  if (month === 12 && day >= 15) return year + 1;
+  return month === 1 ? year : null;
+}

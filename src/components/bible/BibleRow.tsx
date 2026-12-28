@@ -17,8 +17,8 @@ type BibleRowProps = {
   onPress: () => void;
 };
 
-// One row of the Bible tab that opens something: the Bible itself, what the person marked in it and the count of their year on the
-// home, and a passage, a book or a plan the search found (prompt 53). One button, at least 60 high, and its words wrap.
+// One row that opens something: a passage, a book or a plan the Bible's search found (prompt 53), and the count of the person's year
+// under Completed (prompt 59). One button, at least 60 high, and its words wrap.
 export function BibleRow({ icon, label, line, hint, tone = "white", onPress }: BibleRowProps) {
   const blush = tone === "blush";
   return (

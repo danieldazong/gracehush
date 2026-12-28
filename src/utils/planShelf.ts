@@ -1,10 +1,10 @@
 import { PLAN_SHELF_MAX, PLAN_SHELF_SAVED_MAX } from "@/constants/app";
-import { calendarPlanById, type PlanSeason, SHORT_PLANS, type ShortPlan } from "@/constants/readingPlans";
+import { type PlanSeason, SHORT_PLANS, type ShortPlan } from "@/constants/readingPlans";
 import { compareDays, parseIsoDate } from "@/utils/planCalendar";
 import { easterSunday } from "@/utils/verseOfDay";
 import { addDays, type CalendarDay } from "@/utils/zonedTime";
 
-// "Find a plan" on the Bible home (prompt 54, Decisions 6 and 7): which cards the one shelf holds today. Pure: the caller gives
+// "Find a plan" under Find plans (prompt 54, Decisions 6 and 7): which cards the one shelf holds today. Pure: the caller gives
 // the date, the saved plans and the plans that run.
 
 type Window = { season: PlanSeason; from: CalendarDay; to: CalendarDay };
@@ -32,7 +32,7 @@ export function seasonsOn(date: CalendarDay): PlanSeason[] {
     .map((window) => window.season);
 }
 
-export type ShelfCard = { kind: "plan"; plan: ShortPlan; saved: boolean } | { kind: "whole" };
+export type ShelfCard = { plan: ShortPlan; saved: boolean };
 
 type ShelfInput = {
   // The plans saved for later, the newest first, by id.
@@ -42,8 +42,8 @@ type ShelfInput = {
   today: CalendarDay;
 };
 
-// The shelf's cards, at most PLAN_SHELF_MAX, each plan once and never a running one: the newest saved for later, the season's, what
-// people carry, and last the whole Bible, which is gone while one of the fifteen runs.
+// The shelf's cards, at most PLAN_SHELF_MAX, each plan once and never a running one: the newest saved for later, the season's, then what
+// people carry.
 export function planShelf({ saved, running, today }: ShelfInput): ShelfCard[] {
   const free = SHORT_PLANS.filter((plan) => !running.has(plan.id));
   const savedPlans = saved
@@ -54,8 +54,6 @@ export function planShelf({ saved, running, today }: ShelfInput): ShelfCard[] {
   const seasonPlans = seasons.flatMap((season) => free.filter((plan) => plan.season === season));
   const carried = free.filter((plan) => plan.group === "feelings");
   const isSaved = new Set(saved);
-  const whole = ![...running].some((id) => calendarPlanById(id) !== null);
-  const plans = [...new Set([...savedPlans, ...seasonPlans, ...carried])].slice(0, PLAN_SHELF_MAX - (whole ? 1 : 0));
-  const cards: ShelfCard[] = plans.map((plan) => ({ kind: "plan", plan, saved: isSaved.has(plan.id) }));
-  return whole ? [...cards, { kind: "whole" }] : cards;
+  const plans = [...new Set([...savedPlans, ...seasonPlans, ...carried])].slice(0, PLAN_SHELF_MAX);
+  return plans.map((plan) => ({ plan, saved: isSaved.has(plan.id) }));
 }

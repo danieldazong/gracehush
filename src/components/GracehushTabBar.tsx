@@ -11,12 +11,14 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from "react-native";
 
 import { FloatingInputDock } from "@/components/FloatingInputDock";
 import { GlassSurface } from "@/components/GlassSurface";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
+import { plansIcon } from "@/constants/icons";
 import { colors, layout, shadows } from "@/constants/theme";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import type { MainTabParamList } from "@/navigation/types";
@@ -49,8 +51,8 @@ const LENS_SQUASH_PER_TAB = 0.03;
 const LENS_STRETCH_MS = 160;
 
 // The dock opens New Entry from Prayers (prompt 42; prompt 44: the same screen Today's orb and pen open), so it shows on Prayers
-// alone: Today and Scholar have their own ways in, and reading the Bible needs the whole screen (prompt 43).
-const TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Bible", "Scholar"];
+// alone: Today and Scholar have their own ways in, and reading the Bible and its plans needs the whole screen (prompt 43).
+const TABS_WITHOUT_DOCK: readonly (keyof MainTabParamList)[] = ["Journal", "Bible", "Plans", "Scholar"];
 
 type TabConfig = {
   label: string;
@@ -60,8 +62,7 @@ type TabConfig = {
   activeIcon: SymbolViewProps["name"];
 };
 
-// In the tabs' order (MainTabs, the owner's since 2026-12-17): Today, Bible, Scholar, Prayers. The bar itself follows the
-// navigator's routes, so the order lives there alone.
+// The bar itself follows the navigator's routes, so the order lives there alone (MainTabs).
 const tabs: Record<keyof MainTabParamList, TabConfig> = {
   // The first tab, route "Journal", is Today (2026-11-16): a sun for the day.
   Journal: {
@@ -74,6 +75,11 @@ const tabs: Record<keyof MainTabParamList, TabConfig> = {
     label: copy.tabs.bible,
     icon: { android: "menu_book", ios: "book" },
     activeIcon: { android: "menu_book", ios: "book.fill" },
+  },
+  Plans: {
+    label: copy.tabs.plans,
+    icon: plansIcon.outline,
+    activeIcon: plansIcon.filled,
   },
   Scholar: {
     label: copy.tabs.scholar,
@@ -193,8 +199,10 @@ function TabItem({
 
 // A floating capsule as wide as the cards, centered above the bottom inset, with a lens that slides over the active
 // tab (step 08b). The bar is absolutely positioned, so it takes none of the scenes' space and the content runs
-// under it: every tab screen keeps its end clear through useTabScreenBottomPadding().
-export function GracehushTabBar({ state, navigation, insets }: BottomTabBarProps) {
+// under it: every tab screen keeps its end clear through useTabScreenBottomPadding(). A screen takes the bar away for a while with
+// React Navigation's own option (`tabBarStyle: { display: "none" }`): the Bible does while verses are selected, because their
+// actions stand where the bar was.
+export function GracehushTabBar({ state, descriptors, navigation, insets }: BottomTabBarProps) {
   const reduceMotion = useReduceMotion();
   const { width: windowWidth } = useWindowDimensions();
   // The capsule spans the content width, like the cards (20 from each edge, 16 on a narrow screen), and the tabs
@@ -256,6 +264,9 @@ export function GracehushTabBar({ state, navigation, insets }: BottomTabBarProps
     // A tab chosen mid-flight stops this one where it is, and the next spring starts from there.
     return () => animation.stop();
   }, [state.index, itemWidth, reduceMotion, lensX, lensStretch, lensSquash]);
+
+  const focusedOptions = descriptors[state.routes[state.index].key]?.options;
+  if (StyleSheet.flatten(focusedOptions?.tabBarStyle as ViewStyle | undefined)?.display === "none") return null;
 
   // One absolute layer over the scenes, with the capsule centered in it and the dock beside the capsule. The layer
   // has no padding or border, so the dock's percentage offset resolves against the capsule's height (see the vendor

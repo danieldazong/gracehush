@@ -12,6 +12,7 @@ import { PlanDayRow } from "@/components/reading/PlanDayRow";
 import { PlanShelf } from "@/components/reading/PlanShelf";
 import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { Skeleton } from "@/components/Skeleton";
+import { SHORT_PLANS_OFFERED } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { planById, SHORT_PLANS, type ShortPlan } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
@@ -127,23 +128,25 @@ export function ReadingPlanPreviewScreen({ navigation, route }: RootStackScreenP
                   </View>
                 )}
               </View>
-              <PlanShelf
-                title={words.find.moreLikeThis}
-                seeAllLabel={words.find.a11y.seeGroup(words.find.groups[plan.group])}
-                onSeeAll={() => navigation.navigate("ReadingPlanFind", { group: plan.group })}
-              >
-                {SHORT_PLANS.filter((other) => other.group === plan.group && other.id !== plan.id).map((other) => (
-                  <PlanCard
-                    key={other.id}
-                    plan={other}
-                    title={planName(other)}
-                    line={planCardLine(other, journeys)}
-                    saved={saved.includes(other.id)}
-                    width={SHELF_CARD_WIDTH}
-                    onPress={() => openPlan(other)}
-                  />
-                ))}
-              </PlanShelf>
+              {SHORT_PLANS_OFFERED ? (
+                <PlanShelf
+                  title={words.find.moreLikeThis}
+                  seeAllLabel={words.find.a11y.seeGroup(words.find.groups[plan.group])}
+                  onSeeAll={() => navigation.navigate("ReadingPlanFind", { group: plan.group })}
+                >
+                  {SHORT_PLANS.filter((other) => other.group === plan.group && other.id !== plan.id).map((other) => (
+                    <PlanCard
+                      key={other.id}
+                      plan={other}
+                      title={planName(other)}
+                      line={planCardLine(other, journeys)}
+                      saved={saved.includes(other.id)}
+                      width={SHELF_CARD_WIDTH}
+                      onPress={() => openPlan(other)}
+                    />
+                  ))}
+                </PlanShelf>
+              ) : null}
             </View>
           </ScrollView>
           <View

@@ -1027,7 +1027,7 @@ export interface RegisterPushError {
   error: { code: RegisterPushErrorCode; message: string; requestId: string };
 }
 
-// friends (prompt 55, 1.7): the people someone prays and reads with, in the Bible tab. POST only, the same Clerk token, behind the
+// friends (prompt 55, 1.7): the people someone prays and reads with, in the Plans tab. POST only, the same Clerk token, behind the
 // server's switch FRIENDS_ENABLED (FRIENDS_OFF while it is off, for every action but `status`), then the bar (BARRED). Two people are
 // friends when one asks and the other says yes; a person is in Friends once they have a name there (`set-profile`, screened like a
 // name in groups). `status`: whether Friends is open, whether the person is in it, and how many people wait for their answer.

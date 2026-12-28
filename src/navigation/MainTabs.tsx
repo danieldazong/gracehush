@@ -4,6 +4,7 @@ import { GracehushTabBar } from "@/components/GracehushTabBar";
 import { colors } from "@/constants/theme";
 import { JournalFeedScreen } from "@/screens/journal/JournalFeedScreen";
 import { BibleScreen } from "@/screens/bible/BibleScreen";
+import { PlansScreen } from "@/screens/plans/PlansScreen";
 import { PrayersScreen } from "@/screens/prayers/PrayersScreen";
 import { ScholarScreen } from "@/screens/scholar/ScholarScreen";
 
@@ -22,9 +23,10 @@ export function MainTabs() {
         sceneStyle: { backgroundColor: colors.linen },
       }}
     >
-      {/* The order of the tabs is the owner's (2026-12-17): Today, Bible, Scholar, Prayers. */}
+      {/* The order is the owner's (2026-12-17), with Plans beside the Bible since 2026-12-28: five, as many as a phone's bar takes. */}
       <Tab.Screen name="Journal" component={JournalFeedScreen} />
       <Tab.Screen name="Bible" component={BibleScreen} />
+      <Tab.Screen name="Plans" component={PlansScreen} />
       <Tab.Screen name="Scholar" component={ScholarScreen} />
       <Tab.Screen name="Prayers" component={PrayersScreen} />
     </Tab.Navigator>

@@ -16,7 +16,7 @@ import type { BibleTranslation } from "@/types";
 // The verse of the day read aloud (prompt 51). The server has the devotional's voice read it once and everyone shares the file
 // (read-bible-audio); the phone asks for it by its place and the translation the card shows, never by a date, and keeps that one
 // file in Paths.cache/verse/, so a second listen makes no request. It plays as a sample does (services/samplePlayer.ts): it
-// belongs to the Bible home, with no lock screen, and stops when the home loses focus, when the app leaves the front and when
+// belongs to Today, with no lock screen, and stops when the tab loses focus, when the app leaves the front and when
 // another voice starts. Heard to its end it makes this a day with the Bible (prompt 59: the date, never that it was the verse). Nothing
 // here logs: what a person listens to is theirs.
 

@@ -77,6 +77,8 @@ async function test(name, run, { real = [], fakes = {} } = {}) {
     Array.from({ length: 60 }, (_, index) => ({ type: "verse", number: index + 1, text: `Words of ${book} ${chapter}:${index + 1}.`, poetic: false }));
   drawWith(w, rig);
   Object.assign(w.use("@react-navigation/native"), { StackActions });
+  // This suite is the short plans', which wait for a later version (2026-12-28).
+  w.use("@/constants/app").SHORT_PLANS_OFFERED = true;
   try {
     await w.signIn();
     await w.startEngine();
@@ -303,6 +305,15 @@ async function pageChecks() {
     page.close();
   });
 
+  await test("while the short plans are not offered, the page of one that was read before leads to no other", async (w) => {
+    w.use("@/constants/app").SHORT_PLANS_OFFERED = false;
+    const { page } = await openPage(w);
+    const nodes = await page.still();
+    assert.deepEqual([dayRows(nodes).length, nodes.filter((node) => ["PlanShelf", "PlanCard"].includes(node.type))], [12, []]);
+    assert.ok(button(nodes, copyOf(w).reading.find.start), "it can still be read again");
+    page.close();
+  });
+
   await test("every shelf has more like this: no plan stands alone, and no plan is its own neighbour", async (w) => {
     const { SHORT_PLANS } = w.use("@/constants/readingPlans");
     for (const plan of SHORT_PLANS) {
@@ -417,6 +428,83 @@ async function dayChecks() {
     card.close();
   }, { real: ["@/components/reading/ReadingPlayerCard"] });
 
+  await test("a day's header has the Bible tab's own controls (2026-12-28): the search, the highlights, and the translation, whose change is the words', each passage read again, and ends this day's listen, never another's; an answer in the old one that comes late is not shown", async (w) => {
+    w.server.state.bibleBlocks = (chapter, translation, book) => [{ type: "verse", number: 1, text: `${translation} ${book} ${chapter}.`, poetic: false }];
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV", "WEB", "ASV"]);
+    const id = await follow(w, "traditional-order");
+    const stack = makeStack(w);
+    stack.begin("ReadingDay", { journeyId: id, day: 1 });
+    const day = stack.show();
+    const inside1 = (code) => (nodes) => versesOf(nodes).length > 0 && versesOf(nodes).every((node) => node.props.accessibilityLabel.includes(`${code} GEN`));
+    let nodes = await day.shown(inside1("BSB"), "the day");
+    const header = labelsOf(nodes, "Pressable").slice(0, 4);
+    assert.deepEqual(header, ["Back", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    assert.ok(textOf(nodes).includes("Traditional order · 1 year") && textOf(nodes).includes("Day 1 of 365"));
+    await day.press("Search the Bible");
+    await day.press("Highlights and saved verses");
+    assert.deepEqual(w.rig.navigated, [["BibleSearch"], ["BibleMarks"]]);
+    const player = w.use("@/store/readingPlayerStore").useReadingPlayerStore;
+    const choose = async (name) => {
+      await day.press(labelsOf(day.draw(), "Pressable").find((label) => label.startsWith("Bible translation, ")));
+      day.draw().find((node) => node.type === "Pressable" && node.props.accessibilityRole === "radio" && node.props.accessibilityLabel.startsWith(name)).props.onPress();
+      return day.still();
+    };
+    player.setState({ planId: "traditional-order", journeyId: id, day: 2, status: "playing" });
+    await choose("King James Version");
+    assert.equal(w.readingAudio.stops, 0, "another day's listen goes on");
+    nodes = await day.shown(inside1("KJV"), "the day in the KJV");
+    assert.ok(textOf(nodes).includes("King James Version"));
+    player.setState({ planId: "traditional-order", journeyId: id, day: 1, status: "playing" });
+    // The WEB is slow: the person has gone on to the ASV, and reads it, by the time the WEB's answer comes.
+    let answer;
+    w.server.state.gate = new Promise((resolve) => (answer = resolve));
+    await choose("World English Bible");
+    assert.equal(w.readingAudio.stops, 1);
+    assert.ok(inside1("KJV")(day.draw()), "the words stay until the new ones come");
+    w.server.state.gate = null;
+    await choose("American Standard Version");
+    await day.shown(inside1("ASV"), "the day in the ASV");
+    answer();
+    await W.settle(30);
+    assert.ok(inside1("ASV")(await day.still()), "the late answer in the WEB is not shown");
+    assert.equal(w.use("@/data/journalRepository").getKnownBibleTranslation(), "ASV", "the person's setting, for the Bible tab too");
+    day.close();
+  });
+
+  await test("a day's player floats once its own card has scrolled away (2026-12-28): one play button that starts the day from anywhere on the page; while the day is heard, its capsule; back at the top, and while a verse is selected, it is gone; the page ends above it", async (w) => {
+    const id = await follow(w, "traditional-order");
+    const stack = makeStack(w);
+    stack.begin("ReadingDay", { journeyId: id, day: 1 });
+    const day = stack.show();
+    await day.shown((nodes) => versesOf(nodes).length > 0, "the day");
+    const controls = (nodes) => labelsOf(nodes.filter((node) => node.at.includes("/FloatingPlayer/")), "Pressable");
+    const page = () => day.draw().find((node) => node.type === "ScrollView" && node.props.horizontal !== true);
+    const scrolledTo = (y) => {
+      page().props.onScroll({ nativeEvent: { contentOffset: { y } } });
+      return day.still();
+    };
+    assert.deepEqual(controls(await day.still()), [], "at the top the card itself is there");
+    assert.equal(page().props.contentContainerStyle.paddingBottom, 34 + 36 + 76);
+    // The bench lays the card out from 900 to 1080.
+    assert.deepEqual(controls(await scrolledTo(1080)), [], "its last line is still on the page");
+    assert.deepEqual(controls(await scrolledTo(1081)), ["Play the day’s readings"]);
+    await day.press("Play the day’s readings");
+    assert.deepEqual(w.readingAudio.starts.map((heard) => [heard.planId, heard.journeyId, heard.day, heard.readings.length]), [["traditional-order", id, 1, 1]]);
+    const player = w.use("@/store/readingPlayerStore").useReadingPlayerStore;
+    const hears = { planId: "traditional-order", journeyId: id, day: 1, position: 0, label: "Genesis 1", readingIndex: 0, readingCount: 1, status: "playing", positionMs: 5_000, durationMs: 60_000 };
+    player.setState(hears);
+    assert.deepEqual(controls(await day.still()), ["Pause", "Speed, 1×", "Next reading"]);
+    for (const other of [{ day: 2 }, { journeyId: "another" }, { planId: "bible" }]) {
+      player.setState({ ...hears, ...other });
+      assert.deepEqual(controls(await day.still()), ["Play the day’s readings"], JSON.stringify(other));
+    }
+    player.setState(hears);
+    assert.deepEqual(controls(await day.tap(1)), [], "the selection's bar has the foot");
+    assert.deepEqual(controls(await day.press("Clear selection")), ["Pause", "Speed, 1×", "Next reading"]);
+    assert.deepEqual(controls(await scrolledTo(0)), [], "back at the card");
+    day.close();
+  });
+
   await test("a plan read to its end opens as new: its days are there with nothing ticked, and Start begins it again", async (w) => {
     const first = await follow(w, "short-25");
     await w.use("@/db/readingDb").setJourneyFinished(first, new Date(W.clock.now).toISOString());
@@ -480,39 +568,38 @@ async function endChecks() {
   });
 }
 
-// ================================================================== the plans on the Bible home, and the wizard's word on the three
+// ================================================================== My plans, and the wizard's word on the three
 async function homeChecks() {
-  const plansOn = (nodes) => nodes.filter((node) => node.type === "JourneyRow").map((node) => node.props.view.plan.id);
-  const openHome = async (w) => {
-    const home = openScreen(w, w.use("@/screens/bible/BibleScreen").BibleScreen);
-    await home.shown((nodes) => plansOn(nodes).length > 0, "the person's plans");
-    return home;
+  const plansOn = (nodes) => ["ReadingHeroCard", "JourneyRow"].map((type) => nodes.filter((node) => node.type === type).map((node) => node.props.view.plan.id));
+  const openMyPlans = async (w) => {
+    const tab = openScreen(w, w.use("@/screens/plans/PlansScreen").PlansScreen);
+    await tab.shown((nodes) => plansOn(nodes)[0].length > 0, "the person's plans");
+    return tab;
   };
 
-  await test("the home: the plan that leads, then the ones read or started last, three of them; Show all brings the rest, and nothing says how many one may follow", async (w) => {
+  await test("My plans: the plan that leads is the hero, every other one stands under it, the one read or started last first, and nothing says how many one may follow", async (w) => {
     const words = copyOf(w).reading.home;
     const ids = {};
     for (const planId of ["traditional-order", "short-01", "short-02", "short-03", "short-04"]) ids[planId] = await follow(w, planId);
     W.clock.now += 60_000;
     await repo(w).setReadingRead(ids["short-01"], 1, 0, true);
     w.use("@/store/readingStore").useReadingStore.getState().setLead(ids["traditional-order"]);
-    const home = await openHome(w);
-    let nodes = await home.still();
-    assert.deepEqual(plansOn(nodes), ["traditional-order", "short-01", "short-04"], "the lead, the one read last, the one started last");
+    const tab = await openMyPlans(w);
+    const nodes = await tab.still();
+    assert.deepEqual(plansOn(nodes), [["traditional-order"], ["short-01", "short-04", "short-03", "short-02"]], "the lead; then the one read last, and the ones started last");
+    assert.ok(textOf(nodes).includes(words.otherPlans));
     assert.ok(!textOf(nodes).some((line) => /up to three|at a time/.test(line)));
-    nodes = await pressButton(home, words.showAll(5));
-    assert.deepEqual(plansOn(nodes), ["traditional-order", "short-01", "short-04", "short-03", "short-02"]);
-    assert.equal(button(nodes, words.showAll(5)), null);
-    home.close();
+    tab.close();
   });
 
-  await test("the home: with three plans or fewer every one is there, and there is nothing to show", async (w) => {
-    for (const planId of THREE) await follow(w, planId);
-    const home = await openHome(w);
-    const nodes = await home.still();
-    assert.equal(plansOn(nodes).length, 3);
-    assert.deepEqual(buttons(nodes).filter((label) => /^Show all/.test(label)), []);
-    home.close();
+  await test("My plans: one plan alone is the hero, with no list and no heading under it", async (w) => {
+    await follow(w, THREE[0]);
+    const tab = await openMyPlans(w);
+    const nodes = await tab.still();
+    assert.deepEqual(plansOn(nodes), [[THREE[0]], []]);
+    const { otherPlans, yourPlans } = copyOf(w).reading.home;
+    assert.ok(!textOf(nodes).some((line) => [otherPlans, yourPlans].includes(line)));
+    tab.close();
   });
 
   await test("the wizard says from its first step that three whole-Bible plans run, until it is closed; short plans running it never does", async (w) => {
@@ -538,6 +625,109 @@ async function homeChecks() {
     assert.deepEqual(notices(await full.still()), []);
     full.close();
   });
+
+  // 2026-12-28, the owner: a plan that ran could not be stopped. Since the five tabs the plan that leads stands in no list under its
+  // card, and nothing on the card opened the plan's own page while today's reading waited. The card is drawn for real here.
+  await test("My plans' card is the plan: its own painting, “Your plan”, its name, its pace with today's day, and today's reading; its painting and its words open the plan's own page, where a plan is stopped; the pill opens today's reading and the round button reads it aloud", async (w) => {
+    const words = copyOf(w).reading;
+    const id = await follow(w, "chronological-6-month");
+    const tab = openScreen(w, w.use("@/screens/plans/PlansScreen").PlansScreen);
+    const nodes = await tab.shown((drawn) => drawn.some((node) => node.type === "HeroPill"), "the plan's card with today's reading");
+    const went = () => w.rig.navigated.splice(0);
+    went();
+    const hero = nodes.filter((node) => /\/ReadingHeroCard[/#]/.test(node.at));
+    // What it says, the plan before the day: the owner had not seen their plan in a card headed "Genesis 1-7".
+    assert.equal(hero.find((node) => node.type === "ReadingHeroFrame").props.picture, "chronological-6-month", "the painting on the plan's own page");
+    const said = textOf(hero);
+    assert.deepEqual(said.slice(0, 3), ["Your plan", "Chronological order", "6 months · Day 1 of 181"]);
+    assert.match(said[3], /^Today: Genesis \d+/);
+    assert.equal(said.length, 4, "and nothing else before a day is read");
+    const pressables = hero.filter((node) => node.type === "Pressable");
+    // The words: one button for a screen reader, which says where it leads.
+    const spoken = pressables.filter((node) => node.props.accessibilityHint === words.a11y.planHint);
+    assert.deepEqual(spoken.map((node) => node.props.accessibilityRole), ["button"], "the words are a button");
+    assert.match(spoken[0].props.accessibilityLabel, /^Your plan\. Chronological order · 6 months\. Day 1 of 181\. Today: Genesis \d+$/);
+    spoken[0].props.onPress();
+    assert.deepEqual(went(), [["ReadingPlan", { journeyId: id }]], "the words open the plan's own page");
+    // The painting, for a finger: never a second element for a screen reader.
+    const whole = pressables.filter((node) => node.props.accessible === false);
+    assert.equal(whole.length, 1, "the card itself");
+    whole[0].props.onPress();
+    assert.deepEqual(went(), [["ReadingPlan", { journeyId: id }]], "the painting opens it too");
+    const pill = hero.find((node) => node.type === "HeroPill").props;
+    assert.deepEqual([pill.label, pill.hint], [words.home.readToday, words.a11y.heroHint]);
+    pill.onPress();
+    assert.deepEqual(went(), [["ReadingDay", { journeyId: id, day: 1 }]], "the pill opens today's reading");
+    pressables.find((node) => node.props.accessibilityLabel === words.listen.title).props.onPress();
+    assert.deepEqual(went(), [["ReadingDay", { journeyId: id, day: 1 }]], "the round button opens the day it reads");
+    tab.close();
+  }, { real: ["@/components/reading/ReadingHeroCard"] });
+
+  await test("My plans' card names the plan and opens its page whatever today is: today's passages read, a plan that begins later, a plan whose file cannot be loaded, where the pill tries again", async (w) => {
+    const words = copyOf(w).reading;
+    const { calendarPlanById } = w.use("@/constants/readingPlans");
+    const went = () => w.rig.navigated.splice(0);
+    const NAMED = /^Your plan\. (?:Chronological|Traditional|Balanced) \S+ · 6 months\./;
+    // Draws My plans until the card says `line`, and hands over what the card holds.
+    const shown = async (line) => {
+      const tab = openScreen(w, w.use("@/screens/plans/PlansScreen").PlansScreen);
+      const nodes = await tab.shown((drawn) => textOf(drawn).some((text) => line.test(text)), String(line));
+      const hero = nodes.filter((node) => /\/ReadingHeroCard[/#]/.test(node.at));
+      return { tab, said: textOf(hero), pressables: hero.filter((node) => node.type === "Pressable"), pills: hero.filter((node) => node.type === "HeroPill").map((node) => node.props) };
+    };
+    const stop = async (id) => {
+      await repo(w).stopReadingJourney(id);
+      await drained(w);
+    };
+    // One button, the whole card, which opens the plan.
+    const wholeOpens = ({ pressables, pills }, id) => {
+      assert.deepEqual(pressables.map((node) => node.props.accessibilityHint), [words.a11y.planHint], "one button");
+      assert.match(pressables[0].props.accessibilityLabel, NAMED);
+      assert.deepEqual(pills.map((pill) => [pill.label, pill.onPress]), [[words.state.openPlan, undefined]], "the pill is its picture");
+      went();
+      pressables[0].props.onPress();
+      assert.deepEqual(went(), [["ReadingPlan", { journeyId: id }]]);
+    };
+
+    const read = await follow(w, "chronological-6-month");
+    const { data: file } = await repo(w).loadPlanFile("chronological-6-month");
+    for (const [position] of file.days[0].readings.entries()) await repo(w).setReadingRead(read, 1, position, true);
+    let card = await shown(/^You’ve read today’s passages\.$/);
+    assert.deepEqual(card.said, ["Your plan", "Chronological order", "6 months · Day 1 of 181", "1 of 1 day read", "You’ve read today’s passages."]);
+    wholeOpens(card, read);
+    card.tab.close();
+    await stop(read);
+
+    clockTick += 1000;
+    W.clock.now = Date.parse(NOW) + clockTick;
+    const later = await repo(w).startReadingJourney("traditional-order-6-month", DAY(2027, 1, 1));
+    card = await shown(/^Your plan begins on January 1, 2027 with Genesis/);
+    assert.deepEqual(card.said.slice(0, 3), ["Your plan", "Traditional order", "6 months"], "no day before the first");
+    wholeOpens(card, later.data.id);
+    card.tab.close();
+    await stop(later.data.id);
+
+    // No file on the phone and no connection: the plan can still be opened, so it can still be stopped.
+    assert.ok(calendarPlanById("balanced-6-month"));
+    const away = await follow(w, "balanced-6-month");
+    await drained(w);
+    w.use("@/store/offlineStore").useOfflineStore.getState().setNet(false, false);
+    card = await shown(/^Connect to the internet to load this plan\.$/);
+    assert.deepEqual(card.said, ["Your plan", "Balanced reading", "6 months · Day 1 of 181", "Connect to the internet to load this plan."]);
+    const opens = card.pressables.filter((node) => node.props.accessibilityHint === words.a11y.planHint);
+    assert.equal(opens.length, 1, "the words are the way to the plan");
+    went();
+    opens[0].props.onPress();
+    card.pressables.find((node) => node.props.accessible === false).props.onPress();
+    assert.deepEqual(went(), [["ReadingPlan", { journeyId: away }], ["ReadingPlan", { journeyId: away }]]);
+    assert.deepEqual(card.pills.map((pill) => [pill.label, pill.hint]), [[words.state.tryAgain, undefined]]);
+    w.use("@/store/offlineStore").useOfflineStore.getState().setNet(true, true);
+    const before = asks(w, "read-plan");
+    card.pills[0].onPress();
+    await until(() => asks(w, "read-plan") === before + 1, "asked for again");
+    assert.deepEqual(went(), [], "trying again goes nowhere");
+    card.tab.close();
+  }, { real: ["@/components/reading/ReadingHeroCard"] });
 }
 
 // ================================================================== when a plan begins (2026-12-28, the lead): day 1, today or on a date
@@ -634,6 +824,135 @@ async function beginChecks() {
     await pressButton(wizard, words(w).startPlan);
     await until(() => stack.top().name === "ReadingPlan", "the plan's own page, offline too");
     assert.equal((await repo(w).readJourneys())[0].startsOn, "2027-01-01");
+    wizard.close();
+  });
+
+  await test("“Start my plan” tapped twice before the screen can answer begins the plan once: one plan on the phone and on the server, one event, the plan's own page, and nothing said", async (w) => {
+    const { stack, wizard } = await lastStep(w);
+    const start = button(await wizard.still(), words(w).startPlan).props.onPress;
+    start();
+    start();
+    await started(w, stack);
+    await W.settle(20);
+    assert.deepEqual([(await repo(w).readJourneys()).length, w.server.state.readingJourneys.length], [1, 1], "one plan");
+    assert.equal(w.analyticsCalls.filter(([event]) => event === "reading_plan_started").length, 1);
+    assert.equal(stack.pages().length, 1, "one page");
+    assert.deepEqual((await wizard.still()).filter((node) => node.type === "NoticeBanner").map((node) => node.props.message), [], "no notice on the screen that is leaving");
+    wizard.close();
+  });
+
+  // A pace pressed under Find plans (2026-12-28).
+  const ORDERS = ["Traditional order", "Chronological order", "Balanced reading"];
+  async function afterPace(w, span) {
+    const stack = makeStack(w);
+    stack.begin("ReadingPlanStart", { span });
+    const wizard = stack.show();
+    await wizard.shown((drawn) => ORDERS.every((title) => textOf(drawn).includes(title)), "the orders");
+    return { stack, wizard };
+  }
+  // The orders whose plan runs at this pace: no choices, but ways to the plan.
+  const followed = (nodes) => nodes.filter((node) => node.type === "Pressable" && node.props.accessibilityLabel?.endsWith("You’re following this plan."));
+  const followedNames = (nodes) => followed(nodes).map((node) => node.props.accessibilityLabel.split(".")[0]);
+  const progress = (nodes) => nodes.find((node) => node.type === "StepProgress").props;
+  const goBack = (w, wizard) => wizard.draw().find((node) => node.type === "Pressable" && node.props.accessibilityLabel === copyOf(w).reading.a11y.back).props.onPress();
+
+  await test("a pace chosen under Find plans: the wizard opens at the order, its first of two steps, whose chevron closes it; the plan of that pace begins, and My plans is what the person goes back to", async (w) => {
+    const chip = () => w.use("@/store/readingStore").useReadingStore.getState().plansChip;
+    w.use("@/store/readingStore").useReadingStore.getState().setPlansChip("find");
+    let { stack, wizard } = await afterPace(w, "3_years");
+    let nodes = wizard.draw();
+    assert.deepEqual(cards(nodes).map((node) => node.props.accessibilityLabel), ORDERS);
+    assert.deepEqual([progress(nodes).step, progress(nodes).total, progress(nodes).label], [0, 2, "Step 1 of 2"]);
+    assert.equal(button(nodes, words(w).continue).props.disabled, true, "an order is needed");
+    goBack(w, wizard);
+    assert.deepEqual([stack.pages(), chip()], [[], "find"], "closed, where the person was");
+    wizard.close();
+    ({ stack, wizard } = await afterPace(w, "3_years"));
+    await wizard.press("Chronological order");
+    nodes = await pressButton(wizard, words(w).continue);
+    assert.equal(progress(nodes).label, "Step 2 of 2");
+    goBack(w, wizard);
+    nodes = await wizard.still();
+    assert.deepEqual([progress(nodes).label, card(nodes, "Chronological order").props.accessibilityState.checked], ["Step 1 of 2", true], "a step back keeps the choice");
+    await pressButton(wizard, words(w).continue);
+    await wizard.shown((drawn) => card(drawn, words(w).startToday) !== undefined, "the last step");
+    await pressButton(wizard, words(w).startPlan);
+    const journey = await started(w, stack);
+    assert.deepEqual([journey.planId, journey.startsOn, chip()], ["chronological-3-year", "2026-12-26", "mine"]);
+    wizard.close();
+  });
+
+  await test("a pace whose order the person already follows offers the other two, one of them read to its end before, and the third says so and opens that plan; the wizard opened on no pace still begins with the pace", async (w) => {
+    await w.use("@/db/readingDb").setJourneyFinished(await follow(w, "traditional-order"), "2026-12-26T09:00:00.000Z");
+    const running = await follow(w, "balanced-1-year");
+    const { stack: over, wizard } = await afterPace(w, "1_year");
+    const taken = await wizard.shown((drawn) => followed(drawn).length > 0, "the one that runs");
+    assert.deepEqual([cards(taken).map((node) => node.props.accessibilityLabel), followedNames(taken)], [["Traditional order", "Chronological order"], ["Balanced reading"]], "two choices, and one that is none");
+    const [plan] = followed(taken);
+    assert.deepEqual([plan.props.accessibilityRole, plan.props.accessibilityHint, plan.props.disabled], ["button", copyOf(w).reading.a11y.planHint, undefined], "never grayed");
+    assert.ok(textOf(inside(taken, plan)).includes("You’re following this plan. Tap to open it."));
+    plan.props.onPress();
+    assert.deepEqual(over.pages(), [["ReadingPlanStart", { span: "1_year" }], ["ReadingPlan", { journeyId: running }]], "the plan's own page, over the wizard");
+    wizard.close();
+    const stack = makeStack(w);
+    stack.begin("ReadingPlanStart", undefined);
+    const whole = stack.show();
+    const nodes = await whole.shown((drawn) => cards(drawn).length === 5, "the paces");
+    assert.equal(progress(nodes).label, "Step 1 of 3");
+    whole.close();
+  });
+
+  // 2026-12-28, the owner: a plan they had stopped was still "already followed" in the wizard.
+  await test("a plan stopped on its own page, opened from the wizard, is gone at once: the sheet asks first and “Keep reading” stops nothing; after “Stop plan” the person is back in the wizard, where the order is a choice again; My plans leads with the other plan alone, and the server has let it go", async (w) => {
+    const copy = copyOf(w).reading;
+    await follow(w, "traditional-order-6-month");
+    const stopped = await follow(w, "chronological-6-month");
+    const { stack, wizard } = await afterPace(w, "6_months");
+    const both = await wizard.shown((drawn) => followed(drawn).length === 2, "both run");
+    assert.deepEqual(followedNames(both), ["Traditional order", "Chronological order"]);
+    followed(both)[1].props.onPress();
+    const { ReadingPlanScreen } = w.use("@/screens/reading/ReadingPlanScreen");
+    assert.deepEqual([stack.top().name, stack.top().params], ["ReadingPlan", { journeyId: stopped }]);
+    const page = openScreen(w, ReadingPlanScreen, { navigation: stack.navigationOf(stack.top().key), route: stack.top() });
+    await page.shown((drawn) => labelsOf(drawn, "Pressable").includes(copy.plan.stop), "the plan's page");
+    const sheet = (drawn) => drawn.find((node) => node.type === "BottomSheet");
+    let nodes = await page.press(copy.plan.stop);
+    assert.deepEqual(inside(nodes, sheet(nodes)).filter((node) => node.type === "PrimaryButton").map((node) => node.props.label), [copy.plan.stopConfirm, copy.plan.keepReading]);
+    nodes = await pressButton(page, copy.plan.keepReading);
+    assert.deepEqual([sheet(nodes), (await repo(w).readJourneys()).length], [undefined, 2], "nothing stopped");
+    await page.press(copy.plan.stop);
+    await pressButton(page, copy.plan.stopConfirm);
+    await until(() => stack.top().name === "ReadingPlanStart", "back in the wizard");
+    page.close();
+    const after = await wizard.shown((drawn) => followed(drawn).length === 1, "the stopped plan can be chosen again");
+    assert.deepEqual([followedNames(after), cards(after).map((node) => node.props.accessibilityLabel)], [["Traditional order"], ["Chronological order", "Balanced reading"]]);
+    wizard.close();
+    assert.deepEqual((await repo(w).readJourneys()).map((journey) => journey.planId), ["traditional-order-6-month"], "gone from the phone");
+    const tab = openScreen(w, w.use("@/screens/plans/PlansScreen").PlansScreen);
+    nodes = await tab.shown((drawn) => drawn.some((node) => node.type === "ReadingHeroCard"), "the plan that is left");
+    assert.deepEqual(["ReadingHeroCard", "JourneyRow"].map((type) => nodes.filter((node) => node.type === type).map((node) => node.props.view.plan.id)), [["traditional-order-6-month"], []]);
+    tab.close();
+    await drained(w);
+    await repo(w).refreshReading(true);
+    assert.deepEqual([w.server.state.readingJourneys.map((row) => row.plan_id), (await repo(w).readJourneys()).length], [["traditional-order-6-month"], 1], "and the server has let it go");
+  });
+
+  await test("an order chosen for one pace is chosen no more at a pace where that plan runs: Continue waits for another", async (w) => {
+    await follow(w, "chronological-6-month");
+    const stack = makeStack(w);
+    stack.begin("ReadingPlanStart", undefined);
+    const wizard = stack.show();
+    await wizard.shown((drawn) => cards(drawn).length === 5, "the paces");
+    await wizard.press("Bible in 1 year");
+    await pressButton(wizard, words(w).continue);
+    await wizard.press("Chronological order");
+    assert.equal(button(wizard.draw(), words(w).continue).props.disabled, false);
+    goBack(w, wizard);
+    await wizard.shown((drawn) => cards(drawn).length === 5, "back at the paces");
+    await wizard.press("Bible in 6 months");
+    const nodes = await pressButton(wizard, words(w).continue);
+    assert.deepEqual([followedNames(nodes), cards(nodes).map((node) => node.props.accessibilityState.checked)], [["Chronological order"], [false, false]]);
+    assert.equal(button(nodes, words(w).continue).props.disabled, true, "nothing is chosen");
     wizard.close();
   });
 

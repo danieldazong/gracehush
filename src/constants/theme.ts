@@ -167,9 +167,10 @@ export const gradients = {
     colors: [`${colors.plumDeep}00`, `${colors.plumDeep}00`, `${colors.plumDeep}B8`, `${colors.plumDeep}EB`, `${colors.plumDeep}F5`],
     locations: [0, 0.26, 0.4, 0.54, 1],
   },
-  // The Bible tab's hero (2026-12-18): the reading plans' painting shows clear in its top 40% and melts into the card's plum-deep
-  // (85% at 69% of the height, solid at the foot, so the picture runs into the card with no edge). Measured on the shipped picture
-  // at 288, 343 and 408 wide: the eyebrow (70% white) at 5.2:1 or better on the brightest pixel under it, the title at 10.2:1.
+  // The reading plans' hero (2026-12-18): the reading plans' painting shows clear in its top 40% and melts into the card's plum-deep
+  // (85% at 69% of the height, solid at the foot, so the picture runs into the card with no edge). Measured on the shipped pictures
+  // (the three orders' too, 2026-12-28) at 288 to 408 wide: the eyebrow (70% white) at 5.1:1 or better on the brightest pixel under
+  // it, the title at 10.2:1. White paint would leave the eyebrow at 5.1:1, so any painting is safe here.
   readingHeroFade: {
     colors: [`${colors.plumDeep}00`, `${colors.plumDeep}00`, `${colors.plumDeep}D9`, colors.plumDeep],
     locations: [0, 0.4, 0.69, 1],

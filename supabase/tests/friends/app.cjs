@@ -1,10 +1,10 @@
 // The prompt 55 checks on the phone's side: friends. They run the app's real TypeScript in Node on the journal-data world and draw the
-// real screens into a plain tree (bible-marks/screens.cjs), pressing their own buttons: the Bible tab's two chips, the Friends view,
+// real screens into a plain tree (bible-marks/screens.cjs), pressing their own buttons: the Plans tab's chips, the Friends view,
 // the name, an invitation's link and code, a request and its two answers, the people from the person's groups, and the ways to end it.
 // The friends function answers here as the real one does (supabase/functions/friends), on a small model of its four tables; what the
 // screening decides, the limits, the locks and what reports lead to are proven by the function's Deno tests and rls_selftest.sql.
-// Every check ends by asserting which events were sent (none, unless it says so), that nothing refused was sent, that nothing buzzed
-// but the chips, and that neither the development log nor the phone's own storage holds a name, a code, a link or an id.
+// Every check ends by asserting which events were sent (none, unless it says so), that nothing refused was sent, that nothing buzzed,
+// and that neither the development log nor the phone's own storage holds a name, a code, a link or an id.
 //
 //   node --no-warnings supabase/tests/friends/app.cjs          (from the repo root; needs Node 22.5 or newer for node:sqlite)
 //   GRACEHUSH_REPO=<a copy of the repo> node --no-warnings supabase/tests/friends/app.cjs
@@ -24,6 +24,7 @@ const {
   at,
   befriend,
   buttons,
+  chipsOf,
   choose,
   comeBack,
   confirm,
@@ -41,7 +42,7 @@ const {
   NEW_CODES,
   notices,
   only,
-  openBible,
+  openPlans,
   openFriends,
   openInvite,
   openScreen,
@@ -72,17 +73,18 @@ const {
 } = require("./world.cjs");
 
 // ================================================================== the chips
+// What stands over the Plans tab while Friends is closed.
+const WITHOUT = ["My plans, chosen", "Find plans", "Completed"];
 async function chipChecks() {
-  await test("chips: none before the server's first answer, nor while it says Friends is closed; then two, “For you” first with the home under it as it was; the server is asked once a day, never offline", async (w) => {
-    const { chips, a11y } = words(w).friends;
+  await test("chips: no “Friends” before the server's first answer, nor while it says Friends is closed; then it stands last, over the plans as they were; the server is asked once a day, never offline", async (w) => {
     w.f.enabled = false;
     w.f.hold.status = deferred();
-    const screen = await openBible(w);
-    const home = labelsOf(screen.draw());
-    assert.ok(home.includes("Search the Bible") && !home.includes(a11y.chips), "nothing until the server has answered");
+    const screen = await openPlans(w);
+    assert.deepEqual(chipsOf(screen.draw()), WITHOUT, "nothing until the server has answered");
+    const shown = labelsOf(screen.draw());
     w.f.hold.status.resolve();
     await settled(screen);
-    assert.deepEqual(labelsOf(screen.draw()), home, "the home as it was");
+    assert.deepEqual(labelsOf(screen.draw()), shown, "the tab as it was");
     assert.equal(w.f.sent("status").length, 1);
     assert.deepEqual([store(w).enabled, store(w).joined], [false, false]);
     w.f.enabled = true;
@@ -95,28 +97,26 @@ async function chipChecks() {
     setOnline(w, true);
     const nodes = await settled(screen);
     assert.equal(w.f.sent("status").length, 2);
-    const tabs = nodes.filter((node) => node.props?.accessibilityRole === "tab").map((node) => [node.props.accessibilityLabel, node.props.accessibilityState.selected]);
-    assert.deepEqual(tabs, [[chips.forYou, true], [chips.friends, false]]);
-    for (const label of home) assert.ok(labelsOf(nodes).includes(label), `"${label}" stays on “For you”`);
-    assert.deepEqual(w.f.sent("home"), [], "someone who is not in Friends has nothing read for “For you”");
+    assert.deepEqual(chipsOf(nodes), [...WITHOUT, "Friends"]);
+    for (const label of shown) assert.ok(labelsOf(nodes).includes(label), `"${label}" stays`);
+    assert.deepEqual(w.f.sent("home"), [], "someone who is not in Friends has nothing read for the count");
     screen.close();
   });
 
-  await test("chips: “Friends” takes the home's place, stops the verse of the day, and the home comes back with “For you”; when the server closes Friends the chips go and the home is there again", async (w) => {
-    const screen = await openBible(w);
-    assert.equal(w.verseStops(), 0);
+  await test("chips: “Friends” takes the plans' place, and they come back with “My plans”; when the server closes Friends its chip goes and My plans is there again", async (w) => {
+    const screen = await openPlans(w);
+    const invites = (nodes) => has(nodes, words(w).reading.home.inviteTitle);
+    assert.ok(invites(screen.draw()));
     let nodes = await screen.press("Friends");
-    assert.equal(w.verseStops(), 1, "its card has left the screen");
-    assert.ok(!labelsOf(nodes).includes("Search the Bible"));
-    assert.ok(has(nodes, words(w).friends.start.title));
-    nodes = await screen.press("For you");
-    assert.ok(labelsOf(nodes).includes("Search the Bible") && !has(nodes, words(w).friends.start.title));
-    assert.equal(w.verseStops(), 1);
+    assert.deepEqual([invites(nodes), has(nodes, words(w).friends.start.title)], [false, true]);
+    assert.deepEqual(chipsOf(nodes), ["My plans", "Find plans", "Completed", "Friends, chosen"]);
+    nodes = await screen.press("My plans");
+    assert.deepEqual([invites(nodes), has(nodes, words(w).friends.start.title)], [true, false]);
     await screen.press("Friends");
     w.f.enabled = false;
     await repository(w).refreshFriends(true);
     nodes = await settled(screen);
-    assert.ok(labelsOf(nodes).includes("Search the Bible") && !buttons(nodes).includes("For you"));
+    assert.deepEqual([chipsOf(nodes), invites(nodes)], [WITHOUT, true]);
     screen.close();
   });
 
@@ -124,11 +124,11 @@ async function chipChecks() {
     seedPerson(w, "user_a");
     asks(w, "user_b");
     asks(w, "user_c");
-    const screen = await openBible(w);
+    const screen = await openPlans(w);
     let nodes = screen.draw();
-    assert.equal(w.f.sent("home").length, 1, "read on “For you” too");
+    assert.equal(w.f.sent("home").length, 1, "read on “My plans” too");
     const chip = only(nodes, "Friends, 2 people are waiting for your answer");
-    assert.ok(textOf(inside(nodes, chip)).includes("2"));
+    assert.deepEqual(textOf(inside(nodes, chip)), ["Friends 2"]);
     w.f.requests.pop();
     await comeBack(w, screen);
     assert.equal(w.f.sent("home").length, 1, "within the minute");
@@ -331,7 +331,7 @@ async function nameChecks() {
     assert.equal(w.f.sent("refresh-picture").length, 1);
     const own = screen.draw().find((node) => node.type === "MemberAvatar");
     assert.equal(own.props.pictureUrl, PICTURE);
-    await screen.press("For you");
+    await screen.press("My plans");
     await screen.press("Friends");
     await settled(screen);
     assert.equal(w.f.sent("refresh-picture").length, 1, "it is the same now");
@@ -508,7 +508,7 @@ async function requestChecks() {
     nodes = await screen.press("Accept Ben Kindly");
     assert.deepEqual(w.f.sent("answer"), [{ action: "answer", userId: "user_b", accept: true }]);
     assert.deepEqual(rows(nodes).filter((label) => label.startsWith("Ben")), ["Ben Kindly, friends since December 2026"], "before the server is read again");
-    assert.ok(has(nodes, list.title) && buttons(nodes).includes("Friends"), "and nobody waits");
+    assert.ok(has(nodes, list.title) && chipsOf(nodes).includes("Friends, chosen"), "and nobody waits");
     w.f.hold.home.resolve();
     nodes = await settled(screen);
     assert.deepEqual(rows(nodes).filter((label) => label.startsWith("Ben")), ["Ben Kindly, friends since December 2026"]);
@@ -525,7 +525,7 @@ async function requestChecks() {
     let nodes = await screen.press("Not now, Ben Kindly");
     nodes = await settled(screen);
     assert.deepEqual([rows(nodes).filter((label) => label.startsWith("Ben")), notices(nodes), sheets(nodes)], [[], [], []]);
-    assert.ok(buttons(nodes).includes("Friends"), "nobody waits");
+    assert.ok(chipsOf(nodes).includes("Friends, chosen"), "nobody waits");
     assert.deepEqual(w.f.answer("user_b", { action: "home" }).body, before, "the asker is told nothing");
     screen.close();
     const link = await openInvite(w, PEOPLE.user_b.code);
@@ -829,7 +829,7 @@ async function optionChecks() {
     assert.deepEqual([has(nodes, asked.leaveTitle), has(nodes, asked.leaveBody)], [true, true]);
     w.pushCalls.length = 0;
     nodes = await confirm(screen, list.leave);
-    assert.ok(has(nodes, start.title) && buttons(nodes).includes("Friends"), "and nobody waits any more");
+    assert.ok(has(nodes, start.title) && chipsOf(nodes).includes("Friends, chosen"), "and nobody waits any more");
     assert.deepEqual([store(w).joined, repository(w).readFriends().home], [false, null]);
     assert.deepEqual(w.f.answer("user_b", { action: "home" }).body.friends, []);
     assert.deepEqual(w.pushCalls, ["friends read"], "the token follows");
@@ -929,14 +929,13 @@ async function dataChecks() {
     screen.close();
   });
 
-  await test("sign-out: who the friends are, the chip, the count, a waiting link and the two flags go; an answer still on its way is laid nowhere, and the next account asks for itself at once", async (w) => {
+  await test("sign-out: who the friends are, the count, a waiting link and the two flags go; an answer still on its way is laid nowhere, and the next account asks for itself at once", async (w) => {
     const r = repository(w);
     seedPerson(w, "user_a");
     befriend(w, "user_b");
     asks(w, "user_c");
     await r.refreshFriendStatus(true);
     await r.refreshFriends(true);
-    store(w).setChip("friends");
     store(w).setPendingCode("BENBBBB2");
     store(w).setAskNotifications(true);
     w.f.hold.home = deferred();
@@ -949,8 +948,8 @@ async function dataChecks() {
     w.f.hold.status.resolve();
     await Promise.all(late);
     await W.settle(10);
-    const { enabled, joined, checkedAt, chip, waiting, pendingCode, askNotifications } = store(w);
-    assert.deepEqual([enabled, joined, checkedAt, chip, waiting, pendingCode, askNotifications], [null, false, null, "forYou", 0, null, false]);
+    const { enabled, joined, checkedAt, waiting, pendingCode, askNotifications } = store(w);
+    assert.deepEqual([enabled, joined, checkedAt, waiting, pendingCode, askNotifications], [null, false, null, 0, null, false]);
     assert.deepEqual(r.readFriends(), { home: null, fellows: [], problem: null });
     const { setSupabaseSession } = w.use("@/services/supabaseClient");
     setSupabaseSession(null);

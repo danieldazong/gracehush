@@ -579,11 +579,16 @@ async function findingChecks() {
     assert.deepEqual(marked("Nothing here.", "peace"), []);
   });
 
-  await test("the plans a search names: every word, by its beginning, in the name first and then in a short plan's sentence; three at most, none for a letter", async (w) => {
+  await test("the plans a search names: every word, by its beginning, in the name first and then in a short plan's sentence; three at most, none for a letter; a short plan only while they are offered", async (w) => {
     const { findPlans } = w.use("@/utils/bibleSearch");
-    const { planName } = w.use("@/utils/planName");
+    const { planAbout, planName } = w.use("@/utils/planName");
     const { SHORT_PLANS, READING_PLANS } = w.use("@/constants/readingPlans");
     const [short] = SHORT_PLANS;
+    assert.equal(w.use("@/constants/app").SHORT_PLANS_OFFERED, false, "not in this version (2026-12-28, the lead)");
+    for (const plan of SHORT_PLANS) {
+      for (const typed of [planName(plan), planAbout(plan)]) assert.ok(findPlans(typed).every((found) => found.kind === "calendar"), plan.id);
+    }
+    w.use("@/constants/app").SHORT_PLANS_OFFERED = true;
     assert.equal(findPlans(planName(short))[0].id, short.id);
     assert.ok(findPlans("chronological").every((plan) => plan.arrangement === "chronological") && findPlans("chronological").length === 3);
     assert.ok(READING_PLANS.length === 15);
@@ -613,16 +618,14 @@ const headingsOf = (nodes) => nodes.filter((node) => node.props?.accessibilityRo
 const rowsOf = (nodes) => labelsOf(nodes, "Pressable").filter((label) => !["Back", "Clear search"].includes(label));
 
 async function screenChecks() {
-  await test("the pill at the top of the Bible home opens the search; nothing typed shows how to begin, with the field ready to type in", async (w) => {
+  await test("the search button at the top of the Bible tab opens the search; nothing typed shows how to begin, with the field ready to type in", async (w) => {
     await keepAll(w);
     const { BibleScreen } = w.use("@/screens/bible/BibleScreen");
-    const home = openScreen(w, BibleScreen);
-    await home.still();
-    const pills = labelsOf(home.draw(), "Pressable");
-    assert.equal(pills[0], "Search the Bible", "first of all");
-    await home.press("Search the Bible");
+    const tab = openScreen(w, BibleScreen);
+    await tab.still();
+    await tab.press("Search the Bible");
     assert.deepEqual(params(w), ["BibleSearch"]);
-    home.close();
+    tab.close();
     const screen = await openSearch(w);
     const nodes = screen.draw();
     assert.equal(fieldOf(nodes).props.autoFocus, true);
@@ -836,6 +839,8 @@ async function screenChecks() {
   await test("nothing at all: the sentence names the translation; more than 100 verses: it says how to find fewer; some of the words: the heading says so", async (w) => {
     await keepAll(w, "BSB", "KJV");
     chooseTranslation(w, "KJV");
+    // A short plan is what "christmas" finds.
+    w.use("@/constants/app").SHORT_PLANS_OFFERED = true;
     const screen = await openSearch(w);
     let nodes = await type(w, screen, "anxiety");
     assert.ok(textOf(nodes).includes("Nothing matches “anxiety” in the King James Version."));
@@ -899,31 +904,31 @@ async function screenChecks() {
     screen.close();
   });
 
-  await test("the Bible tab brings the whole Bible as it opens, before anyone searches, in the translation being read; offline it waits for the connection, and it goes on when the app comes back to the front; the home says nothing of it", async (w) => {
+  await test("the Bible tab brings the whole Bible as it opens, before anyone searches, in the translation being read; offline it waits for the connection, and it goes on when the app comes back to the front; the chapter says nothing of it", async (w) => {
     setOnline(w, false);
     const { BibleScreen } = w.use("@/screens/bible/BibleScreen");
-    const home = openScreen(w, BibleScreen);
-    await home.still();
+    const tab = openScreen(w, BibleScreen);
+    await tab.still();
     // Once the store has read what it saved, so that nothing but the connection changes below.
     offered(w);
-    await home.still();
+    await tab.still();
     assert.deepEqual([wholeCalls(w), stateOf(w)], [[], null], "nothing offline");
     setOnline(w, true);
-    await home.shown(() => stateOf(w)?.phase === "kept", "the Bible, with no search opened");
+    await tab.shown(() => stateOf(w)?.phase === "kept", "the Bible, with no search opened");
     assert.deepEqual(wholeCalls(w), [{ whole: true, translation: "BSB" }]);
-    assert.ok(!textOf(home.draw()).some((line) => /Getting the Bible|whole Bible is/.test(line)));
-    // Another translation chosen in a chapter opened from the home: it comes as the home is in front again, and not before.
+    assert.ok(!textOf(tab.draw()).some((line) => /Getting the Bible|whole Bible is/.test(line)));
+    // Another translation chosen in a chapter opened over the tab: it comes as the tab is in front again, and not before.
     chooseTranslation(w, "KJV");
     w.setFocused(false);
-    await home.still();
+    await tab.still();
     assert.equal(stateOf(w, "KJV"), null);
     w.setFocused(true);
-    await home.shown(() => stateOf(w, "KJV")?.phase === "kept", "the KJV");
+    await tab.shown(() => stateOf(w, "KJV")?.phase === "kept", "the KJV");
     // What was lost comes again when the app returns to the front.
     await text(w).clearBibleText();
     w.appState.emit("active");
-    await home.shown(() => w.server.state.bookRequests.length === 3 * 66, "brought again");
-    home.close();
+    await tab.shown(() => w.server.state.bookRequests.length === 3 * 66, "brought again");
+    tab.close();
     const asked = wholeCalls(w).length;
     w.appState.emit("active");
     await W.settle(20);
@@ -933,10 +938,11 @@ async function screenChecks() {
   await test("the books' row: Keep the whole Bible on this phone, its progress, then that it is there; never by itself, and hidden while a book is looked for", async (w) => {
     offered(w);
     const { BibleChapterScreen } = w.use("@/screens/bible/BibleChapterScreen");
-    const screen = openScreen(w, BibleChapterScreen, { route: { params: undefined } });
-    let nodes = await screen.still();
+    const screen = openScreen(w, BibleChapterScreen, { route: { params: { bookId: "JHN", chapter: 3 } } });
+    await screen.still();
+    let nodes = await screen.press("Book JHN 3");
     assert.ok(labelsOf(nodes, "Pressable").includes("Keep the whole Bible on this phone"));
-    assert.deepEqual(calls(w), [], "opening the books brings nothing");
+    assert.deepEqual(wholeCalls(w), [], "opening the books brings nothing");
     fieldOf(nodes).props.onChangeText("jo");
     nodes = await screen.still();
     assert.ok(!labelsOf(nodes, "Pressable").includes("Keep the whole Bible on this phone"));
@@ -964,6 +970,7 @@ async function careChecks() {
     const own = CRISIS_PHRASES.filter((phrase) => matchCrisisGroup(phrase) === "self");
     const others = CRISIS_PHRASES.filter((phrase) => matchCrisisGroup(phrase) === "others");
     assert.ok(own.length > 30 && others.length > 5, "the list was read");
+    w.use("@/constants/app").SHORT_PLANS_OFFERED = true;
     const screen = await openSearch(w);
     const lineOf = (nodes) => nodes.filter((node) => node.type === "HelpLine");
     // One of them by typing, whole: its place, its kind, and nothing said aloud.

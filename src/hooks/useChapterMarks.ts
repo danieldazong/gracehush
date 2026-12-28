@@ -46,7 +46,7 @@ export function useChapterMarks(book: string | null, chapter: number | null): Ch
   return loaded !== null && loaded.book === book && loaded.chapter === chapter ? loaded.marks : NONE;
 }
 
-// Every mark of the person's (prompt 52), for the Bible home's row and the list; null until they have been read.
+// Every mark of the person's (prompt 52), for the list; null until they have been read.
 export function useMarks(): readonly BibleMark[] | null {
   const dbReady = useOfflineStore((state) => state.dbReady);
   const [marks, setMarks] = useState<readonly BibleMark[] | null>(null);

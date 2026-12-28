@@ -15,7 +15,7 @@ const DAY_MS = 86_400_000;
 // While the days are being read there is no row.
 const NOTHING: BibleYear = { count: null, fresh: null, milestones: [] };
 
-// The count of the year for the Bible home (prompt 59), from the days on this phone and the person's plans. The days are read when the home
+// The count of the year for Completed (prompt 59), from the days on this phone and the person's plans. The days are read when the tab
 // takes focus, when the app returns to the front and whenever one is added; the server's are asked for on the first two, at most
 // once a minute. Whether there was a heavy moment in the last days is read from this phone with them, and goes nowhere else.
 export function useBibleYear(plans: readonly PlanRead[]): BibleYear {

@@ -183,7 +183,7 @@ function confirmWords(confirm: Confirm): { title: string; body: string; label: s
   }
 }
 
-// The Bible tab's "Friends" (prompt 55): the person's own name with the bell and their options, who asks to be their friend, what friends ask
+// The Plans tab's "Friends" (prompt 55): the person's own name with the bell and their options, who asks to be their friend, what friends ask
 // prayer for and what the person asked them (prompt 56), what friends shared (prompt 57), their friends, the people in their groups, and the
 // way to invite someone; the invitation comes first while there is no friend yet. A tap on a notification or on a line of the bell opens the
 // view at the part it is about. Someone who is not in Friends

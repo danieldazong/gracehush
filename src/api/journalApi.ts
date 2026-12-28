@@ -606,9 +606,10 @@ function isReadPlanResponse(value: unknown): value is ReadPlanResponse {
 }
 
 // read-plan (prompt 45): one reading plan's file, every day with its readings' places. The phone keeps it (db/readingDb.ts) and
-// asks again only when the kept copy is a week old.
-export function readPlan(request: ReadPlanRequest): Promise<FunctionResult<ReadPlanResponse>> {
-  return callFunction("read-plan", request, READ_PLAN_TIMEOUT_MS, isReadPlanResponse);
+// asks again only when the kept copy is a week old. It is handed on as the check reads it, its ranges with a short hyphen.
+export async function readPlan(request: ReadPlanRequest): Promise<FunctionResult<ReadPlanResponse>> {
+  const result = await callFunction("read-plan", request, READ_PLAN_TIMEOUT_MS, isReadPlanResponse);
+  return result.ok ? { ok: true, data: readPlanResponse(result.data) ?? result.data } : result;
 }
 
 // An answer with the contract's shape: the part asked for, its count, an https link, the two lengths and the voice, which is

@@ -28,7 +28,7 @@ const {
   MINUTE,
   notices,
   only,
-  openBible,
+  openPlans,
   openFriends,
   openScreen,
   read,
@@ -209,7 +209,7 @@ async function verseChecks() {
     assert.deepEqual(await tryIt(), ["We couldn’t share this just now. Try again."]);
     w.f.pairs = [];
     const reads = w.f.sent("home").length;
-    assert.deepEqual(await tryIt(), ["Add a friend first, in Friends on the Bible tab."]);
+    assert.deepEqual(await tryIt(), ["Add a friend first, in Friends on the Plans tab."]);
     assert.equal(w.f.sent("home").length, reads + 1, "the view is read again");
     w.f.enabled = false;
     assert.deepEqual(await tryIt(), ["Friends isn’t open yet."]);
@@ -231,9 +231,9 @@ const journey = (w, planId) =>
     group_id: null,
     year_one: null,
   });
-// The Bible home with its finish in the hero's place, because it is the plan opened last (what the phone saved has been read by then).
+// My plans with its finish in the hero's place, because it is the plan opened last (what the phone saved has been read by then).
 async function openFinish(w) {
-  const home = await openBible(w);
+  const home = await openPlans(w);
   w.use("@/store/readingStore").useReadingStore.getState().setLead(JOURNEY);
   await home.shown((shown) => finishCard(shown) !== undefined, "the finish");
   return home;
@@ -242,7 +242,7 @@ const at = (day) => `${day}T09:00:00.000Z`;
 const finishCard = (nodes) => nodes.find((node) => node.type === "FinishCard")?.props;
 
 async function planChecks() {
-  await test("a plan's finish on the Bible home and on its own page: the question is headed by the plan's name, and its id alone is sent", async (w) => {
+  await test("a plan's finish on My plans and on its own page: the question is headed by the plan's name, and its id alone is sent", async (w) => {
     friendsOfAda(w);
     journey(w, "short-13");
     const home = await openFinish(w);
@@ -326,7 +326,7 @@ async function planChecks() {
     const all = fs.readdirSync(path.join(REPO, "src"), { recursive: true }).map((file) => String(file).replaceAll("\\", "/")).filter((file) => /\.tsx?$/.test(file));
     const code = (file) => read(`src/${file}`).replace(/^\s*\/\/.*$/gm, "");
     const using = (pattern) => all.filter((file) => pattern.test(code(file))).sort();
-    assert.deepEqual(using(/<ShareWithFriendsDialog/), ["components/bible/SelectionBar.tsx", "screens/bible/BibleScreen.tsx", "screens/reading/ReadingPlanScreen.tsx"]);
+    assert.deepEqual(using(/<ShareWithFriendsDialog/), ["components/bible/SelectionBar.tsx", "screens/plans/PlansScreen.tsx", "screens/reading/ReadingPlanScreen.tsx"]);
     assert.deepEqual(using(/shareWithFriends\(/), ["components/friends/ShareWithFriendsDialog.tsx", "data/friendFeedRepository.ts"]);
     assert.doesNotMatch(code("components/today/ReadingCard.tsx"), /onShare|friend/i);
     for (const file of ["components/bible/VerseSheet.tsx", "components/bible/VerseOfDayCard.tsx"]) assert.doesNotMatch(code(file), /friend/i, file);
@@ -405,9 +405,9 @@ async function cardChecks() {
     screen.close();
     await w.use("@/db/database").getDb().runAsync("DELETE FROM bible_chapters WHERE book_id = 'ROM'");
     setOnline(w, false);
-    const { BibleScreen } = w.use("@/screens/bible/BibleScreen");
-    const offline = openScreen(w, BibleScreen);
-    nodes = await settled(offline);
+    // The tab is still on its “Friends” chip.
+    const offline = await openPlans(w);
+    nodes = offline.draw();
     const [john, romans] = cardsOf(nodes).map(cardLabel);
     assert.ok(john.includes(wordsOf("BSB", "JHN", 3, 16)), john);
     assert.equal(romans, "Ben Kindly shared a verse. Today, 10:00 AM. Romans 8:28");
@@ -786,7 +786,7 @@ async function partChecks() {
       assert.deepEqual([scrolled(w), store(w).part], [[], null], part);
     }
     store(w).setPart("friends");
-    await view.press("For you");
+    await view.press("My plans");
     assert.equal(store(w).part, null, "the view is gone, and what it was to show with it");
   });
 
@@ -856,7 +856,7 @@ async function wordChecks() {
     assert.deepEqual(Object.values(feed.errors), [
       "Connect to the internet to share with your friends.",
       "We couldn’t share this just now. Try again.",
-      "Add a friend first, in Friends on the Bible tab.",
+      "Add a friend first, in Friends on the Plans tab.",
       "We couldn’t send your heart. Try again.",
     ]);
     const all = JSON.stringify(feed, (_, value) => (typeof value === "function" ? value("x", "y", "z") : value));

@@ -48,7 +48,7 @@ type From = "link" | "typed" | "page";
 // in ("anyone": Join the group; "request": Ask to join). An invitation's preview always offers 47's Join the group.
 type Door = "member" | "sent" | "notTaking" | "anyone" | "request" | "invitation";
 
-// Join a group (prompt 47, Decision 4): from an invitation link (its code) or from "Join a group" on the Bible tab, where a field
+// Join a group (prompt 47, Decision 4): from an invitation link (its code) or from "Join a group" on the Plans tab, where a field
 // takes the code. The preview first (the group's name, its plan and its member count, nothing more), then what joining shares,
 // the name the person will appear as (Decision 6), the group rules and "Join the group" (the AI permission first, Decision 10).
 // A person already in the group lands in it. The server says why a join cannot be done (a code no longer valid, a full group,

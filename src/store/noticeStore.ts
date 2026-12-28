@@ -18,7 +18,7 @@ interface NoticeState {
   setEntrySaved: (saved: EntrySaved | null) => void;
   clearEntrySaved: (origin: EntryOrigin) => void;
   // A reading plan's start the server refused for good (prompt 45): the sync engine dropped the journey from the phone, and the
-  // Bible tab says why until the person dismisses it. Cleared when the engine stops, so it never reaches another account.
+  // Plans tab says why until the person dismisses it. Cleared when the engine stops, so it never reaches another account.
   readingRefused: ReadingRefusal | null;
   setReadingRefused: (refusal: ReadingRefusal | null) => void;
 }

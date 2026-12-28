@@ -242,6 +242,8 @@ export const copy = {
     prayers: "Prayers",
     // The second tab (prompt 43): the Bible, chapter by chapter (in four public-domain translations since prompt 43b).
     bible: "Bible",
+    // The third (2026-12-28): the reading plans, on the Bible tab until then.
+    plans: "Plans",
     // Profile's title: since prompt 43 a screen opened from the profile picture, no longer a tab.
     profile: "Profile",
     // iOS only: with the new architecture React Native speaks no role for a tab, so the label says it.
@@ -820,9 +822,9 @@ export const copy = {
       // spoken label below.
       confirming: "We’re confirming this passage.",
       a11y: (reference: string, translationName: string, body: string) => `${reference}, ${translationName}. ${body}`,
-      // Under a verified passage (prompt 43): opens the Bible tab at its chapter, with the passage marked.
+      // Under a verified passage (prompt 43): opens the Bible at its chapter, with the passage marked.
       readChapter: "Read the whole chapter",
-      readChapterHint: "Opens the chapter in the Bible tab",
+      readChapterHint: "Opens the chapter in the Bible",
     },
     // Curly quotes. `quote` is for the user's own words: a verse goes through quoteVerse (utils/format),
     // which keeps the quote marks the verse already has. The stored closing prayer has no "Amen", so it
@@ -1230,6 +1232,9 @@ export const copy = {
     oldTestament: "Old Testament",
     newTestament: "New Testament",
     pickerTitle: "Choose a book",
+    continueAt: (chapter: string) => `Continue at ${chapter}`,
+    // The floating play button of a chapter (2026-12-28); what plays then is said by the reading plans' own words (reading.listen).
+    listen: "Listen to this chapter",
     // The books' search (2026-12-18): the 66 names filtered on the phone as the person types; nothing is sent.
     findBook: "Find a book",
     noBooks: (query: string) => `No book matches “${query}”.`,
@@ -1250,7 +1255,7 @@ export const copy = {
     // Prompt 51: the sheet's two other actions. "Write about this verse" opens New Entry with the reference as its name.
     readChapter: "Read the whole chapter",
     writeAbout: "Write about this verse",
-    // The verse of the day (prompt 51): the card under the Bible home's hero. The verse and its reference are the server's.
+    // The verse of the day (prompt 51): a card on Today (on the Bible tab until 2026-12-28). The verse and its reference are the server's.
     verseOfDay: {
       eyebrow: "Verse of the day",
       // The headline of the picture Share sends.
@@ -1306,10 +1311,11 @@ export const copy = {
       // The headline of the picture Share sends.
       pictureHeadline: "A verse for you",
       clipboard: (quoted: string, reference: string, translation: BibleTranslation) => `${quoted}\n${reference} (${translation})`,
-      // The Bible home's row and the screen it opens.
+      // The button at the top of the Bible tab and the screen it opens.
       title: "Highlights and saved verses",
       views: { saved: "Saved", highlights: "Highlights" },
-      empty: "Verses you highlight or save will be here.",
+      // Since 2026-12-28 the list is open before anything is marked, so its empty page says how to begin.
+      empty: "Tap a verse in the Bible to highlight or save it. It will be here.",
       emptySaved: "Verses you save will be here.",
       emptyHighlights: "Verses you highlight will be here.",
       offline: "Connect to the internet to read the verses that aren’t on this phone yet.",
@@ -1328,7 +1334,7 @@ export const copy = {
     },
     // The Bible's search and the whole Bible on the phone (prompt 53). The owner approved the words (2026-12-24). What is typed is never sent.
     search: {
-      // The home's pill and the screen's title.
+      // The Bible tab's button and the screen's title.
       title: "Search the Bible",
       placeholder: "A word, a verse or a book",
       hint: "Try “peace”, “John 3:16” or “Psalms”.",
@@ -1353,7 +1359,7 @@ export const copy = {
         count: (n: number) => `${n} ${n === 1 ? "verse" : "verses"}`,
       },
     },
-    // The count of the year (prompt 59): the Bible home's last row and its sheet. Never "in a row", "so far", "keep going", "missed" or
+    // The count of the year (prompt 59): a row under Completed and its sheet. Never "in a row", "so far", "keep going", "missed" or
     // "behind", never a goal, a share of the year or the date of the last day.
     year: {
       count: (n: number) => `${n} days with the Bible this year`,
@@ -1397,25 +1403,34 @@ export const copy = {
       move: (label: string, place: string) => `${label}, ${place}`,
     },
   },
-  // Reading plans (prompt 45, release 1.3): the Bible tab's home, the wizard, a plan, a day's readings, Today's card and the
+  // Reading plans (prompt 45, release 1.3): the Plans tab, the wizard, a plan, a day's readings, Today's card and the
   // reminder. Every passage's words come from the server; these are the screens' own. A plan's name is built from its
   // arrangement and its span ("Traditional order · 1 year", utils/planName.ts). An unfinished day waits in its plan's
   // readings: never "missed", "behind" or "catch up" (Decision 3), never a count of what is left, nothing red.
   reading: {
     home: {
+      // The plan opened last, on its card (2026-12-28): the plan by its name first, then today.
+      yourPlan: "Your plan",
+      today: (title: string) => `Today: ${title}`,
       todaysReading: "Today’s reading",
       readToday: "Read today’s Scripture",
-      yourPlans: "Your reading plans",
       // Prompt 54: the invitation's button, in place of "Start a reading plan".
       findPlan: "Find a plan",
-      // 2026-12-26: under the three plans read last, once more than three run.
-      showAll: (plans: number) => `Show all ${plans} plans`,
-      browse: "Browse the Bible",
-      continueAt: (chapter: string) => `Continue at ${chapter}`,
       inviteTitle: "Begin with a few minutes a day",
-      inviteBody: "Short plans on what you carry, or the whole Bible at your pace.",
+      inviteBody: "Read the whole Bible at your own pace, a little each day.",
       // Prompt 47: under the invitation's button and at the end of the plans, while reading groups are open.
       joinGroup: "Join a group",
+      // The Plans tab (2026-12-28, the lead), after Bible.com's: its chips, and what each shows beside the plans themselves.
+      chips: { mine: "My plans", find: "Find plans", completed: "Completed", friends: "Friends" },
+      yourPlans: "Your plans",
+      otherPlans: "Your other plans",
+      findTitle: "Read the whole Bible",
+      // Around New Year (utils/planCalendar.ts, `newYearOf`): the owner's yes, 2026-12-28.
+      newYearTitle: (year: number) => `A Bible plan for ${year}`,
+      newYearBody: "Read the whole Bible at a pace that fits your life.",
+      noneCompleted: "Nothing completed yet",
+      noneCompletedBody: "When you finish a plan, it stays here with its dates.",
+      a11y: { chip: (label: string, chosen: boolean) => `${label}${chosen ? ", chosen" : ""}` },
     },
     // The hero's and a day's states.
     state: {
@@ -1469,7 +1484,9 @@ export const copy = {
         chronological: "Follow the events of the Bible in the order they happened.",
         balanced: "The Old and New Testaments every day, with Psalms and Proverbs woven in.",
       },
-      alreadyFollowing: "You’re already following this plan.",
+      // An order whose plan runs at this pace is a way to that plan, never a gray card (2026-12-28).
+      following: "You’re following this plan.",
+      followingOpen: "Tap to open it.",
       startTitle: "When would you like to begin?",
       // Since 2026-12-28 (the lead) a plan begins at its first day, today or on a date the person picks.
       startToday: "Start today",
@@ -1524,8 +1541,8 @@ export const copy = {
       title: "Continue your Bible reading",
       open: "Open today’s reading",
     },
-    // A journey completed (prompt 49): the finish card on the Bible home, Today and the plan's screen, Earlier journeys and
-    // removing a finished journey. Every number is the data's, said with its label ("181 days read").
+    // A journey completed (prompt 49): the finish card on My plans, Today and the plan's screen, the way to the finished ones and
+    // removing one. Every number is the data's, said with its label ("181 days read").
     finish: {
       title: "What a beautiful journey.",
       body: "You’ve read the whole Bible.",
@@ -1537,20 +1554,18 @@ export const copy = {
       shortAgain: "Read it again",
       shortAgainHint: "Opens the plan",
       another: "Choose another plan",
-      anotherHint: "Opens Find a plan",
+      anotherHint: "Opens Find plans",
       glance: "Your journey at a glance",
       labels: { days: "days read", books: "books", chapters: "chapters" },
       tile: (number: string, label: string) => `${number} ${label}`,
       viewEarlier: "View earlier journeys",
       earlierHint: "Opens the plans you have finished",
-      earlier: "Earlier journeys",
       daysRead: (days: string) => `${days} days read`,
-      earlierEmpty: "Your finished journeys will show here.",
       close: "Close",
       closeHint: "Takes this card off Today",
       remove: "Remove this journey",
       removeTitle: (name: string) => `Remove ${name}?`,
-      removeBody: "It leaves your earlier journeys, with the readings you marked. You can read the plan again at any time.",
+      removeBody: "It leaves your completed plans, with the readings you marked. You can read the plan again at any time.",
       removeConfirm: "Remove",
       keep: "Keep it",
       // Prompt 47, Decision 21: a journey read with a group. The member stays in the group, and the next journey has begun.
@@ -1569,7 +1584,7 @@ export const copy = {
       // The reminder's switch when notifications are off for GraceHush: the whole line opens the phone's Settings.
       allowNotifications: "Allow notifications for GraceHush in Settings.",
     },
-    // Find a plan (prompt 54): the shelf on the Bible home, the Find screen and a short plan's page before it starts. The titles and
+    // Find a plan (prompt 54): the shelf under Find plans, the Find screen and a short plan's page before it starts. The titles and
     // the sentences are GraceHush's own words, for the lead's approval; a plan without them does not compile. A title never leaves
     // the app: no notification, lock screen, event or log says what a short plan is about. `cover` is what the plan's cover says
     // (2026-12-23, PlanCover): its title again, the word the plan leads to in large letters and the rest small above it; a book's
@@ -1606,7 +1621,7 @@ export const copy = {
         seeGroup: (group: string) => `See all, ${group}`,
         card: (title: string, line: string, saved: boolean) => `${title}, ${line}${saved ? ", saved" : ""}`,
         filter: (name: string, chosen: boolean) => `${name}${chosen ? ", chosen" : ""}`,
-        saveHint: "Keeps this plan on the Bible tab until you start it",
+        saveHint: "Keeps this plan for later, until you start it",
         unsaveHint: "Takes this plan off your saved plans",
         startHint: "Begins the plan today",
         day: (day: string, title: string, passages: string, read: boolean) =>
@@ -1996,10 +2011,9 @@ export const copy = {
       declinePost: (name: string) => `Decline the post by ${name}`,
     },
   },
-  // Friends (prompt 55): the Bible tab's second chip and its two screens. Approved by the owner; the readers see it on prompt 57's
+  // Friends (prompt 55): a chip of the Plans tab and its two screens. Approved by the owner; the readers see it on prompt 57's
   // page. The two notifications' words are made on the server (supabase/functions/_shared/push/words.ts).
   friends: {
-    chips: { forYou: "For you", friends: "Friends" },
     // The one card of someone who is not in Friends yet.
     start: {
       title: "Pray and read with friends",
@@ -2174,7 +2188,7 @@ export const copy = {
       errors: {
         offline: "Connect to the internet to share with your friends.",
         failed: "We couldn’t share this just now. Try again.",
-        nobody: "Add a friend first, in Friends on the Bible tab.",
+        nobody: "Add a friend first, in Friends on the Plans tab.",
         heart: "We couldn’t send your heart. Try again.",
       },
       a11y: {
@@ -2191,7 +2205,6 @@ export const copy = {
     },
     profile: "Groups and friends",
     a11y: {
-      chips: "Bible sections",
       waiting: (n: number) => `Friends, ${n} ${n === 1 ? "person is" : "people are"} waiting for your answer`,
       // A row read as one: "Anna, friends since December 2026".
       person: (name: string, line: string) => `${name}, ${line.charAt(0).toLowerCase()}${line.slice(1)}`,

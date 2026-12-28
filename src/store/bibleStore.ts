@@ -7,7 +7,8 @@ import { isChapterPlace, type ChapterPlace } from "@/utils/bible";
 
 import { safeStorage } from "./safeStorage";
 
-// The Bible tab's last chapter read (prompt 43): a book id and a number, so the tab opens there next time. No words, no
+// The person's place in the Bible (prompt 43): a book id and a number. The Bible tab shows this chapter, and turning to another, on the
+// tab or in a chapter opened over it, moves it (2026-12-28); a look at one passage does not. No words, no
 // reference and nothing else of what was read. What a person reads is theirs, so it goes at sign-out (signOutCleanup), as the
 // chapters kept in the database do. Since prompt 43b it also keeps the translations the server offers, from the last read-bible
 // answer (`["BSB"]` until an answer says more): the chapter screen shows its translation chip only when there is a choice. That
@@ -50,7 +51,7 @@ export const useBibleStore = create<BibleState>()(
       version: 1,
       storage: createJSONStorage(() => safeStorage),
       partialize: (state) => ({ last: state.last, offered: state.offered }),
-      // A saved place the Bible does not have (a damaged save) is no place: the tab opens on the books. A save from before 1.6
+      // A saved place the Bible does not have (a damaged save) is no place: the tab opens where it does the first time. A save from before 1.6
       // has no list of translations: the BSB alone until the server says more.
       merge: (persisted, current) => {
         const saved = isRecord(persisted) && isRecord(persisted.last) ? persisted.last : null;

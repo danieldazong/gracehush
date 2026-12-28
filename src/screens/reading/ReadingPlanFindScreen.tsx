@@ -21,9 +21,9 @@ const BOTTOM_AIR = 36;
 
 type Filter = "all" | "saved" | PlanGroup;
 
-// Find a plan (prompt 54, Decision 8; the covers lead since 2026-12-23, the owner's yes), pushed from the Bible home's "See all",
-// from the invitation, from a finish card's "Choose another plan" and, on one shelf's plans (`group`), from the foot of a plan's page:
-// every plan of the catalog. Under "All" the whole Bible comes
+// Find a plan (prompt 54, Decision 8; the covers lead since 2026-12-23, the owner's yes), pushed from the shelf's "See all"
+// under Find plans and, on one shelf's plans (`group`), from the foot of a plan's page: every plan of the catalog, while the short ones
+// are offered (constants/app.ts, SHORT_PLANS_OFFERED). Under "All" the whole Bible comes
 // first, a wide card that opens the wizard, then a shelf of covers for each group. A chip, or a shelf's "See all", shows that
 // group whole, two covers to a row; "Saved" is there while a plan is saved for later. A plan that runs says its day and opens its
 // own page. The titles are on the phone, so it works offline. Nothing counts people, rates or ranks.

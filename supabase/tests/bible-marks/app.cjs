@@ -18,7 +18,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const W = require("../journal-data/world.cjs");
-const { deferred, drawWith, inside, labelsOf, makeRig, only, openScreen, textOf, until, versesOf } = require("./screens.cjs");
+const { deferred, drawWith, inside, labelsOf, makeRig, only, openScreen, openToday, textOf, until, versesOf } = require("./screens.cjs");
 
 const REPO = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
 const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8").replace(/\r\n/g, "\n");
@@ -619,7 +619,7 @@ async function selectionChecks() {
     assert.deepEqual(selectedOn(await screen.still()), [16], "kept while scrolling");
     const none = (nodes, why) => assert.deepEqual([selectedOn(nodes), barOf(nodes)], [[], null], why);
     none(await screen.press("Clear selection"), "its close");
-    assert.equal(page().props.contentContainerStyle.paddingBottom, 34 + 36, "and the room at the end goes");
+    assert.equal(page().props.contentContainerStyle.paddingBottom, 34 + 36 + 76, "and the room at the end is the floating player's again");
     await screen.tap(16);
     none(await screen.tap(16), "its only verse, tapped again");
     await screen.tap(16);
@@ -1054,9 +1054,10 @@ async function listChecks() {
   await test("the list: it opens on Highlights when nothing is saved, says what will be here when nothing is, and a long passage opens whole", async (w) => {
     let screen = await openMarks(w);
     let nodes = screen.draw();
-    assert.ok(textOf(nodes).includes("Verses you highlight or save will be here."));
+    const begin = "Tap a verse in the Bible to highlight or save it. It will be here.";
+    assert.ok(textOf(nodes).includes(begin));
     chip(nodes, "Highlights").props.onPress();
-    assert.ok(textOf(await screen.still()).includes("Verses you highlight or save will be here."));
+    assert.ok(textOf(await screen.still()).includes(begin));
     screen.close();
     await marksOf(w).highlightVerses(place("PSA", 119, 1, 7), "gold");
     screen = await openMarks(w);
@@ -1186,11 +1187,15 @@ async function listChecks() {
     screen.close();
   });
 
-  await test("the Bible home: one row above “Browse the Bible”, there only while something is marked, opens the list; the verse of the day's card saves its whole passage and takes it off, and shares it as before", async (w) => {
+  await test("the bookmark at the top of the Bible tab opens the list, before anything is marked too; on Today the verse of the day's card saves its whole passage and takes it off, and shares it as before", async (w) => {
     const { BibleScreen } = w.use("@/screens/bible/BibleScreen");
-    const screen = openScreen(w, BibleScreen);
-    let nodes = await screen.shown((all) => labelsOf(all).includes("Save the verse of the day"), "the verse of the day");
-    assert.ok(!labelsOf(nodes).includes("Highlights and saved verses"), "nothing is marked");
+    const tab = openScreen(w, BibleScreen);
+    await tab.shown((all) => versesOf(all).length > 0, "the Bible");
+    await tab.press("Highlights and saved verses");
+    assert.deepEqual(w.rig.navigated, [["BibleMarks"]]);
+    tab.close();
+    const screen = await openToday(w);
+    let nodes;
     const { verseOfDayFor } = w.use("@/utils/verseOfDay");
     const day = verseOfDayFor("2027-01-03");
     assert.ok(day.last > day.first, "January 3 is a range");
@@ -1201,13 +1206,9 @@ async function listChecks() {
     assert.equal(inside(nodes, button).some((node) => node.type === "Icon" && node.props.name.ios === "bookmark.fill"), true);
     const at = (label) => nodes.findIndex((node) => node.props?.accessibilityLabel === label);
     assert.ok(at("Saved, the verse of the day") < at("Share the verse of the day"), "before Share");
-    const browse = nodes.findIndex((node) => node.type === "text" && node.text === "Browse the Bible");
-    assert.ok(at("Highlights and saved verses") > 0 && at("Highlights and saved verses") < browse, "above Browse the Bible");
-    nodes = await screen.press("Highlights and saved verses");
-    assert.deepEqual(w.rig.navigated, [["BibleMarks"]]);
     nodes = await screen.press("Saved, the verse of the day");
     assert.deepEqual(await onPhone(w), []);
-    assert.ok(!labelsOf(nodes).includes("Highlights and saved verses"), "and the row goes");
+    only(nodes, "Save the verse of the day");
     await screen.press("Share the verse of the day");
     const [{ headline, reference, scene }] = w.rig.picture.made;
     assert.deepEqual([headline, reference, scene], ["Verse of the day", `Lamentations 3:${day.first}-${day.last} · BSB`, 3]);

@@ -370,7 +370,6 @@ async function test(name, run, { real = [] } = {}) {
   for (const part of real) delete fakes[part];
   const host = (...names) => ({ __esModule: true, ...Object.fromEntries(names.map((item) => [item, item])) });
   const account = { user: { hasImage: false, imageUrl: "", firstName: "Ada", lastName: "Lark" } };
-  let stops = 0;
   // Where a link takes the person: the screens there are, and what was opened.
   const navigator = { names: ["MainTabs"], went: [] };
   const w = W.makeLiveWorld({
@@ -392,10 +391,10 @@ async function test(name, run, { real = [] } = {}) {
           navigate: (...args) => void navigator.went.push(args),
         },
       },
-      "@/services/verseAudio": { __esModule: true, clearVerseAudio: () => undefined, stopVerse: () => void (stops += 1) },
+      "@/services/verseAudio": { __esModule: true, clearVerseAudio: () => undefined, stopVerse: () => undefined },
     },
   });
-  Object.assign(w, { rig, account, navigator, verseStops: () => stops, events: [] });
+  Object.assign(w, { rig, account, navigator, events: [] });
   Object.assign(rig.native, {
     ...host("KeyboardAvoidingView", "RefreshControl"),
     // A dialog draws what it holds while it is open.
@@ -416,7 +415,7 @@ async function test(name, run, { real = [] } = {}) {
     await W.settle(10);
     assert.deepEqual(w.server.state.violations, [], "the app sent something the server or AGENTS.md refuses");
     assert.deepEqual(w.analyticsCalls, w.events, "the events");
-    assert.deepEqual(w.hapticsCalls.filter((call) => call !== "selection"), [], "nothing here buzzes but the chips");
+    assert.deepEqual(w.hapticsCalls, [], "nothing here buzzes");
     assert.equal(unhandled, null, "an error nobody handled");
     const kept = [...w.logs, ...[...w.env.storage].filter(([key]) => key !== "gracehush.profilePrefs").map((pair) => pair.join("=")), ...(await inTheDatabase(w))];
     for (const line of kept) {
@@ -517,17 +516,19 @@ async function comeBack(w, screen) {
   w.setFocused(true);
   return settled(screen);
 }
-async function openBible(w) {
-  const { BibleScreen } = w.use("@/screens/bible/BibleScreen");
-  const screen = openScreen(w, BibleScreen);
+async function openPlans(w) {
+  const { PlansScreen } = w.use("@/screens/plans/PlansScreen");
+  const screen = openScreen(w, PlansScreen);
   await settled(screen);
   return screen;
 }
-// The Bible tab on its "Friends" chip.
+// The words over the Plans tab, in their order.
+const chipsOf = (nodes) => labelsOf(nodes.filter((node) => node.at.includes("/ChoiceChip#")), "Pressable");
+// The Plans tab on its "Friends" chip.
 async function openFriends(w) {
-  const screen = await openBible(w);
-  const label = labelsOf(screen.draw(), "Pressable").find((item) => /^Friends(,|$)/.test(item));
-  assert.ok(label, "the chips are there");
+  const screen = await openPlans(w);
+  const label = chipsOf(screen.draw()).find((item) => /^Friends(,|$)/.test(item));
+  assert.ok(label, "the chip is there");
   await screen.press(label);
   await settled(screen);
   return screen;
@@ -640,7 +641,8 @@ module.exports = {
   seedGroup,
   settled,
   comeBack,
-  openBible,
+  openPlans,
+  chipsOf,
   openFriends,
   openSetup,
   openInvite,

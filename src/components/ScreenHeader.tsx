@@ -1,5 +1,4 @@
 import { useNavigation } from "@react-navigation/native";
-import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { UserAvatar } from "@/components/UserAvatar";
@@ -10,14 +9,12 @@ import type { MainTabScreenProps } from "@/navigation/types";
 
 type ScreenHeaderProps = {
   title: string;
-  // Drawn in place of the wordmark: the Bible tab's book and chapter, which open its picker (prompt 43).
-  leading?: ReactNode;
 };
 
 // The top safe-area inset is not applied here: each tab screen wraps the header in a top-edge
-// SafeAreaView, with the header above its ScrollView. The picture opens Profile on every tab: since prompt 43 a screen pushed
-// on the root stack, with a back button, no longer a tab.
-export function ScreenHeader({ title, leading }: ScreenHeaderProps) {
+// SafeAreaView, with the header above its ScrollView. The picture opens Profile on every tab but the
+// Bible, whose header is the chapter's own (2026-12-28): since prompt 43 a screen pushed on the root stack, with a back button.
+export function ScreenHeader({ title }: ScreenHeaderProps) {
   const navigation = useNavigation<MainTabScreenProps<"Journal">["navigation"]>();
   // The tag on the picture is drawn, so the button says the plan too (2026-11-19).
   const tier = usePlanTier();
@@ -26,7 +23,7 @@ export function ScreenHeader({ title, leading }: ScreenHeaderProps) {
     <View className="border-b border-petal bg-linen">
       <View className="screen__content h-16 flex-row items-center justify-between gap-3">
         {/* The lockup the Welcome step and Sign In also draw (2026-11-01); here it is the screen's header. */}
-        {leading ?? <Wordmark accessibilityRole="header" accessibilityLabel={copy.header.a11y(title)} />}
+        <Wordmark accessibilityRole="header" accessibilityLabel={copy.header.a11y(title)} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={

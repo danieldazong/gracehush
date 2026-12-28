@@ -72,7 +72,7 @@ function Books({ current, translation, onBook, onChapter }: BiblePickerProps) {
   const found = findBooks(query);
   const open = current === null ? null : bibleBook(current.bookId);
   const continueLabel =
-    current === null || open === null ? null : copy.reading.home.continueAt(words.place(open.name, current.chapter));
+    current === null || open === null ? null : words.continueAt(words.place(open.name, current.chapter));
   return (
     <>
       <View className="min-h-[46px] flex-row items-center gap-2 rounded-full border border-petal bg-card pl-4 pr-1">

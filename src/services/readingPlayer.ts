@@ -52,6 +52,7 @@ import {
   readingLengthMs,
   timeHeardMs,
 } from "@/utils/readingAudio";
+import { BIBLE_LISTEN, listenBook } from "@/utils/bibleListen";
 import { dayOfYear } from "@/utils/verseOfDay";
 
 // Listen to the day's readings (prompt 46): one expo-audio playlist that plays a plan's day as the checklist shows it, reading
@@ -68,6 +69,10 @@ import { dayOfYear } from "@/utils/verseOfDay";
 // person's own. Since prompt 43b a listen is read in the person's translation: the setting goes with every part request, and the
 // parts are named and their answers kept by the translation the server served (the BSB while its switch is off). The voice is
 // always Google's: the narrators' recordings are gone.
+//
+// Since 2026-12-28 it also reads the Bible itself, from the Bible tab (utils/bibleListen.ts): a "day" whose readings are the open chapter
+// and the ones after it, asked for by book and chapter. It ticks nothing and sends no event; a chapter heard to its end is a day with the
+// Bible, as any reading is.
 //
 // Since prompt 58 it also plays the guided prayer of the day (startPrayer), so a prayer and a day's readings can never sound together and
 // everything that quiets the readings quiets a prayer. Its moments are what a day's readings are: one after the other, each a single
@@ -316,7 +321,12 @@ async function askAgain(ask: ReadBibleAudioRequest, first: Awaited<ReturnType<ty
 
 // How the server is asked for a part. A silence has none: it is this phone's own.
 function askFor({ input, asked }: PartSource, { position, part }: QueuedPart): ReadBibleAudioRequest | null {
-  if (!isPrayer(input)) return { planId: input.planId, day: input.day, position, part, translation: asked };
+  if (!isPrayer(input)) {
+    // The Bible itself is asked for by a whole chapter's book and number; a plan's day by its place in the plan.
+    const book = input.planId === BIBLE_LISTEN ? listenBook(input.day) : null;
+    if (book !== null) return { chapter: { book, chapter: position }, part, translation: asked };
+    return { planId: input.planId, day: input.day, position, part, translation: asked };
+  }
   const moment = input.moments[position];
   if (moment.kind === "quiet") return null;
   return { guidedPrayer: input.prayer, version: input.version, part: moment.part, translation: asked };
@@ -654,7 +664,8 @@ function onStatus(status: AudioPlaylistStatus): void {
     if (!current.announced) {
       current.announced = true;
       if (isPrayer(current.input)) track("guided_prayer_started", {});
-      else track("reading_listen_started", { voice: "google" });
+      // No event says that anyone listens to the Bible itself, as none says what anyone reads there.
+      else if (current.input.planId !== BIBLE_LISTEN) track("reading_listen_started", { voice: "google" });
     }
   } else if (wantsPlaying && (status.isBuffering || !status.isLoaded)) {
     update.status = "playing";

@@ -149,18 +149,20 @@ export type AnalyticsProps<N extends AnalyticsEventName> = Extract<AnalyticsEven
 
 // The screens a $screen event may name (route names, never params). Reflection is not one: the same route shows the crisis
 // view, and the navigator cannot tell them apart. Support Resources, Onboarding and Sign In are not either, and neither is a
-// Scholar conversation (step 38: it can be a heavy one); the Scholar tab is. The Bible tab (prompt 43) is named and nothing more:
-// no event says which book, chapter or verse anyone reads. Profile keeps its name as a screen on the root stack.
+// Scholar conversation (step 38: it can be a heavy one); the Scholar tab is. The Bible tab (prompt 43) and the Plans tab (2026-12-28) are
+// named and nothing more: no event says which book, chapter or verse anyone reads, or which of the plans' chips shows. Profile keeps its
+// name as a screen on the root stack.
 // The reading plans (prompt 45) add the chapter screen, the wizard, a plan and a day: names alone, never which plan or day.
 // Prompt 54 adds Find a plan and a short plan's page before it starts: names alone, never which plan, group or saved plan.
-// Earlier journeys (prompt 49) is not one, like Your Entries. Reading groups (prompt 47) add a group, Create and Join, and
+// Your Entries is not one. Reading groups (prompt 47) add a group, Create and Join, and
 // prompt 48 a group's Sharing and notifications, and prompt 50 Find a group: names alone, never which group, search or filter.
-// Friends' two screens (prompt 55) are not: the Bible tab is, whichever of its chips shows.
+// Friends' two screens (prompt 55) are not.
 export const TRACKED_SCREENS = [
   "Journal",
   "Scholar",
   "Prayers",
   "Bible",
+  "Plans",
   "Profile",
   "NewEntry",
   "NowPlaying",
@@ -347,8 +349,8 @@ export function sanitizeEvent(input: SendableEvent): SendableEvent | null {
   return { ...input, properties, $set: undefined, $set_once: undefined };
 }
 
-// The four tabs: where a quiet stretch ends when the person does not go back to the screen it began on (prompt 54).
-const TABS = everyKey<keyof MainTabParamList>({ Journal: true, Bible: true, Scholar: true, Prayers: true });
+// The five tabs: where a quiet stretch ends when the person does not go back to the screen it began on (prompt 54).
+const TABS = everyKey<keyof MainTabParamList>({ Journal: true, Bible: true, Plans: true, Scholar: true, Prayers: true });
 
 export function isTab(routeName: string | undefined): boolean {
   return (TABS as readonly string[]).includes(routeName ?? "");

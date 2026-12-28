@@ -664,10 +664,12 @@ function realPlan(id) {
 }
 
 // ================================================================== the row and the sheet
-const openHome = async (w) => {
-  const home = openScreen(w, w.use("@/screens/bible/BibleScreen").BibleScreen);
-  await home.shown((nodes) => labelsOf(nodes, "Pressable").includes("Share the verse of the day"), "the home");
-  return home;
+// It stands on the Plans tab, under "Completed" (since 2026-12-28; at the foot of the Bible tab's home until then).
+const openCompleted = async (w) => {
+  w.use("@/store/readingStore").useReadingStore.getState().setPlansChip("completed");
+  const screen = openScreen(w, w.use("@/screens/plans/PlansScreen").PlansScreen);
+  await screen.shown((nodes) => textOf(nodes).includes("Nothing completed yet"), "the completed plans");
+  return screen;
 };
 const rowIn = (nodes) => {
   const found = nodes.filter((node) => node.type === "Pressable" && node.at.includes("/YearRow/") && !node.at.includes("/YearSheet"));
@@ -689,50 +691,50 @@ const sheetIn = (nodes) => {
   return sheet === undefined ? null : { lines: textOf(inside(nodes, sheet)), labels: labelsOf(inside(nodes, sheet)), close: sheet.props.onClose };
 };
 
-async function homeChecks() {
-  await test("the home: nothing on the sixth day; on the seventh one row, the last thing there, blush for a week with one kind line; then white, with the number alone", async (w) => {
+async function rowChecks() {
+  await test("the row: nothing on the sixth day; on the seventh one row, the first thing there, blush for a week with one kind line; then white, with the number alone", async (w) => {
     serverHas(w, ...dates("03", 1, 6));
-    const home = await openHome(w);
+    const screen = await openCompleted(w);
     await until(async () => (await onPhone(w)).length === 6, "the server's days");
-    assert.equal(rowIn(await home.still()), null);
+    assert.equal(rowIn(await screen.still()), null);
     await mark(w);
-    let nodes = await home.shown((drawn) => rowIn(drawn) !== null, "the row");
+    let nodes = await screen.shown((drawn) => rowIn(drawn) !== null, "the row");
     let row = rowIn(nodes);
     assert.deepEqual(row.lines, ["7 days with the Bible this year", "Each one was time with God."]);
     assert.equal(row.label, "7 days with the Bible this year. Each one was time with God.");
     assert.deepEqual([row.hint, row.blush, row.icon], ["Shows which days count", [true, true], "leaf"]);
     const scroll = nodes.find((node) => node.type === "ScrollView");
     const buttons = inside(nodes, scroll).filter((node) => node.type === "Pressable");
-    assert.equal(nodes.indexOf(buttons.at(-1)), row.at, "the last thing on the home");
-    assert.equal(textOf(nodes).filter((text) => text === "Browse the Bible").length, 1);
+    assert.equal(nodes.indexOf(buttons[0]), row.at, "the first thing there");
+    assert.ok(row.at < nodes.findIndex((node) => node.text === "Nothing completed yet"), "over the finished plans");
     // Six days later it still says so, with that day's number; on the next it is white.
     setClock("2027-03-20T12:00:00Z");
     await mark(w);
-    nodes = await home.shown((drawn) => rowIn(drawn)?.lines[0].startsWith("8 "), "the eighth");
+    nodes = await screen.shown((drawn) => rowIn(drawn)?.lines[0].startsWith("8 "), "the eighth");
     assert.deepEqual(rowIn(nodes).lines, ["8 days with the Bible this year", "Each one was time with God."]);
     setClock("2027-03-21T12:00:00Z");
     appIs(w, "active");
-    nodes = await home.shown((drawn) => rowIn(drawn)?.lines.length === 1, "a week later");
+    nodes = await screen.shown((drawn) => rowIn(drawn)?.lines.length === 1, "a week later");
     row = rowIn(nodes);
     assert.deepEqual([row.lines, row.label, row.blush], [["8 days with the Bible this year"], "8 days with the Bible this year", [false, false]]);
-    home.close();
+    screen.close();
   });
 
   await test("the sheet: what counts, that it only goes up and that nobody sees it, then the milestones with their dates, the newest first, and none still to come; it closes", async (w) => {
     serverHas(w, "2026-12-30", ...dates("01", 1, 20), ...dates("02", 1, 20), TODAY);
-    const home = await openHome(w);
-    await home.shown((nodes) => rowIn(nodes) !== null, "the row");
-    assert.equal(sheetIn(home.draw()), null);
-    let nodes = await home.press("41 days with the Bible this year");
+    const screen = await openCompleted(w);
+    await screen.shown((nodes) => rowIn(nodes) !== null, "the row");
+    assert.equal(sheetIn(screen.draw()), null);
+    let nodes = await screen.press("41 days with the Bible this year");
     const { sheet } = words(w);
     assert.deepEqual(sheetIn(nodes).lines, ["Your days with the Bible", "41 days this year", sheet.what, sheet.up, sheet.private, "30 days", "February 10", "7 days", "January 7"]);
     assert.deepEqual(sheetIn(nodes).labels, ["30 days, February 10", "7 days, January 7"]);
     assert.ok(nodes.some((node) => node.props?.accessibilityRole === "header" && node.props.children === sheet.title));
     sheetIn(nodes).close();
-    nodes = await home.still();
+    nodes = await screen.still();
     assert.equal(sheetIn(nodes), null);
     assert.deepEqual(w.rig.navigated, [], "nothing else opens");
-    home.close();
+    screen.close();
   });
 
   await test("January: a testament read on New Year's Eve stands alone, blush, before there is a number, and the sheet has it with its year and no number", async (w) => {
@@ -748,14 +750,14 @@ async function homeChecks() {
       w.server.state.readingProgress.push({ journey_id: id, user_id: "user_a", ...place, read_at: time.replace("Z", "+00:00") });
     }
     serverHas(w, "2027-12-31", "2028-01-01", "2028-01-02");
-    const home = await openHome(w);
-    const nodes = await home.shown((drawn) => rowIn(drawn) !== null, "the row");
+    const screen = await openCompleted(w);
+    const nodes = await screen.shown((drawn) => rowIn(drawn) !== null, "the row");
     const row = rowIn(nodes);
     assert.deepEqual([row.lines, row.label, row.blush], [["You’ve read the whole New Testament."], "You’ve read the whole New Testament.", [true, true]]);
-    const opened = sheetIn(await home.press(row.label));
+    const opened = sheetIn(await screen.press(row.label));
     const { sheet } = words(w);
     assert.deepEqual(opened.lines, [sheet.title, sheet.what, sheet.up, sheet.private, "The whole New Testament", "December 31, 2027"]);
-    home.close();
+    screen.close();
   }, { now: "2028-01-03T12:00:00Z" });
 
   await test("for seven days after a heavy moment the number stands alone and white, and the sheet is as always; nothing about it is sent", async (w) => {
@@ -763,52 +765,52 @@ async function homeChecks() {
     const { toJournalEntry } = w.use("@/data/mappers");
     const heavyOn = (iso) => w.use("@/db/cache").upsertEntry({ ...toJournalEntry(W.serverRow(1, { is_crisis: true })), createdAt: iso });
     await heavyOn("2027-03-07T12:00:01.000Z");
-    const home = await openHome(w);
-    let nodes = await home.shown((drawn) => rowIn(drawn) !== null, "the row");
+    const screen = await openCompleted(w);
+    let nodes = await screen.shown((drawn) => rowIn(drawn) !== null, "the row");
     assert.deepEqual([rowIn(nodes).lines, rowIn(nodes).blush], [["7 days with the Bible this year"], [false, false]]);
-    assert.ok(sheetIn(await home.press("7 days with the Bible this year")).lines.includes("March 14"));
+    assert.ok(sheetIn(await screen.press("7 days with the Bible this year")).lines.includes("March 14"));
     W.clock.now += 2_000;
     appIs(w, "active");
-    nodes = await home.shown((drawn) => rowIn(drawn)?.lines.length === 2, "seven days later the week's line is there");
+    nodes = await screen.shown((drawn) => rowIn(drawn)?.lines.length === 2, "seven days later the week's line is there");
     assert.deepEqual(rowIn(nodes).blush, [true, true]);
     const entries = w.server.state.requests.filter((r) => r.path === "/rest/v1/journal_entries");
     assert.deepEqual(entries, [], "it is read from this phone alone");
-    home.close();
+    screen.close();
   });
 
   await test("any other reflection of the week changes nothing: the row says its line", async (w) => {
     serverHas(w, ...dates("03", 1, 6), TODAY);
     await w.use("@/db/cache").upsertEntry({ ...w.use("@/data/mappers").toJournalEntry(W.serverRow(1)), createdAt: "2027-03-13T12:00:00.000Z" });
-    const home = await openHome(w);
-    const nodes = await home.shown((drawn) => rowIn(drawn) !== null, "the row");
+    const screen = await openCompleted(w);
+    const nodes = await screen.shown((drawn) => rowIn(drawn) !== null, "the row");
     assert.deepEqual([rowIn(nodes).lines.length, rowIn(nodes).blush], [2, [true, true]]);
-    home.close();
+    screen.close();
   });
 
-  await test("the home asks when it takes focus and when the app returns, at most once a minute; a mark made elsewhere shows at once", async (w) => {
+  await test("the row asks when the screen takes focus and when the app returns, at most once a minute; a mark made elsewhere shows at once", async (w) => {
     serverHas(w, ...dates("03", 1, 6));
-    const home = await openHome(w);
+    const screen = await openCompleted(w);
     await until(async () => (await onPhone(w)).length === 6, "the server's days");
     assert.equal(asked(w), 1);
     w.setFocused(false);
-    await home.still();
+    await screen.still();
     w.setFocused(true);
-    await home.still();
+    await screen.still();
     appIs(w, "active");
-    await home.still();
+    await screen.still();
     assert.equal(asked(w), 1);
     W.clock.now += 61_000;
     serverHas(w, "2027-03-09");
     appIs(w, "active");
-    await home.shown((drawn) => rowIn(drawn)?.lines[0].startsWith("7 "), "a day of another phone");
+    await screen.shown((drawn) => rowIn(drawn)?.lines[0].startsWith("7 "), "a day of another phone");
     assert.equal(asked(w), 2);
     await mark(w);
-    await home.shown((drawn) => rowIn(drawn)?.lines[0].startsWith("8 "), "the mark");
+    await screen.shown((drawn) => rowIn(drawn)?.lines[0].startsWith("8 "), "the mark");
     assert.equal(asked(w), 2);
-    home.close();
+    screen.close();
   });
 
-  await test("the Friends chip and the rest of the app show nothing of it: the row is on the Bible home alone", () => {
+  await test("the Friends chip and the rest of the app show nothing of it: the row is under Completed alone", () => {
     const users = [];
     const walk = (dir) => {
       for (const file of fs.readdirSync(path.join(REPO, dir), { withFileTypes: true })) {
@@ -817,7 +819,7 @@ async function homeChecks() {
       }
     };
     walk("src");
-    assert.deepEqual(users.sort(), ["src/components/bible/YearRow.tsx", "src/components/bible/YearSheet.tsx", "src/hooks/useBibleYear.ts", "src/screens/bible/BibleScreen.tsx", "src/utils/bibleYear.ts"]);
+    assert.deepEqual(users.sort(), ["src/components/bible/YearRow.tsx", "src/components/bible/YearSheet.tsx", "src/hooks/useBibleYear.ts", "src/screens/plans/PlansScreen.tsx", "src/utils/bibleYear.ts"]);
   });
 }
 
@@ -868,7 +870,7 @@ async function fileChecks() {
 (async () => {
   await dataChecks();
   await minuteChecks();
-  await homeChecks();
+  await rowChecks();
   await fileChecks();
   finished = true;
   console.log(`bible days app: ${passed} of ${passed + failures.length} checks passed`);

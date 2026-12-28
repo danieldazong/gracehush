@@ -362,7 +362,7 @@ function readBibleAudioAnswer(state, body) {
   return json(200, {
     part: body.part,
     parts: READING_PARTS,
-    url: `https://project.example/storage/v1/object/sign/bible-audio/google/${translation}-p${body.position}-${body.part}.wav?token=t`,
+    url: `https://project.example/storage/v1/object/sign/bible-audio/google/${translation}-${body.chapter ? `${body.chapter.book}${body.chapter.chapter}` : `p${body.position}`}-${body.part}.wav?token=t`,
     durationMs: READING_PART_MS,
     readingMs: READING_PART_MS * READING_PARTS,
     voice: "google",
@@ -1684,7 +1684,9 @@ function makeServer() {
         const keys = body !== null && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
         const placeKeys = Object.keys(body?.verseOfDay ?? body?.guidedPrayer ?? {}).sort().join(",");
         const asksPlace = ["translation,verseOfDay", "guidedPrayer", "guidedPrayer,part,translation,version"].includes(keys) && placeKeys === "book,chapter,first,last";
-        if (keys !== "day,part,planId,position,translation" && !asksPlace) state.violations.push(`read-bible-audio was sent "${keys}" "${placeKeys}"`);
+        // 2026-12-28: or a whole chapter by its book and number, for the Bible tab's Listen: never a range.
+        const asksChapter = keys === "chapter,part,translation" && Object.keys(body.chapter ?? {}).sort().join(",") === "book,chapter";
+        if (keys !== "day,part,planId,position,translation" && !asksPlace && !asksChapter) state.violations.push(`read-bible-audio was sent "${keys}" "${placeKeys}"`);
         if (keys !== "guidedPrayer" && !BIBLE_TRANSLATIONS.includes(body?.translation)) state.violations.push("read-bible-audio was sent an unknown translation");
         return readBibleAudioAnswer(state, body);
       }
@@ -1899,13 +1901,20 @@ function makeLiveWorld({
   // stand-in counts what recorder.ts, talkAudio.ts and account.ts ask of it, and keeps each day a card asks it to start
   // (useReadingPlans' listenToDay; supabase/tests/reading-plans/listen.cjs runs the
   // real player with readingPlayer: "real" and fakes of its own).
-  const readingAudio = { pauses: 0, stops: 0, clears: 0, starts: [], handovers: [] };
+  const readingAudio = { pauses: 0, stops: 0, clears: 0, starts: [], handovers: [], pressed: [] };
   if (readingPlayer === "fake") {
     fakes["@/services/readingPlayer"] = {
       __esModule: true,
       startReadings: async (input) => void readingAudio.starts.push(input),
       pauseReadings: () => void (readingAudio.pauses += 1),
       stopReadings: () => void (readingAudio.stops += 1),
+      // The controls a drawn player presses, by name.
+      ...Object.fromEntries(
+        ["toggleReadings", "retryReadings", "nextReading", "previousReading", "seekReadingTo", "setReadingRate"].map((name) => [
+          name,
+          (...args) => void readingAudio.pressed.push([name, ...args]),
+        ]),
+      ),
       hearAsJourney: (planId, journeyId) => void readingAudio.handovers.push([planId, journeyId]),
       clearReadingAudio: async () => void (readingAudio.clears += 1),
     };

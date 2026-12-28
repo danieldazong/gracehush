@@ -2,15 +2,16 @@ import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import type { CompositeScreenProps, NavigatorScreenParams } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 
-import type { PlanGroup } from "@/constants/readingPlans";
+import type { PlanGroup, PlanSpan } from "@/constants/readingPlans";
 import type { EntryOrigin, ReflectionTab } from "@/types";
 
-// The four tabs, in the bar's order (the owner's, 2026-12-17): Today, Bible, Scholar, Prayers. Profile is on the root stack, opened
-// from the profile picture. Since prompt 45 the Bible tab is the reading plans' home and takes no params: a chapter opens on
-// BibleChapter, a screen of the root stack.
+// The five tabs, in the bar's order: Today, Bible, Plans, Scholar, Prayers. Since 2026-12-28 (the lead: one place for each thing) the
+// Bible tab is the Bible itself, open where the person stopped, and the reading plans have a tab of their own, whose chip is the
+// reading store's (`plansChip`). Profile is on the root stack, opened from the profile picture.
 export type MainTabParamList = {
   Journal: undefined;
   Bible: undefined;
+  Plans: undefined;
   Scholar: undefined;
   Prayers: undefined;
 };
@@ -21,17 +22,17 @@ export type RootStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList>;
   // Profile and settings (prompt 43): pushed from the profile picture on every tab, with a back button.
   Profile: undefined;
-  // The Berean Standard Bible, chapter by chapter (prompt 43; a pushed screen since prompt 45): a chapter (a book's USFM id and a
-  // number, from the picker) or the stored reference of a reflection, or the verse of the day's (`reference`, "Read the whole
-  // chapter"), whose passage is marked; a book alone (the search's, prompt 53) opens at its chapter numbers; with no params it opens
-  // the chapter read last.
-  BibleChapter: { bookId?: string; chapter?: number; reference?: string } | undefined;
+  // A chapter of the Bible over whatever is in front, with a way back (the Bible tab is the same view, ChapterView): a chapter (a book's
+  // USFM id and a number, from the picker) or the stored reference of a reflection, or the verse of the day's (`reference`, "Read the
+  // whole chapter"), whose passage is marked; a book alone (the search's, prompt 53) opens at its chapter numbers.
+  BibleChapter: { bookId?: string; chapter?: number; reference?: string };
   // The guided prayer of a day (prompt 58), from the row under the verse of the day: the phone's own date when the row was tapped, so a
   // prayer that runs over midnight stays itself.
   GuidedPrayer: { date: string };
   // The reading plans (prompt 45): the wizard that starts one, a plan the person follows, and one day of it. `planId` (prompt
-  // 49, "Begin the next journey") opens the wizard on its last step with that plan chosen, when it is known and does not run.
-  ReadingPlanStart: { planId?: string } | undefined;
+  // 49, "Begin the next journey") opens the wizard on its last step with that plan chosen, when it is known and does not run; `span`
+  // (2026-12-28, a pace pressed under Find plans) opens it after the pace.
+  ReadingPlanStart: { planId?: string; span?: PlanSpan } | undefined;
   ReadingPlan: { journeyId: string };
   // A day opens before its plan starts too (2026-12-26): then the plan names it, and once the plan is started from there `journeyId`
   // joins it, so the page turns into the journey's day where it is.
@@ -42,7 +43,7 @@ export type RootStackParamList = {
   ReadingPlanPreview: { planId: string };
   // Reading groups (prompt 47). Create: on a plan being started in the wizard ("Read together": its plan and start), or on a plan
   // the person already follows ("Read this plan with others": its journey). Join: from an invitation link (its code) or from
-  // "Join a group" on the Bible tab (no code: a field takes it). The group's own space, by its id. Prompt 48: a tapped group
+  // "Join a group" on the Plans tab (no code: a field takes it). The group's own space, by its id. Prompt 48: a tapped group
   // notification opens it on a section (a reply's on its day's Discussion, encouragement's on Today), and one group is one screen
   // (getId), so a tap reaches a group already open; its Sharing and notifications is pushed from the group's menu.
   // Prompt 50 (groups anyone can find): Find a group, pushed from Join's "Find a group", opens a discoverable group's page on
@@ -53,8 +54,8 @@ export type RootStackParamList = {
   ReadingGroup: { groupId: string; section?: "today" | "discussion" | "members"; day?: number };
   GroupSharing: { groupId: string };
   // Friends (prompt 55): the name friends will see, from the Friends view's "Get started"; and adding someone, from an invitation link
-  // (its code, one screen a code: getId) or from "Have a code?" (no code: a field takes it). The Friends view itself is the Bible
-  // tab's second chip, not a route.
+  // (its code, one screen a code: getId) or from "Have a code?" (no code: a field takes it). The Friends view itself is a chip of the
+  // Plans tab, not a route.
   FriendSetup: undefined;
   FriendInvite: { code?: string } | undefined;
   // "Ask friends to pray" (prompt 56), from the Friends view once the person has a friend.
@@ -99,11 +100,9 @@ export type RootStackParamList = {
   // Every entry, newest first, grouped by day, with the filter and a search kept on this phone (2026-12-18): Today shows only
   // the newest three and opens this from "See all".
   Entries: undefined;
-  // Earlier journeys (prompt 49): every finished reading plan, the latest finish first, each opening its plan's screen.
-  ReadingHistory: undefined;
-  // The Bible's search (prompt 53), behind the pill at the top of the Bible home. No params: what is typed never becomes one.
+  // The Bible's search (prompt 53) and "Highlights and saved verses" (prompt 52), behind the two buttons at the top of the Bible tab. No
+  // params: what is typed never becomes one.
   BibleSearch: undefined;
-  // "Highlights and saved verses" (prompt 52), behind the Bible home's row.
   BibleMarks: undefined;
   // Scholar's live talk (step 39): a full-screen page over the conversation it belongs to. `entryId` only when that
   // conversation was opened from a reflection.

@@ -47,7 +47,6 @@ export function GroupListingChoices({ value, onChange, withQuestion, editable }:
           title={words.private}
           body={words.privateLine}
           chosen={!discoverable}
-          disabledLine={null}
           onPress={() => change({ visibility: "private" })}
         />
         <ChoiceCard
@@ -55,7 +54,6 @@ export function GroupListingChoices({ value, onChange, withQuestion, editable }:
           title={words.discoverable}
           body={words.discoverableLine}
           chosen={discoverable}
-          disabledLine={null}
           onPress={() => change({ visibility: "discoverable" })}
         />
       </View>
@@ -70,7 +68,6 @@ export function GroupListingChoices({ value, onChange, withQuestion, editable }:
               title={words.request}
               body={words.requestLine}
               chosen={value.joinRule === "request"}
-              disabledLine={null}
               onPress={() => change({ joinRule: "request" })}
             />
             <ChoiceCard
@@ -78,7 +75,6 @@ export function GroupListingChoices({ value, onChange, withQuestion, editable }:
               title={words.anyone}
               body={words.anyoneLine}
               chosen={value.joinRule === "anyone"}
-              disabledLine={null}
               onPress={() => change({ joinRule: "anyone" })}
             />
           </View>

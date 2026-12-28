@@ -243,7 +243,7 @@ async function until(check, what, rounds = 200) {
   throw new Error(`never happened: ${what}`);
 }
 
-// The Bible home's part of the verse of the day: what BibleScreen calls, in one component.
+// The verse of the day's own hooks in one component, as useDayVerse puts them together for Today (tabs/app.cjs draws that screen).
 async function leaveHome(w) {
   w.setFocused(false);
   await W.settle();
@@ -700,7 +700,7 @@ async function actionChecks() {
     chooseTranslation(w, "KJV");
     const home = await openReady(w);
     const quoted = `“${wordsOf("KJV", "JHN", 3, 16)}”`;
-    // What BibleScreen hands over: the verse as it is, its own headline and its date's scene.
+    // What useDayVerse hands over: the verse as it is, its own headline and its date's scene.
     const share = () => {
       const { text, reference, translation, date } = home.now.verse;
       const scene = w.use("@/utils/verseOfDay").dayOfYear(date) % 20;
@@ -783,25 +783,28 @@ async function actionChecks() {
 
 // ================================================================== the shipped files
 async function sourceChecks() {
-  await test("source: the card sits under the hero in every state it has, before the plans, and nowhere but the Bible home; the sheet is the card's More alone; nothing holds a color, a call or a log of its own", async (w) => {
-    const home = read("src/screens/bible/BibleScreen.tsx");
-    has(home, "            {hero}\n            <VerseOfDayCard\n", "right under the hero, whatever the hero shows");
-    assert.ok(home.indexOf("<VerseOfDayCard") < home.indexOf("{words.home.yourPlans}"), "before the plans");
-    has(home, "sheet.openPassage(verse.place)", "More");
-    has(home, "scene = dayOfYear(date) % playerScenes.length", "its date's scene");
-    has(home, "headline: copy.bible.verseOfDay.pictureHeadline", "its own headline");
-    has(home, 'tone="note"', "a toast that does not say done");
+  await test("source: the card stands on Today alone (2026-12-28), in every state it has, under the way in and before the plan's card; the sheet is the card's More alone; nothing holds a color, a call or a log of its own", async (w) => {
+    const today = read("src/screens/journal/JournalFeedScreen.tsx");
+    has(today, "\n      <VerseOfDayCard {...day.card} />\n", "drawn whatever Today shows");
+    const order = ["{wordStack}", "{wayIn}", "<VerseOfDayCard", "<GuidedPrayerRow", "<ReadingCard />", "<ListenAgainCard"].map((part) => today.indexOf(`      ${part}`));
+    assert.ok(order.every((at, index) => at > 0 && (index === 0 || at > order[index - 1])), `the order of Today: ${order}`);
+    const day = read("src/hooks/useDayVerse.ts");
+    has(day, "sheet.openPassage(verse.place)", "More");
+    has(day, "scene = dayOfYear(date) % playerScenes.length", "its date's scene");
+    has(day, "headline: copy.bible.verseOfDay.pictureHeadline", "its own headline");
+    has(today, '<Toast message={day.notice.message} visible={day.notice.visible} tone="note" />', "a toast that does not say done");
     const drawnIn = (element, dir = "src") =>
       fs.readdirSync(path.join(REPO, dir), { withFileTypes: true }).flatMap((entry) =>
         entry.isDirectory()
           ? drawnIn(element, `${dir}/${entry.name}`)
           : /\.tsx$/.test(entry.name) && read(`${dir}/${entry.name}`).includes(element) ? [entry.name] : [],
       );
-    assert.deepEqual(drawnIn("<VerseOfDayCard"), ["BibleScreen.tsx"]);
-    assert.deepEqual(drawnIn("<VerseSheet"), ["BibleScreen.tsx"], "a tapped verse opens no sheet since prompt 52");
+    assert.deepEqual(drawnIn("<VerseOfDayCard"), ["JournalFeedScreen.tsx"]);
+    assert.deepEqual(drawnIn("<VerseSheet"), ["JournalFeedScreen.tsx"], "a tapped verse opens no sheet since prompt 52");
     for (const file of [
       "src/components/bible/VerseOfDayCard.tsx",
       "src/components/bible/VerseSheet.tsx",
+      "src/hooks/useDayVerse.ts",
       "src/hooks/useVerseOfDay.ts",
       "src/hooks/useVerseListen.ts",
       "src/hooks/useVerseShare.ts",

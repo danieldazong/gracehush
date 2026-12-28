@@ -19,8 +19,8 @@ function useKnownPrayer(place: VersePlace | null): GuidedPrayerResponse | null {
   return useSyncExternalStore(subscribeGuidedPrayer, () => (place === null ? null : knownPrayer(place)));
 }
 
-// Whether the verse on the Bible home's card has a guided prayer (prompt 58): it does once one is known for its passage. It is looked for
-// when the verse is ready, when the home takes focus, when the app returns to the front and when the connection returns; what this session
+// Whether the verse on Today's card has a guided prayer (prompt 58): it does once one is known for its passage. It is looked for
+// when the verse is ready, when the tab takes focus, when the app returns to the front and when the connection returns; what this session
 // knows already is not asked again (services/guidedPrayer.ts).
 export function useHasPrayer(verse: VerseOfDay | null): boolean {
   const place = verse?.place ?? null;

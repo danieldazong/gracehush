@@ -1,6 +1,6 @@
 // The prompt 58 checks: the guided prayer of the day on the phone, but for its sound (reading-plans/listen.cjs plays it, on the fake
 // playlist). They run the app's real TypeScript in Node on the journal-data world: the real gateway against a fake read-bible-audio, the
-// service that keeps the words, the Bible home's row and the prayer's screen, drawn into a plain tree by bible-marks/screens.cjs. The
+// service that keeps the words, Today's row and the prayer's screen, drawn into a plain tree by bible-marks/screens.cjs. The
 // reading player is a stand-in that writes what a check says into the real store. The prayers here are made up. Every check ends by
 // asserting that nothing refused was sent, that nothing here was an event or a haptic, and that the development log says nothing of it.
 //
@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const W = require("../journal-data/world.cjs");
 const P = require("../playback/world.cjs");
-const { drawWith, labelsOf, makeRig, only, openScreen, textOf, until } = require("../bible-marks/screens.cjs");
+const { drawWith, labelsOf, makeRig, only, openScreen, openToday, textOf, until } = require("../bible-marks/screens.cjs");
 
 const REPO = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
 const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8").replace(/\r\n/g, "\n");
@@ -182,12 +182,6 @@ const comeAndGo = async (w) => {
 
 const rowLabel = (w) => `${words(w).row}. ${words(w).minutes}`;
 const hasRow = (w, nodes) => labelsOf(nodes, "Pressable").includes(rowLabel(w));
-// The Bible home, drawn once its verse of the day is there.
-async function openHome(w) {
-  const home = openScreen(w, w.use("@/screens/bible/BibleScreen").BibleScreen);
-  await home.shown((nodes) => labelsOf(nodes, "Pressable").includes("Share the verse of the day"), "the verse of the day");
-  return home;
-}
 // The prayer's screen, as the row opens it.
 const openPrayer = (w, date = DATE) => openScreen(w, w.use("@/screens/bible/GuidedPrayerScreen").GuidedPrayerScreen, { route: { params: { date } } });
 async function openStarted(w) {
@@ -208,10 +202,10 @@ const inInk = (nodes) => nodes.filter((node) => node.type === "Text" && /text-in
 
 // ================================================================== the row and what the phone knows
 async function rowChecks() {
-  await test("row: on a day with a prayer the home asks once, by the passage alone, and shows it right under the verse's card; opened again, back in the front or looked at anew it asks nothing more", async (w) => {
+  await test("row: on a day with a prayer Today asks once, by the passage alone, and shows it right under the verse's card; opened again, back in the front or looked at anew it asks nothing more", async (w) => {
     putPrayer(w);
-    const home = await openHome(w);
-    const nodes = await home.shown((drawn) => hasRow(w, drawn), "the row");
+    const today = await openToday(w);
+    const nodes = await today.shown((drawn) => hasRow(w, drawn), "the row");
     assert.deepEqual(questions(w), [{ guidedPrayer: placeOn(w, DATE) }], "one question, with no version, no part and no date");
     const buttons = labelsOf(nodes, "Pressable");
     assert.equal(buttons[buttons.indexOf("More for this verse") + 1], rowLabel(w), "right after the verse of the day's own buttons");
@@ -222,12 +216,12 @@ async function rowChecks() {
     await toFront(w);
     setOnline(w, false);
     setOnline(w, true);
-    await home.still();
-    const second = await openHome(w);
-    await second.shown((drawn) => hasRow(w, drawn), "the row of another home");
+    await today.still();
+    const second = await openToday(w);
+    await second.shown((drawn) => hasRow(w, drawn), "the row of another Today");
     assert.equal(questions(w).length, 1);
     assert.deepEqual(onPhone(w), [`${keyOf(placeOn(w, DATE))}.json`], "and the words are kept on the phone");
-    await home.press(rowLabel(w));
+    await today.press(rowLabel(w));
     assert.deepEqual(w.rig.navigated.at(-1), ["GuidedPrayer", { date: DATE }]);
   });
 
@@ -238,12 +232,12 @@ async function rowChecks() {
   ]) {
     await test(`row: ${what}: nothing is shown, it is asked once a session however often the tab opens, and nothing is kept on the phone, so one uploaded today shows at the next start`, async (w) => {
       change(w);
-      const home = await openHome(w);
+      const today = await openToday(w);
       const asked = () => w.server.state.requests.filter((request) => request.body?.guidedPrayer !== undefined).length;
       await until(() => asked() === 1, "the question");
       await comeAndGo(w);
       await toFront(w);
-      assert.equal(hasRow(w, await home.still()), false);
+      assert.equal(hasRow(w, await today.still()), false);
       assert.equal(asked(), 1);
       assert.deepEqual(onPhone(w), []);
     });
@@ -254,9 +248,9 @@ async function rowChecks() {
     let failing = true;
     const asked = () => w.server.state.requests.filter((request) => request.body?.guidedPrayer !== undefined).length;
     w.server.state.forceResponse = ({ body }) => (failing && body?.guidedPrayer !== undefined ? W.fnError(500, "INTERNAL") : undefined);
-    const home = await openHome(w);
+    const today = await openToday(w);
     await until(() => asked() === 1, "the first question");
-    assert.equal(hasRow(w, await home.still()), false);
+    assert.equal(hasRow(w, await today.still()), false);
     await comeAndGo(w);
     assert.equal(asked(), 2, "the tab opened again");
     await toFront(w);
@@ -267,7 +261,7 @@ async function rowChecks() {
     assert.equal(asked(), 3, "offline nothing is asked");
     failing = false;
     setOnline(w, true);
-    await home.shown((nodes) => hasRow(w, nodes), "the row, once the connection is back");
+    await today.shown((nodes) => hasRow(w, nodes), "the row, once the connection is back");
     assert.equal(asked(), 4);
   });
 
@@ -297,8 +291,8 @@ async function rowChecks() {
     setOnline(w, true);
     await w.use("@/data/bibleRepository").readChapter(book, chapter, "BSB");
     setOnline(w, false);
-    const home = await openHome(w);
-    await home.shown((nodes) => hasRow(w, nodes), "the row, offline");
+    const today = await openToday(w);
+    await today.shown((nodes) => hasRow(w, nodes), "the row, offline");
     setOnline(w, true);
     await comeAndGo(w);
     assert.deepEqual(questions(w), [], "the day's words are known: the first part of a listen says whether they changed");
@@ -316,27 +310,27 @@ async function rowChecks() {
   await test("row: the next day's verse asks for its own prayer, and the day before's words and parts go; the silences stay, and so does all of a prayer that is still playing", async (w) => {
     putPrayer(w);
     putPrayer(w, NEXT, NEW);
-    const [today, next] = [DATE, NEXT].map((date) => keyOf(placeOn(w, date)));
-    const home = await openHome(w);
-    await home.shown((nodes) => hasRow(w, nodes), "the row");
+    const [dayKey, nextKey] = [DATE, NEXT].map((date) => keyOf(placeOn(w, date)));
+    const today = await openToday(w);
+    await today.shown((nodes) => hasRow(w, nodes), "the row");
     await until(() => onPhone(w).length === 1, "the words kept");
-    const ofToday = [`${today}-${OLD}-1.wav`, `KJV-${today}.wav`, `${today}.json`];
+    const ofToday = [`${dayKey}-${OLD}-1.wav`, `KJV-${dayKey}.wav`, `${dayKey}.json`];
     await leave(w, [ofToday[0], "sound"], [ofToday[1], "sound"], ["quiet-20000.wav", "silence"], ["PSA-1-1-1-cccccccccccccccc-1.wav", "older"]);
-    heard(w, { prayer: today, position: 7, status: "playing" });
+    heard(w, { prayer: dayKey, position: 7, status: "playing" });
     W.clock.now = Date.parse(`${NEXT}T00:01:00Z`);
     await toFront(w);
-    await home.shown(() => questions(w).length === 2, "the next day's question");
+    await today.shown(() => questions(w).length === 2, "the next day's question");
     assert.deepEqual(questions(w)[1], { guidedPrayer: placeOn(w, NEXT) });
-    await until(() => onPhone(w).includes(`${next}.json`), "its words kept");
-    assert.deepEqual(onPhone(w), [...ofToday, `${next}.json`, "quiet-20000.wav"].sort(), "a prayer that runs over midnight keeps its parts");
-    await home.press(rowLabel(w));
+    await until(() => onPhone(w).includes(`${nextKey}.json`), "its words kept");
+    assert.deepEqual(onPhone(w), [...ofToday, `${nextKey}.json`, "quiet-20000.wav"].sort(), "a prayer that runs over midnight keeps its parts");
+    await today.press(rowLabel(w));
     assert.deepEqual(w.rig.navigated.at(-1), ["GuidedPrayer", { date: NEXT }]);
     // Heard to its end: at the next day's look only the next day's is left.
     heard(w, {});
     service(w).forgetGuidedPrayer();
     await leave(w, [ofToday[0], "sound"], [ofToday[1], "sound"], [ofToday[2], "words"], ["quiet-20000.wav", "silence"]);
     await service(w).lookForPrayer(placeOn(w, NEXT));
-    assert.deepEqual(onPhone(w), [`${next}.json`, "quiet-20000.wav"].sort());
+    assert.deepEqual(onPhone(w), [`${nextKey}.json`, "quiet-20000.wav"].sort());
   });
 
   await test("service: two looks at once are one question; an answer that comes after everything was let go of is dropped, and nothing stays on the phone", async (w) => {
@@ -396,7 +390,7 @@ async function screenChecks() {
     assert.deepEqual(w.rig.player.prayers, [{ prayer: place, date: DATE, reference, ...prayerAs(OLD) }]);
     const nodes = await screen.shown((drawn) => labelsOf(drawn, "View").length === 1, "the verse");
     const verse = `“Words of KJV ${place.book} ${place.chapter}:${place.first}.`;
-    assert.ok(labelsOf(nodes, "View")[0].startsWith(verse), "read as one element, as on the home");
+    assert.ok(labelsOf(nodes, "View")[0].startsWith(verse), "read as one element, as on Today");
     assert.ok(labelsOf(nodes, "View")[0].endsWith(`${reference}, King James Version.`));
     assert.ok(textOf(nodes).includes(`${reference} · KJV`));
     screen.close();
@@ -408,16 +402,16 @@ async function screenChecks() {
     assert.deepEqual(w.rig.player.asked, ["stop"], "the day's readings are not stopped");
   });
 
-  await test("screen: a prayer that runs over midnight stays itself, words and verse, while the home goes on to the next day's", async (w) => {
+  await test("screen: a prayer that runs over midnight stays itself, words and verse, while Today goes on to the next day's", async (w) => {
     putPrayer(w);
     putPrayer(w, NEXT, NEW);
-    const home = await openHome(w);
-    await home.shown((nodes) => hasRow(w, nodes), "the row");
+    const today = await openToday(w);
+    await today.shown((nodes) => hasRow(w, nodes), "the row");
     const screen = await openStarted(w);
     goOnTo(w, { position: 6 });
     W.clock.now = Date.parse(`${NEXT}T00:00:30Z`);
     await toFront(w);
-    await home.shown(() => service(w).knownPrayer(placeOn(w, NEXT)) !== null, "the home has the next day's");
+    await today.shown(() => service(w).knownPrayer(placeOn(w, NEXT)) !== null, "Today has the next day's");
     const nodes = await screen.still();
     assert.deepEqual(textOf(nodes).filter((text) => text.startsWith("Made-up")), [1, 3, 4, 5, 6].map((part) => `Made-up words ${part}.`));
     assert.ok(textOf(nodes).includes(`${referenceOn(w, DATE)} · BSB`));
@@ -616,9 +610,9 @@ async function sourceChecks() {
         assert.ok(!word.test(code), `${file} holds ${word}`);
       }
     }
-    const home = read("src/screens/bible/BibleScreen.tsx");
-    assert.ok(home.indexOf("<VerseOfDayCard") < home.indexOf("<GuidedPrayerRow"), "after the verse's card");
-    assert.ok(home.indexOf("<GuidedPrayerRow") < home.indexOf("{journeys.length > 0 ? ("), "and before the plans");
+    const today = read("src/screens/journal/JournalFeedScreen.tsx");
+    assert.ok(today.indexOf("<VerseOfDayCard") < today.indexOf("<GuidedPrayerRow"), "after the verse's card");
+    assert.ok(today.indexOf("<GuidedPrayerRow") < today.indexOf("<ReadingCard />"), "and before the plan's");
     const account = read("src/services/account.ts");
     assert.ok(account.indexOf("await clearReadingAudio();") < account.indexOf("forgetGuidedPrayer();"));
     has(read("src/navigation/RootNavigator.tsx"), '<Stack.Screen name="GuidedPrayer" component={GuidedPrayerScreen} />', "its route");

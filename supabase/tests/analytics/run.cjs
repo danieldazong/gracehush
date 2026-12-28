@@ -571,11 +571,11 @@ async function policyChecks() {
     // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day. Prompt 47: a
     // reading group, Create and Join, never which group; prompt 48 a group's Sharing and notifications; prompt 50 Find a group,
     // never its search or filter; prompt 54 Find a plan and a short plan’s page, never which plan, group or saved plan; prompt 58 the
-    // guided prayer, the same for everyone, never its date (20 in all).
+    // guided prayer, the same for everyone, never its date; and since 2026-12-28 the Plans tab, never which of its chips (21 in all).
     // Friends' two screens (prompt 55) are not among them.
     assert.deepEqual(
       [...TRACKED_SCREENS],
-      ["Journal", "Scholar", "Prayers", "Bible", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "GuidedPrayer", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingPlanFind", "ReadingPlanPreview", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
+      ["Journal", "Scholar", "Prayers", "Bible", "Plans", "Profile", "NewEntry", "NowPlaying", "Paywall", "BibleChapter", "GuidedPrayer", "ReadingPlanStart", "ReadingPlan", "ReadingDay", "ReadingPlanFind", "ReadingPlanPreview", "ReadingGroup", "ReadingGroupCreate", "ReadingGroupJoin", "GroupSharing", "ReadingGroupFind"],
     );
     const find = sanitizeEvent(message("$screen", { $screen_name: "ReadingGroupFind", query: "grace", arrangement: "balanced" }));
     assert.equal(find.properties.$screen_name, "ReadingGroupFind");
@@ -1324,7 +1324,7 @@ async function quietChecks() {
   });
 
   await test("quiet: the way back through Reflection and Now Playing stays quiet, and it ends on a tab, which is counted as usual", async () => {
-    for (const tab of ["Journal", "Bible", "Scholar", "Prayers"]) {
+    for (const tab of ["Journal", "Bible", "Plans", "Scholar", "Prayers"]) {
       const w = world({ consent: "granted" });
       await w.start();
       const go = moves(w);
@@ -1397,29 +1397,29 @@ async function quietChecks() {
     assert.deepEqual(screens(w).at(-1), "Profile");
   });
 
-  await test("quiet: a heavy name for friends (prompt 55) and a heavy prayer request (prompt 56) are as quiet, from each of their screens, which are never named, and from the Bible tab, which is not counted again", async () => {
+  await test("quiet: a heavy name for friends (prompt 55) and a heavy prayer request (prompt 56) are as quiet, from each of their screens, which are never named, and from the Plans tab, where Friends is, which is not counted again", async () => {
     for (const from of ["FriendSetup", "FriendInvite", "AskPrayer"]) {
       const w = world({ consent: "granted" });
       await w.start();
       const go = moves(w);
-      go("Bible", undefined, "Bible-a");
+      go("Plans", undefined, "Plans-a");
       go(from, {}, `${from}-a`);
       const before = [w.queued().length, w.captures().length];
       go("NewEntry", WORDS);
       lifecycle(w);
       w.analytics().track("affirmation_favorited", { favorited: true });
       go(from, {}, `${from}-a`);
-      assert.deepEqual([w.queued().length, w.captures().length, screens(w)], [...before, ["Bible"]], from);
+      assert.deepEqual([w.queued().length, w.captures().length, screens(w)], [...before, ["Plans"]], from);
       go("ReadingDay");
-      assert.deepEqual(screens(w), ["Bible", "ReadingDay"], from);
+      assert.deepEqual(screens(w), ["Plans", "ReadingDay"], from);
     }
     const w = world({ consent: "granted" });
     await w.start();
     const go = moves(w);
-    go("Bible", undefined, "Bible-a");
+    go("Plans", undefined, "Plans-a");
     go("NewEntry", WORDS);
-    go("Bible", undefined, "Bible-a");
-    assert.deepEqual(screens(w), ["Bible"]);
+    go("Plans", undefined, "Plans-a");
+    assert.deepEqual(screens(w), ["Plans"]);
   });
 
   await test("quiet: New Entry hands its id over before it saves, whenever it opened with words; the rule names no screen a person came from", async () => {

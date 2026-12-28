@@ -31,9 +31,9 @@ export type VerseOfDayState =
   | { status: "offline"; reference: string }
   | { status: "error"; reference: string };
 
-// Today's verse, for the Bible home's card (prompt 51). The calendar on the phone says which passage the phone's own date has, and
+// The verse of the day, for its card on Today (prompt 51). The calendar on the phone says which passage the phone's own date has, and
 // its words come from the chapter the server read (data/bibleRepository.ts), in the person's translation: the kept chapter at
-// once, else the server's. It is read when the home takes focus, when the app returns to the front and when the connection
+// once, else the server's. It is read when the tab takes focus, when the app returns to the front and when the connection
 // returns, so the card turns over with the day and follows a new choice of translation. While online it also reads tomorrow's
 // chapter in the same translation, so tomorrow's card opens offline.
 export function useVerseOfDay(): { state: VerseOfDayState; retry: () => void } {

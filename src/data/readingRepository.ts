@@ -281,10 +281,26 @@ async function load(planId: string): Promise<RepoResult<ReadPlanResponse>> {
 
 // ---------------------------------------------------------------------------------------------------------------- the changes
 
+// The start that is on its way, if one is. Starts wait for one another: two asked at once (a second tap on "Start my plan") would
+// each find the plan free and the room there, and the phone would hold the plan twice, the second copy staying behind when the
+// plan is stopped (2026-12-28). A start with none on its way begins at once.
+let starting: Promise<unknown> | null = null;
+
 // Starts a plan on this phone, from `startsOn` (today, or the plan's next start date): the journey is saved and its start queued,
-// so it works offline. The server's two rules are checked here first (INVALID, with the notice the Bible tab would show). A plan
+// so it works offline. The server's two rules are checked here first (INVALID, with the notice My plans would show). A plan
 // that was saved for later is taken off the saved ones: it runs now (prompt 54, Decision 11).
-export async function startReadingJourney(planId: string, startsOn: CalendarDay): Promise<RepoResult<ReadingJourney>> {
+export function startReadingJourney(planId: string, startsOn: CalendarDay): Promise<RepoResult<ReadingJourney>> {
+  const begin = () => beginJourney(planId, startsOn);
+  const start = starting === null ? begin() : starting.then(begin, begin);
+  starting = start;
+  const clear = () => {
+    if (starting === start) starting = null;
+  };
+  void start.then(clear, clear);
+  return start;
+}
+
+async function beginJourney(planId: string, startsOn: CalendarDay): Promise<RepoResult<ReadingJourney>> {
   const plan = planById(planId);
   if (plan === null) return failure("NOT_FOUND", copy.reading.state.unavailablePlan);
   try {

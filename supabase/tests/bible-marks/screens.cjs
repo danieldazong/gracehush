@@ -20,6 +20,9 @@ function makeRig() {
     rows: { from: 0, to: 12 },
     scrollTo: () => undefined,
     navigated: [],
+    // What the screen in front set on itself (a tab's `tabBarStyle`), and what a pushed one changed in its own params.
+    options: [],
+    params: [],
     scrolls: [],
     said: [],
     // React Native's own clipboard module, or null in a build that has none any more.
@@ -36,7 +39,7 @@ function makeRig() {
     }
   }
   rig.native = {
-    ...host("View", "Text", "Pressable", "ScrollView", "TextInput", "ActivityIndicator", "Switch"),
+    ...host("View", "Text", "Pressable", "ScrollView", "TextInput", "ActivityIndicator", "Switch", "RefreshControl"),
     Keyboard: { dismiss: () => undefined },
     StyleSheet: { create: (styles) => styles },
     Platform: { OS: "ios" },
@@ -90,7 +93,7 @@ function makeRig() {
     "@/components/Icon": host("Icon"),
     "@/components/Skeleton": host("Skeleton"),
     "@/components/PrimaryButton": host("PrimaryButton"),
-    // The Bible home's and the day's other parts: what they show is their own suites'.
+    // The plans' and the day's other parts: what they show is their own suites'.
     "@/components/NoticeBanner": host("NoticeBanner"),
     "@/components/ScreenHeader": host("ScreenHeader"),
     "@/components/reading/FinishCard": host("EarlierJourneysRow", "FinishCard"),
@@ -102,6 +105,20 @@ function makeRig() {
     "@/components/reading/ReadingPlayerCard": host("ReadingPlayerCard"),
     "@/components/reading/ProgressBar": host("ProgressBar"),
     "@/components/friends/FriendsView": host("FriendsView"),
+    // Today's own cards.
+    "@clerk/expo": {
+      __esModule: true,
+      useAuth: () => ({ userId: "user_a" }),
+      useUser: () => ({ user: { firstName: "Ada", primaryEmailAddress: null } }),
+    },
+    "@/components/AnalyticsConsentCard": host("AnalyticsConsentCard"),
+    "@/components/OfflineBanner": host("OfflineBanner"),
+    ...Object.fromEntries(
+      ["CaptureBar", "EntryCard", "EntrySheets", "ListenAgainCard", "ReadingCard", "TodayHero", "WeekStrip", "WordStack"].map((name) => [
+        `@/components/today/${name}`,
+        host(name),
+      ]),
+    ),
     "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => false, useMyGroups: () => new Map() },
     "@/hooks/useVerseListen": {
       __esModule: true,
@@ -116,15 +133,23 @@ function drawWith(w, rig) {
   rig.navigation = {
     navigate: (...args) => void rig.navigated.push(args),
     goBack: () => void rig.navigated.push(["back"]),
+    setOptions: (options) => void rig.options.push(options),
+    setParams: (params) => void rig.params.push(params),
   };
-  Object.assign(w.use("@react-navigation/native"), { useNavigation: () => rig.navigation, useScrollToTop: () => undefined });
+  Object.assign(w.use("@react-navigation/native"), {
+    useNavigation: () => rig.navigation,
+    useScrollToTop: () => undefined,
+    useIsFocused: () => true,
+  });
   const react = w.use("react");
   Object.assign(w.use("react-native"), rig.native, {
-    // The rows on or near the screen, each under its own key, as a FlatList draws them.
-    FlatList: ({ data, renderItem, keyExtractor, ...props }) => {
+    // The rows on or near the screen, each under its own key, as a FlatList draws them, between its header and its footer.
+    FlatList: ({ data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent, ListFooterComponent, ...props }) => {
       const [{ from, to }, setRows] = react.useState(rig.rows);
       rig.scrollTo = setRows;
-      const children = data.slice(from, to).map((item, index) => ({ ...renderItem({ item, index: from + index }), key: keyExtractor(item) }));
+      const rows = data.slice(from, to).map((item, index) => ({ ...renderItem({ item, index: from + index }), key: keyExtractor(item) }));
+      const part = (element, key) => (element ? { ...element, key } : null);
+      const children = [part(ListHeaderComponent, "header"), ...(data.length === 0 ? [part(ListEmptyComponent, "empty")] : rows), part(ListFooterComponent, "footer")];
       return { type: "FlatList", props: { ...props, children } };
     },
   });
@@ -239,6 +264,13 @@ function openScreen(w, component, props = {}) {
   return screen;
 }
 
+// The Today screen, drawn once its verse of the day is there.
+async function openToday(w) {
+  const today = openScreen(w, w.use("@/screens/journal/JournalFeedScreen").JournalFeedScreen);
+  await today.shown((nodes) => labelsOf(nodes, "Pressable").includes("Share the verse of the day"), "the verse of the day");
+  return today;
+}
+
 const textOf = (nodes) => nodes.filter((node) => node.type === "text").map((node) => node.text);
 const labelsOf = (nodes, type) => nodes.filter((node) => type === undefined || node.type === type).map((node) => node.props?.accessibilityLabel).filter(Boolean);
 function only(nodes, label) {
@@ -253,4 +285,4 @@ const versesOf = (nodes) =>
     .filter((node) => node.type === "Pressable" && /^Verse \d+[.,]/.test(node.props.accessibilityLabel ?? ""))
     .map((node) => ({ ...node, number: Number(/^Verse (\d+)/.exec(node.props.accessibilityLabel)[1]) }));
 
-module.exports = { deferred, drawWith, inside, labelsOf, makeRig, only, openScreen, textOf, until, versesOf };
+module.exports = { deferred, drawWith, inside, labelsOf, makeRig, only, openScreen, openToday, textOf, until, versesOf };

@@ -192,7 +192,7 @@ export function GuidedPrayerScreen({ navigation, route }: RootStackScreenProps<"
   );
 }
 
-// The verse, as the Bible home's card shows it; its reference alone while its words cannot be read.
+// The verse, as Today's card shows it; its reference alone while its words cannot be read.
 function VerseCard({ verse }: { verse: PrayerVerse }) {
   const { reference, text, translation } = verse;
   if (text === null || translation === null) {

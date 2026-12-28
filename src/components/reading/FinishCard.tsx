@@ -26,7 +26,7 @@ const icons = {
 
 type FinishCardProps = {
   view: JourneyView;
-  // "home": the Bible tab's hero, the finish painting melting into plum-deep, with the journey at a glance and the earlier
+  // "home": the hero of My plans, the finish painting melting into plum-deep, with the journey at a glance and the earlier
   // journeys under it. "today": in place of Today's reading card, white, with the painting and a close button. "plan": on a
   // finished plan's screen, a blush card with no painting.
   variant: "home" | "today" | "plan";
@@ -39,7 +39,7 @@ type FinishCardProps = {
   // A journey read with a group (prompt 47, Decision 21): its group's space. With it, and while groups are open, the card takes
   // the group's look.
   onOpenGroup?: (groupId: string) => void;
-  // "Share with friends" (prompt 57), under the ways on: in the Bible tab alone, for someone in Friends, and never for a plan on what a
+  // "Share with friends" (prompt 57), under the ways on: on the Plans tab and a plan's page, for someone in Friends, and never for a plan on what a
   // person carries (constants/readingPlans.ts, mayShareFinish).
   onShare?: () => void;
 };
@@ -271,8 +271,8 @@ function Glance({ glance, onBlush, thoughts }: { glance: JourneyGlance; onBlush:
   );
 }
 
-// "View earlier journeys" under the finish, and "Earlier journeys" at the end of Your reading plans (Decision 5): a row like the
-// Bible home's, with the clock, to the finished journeys. A card of its own on the page; flat as a card's last row.
+// "View earlier journeys" under the finish (Decision 5): a row with the clock, to the finished journeys under Completed. A card of its
+// own on the page; flat as a card's last row.
 // Also a plan page's group rows (prompt 47: "Open the group", "Read this plan with others"), with the people symbol and a hint of
 // their own.
 export function EarlierJourneysRow({

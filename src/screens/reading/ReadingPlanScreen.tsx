@@ -224,7 +224,10 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
             variant="plan"
             {...nextJourneys(view, plans)}
             onAgain={() => openPlan(view.plan.id)}
-            onAnother={() => navigation.navigate("ReadingPlanFind")}
+            onAnother={() => {
+              useReadingStore.getState().setPlansChip("find");
+              navigation.popTo("MainTabs", { screen: "Plans" });
+            }}
             onOpenGroup={(id) => navigation.navigate("ReadingGroup", { groupId: id })}
             onShare={inFriends && mayShareFinish(view.plan) ? () => setSharing(true) : undefined}
           />

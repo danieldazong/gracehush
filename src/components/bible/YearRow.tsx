@@ -11,7 +11,7 @@ import type { PlanRead } from "@/utils/bibleYear";
 const words = copy.bible.year;
 const leaf = { android: "eco", ios: "leaf" } satisfies SymbolViewProps["name"];
 
-// "41 days with the Bible this year" (prompt 59), the last thing on the Bible home, there from the person's seventh day of the year. For a
+// "41 days with the Bible this year" (prompt 59), the first thing under Completed, there from the person's seventh day of the year. For a
 // week after a milestone the same row is blush and says one kind line: nothing opens, moves or has to be closed. In January a
 // testament's line can stand alone, before there is a number. With neither there is no row.
 export function YearRow({ plans }: { plans: readonly PlanRead[] }) {

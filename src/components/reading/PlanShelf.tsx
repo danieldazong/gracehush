@@ -17,7 +17,7 @@ type PlanShelfProps = {
   children: ReactNode;
 };
 
-// A shelf of plans (prompt 54): "Find a plan" on the Bible home, and since 2026-12-23 one for each group on Find. One heading with
+// A shelf of plans (prompt 54): "Find a plan" under Find plans, and since 2026-12-23 one for each group on Find. One heading with
 // "See all", and one row of covers to swipe, which runs to the screen's edges over the page's own side padding.
 export function PlanShelf({ title, seeAllLabel, onSeeAll, children }: PlanShelfProps) {
   const { width } = useWindowDimensions();

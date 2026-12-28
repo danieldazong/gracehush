@@ -1,10 +1,10 @@
 import type { SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ProgressScrubber } from "@/components/ProgressScrubber";
+import { RoundButton, StepButton } from "@/components/reading/PlayerButtons";
 import { SKIP_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
@@ -158,47 +158,7 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
   );
 }
 
-type RoundButtonProps = { label: string; icon: SymbolViewProps["name"]; busy: boolean; onPress: () => void };
-
-// The play or pause button: a plum disc, a spinner while a part is on its way.
-function RoundButton({ label, icon, busy, onPress }: RoundButtonProps) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={busy ? { busy: true } : undefined}
-      onPress={onPress}
-      style={({ pressed }) => pressed && styles.pressed}
-    >
-      <View className="size-12 items-center justify-center rounded-full bg-plum">
-        {busy ? <ActivityIndicator size="small" color="white" /> : <Icon name={icon} size={26} color="white" />}
-      </View>
-    </Pressable>
-  );
-}
-
-type StepButtonProps = { label: string; icon: SymbolViewProps["name"]; disabled: boolean; onPress: () => void };
-
-// Previous or next reading: a 44-point target, dimmed at the day's ends.
-function StepButton({ label, icon, disabled, onPress }: StepButtonProps) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [pressed && styles.pressed, disabled && styles.disabled]}
-    >
-      <View className="size-11 items-center justify-center">
-        <Icon name={icon} size={22} color={colors.plum} />
-      </View>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
-  disabled: { opacity: 0.35 },
   tabular: { fontVariant: ["tabular-nums"] },
 });

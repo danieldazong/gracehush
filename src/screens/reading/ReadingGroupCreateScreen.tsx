@@ -32,7 +32,7 @@ const back = { android: "chevron_left", ios: "chevron.left" } satisfies SymbolVi
 const BOTTOM_AIR = 16;
 
 // Lands in the group's space: the wizard under this screen goes too, so back from the group returns to where the plan was
-// begun (the Bible tab, or the plan's page).
+// begun (the Plans tab, or the plan's page).
 export function replaceWithGroup(
   navigation: RootStackScreenProps<"ReadingGroupCreate" | "ReadingGroupJoin">["navigation"],
   groupId: string,

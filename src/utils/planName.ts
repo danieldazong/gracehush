@@ -12,6 +12,14 @@ export function planName(plan: ReadingPlanInfo): string {
   return names.plan(names.arrangement[plan.arrangement], names.span[plan.span]);
 }
 
+// The same name in two parts, for a card with a title and a line under it (2026-12-28): "Traditional order" and "1 year". A short
+// plan has its title alone.
+export function planNameParts(plan: ReadingPlanInfo): { title: string; pace: string | null } {
+  if (plan.kind === "short") return { title: planName(plan), pace: null };
+  const names = copy.reading.names;
+  return { title: names.arrangement[plan.arrangement], pace: names.span[plan.span] };
+}
+
 // How long a short plan is, before it starts: "7 days · about a minute a day". The minutes are measured, plan by plan.
 export function planLength(plan: ShortPlan): string {
   return `${copy.reading.find.days(plan.totalDays)} · ${copy.reading.find.minutes(plan.minutes)}`;
@@ -19,7 +27,7 @@ export function planLength(plan: ShortPlan): string {
 
 // What a plan has read, in words (2026-12-18): "2 of 3 days read" once a day of those that have come round is read, and
 // "Complete" when the whole plan is. Before the first day is read it says nothing: a count of what is not done is never shown
-// (Decision 3). The plan's rows, its screen, the Bible home's hero, Today's card and a day's bar all say it this way.
+// (Decision 3). The plan's rows, its screen, the hero of My plans, Today's card and a day's bar all say it this way.
 export function planReadLine(progress: { finished: boolean; daysRead: number; daysDue: number }): string | null {
   if (progress.finished) return copy.reading.numbers.complete;
   return progress.daysRead > 0 ? copy.reading.numbers.daysRead(progress.daysRead, progress.daysDue) : null;

@@ -5,13 +5,13 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { HeroPill, ReadingHeroFrame, ReadingHeroLoading } from "@/components/reading/ReadingHeroFrame";
-import { ReadingPicture } from "@/components/reading/ReadingPicture";
+import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import { heroStateOf, type HeroState, type JourneyView } from "@/hooks/useReadingPlans";
 import { formatCalendarDate } from "@/utils/format";
-import { planReadLine } from "@/utils/planName";
+import { planNameParts, planReadLine } from "@/utils/planName";
 
 const words = copy.reading;
 const icons = {
@@ -23,15 +23,16 @@ const DARK_EYEBROW = "font-dm-bold text-[11px] uppercase leading-[16px] tracking
 
 type ReadingHeroCardProps = {
   view: JourneyView;
-  // "home": the Bible tab's hero, plum-deep with the painting melting into it. "today": Today's card, white, with the painting
-  // and "Continue your Bible reading". "plan": the first of a plan's readings, a blush card under "Today", with no picture.
+  // "home": My plans' card, plum-deep with the plan's own painting melting into it. "today": Today's card, white, with the hero's
+  // painting and "Continue your Bible reading". "plan": the first of a plan's readings, a blush card under "Today", no picture.
   variant: "home" | "today" | "plan";
   onOpenDay: (day: number) => void;
   onOpenPlan: () => void;
   onRetry: () => void;
-  // The round play button beside the action while today has a reading left (prompt 46 on the Bible tab; on every card since
+  // The round play button beside the action while today has a reading left (prompt 46; on every card since
   // 2026-12-18): it starts the day's readings aloud and opens the day. With it the action and the play button are two real
-  // buttons and the card's words one element; without it the whole card is one button.
+  // buttons and the card's words one element (on My plans a button of their own, which opens the plan's page); without it the
+  // whole card is one button.
   onListen?: (day: number) => void;
 };
 
@@ -42,10 +43,10 @@ type Face = {
   line?: string;
   // The plan's name, "Day 73 of 365" and what has been read: shown while the plan runs.
   meta: boolean;
-  action: { label: string; onPress: () => void; hint: string } | null;
+  action: { label: string; onPress: () => void; hint?: string } | null;
 };
 
-// The plan opened last, as the hero of the Bible tab, the card on Today and the first of a plan's readings (prompt 45; redrawn
+// The plan opened last, as the card of My plans, the card on Today and the first of a plan's readings (prompt 45; redrawn
 // 2026-12-18). One state at a time: today's reading with its title and "Read today’s Scripture"; "You’ve read today’s
 // passages." with "Open your plan" (and, for a short plan, "Day 2 is ready when you are.": the next day never opens by itself,
 // prompt 54); "No new reading today." (February 29, a six-month plan's last days of December); "Your plan
@@ -55,59 +56,131 @@ type Face = {
 export function ReadingHeroCard({ view, variant, onOpenDay, onOpenPlan, onRetry, onListen }: ReadingHeroCardProps) {
   const state = heroStateOf(view);
   if (state.kind === "finished") return null;
-  if (state.kind === "loading") return <HeroLoading variant={variant} />;
+  if (state.kind === "loading") return <HeroLoading view={view} variant={variant} />;
   const face = faceOf(state, variant, view, { onOpenDay, onOpenPlan, onRetry });
   const listen = onListen !== undefined && state.kind === "reading" ? () => onListen(state.day) : null;
   if (variant === "plan") return <PlanToday view={view} state={state} face={face} listen={listen} />;
 
-  const dark = variant === "home";
-  const dayOf = view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
+  if (variant === "home") return <PlanHero view={view} state={state} face={face} listen={listen} onOpenPlan={onOpenPlan} />;
+
+  const dayOf = dayLine(view);
   const read = face.meta ? planReadLine(view) : null;
   const meta = dayOf === null ? view.name : `${view.name} · ${dayOf}`;
   const about = face.meta ? [view.name, dayOf].filter(Boolean).join(", ") : view.name;
   const spoken = joinSpoken([face.eyebrow, face.title, face.line ?? null, about, read]);
-
-  const inside = (
-    <>
-      <View accessible={listen !== null} accessibilityLabel={listen !== null ? spoken : undefined}>
-        {face.eyebrow !== null ? <Text className={dark ? DARK_EYEBROW : "eyebrow"}>{face.eyebrow}</Text> : null}
-        <Text className={dark ? "mt-1 text-headline text-white" : "mt-1 text-headline text-plum-deep"}>{face.title}</Text>
-        {face.line !== undefined ? (
-          <Text className={dark ? "mt-1.5 text-body text-white" : "mt-1.5 text-body text-ink"}>{face.line}</Text>
-        ) : null}
-        {face.meta ? (
-          <Text className={dark ? "mt-1.5 text-body-sm text-white/80" : "mt-1.5 text-body-sm text-mauve"}>{meta}</Text>
-        ) : null}
-        {read !== null ? (
-          <View className="mt-3 flex-row items-center gap-2">
-            <View className="flex-1">
-              <ProgressBar percent={view.percent} label={read} tone={dark ? "dark" : "light"} />
-            </View>
-            <Text className={dark ? "text-label-md text-white/80" : "text-label-md text-mauve"}>{read}</Text>
+  const card = (
+    <View className="card card--hero p-0">
+      <ReadingPicture picture="hero" height={132} shape="top" />
+      <View className="p-4">
+        <View accessible={listen !== null} accessibilityLabel={listen !== null ? spoken : undefined}>
+          {face.eyebrow !== null ? <Text className="eyebrow">{face.eyebrow}</Text> : null}
+          <Text className="mt-1 text-headline text-plum-deep">{face.title}</Text>
+          {face.line !== undefined ? <Text className="mt-1.5 text-body text-ink">{face.line}</Text> : null}
+          {face.meta ? <Text className="mt-1.5 text-body-sm text-mauve">{meta}</Text> : null}
+          {read !== null ? <ReadSoFar percent={view.percent} line={read} tone="light" /> : null}
+        </View>
+        {face.action !== null ? (
+          <View className="mt-4 flex-row items-center justify-between gap-3">
+            {listen !== null ? (
+              <HeroPill label={face.action.label} tone="light" onPress={face.action.onPress} hint={face.action.hint} />
+            ) : (
+              <HeroPill label={face.action.label} tone="light" />
+            )}
+            {listen !== null ? <ListenButton size="large" onPress={listen} /> : null}
           </View>
         ) : null}
       </View>
+    </View>
+  );
+  return listen !== null ? card : wholeCard(card, spoken, face);
+}
+
+// My plans' card is the plan itself (2026-12-28: the owner had not seen their plan in a card headed "Genesis 1-7", over the one
+// painting every plan shared): the painting on the plan's own page, "Your plan", its name, its pace with today's day, what has been
+// read, then one line for today. The plan that leads stands in no list under the card, so its painting and its words open its
+// page whatever today is: a plan is stopped, its reminder set and its days listed there.
+function PlanHero({
+  view,
+  state,
+  face,
+  listen,
+  onOpenPlan,
+}: {
+  view: JourneyView;
+  state: HeroState;
+  face: Face;
+  listen: (() => void) | null;
+  onOpenPlan: () => void;
+}) {
+  const { title, pace } = planNameParts(view.plan);
+  const day = dayLine(view);
+  const read = planReadLine(view);
+  const today = state.kind === "reading" ? words.home.today(state.title) : face.title;
+  const spoken = joinSpoken([words.home.yourPlan, view.name, day, read, today, face.line ?? null]);
+  // The pill has a thing of its own to do: today's reading, or the plan's file again. In every other state it opens the plan, and
+  // the whole card is that one button.
+  const own = state.kind === "reading" || state.kind === "offline" || state.kind === "unavailable";
+  const text = (
+    <>
+      <Text className={DARK_EYEBROW}>{words.home.yourPlan}</Text>
+      <Text className="mt-1 text-headline text-white">{title}</Text>
+      <Text className="mt-1 text-body-sm text-white/80">{[pace, day].filter((part) => part !== null).join(" · ")}</Text>
+      {read !== null ? <ReadSoFar percent={view.percent} line={read} tone="dark" /> : null}
+      <Text className="mt-3 text-body text-white">{today}</Text>
+      {face.line !== undefined ? <Text className="mt-1 text-body text-white">{face.line}</Text> : null}
+    </>
+  );
+  const card = (
+    <ReadingHeroFrame picture={planBanner(view.plan)}>
+      {own ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={spoken}
+          accessibilityHint={words.a11y.planHint}
+          onPress={onOpenPlan}
+          style={({ pressed }) => pressed && styles.pressed}
+        >
+          {text}
+        </Pressable>
+      ) : (
+        text
+      )}
       {face.action !== null ? (
         <View className="mt-4 flex-row items-center justify-between gap-3">
-          {listen !== null ? (
-            <HeroPill label={face.action.label} tone={dark ? "dark" : "light"} onPress={face.action.onPress} hint={face.action.hint} />
+          {own ? (
+            <HeroPill label={face.action.label} tone="dark" onPress={face.action.onPress} hint={face.action.hint} />
           ) : (
-            <HeroPill label={face.action.label} tone={dark ? "dark" : "light"} />
+            <HeroPill label={face.action.label} tone="dark" />
           )}
           {listen !== null ? <ListenButton size="large" onPress={listen} /> : null}
         </View>
       ) : null}
-    </>
+    </ReadingHeroFrame>
   );
-  const card = dark ? (
-    <ReadingHeroFrame>{inside}</ReadingHeroFrame>
-  ) : (
-    <View className="card card--hero p-0">
-      <ReadingPicture picture="hero" height={132} shape="top" />
-      <View className="p-4">{inside}</View>
+  if (!own) return wholeCard(card, spoken, face);
+  // The painting opens the plan too, for a finger; a screen reader has the words' own button, so this is no element of its own.
+  return (
+    <Pressable accessible={false} onPress={onOpenPlan} style={({ pressed }) => pressed && styles.pressed}>
+      {card}
+    </Pressable>
+  );
+}
+
+// "Day 73 of 365", on a day the plan has.
+function dayLine(view: JourneyView): string | null {
+  return view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
+}
+
+// What has been read: the bar, and "2 of 3 days read".
+function ReadSoFar({ percent, line, tone }: { percent: number; line: string; tone: "dark" | "light" }) {
+  return (
+    <View className="mt-3 flex-row items-center gap-2">
+      <View className="flex-1">
+        <ProgressBar percent={percent} label={line} tone={tone} />
+      </View>
+      <Text className={tone === "dark" ? "text-label-md text-white/80" : "text-label-md text-mauve"}>{line}</Text>
     </View>
   );
-  return listen !== null ? card : wholeCard(card, spoken, face);
 }
 
 // The first of a plan's readings (2026-12-18): a blush card under "Today" with the day's title and, while today has a reading
@@ -220,8 +293,8 @@ function joinSpoken(parts: readonly (string | null)[]): string {
     .join(". ");
 }
 
-function HeroLoading({ variant }: { variant: ReadingHeroCardProps["variant"] }) {
-  if (variant === "home") return <ReadingHeroLoading />;
+function HeroLoading({ view, variant }: Pick<ReadingHeroCardProps, "view" | "variant">) {
+  if (variant === "home") return <ReadingHeroLoading picture={planBanner(view.plan)} />;
   if (variant === "plan") {
     return (
       <View className="gap-3 rounded-card bg-blush p-4" accessible accessibilityLabel={copy.bible.a11y.loading}>
@@ -248,7 +321,7 @@ function faceOf(
   view: JourneyView,
   on: Pick<ReadingHeroCardProps, "onOpenDay" | "onOpenPlan" | "onRetry">,
 ): Face {
-  const eyebrow = variant === "today" ? words.today.title : variant === "plan" ? words.plan.today : words.home.todaysReading;
+  const eyebrow = variant === "today" ? words.today.title : words.plan.today;
   const openPlan = variant === "plan" ? null : { label: words.state.openPlan, onPress: on.onOpenPlan, hint: words.a11y.planHint };
   switch (state.kind) {
     case "reading":
@@ -284,14 +357,14 @@ function faceOf(
         eyebrow: null,
         title: words.state.offlinePlan,
         meta: false,
-        action: { label: words.state.tryAgain, onPress: on.onRetry, hint: words.a11y.planHint },
+        action: { label: words.state.tryAgain, onPress: on.onRetry },
       };
     default:
       return {
         eyebrow: null,
         title: words.state.unavailablePlan,
         meta: false,
-        action: { label: words.state.tryAgain, onPress: on.onRetry, hint: words.a11y.planHint },
+        action: { label: words.state.tryAgain, onPress: on.onRetry },
       };
   }
 }

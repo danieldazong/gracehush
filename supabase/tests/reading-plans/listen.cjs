@@ -925,6 +925,56 @@ async function playerChecks() {
   const IN_2027 = { now: Date.parse("2027-03-14T12:00:00Z") };
   const daysWith = (w) => w.use("@/db/bibleDays").listBibleDays();
   const madeOne = (w, what) => until(async () => (await daysWith(w)).length === 1, what);
+
+  await test("the Bible itself (2026-12-28): a chapter is asked for by its book and number and never by a plan, in the person's translation; the chapter after it follows without a stop; its files are its own; nothing is ticked and no event is sent; a chapter heard to its end is a day with the Bible; the lock screen says the chapter and the translation", async (w) => {
+    const { BIBLE_LISTEN, chapterHeard, chapterListen } = w.use("@/utils/bibleListen");
+    const listen = chapterListen({ bookId: "JHN", chapter: 20 }, (chapter) => `John ${chapter}`, "Berean Standard Bible");
+    assert.deepEqual([listen.planId, listen.journeyId, listen.day, listen.finished], [BIBLE_LISTEN, null, 43020, false]);
+    assert.deepEqual(listen.readings, [{ position: 20, label: "John 20", read: false }, { position: 21, label: "John 21", read: false }], "to the end of its book");
+    const asked = (chapter, part) => ({ chapter: { book: "JHN", chapter }, part, translation: "BSB" });
+    await svc(w).startReadings(listen);
+    await playing(w);
+    await until(() => calls(w).length === 3, "the chapter's parts asked for, and the next chapter's first");
+    assert.deepEqual(calls(w), [asked(20, 1), asked(20, 2), asked(21, 1)]);
+    assert.deepEqual(live(w).lockScreen.metadata, { title: "John 20", artist: "GraceHush • Berean Standard Bible" });
+    assert.deepEqual(chapterHeard(state(w)), { bookId: "JHN", chapter: 20 });
+    assert.deepEqual(await daysWith(w), []);
+    await W.advance(61_000);
+    await until(() => state(w).position === 21 && state(w).status === "playing", "John 21, with no stop");
+    assert.deepEqual(chapterHeard(state(w)), { bookId: "JHN", chapter: 21 });
+    assert.deepEqual(await daysWith(w), ["2027-03-14"], "a chapter heard to its end");
+    await until(() => kept(w).length === 4, "both chapters' parts on the phone");
+    assert.deepEqual(calls(w).slice(2, 4), [asked(21, 1), asked(21, 2)]);
+    assert.deepEqual(kept(w), [1, 2].flatMap((part) => [20, 21].map((chapter) => `BSB-bible-43020-${chapter}-${part}.wav`)).sort());
+    await W.advance(61_000);
+    await until(() => state(w).status === "done", "the end of the book");
+    assert.equal(chapterHeard({ ...state(w) }).chapter, 21);
+    assert.deepEqual(w.analyticsCalls, [], "no event says that anyone listens to the Bible");
+    assert.deepEqual(await repo(w).readJourneys(), []);
+    // Another chapter is another listen: the files of the one before go, and a plan's day takes its place as any day does.
+    await svc(w).startReadings(chapterListen({ bookId: "PSA", chapter: 1 }, (chapter) => `Psalm ${chapter}`, "Berean Standard Bible"));
+    await playing(w);
+    assert.ok(calls(w).some((call) => call.chapter?.book === "PSA" && call.chapter.chapter === 1 && call.part === 1));
+    await until(() => kept(w).length >= 2 && kept(w).every((name) => name.startsWith("BSB-bible-19001-")), "only the psalms' parts are kept");
+  }, IN_2027);
+
+  await test("the Bible itself: the listen holds the open chapter and the ones after it, ten at most and never past its book; a chapter the book does not have is no listen; what a plan's day or a prayer plays is not the Bible's, and no plan is named as it is", async (w) => {
+    const { BIBLE_LISTEN, chapterHeard, chapterListen, listenBook } = w.use("@/utils/bibleListen");
+    const { BIBLE_LISTEN_CHAPTERS } = w.use("@/constants/app");
+    const { planById } = w.use("@/constants/readingPlans");
+    const label = (chapter) => `c${chapter}`;
+    const positions = (bookId, chapter) => chapterListen({ bookId, chapter }, label, "x")?.readings.map((reading) => reading.position) ?? null;
+    assert.equal(BIBLE_LISTEN_CHAPTERS, 10);
+    assert.deepEqual(positions("PSA", 1), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.deepEqual(positions("PSA", 145), [145, 146, 147, 148, 149, 150]);
+    assert.deepEqual(positions("JUD", 1), [1]);
+    for (const [bookId, chapter] of [["JUD", 2], ["PSA", 0], ["PSA", 151], ["PSA", 1.5], ["XYZ", 1]]) assert.equal(positions(bookId, chapter), null, `${bookId} ${chapter}`);
+    assert.deepEqual([chapterListen({ bookId: "GEN", chapter: 1 }, label, "x").day, chapterListen({ bookId: "REV", chapter: 22 }, label, "x").day], [1001, 66022]);
+    assert.deepEqual([listenBook(1001), listenBook(66022), listenBook(999), listenBook(67001)], ["GEN", "REV", null, null]);
+    assert.equal(chapterHeard({ planId: "balanced-1-year", day: 43020, position: 20 }), null);
+    assert.equal(chapterHeard({ planId: null, day: null, position: 2 }), null);
+    assert.equal(planById(BIBLE_LISTEN), null);
+  }, { signIn: false });
   await test("the day with the Bible (prompt 59): a reading heard to its own end makes it, one skipped or stopped does not", async (w) => {
     await started(w);
     await svc(w).nextReading();
@@ -1052,7 +1102,7 @@ async function playerChecks() {
     assert.deepEqual(calls(w)[0], { planId: "short-06", day: 5, position: 0, part: 1, translation: "BSB" });
     await W.advance(60_000);
     await until(() => state(w).position === 1, "the second reading");
-    assert.deepEqual([live(w).lockScreen.updates.at(-1).title, live(w).lockScreen.updates.at(-1).artist], ["Matthew 5:1–2", "GraceHush • Day 5 of 5"]);
+    assert.deepEqual([live(w).lockScreen.updates.at(-1).title, live(w).lockScreen.updates.at(-1).artist], ["Matthew 5:1-2", "GraceHush • Day 5 of 5"]);
     await W.advance(60_000);
     await until(() => state(w).status === "done", "done");
     await until(() => w.analyticsCalls.length === 3, "the day, then the plan");
@@ -1481,7 +1531,7 @@ async function sourceChecks() {
     assert.ok(hero.includes("words.listen.title") && hero.includes("words.a11y.listenHint"));
     const plansHook = read("src/hooks/useReadingPlans.ts");
     assert.ok(plansHook.includes("void startReadings({") && plansHook.includes("readingsWithTicks(planDay.readings, view.ticks, day)"));
-    for (const file of ["src/screens/bible/BibleScreen.tsx", "src/components/today/ReadingCard.tsx", "src/screens/reading/ReadingPlanScreen.tsx"]) {
+    for (const file of ["src/screens/plans/PlansScreen.tsx", "src/components/today/ReadingCard.tsx", "src/screens/reading/ReadingPlanScreen.tsx"]) {
       assert.ok(read(file).includes("onListen={(day) =>"), file + ": the card's disc listens");
     }
     const dayScreen = read("src/screens/reading/ReadingDayScreen.tsx");

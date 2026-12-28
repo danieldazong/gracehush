@@ -163,7 +163,7 @@ export async function signOutCleanup(): Promise<void> {
   // The picture of the word card made for the last share (2026-11-20): it holds a headline and a verse from this account's
   // reflection, so it goes with the session too.
   deleteWordPictures();
-  // The Bible tab (prompt 43): the chapter this account read last is forgotten, so the next account's Bible opens at the books.
+  // The Bible tab (prompt 43): the chapter this account read last is forgotten, so the next account's Bible opens at its own place.
   // The chapters kept for reading offline went with the database above.
   useBibleStore.getState().forget();
   // The reading plans (prompt 45): which plan led and the reminder's switch and time are this account's; the plans, the ticks and

@@ -19,9 +19,9 @@ type JourneyRowProps = {
   groupName?: string | null;
 };
 
-// One plan the person follows, in "Your reading plans" (prompt 45; 2026-12-18): the plan's cover, 80 square, its name, today's
+// One plan the person follows, in My plans (prompt 45; 2026-12-18): the plan's cover, 80 square, its name, today's
 // day and, once a day is read, the days read of those that have come round with the bar ("Day 73 of 365 · 2 of 3 days read").
-// One button to the plan's screen. A finished journey's row (prompt 49, on Earlier journeys) says when it ran, then its days
+// One button to the plan's screen. A finished journey's row (prompt 49, under Completed) says when it ran, then its days
 // read ("181 days read"), with no bar. A plan read with a group says so under its name.
 export function JourneyRow({ view, onOpen, groupName = null }: JourneyRowProps) {
   const withGroup = groupName === null ? null : words.plan.withGroup(groupName);

@@ -22,7 +22,6 @@ import { ReadingGroupCreateScreen } from "@/screens/reading/ReadingGroupCreateSc
 import { ReadingGroupFindScreen } from "@/screens/reading/ReadingGroupFindScreen";
 import { ReadingGroupJoinScreen } from "@/screens/reading/ReadingGroupJoinScreen";
 import { ReadingGroupScreen } from "@/screens/reading/ReadingGroupScreen";
-import { ReadingHistoryScreen } from "@/screens/reading/ReadingHistoryScreen";
 import { ReadingPlanFindScreen } from "@/screens/reading/ReadingPlanFindScreen";
 import { ReadingPlanPreviewScreen } from "@/screens/reading/ReadingPlanPreviewScreen";
 import { ReadingPlanScreen } from "@/screens/reading/ReadingPlanScreen";
@@ -119,7 +118,6 @@ export function RootNavigator() {
           <Stack.Screen name="Conversation" component={ConversationScreen} />
           <Stack.Screen name="ScholarHistory" component={ScholarHistoryScreen} />
           <Stack.Screen name="Entries" component={EntriesScreen} />
-          <Stack.Screen name="ReadingHistory" component={ReadingHistoryScreen} />
           <Stack.Screen name="BibleSearch" component={BibleSearchScreen} />
           <Stack.Screen name="BibleMarks" component={BibleMarksScreen} />
           <Stack.Screen name="Profile" component={ProfileScreen} />

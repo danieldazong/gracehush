@@ -3,6 +3,7 @@ import { readTapData, type AffirmationTapData } from "@/services/affirmationPlan
 import { track } from "@/services/analytics";
 import { addTapListener, showNotificationsQuietly, takeLastTap, type NotificationTap } from "@/services/notifications";
 import { useFriendStore, type FriendPart } from "@/store/friendStore";
+import { useReadingStore } from "@/store/readingStore";
 import { readReadingTap } from "@/utils/readingReminder";
 import { isTrialReminderTap } from "@/utils/trialReminder";
 
@@ -12,13 +13,13 @@ import { isTrialReminderTap } from "@/utils/trialReminder";
 // A tapped trial reminder (2026-11-18) opens Profile, where the plan and Manage subscription are; it names no account, so it
 // needs only the signed-in screens. Since prompt 43 Profile is a screen on the root stack, no longer a tab.
 // A tapped reading reminder (prompt 45) opens the day's readings, when its plan is still on this phone (the reading reminder
-// service says, once the account's database is open), and otherwise the Bible tab.
+// service says, once the account's database is open), and otherwise My plans.
 // A tapped group notification (prompt 48, pushed by the server) opens its group, a reply's on that day's Discussion and
 // encouragement's on Today, only when the group is one of the signed-in account's groups (the push registration says, once the
 // account's database is open); otherwise nothing opens. Prompt 50: a request to join opens the leader's group on Members, and a
 // welcome opens the group on Today once the account's groups were read again (the phone does not keep the group yet). Prompt 50c: a
 // post that waits opens the leader's group on the Discussion.
-// A tapped notification of Friends (prompt 55) opens the Bible tab on "Friends", read again at once: its data names nobody. Once that read
+// A tapped notification of Friends (prompt 55) opens the Plans tab on "Friends", read again at once: its data names nobody. Once that read
 // has answered, the view goes to the part the notification is about (prompt 57).
 
 let tapUser: string | null = null; // the signed-in account's hash (database.ts userHash), set by the scheduler
@@ -181,12 +182,15 @@ async function openReading(tap: { journeyId: string; day: number }, lookup: (jou
   try {
     kept = await lookup(tap.journeyId);
   } catch {
-    // The database closed: the Bible tab, then.
+    // The database closed: the plans, then.
   }
   if (!navigationRef.isReady() || !navigationRef.getRootState()?.routeNames.includes("MainTabs")) return;
   if (kept) navigationRef.navigate("ReadingDay", { journeyId: tap.journeyId, day: tap.day });
-  // The plan is gone (stopped, or finished on another phone): the Bible tab, in place of whatever is in front.
-  else navigationRef.navigate("MainTabs", { screen: "Bible" }, { pop: true });
+  // The plan is gone (stopped, or finished on another phone): the person's plans, in place of whatever is in front.
+  else {
+    useReadingStore.getState().setPlansChip("mine");
+    navigationRef.navigate("MainTabs", { screen: "Plans" }, { pop: true });
+  }
 }
 
 // Also called by the NavigationContainer when it is ready and when its state changes (the signed-in screens mounting).
@@ -215,10 +219,9 @@ export function openPendingTap(): void {
   if (pendingFriends !== null && friendRefresh !== null && routeNames?.includes("MainTabs")) {
     const part = pendingFriends;
     pendingFriends = null;
-    const { setChip, setPart } = useFriendStore.getState();
-    setChip("friends");
-    navigationRef.navigate("MainTabs", { screen: "Bible" }, { pop: true });
-    void friendRefresh().then(() => setPart(part));
+    useReadingStore.getState().setPlansChip("friends");
+    navigationRef.navigate("MainTabs", { screen: "Plans" }, { pop: true });
+    void friendRefresh().then(() => useFriendStore.getState().setPart(part));
   }
   if (pending === null || tapUser === null || !routeNames?.includes("Reflection")) return;
   const tap = pending;

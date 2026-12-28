@@ -1360,7 +1360,7 @@ async function pushChecks() {
     stop();
   });
 
-  await test("friend tap (prompts 55 to 57): each of the five notifications opens the Bible tab on “Friends” in place of whatever is in front, has the friends read again at once and, once they have been read, the view go to the part it is about; it waits for the session and the signed-in screens, and names nobody", async () => {
+  await test("friend tap (prompts 55 to 57): each of the five notifications opens the Plans tab on “Friends” in place of whatever is in front, has the friends read again at once and, once they have been read, the view go to the part it is about; it waits for the session and the signed-in screens, and names nobody", async () => {
     const { w, friends } = pushWorld();
     const routing = w.routing();
     const parts = { friend_request: "requests", friend_accepted: "friends", prayer_request: "asked", prayer_prayed: "mine", prayer_answered: "asked" };
@@ -1386,17 +1386,18 @@ async function pushChecks() {
     routing.openPendingTap();
     assert.deepEqual(w.navigation.navigations, [], "no session");
     routing.setFriendTapRefresh(refresh);
-    const bible = { name: "MainTabs", params: { screen: "Bible" }, options: { pop: true } };
-    assert.deepEqual([w.navigation.navigations, reads, friends().getState().chip], [[bible], 1, "friends"]);
+    const plans = { name: "MainTabs", params: { screen: "Plans" }, options: { pop: true } };
+    const reading = () => w.use("@/store/readingStore").useReadingStore.getState();
+    assert.deepEqual([w.navigation.navigations, reads, reading().plansChip], [[plans], 1, "friends"]);
     await W.settle();
     assert.equal(part(), null, "the friends have not been read yet");
     answer();
     await W.settle();
     assert.equal(part(), "requests");
-    friends().getState().setChip("forYou");
+    reading().setPlansChip("completed");
     w.notifications.tap("push-2", { data: { kind: "friend_accepted" } });
     await W.settle();
-    assert.deepEqual([w.navigation.navigations, reads, friends().getState().chip], [[bible, bible], 2, "friends"]);
+    assert.deepEqual([w.navigation.navigations, reads, reading().plansChip], [[plans, plans], 2, "friends"]);
     answer();
     await W.settle();
     assert.equal(part(), "friends");

@@ -1,6 +1,5 @@
-import { useFocusEffect } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -14,10 +13,10 @@ import { copy } from "@/constants/copy";
 import type { ReadingPlanInfo } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
-import { getKnownBibleTranslation } from "@/data/journalRepository";
 import type { FoundVerse } from "@/db/bibleText";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { useBibleSearch } from "@/hooks/useBibleSearch";
+import { useKnownTranslation } from "@/hooks/useKnownTranslation";
 import { useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useWholeBible, wholeBibleProgress } from "@/hooks/useWholeBible";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -76,7 +75,7 @@ function bibleNote(state: WholeBible | null, online: boolean): string | null {
   return wholeBibleProgress(state.phase === "getting" ? state.stored : 0);
 }
 
-// The Bible's search (prompt 53), behind the pill at the top of the Bible home. A word, a reference or a name finds the passage, the
+// The Bible's search (prompt 53), behind the magnifier at the top of the Bible tab. A word, a reference or a name finds the passage, the
 // books, the reading plans and the verses, in this order, in the translation the person reads. It all happens on the phone. The
 // whole Bible has usually come there while the Bible tab was open (services/wholeBible.ts); while it is still coming, its progress
 // stands over the verses of the books that are there. What is typed lives in this screen's state alone: never a param, an event, a
@@ -88,8 +87,7 @@ export function BibleSearchScreen({ navigation }: RootStackScreenProps<"BibleSea
   const [typed, setTyped] = useState("");
   const text = typed.trim();
   // The translation being read: another may have been chosen in a chapter opened from here, and the server says which it offers.
-  const [chosen, setChosen] = useState(getKnownBibleTranslation);
-  useFocusEffect(useCallback(() => setChosen(getKnownBibleTranslation()), []));
+  const [chosen] = useKnownTranslation();
   const translation = bibleTranslationToRead(chosen, useBibleStore((store) => store.offered));
   const translationName = copy.bible.translations.names[translation];
 

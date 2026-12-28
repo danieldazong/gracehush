@@ -131,7 +131,6 @@ export function AskPrayerScreen({ navigation }: RootStackScreenProps<"AskPrayer"
                 title={words.all}
                 body={null}
                 chosen={chosen === null}
-                disabledLine={null}
                 onPress={() => change({ friends: null })}
               />
               <ChoiceCard
@@ -139,7 +138,6 @@ export function AskPrayerScreen({ navigation }: RootStackScreenProps<"AskPrayer"
                 title={words.choose}
                 body={null}
                 chosen={chosen !== null}
-                disabledLine={null}
                 onPress={() => change({ friends: chosen ?? [] })}
               />
               {chosen !== null ? (

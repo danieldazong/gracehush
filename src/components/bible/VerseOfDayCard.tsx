@@ -35,7 +35,7 @@ type VerseOfDayCardProps = {
   onMore: () => void;
 };
 
-// The verse of the day (prompt 51), a white card under the Bible home's hero: the verse as the server read it, in curly quotes as
+// The verse of the day (prompt 51), a white card on Today: the verse as the server read it, in curly quotes as
 // one flowing paragraph, its reference with the translation it is in, and Listen, Save (prompt 52), Share and More. The words are
 // one element for a screen reader and the controls are buttons of their own. With no connection and nothing kept it shows the
 // reference alone: Scripture that was not read from the server is never shown.

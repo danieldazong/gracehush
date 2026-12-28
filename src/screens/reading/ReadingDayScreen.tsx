@@ -3,11 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { BibleTools } from "@/components/bible/BibleTools";
 import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
 import { SelectionBar } from "@/components/bible/SelectionBar";
+import { TranslationChip } from "@/components/bible/TranslationChip";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
+import { FLOATING_PLAYER_ROOM, FloatingPlayer } from "@/components/reading/FloatingPlayer";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
@@ -15,11 +18,14 @@ import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
+import { useKnownTranslation } from "@/hooks/useKnownTranslation";
 import { useReadingDay, type ReadingView, useStartShortPlan } from "@/hooks/useReadingPlans";
 import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackScreenProps } from "@/navigation/types";
-import { hearAsJourney } from "@/services/readingPlayer";
+import { hearAsJourney, startReadings, stopReadings } from "@/services/readingPlayer";
+import { useReadingPlayerStore } from "@/store/readingPlayerStore";
 import { useReadingStore } from "@/store/readingStore";
+import type { BibleTranslation } from "@/types";
 import { formatCalendarDayLong } from "@/utils/format";
 import { planOnLockScreen, planReadLine } from "@/utils/planName";
 
@@ -40,7 +46,9 @@ const BOTTOM_AIR = 36;
 // plan opened last (a finished plan's never does, prompt 49). Nothing here is sent anywhere but the ticks, which say a day and a
 // position, never a word. The player card (prompt 46) reads the day aloud from the first reading not yet read; a reading heard to
 // its end is ticked as a tap would tick it. Every day ends in the person's own prayer: "Speak your prayer" opens an entry with the
-// microphone, and "Write about this reading" one to write.
+// microphone, and "Write about this reading" one to write. Since 2026-12-28 (the owner) the header has the Bible tab's translation chip,
+// search and highlights; a new translation is the day's words' and its voice's. Once the player's card has scrolled away its controls
+// float at the foot of the page (FloatingPlayer), so the voice can be started and stopped from anywhere in the day.
 //
 // Since 2026-12-26 a day opens before its plan starts too, by the plan alone: all of it is there but the ticks, and "Start this plan"
 // stands where "Mark as complete" will. Once the plan runs, started here or on another phone, the page goes on as that journey's day,
@@ -50,11 +58,15 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   const { day } = params;
   const journeyId = params.journeyId ?? null;
   const planId = "planId" in params ? params.planId : null;
-  const state = useReadingDay(journeyId, day, planId);
+  const [chosen, setChosen] = useKnownTranslation();
+  const state = useReadingDay(journeyId, day, planId, chosen);
   const setLead = useReadingStore((state) => state.setLead);
   const insets = useSafeAreaInsets();
   // The finger is on the player's scrubber: the list holds still until it lifts.
   const [touching, setTouching] = useState(false);
+  // Where the player's card ends on the page, and whether the page has been scrolled past it.
+  const [cardEnd, setCardEnd] = useState<number | null>(null);
+  const [pastCard, setPastCard] = useState(false);
 
   // The plan is gone from this phone, or the day is not one of its: back.
   useEffect(() => {
@@ -80,8 +92,29 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   const scrollRef = useRef<ScrollViewInstance>(null);
   const selection = useVerseSelection(view === null ? "" : `${view.translation}/${view.plan.id}/${day}`, scrollRef);
   const total = view?.plan.totalDays ?? null;
+  const dayToPlay =
+    view === null
+      ? null
+      : {
+          journeyId: view.journey?.id ?? null,
+          planId: view.plan.id,
+          planName: planOnLockScreen(view.plan, day),
+          day,
+          finished: view.finished,
+          readings: view.readings.map((reading) => ({ position: reading.position, label: reading.reading.label, read: reading.read })),
+        };
+  const heardHere = useReadingPlayerStore(
+    (heard) => dayToPlay !== null && heard.planId === dayToPlay.planId && heard.journeyId === dayToPlay.journeyId && heard.day === day,
+  );
   // The days read of those that have come round (2026-12-18), shown with the bar once a day is read.
   const readLine = view === null ? null : planReadLine(view);
+
+  // A listen of this day goes on in the translation it began in, so it ends here: play begins it again in the new one.
+  function changeTranslation(next: BibleTranslation) {
+    setChosen(next);
+    const heard = useReadingPlayerStore.getState();
+    if (view !== null && heard.planId === view.plan.id && heard.day === day) stopReadings();
+  }
 
   let body;
   if (state.status === "offline" || state.status === "unavailable") {
@@ -112,24 +145,21 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
     const eyebrow = [shown.date === null ? null : formatCalendarDayLong(shown.date), shown.planDay.era]
       .filter((part): part is string => part !== null)
       .join(" · ");
-    const dayToPlay = {
-      journeyId: shown.journey?.id ?? null,
-      planId: shown.plan.id,
-      planName: planOnLockScreen(shown.plan, day),
-      day,
-      finished: shown.finished,
-      readings: shown.readings.map((reading) => ({ position: reading.position, label: reading.reading.label, read: reading.read })),
-    };
     body = (
       <ScrollView
         ref={scrollRef}
-        onScroll={selection.onScroll}
+        onScroll={(event) => {
+          selection.onScroll(event);
+          setPastCard(cardEnd !== null && event.nativeEvent.contentOffset.y > cardEnd);
+        }}
         scrollEventThrottle={16}
         scrollEnabled={!touching}
         scrollIndicatorInsets={{ bottom: Math.max(insets.bottom, selection.footRoom) }}
-        contentContainerStyle={{ paddingBottom: insets.bottom + BOTTOM_AIR + selection.footRoom }}
+        // The page ends above whatever stands at its foot: the selection's bar, or the floating player.
+        contentContainerStyle={{ paddingBottom: insets.bottom + BOTTOM_AIR + Math.max(selection.footRoom, FLOATING_PLAYER_ROOM) }}
       >
         <View className="screen__content pt-5">
+          <Text className="mb-2 text-label-md text-mauve">{shown.name}</Text>
           {eyebrow !== "" ? <Text className="eyebrow">{eyebrow}</Text> : null}
           <Text accessibilityRole="header" className={eyebrow === "" ? "text-headline text-plum-deep" : "mt-2 text-headline text-plum-deep"}>
             {shown.title}
@@ -137,8 +167,8 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
           <Text className="mb-2 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-mauve">
             {copy.bible.translations.names[shown.translation]}
           </Text>
-          <View className="mt-3">
-            <ReadingPlayerCard day={dayToPlay} onTouchingChange={setTouching} />
+          <View className="mt-3" onLayout={({ nativeEvent }) => setCardEnd(nativeEvent.layout.y + nativeEvent.layout.height)}>
+            {dayToPlay !== null ? <ReadingPlayerCard day={dayToPlay} onTouchingChange={setTouching} /> : null}
           </View>
           {shown.readings.map((reading) => (
             <Reading
@@ -212,21 +242,31 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
                 <Icon name={icons.back} size={22} color={colors.ink} />
               </View>
             </Pressable>
-            <View className="shrink">
-              {view !== null ? (
-                <Text numberOfLines={1} className="text-label-md text-mauve">
-                  {view.name}
-                </Text>
-              ) : null}
-              <Text accessibilityRole="header" numberOfLines={1} className="text-section text-plum-deep">
-                {total === null ? "" : words.numbers.dayOf(day, total)}
-              </Text>
-            </View>
+            {/* Beside the controls it takes the room there is: smaller on a narrow phone or in large text, never cut. */}
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.6}
+              className="mr-2 flex-1 text-section text-plum-deep"
+            >
+              {total === null ? "" : words.numbers.dayOf(day, total)}
+            </Text>
+            {view !== null ? <TranslationChip shown={view.translation} chosen={chosen} onChosen={changeTranslation} /> : null}
+            <BibleTools />
           </View>
           {view !== null && readLine !== null ? <ProgressBar percent={view.percent} label={readLine} /> : null}
         </View>
       </View>
       {body}
+      {dayToPlay !== null && state.status === "ready" && pastCard && selection.passage === null ? (
+        <FloatingPlayer
+          mine={heardHere}
+          onStart={() => void startReadings(dayToPlay)}
+          startLabel={words.a11y.play}
+          bottom={insets.bottom}
+        />
+      ) : null}
       <SelectionBar selection={selection} />
     </SafeAreaView>
   );

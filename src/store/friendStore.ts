@@ -6,13 +6,10 @@ import type { HelpKind } from "@/types";
 import { safeStorage } from "./safeStorage";
 
 // Friends on this phone (prompt 55). Kept: whether the server says Friends is open, whether the person is in it, and when that was
-// asked (at most once a day). Two flags and a time: no name, no code and no count. In memory only: which of the Bible tab's two
-// chips is chosen (it opens on "For you"), how many people wait for the person's answer, a friend's code from a link that waits for
-// the signed-in screens, whether the notification question waits for the Friends view, and (prompt 56) whether a prayer request is on
+// asked (at most once a day). Two flags and a time: no name, no code and no count. In memory only: how many people wait for the
+// person's answer, a friend's code from a link that waits for the signed-in screens, whether the notification question waits for the Friends view, and (prompt 56) whether a prayer request is on
 // its way, and (prompt 57) the part of the Friends view a notification or a line of the bell is about. Who the friends are is never here
 // (data/friendRepository.ts holds them for the session). Everything goes at sign-out.
-export type BibleChip = "forYou" | "friends";
-
 // The parts of the Friends view a tap can lead to: the people waiting, "Asked of you", "Your requests", "What friends shared" and "Your
 // friends".
 export type FriendPart = "requests" | "asked" | "mine" | "shared" | "friends";
@@ -25,7 +22,6 @@ type FriendState = {
   enabled: boolean | null;
   joined: boolean;
   checkedAt: number | null;
-  chip: BibleChip;
   waiting: number;
   pendingCode: string | null;
   askNotifications: boolean;
@@ -38,7 +34,6 @@ type FriendState = {
   // An answer that says only that Friends is open.
   setOpen: () => void;
   setPlace: (place: { joined: boolean; waiting: number }) => void;
-  setChip: (chip: BibleChip) => void;
   setPendingCode: (code: string | null) => void;
   setAskNotifications: (ask: boolean) => void;
   setSharing: (sharing: boolean) => void;
@@ -51,7 +46,6 @@ const NOTHING = {
   enabled: null,
   joined: false,
   checkedAt: null,
-  chip: "forYou",
   waiting: 0,
   pendingCode: null,
   askNotifications: false,
@@ -67,7 +61,6 @@ export const useFriendStore = create<FriendState>()(
       setStatus: ({ enabled, joined, waiting }, checkedAt) => set({ enabled, joined, waiting, checkedAt }),
       setOpen: () => set({ enabled: true }),
       setPlace: ({ joined, waiting }) => set({ joined, waiting }),
-      setChip: (chip) => set({ chip }),
       setPendingCode: (pendingCode) => set({ pendingCode }),
       setAskNotifications: (askNotifications) => set({ askNotifications }),
       setSharing: (sharing) => set({ sharing }),

@@ -251,10 +251,9 @@ export const TALK_RESUME_WORDS = "Okay, go on.";
 
 // Reading plans (prompt 45). A plan's file comes from read-plan once and is kept on the phone; it is asked for again when
 // the kept one is older than READING_PLAN_FILE_MAX_AGE_MS and the phone is online. The person's plans and ticks are read
-// from the server at most once every READING_PLAN_REFRESH_MS (on the Bible tab, Today, a plan screen and the foreground).
+// from the server at most once every READING_PLAN_REFRESH_MS (on the Plans tab, Today, a plan screen and the foreground).
 // READING_PLANS_MAX_OPEN is the server's rule for the plans through the whole Bible (a trigger refuses a fourth): the app says so
-// first. A short plan never counts (2026-12-26). READING_PLANS_SHOWN is how many of the plans a person follows the Bible home lists
-// before "Show all". A plan can begin today or on a day up to READING_START_DAYS_AHEAD days from now (2026-12-28). The daily reminder
+// first. A short plan never counts (2026-12-26). A plan can begin today or on a day up to READING_START_DAYS_AHEAD days from now (2026-12-28). The daily reminder
 // is planned READING_REMINDER_DAYS days ahead, at READING_REMINDER_DEFAULT until the person picks a time.
 export const READ_PLAN_TIMEOUT_MS = 15_000;
 // Listening to the readings (prompt 46): a part the server has not made yet takes the voice up to about 20 seconds, within the
@@ -263,9 +262,17 @@ export const READ_BIBLE_AUDIO_TIMEOUT_MS = 60_000;
 export const READING_PLAN_REFRESH_MS = 60_000;
 export const READING_PLAN_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const READING_PLANS_MAX_OPEN = 3;
-export const READING_PLANS_SHOWN = 3;
 export const READING_START_DAYS_AHEAD = 365;
-// "Find a plan" on the Bible home (prompt 54): how many cards its one shelf holds, and how many of them can be saved plans.
+// Whether the short plans (prompt 54) are offered. The lead, 2026-12-28: this version has the plans through the whole Bible alone, and
+// the rest waits for a later one. While it is false no short plan can be found (Find plans, the Bible's search); one an account
+// already follows goes on under My plans.
+export const SHORT_PLANS_OFFERED: boolean = false;
+// The Bible tab's Listen (2026-12-28) reads the open chapter and the ones after it in its book, this many at most: about what a long
+// day of a plan holds on the phone (a part is 6 MB of sound). Pressing play on the next chapter goes on from there.
+export const BIBLE_LISTEN_CHAPTERS = 10;
+// Where the Bible tab opens for someone who has read nothing in it yet.
+export const BIBLE_FIRST_CHAPTER = { bookId: "JHN", chapter: 1 };
+// "Find a plan" under Find plans (prompt 54): how many cards its one shelf holds, and how many of them can be saved plans.
 export const PLAN_SHELF_MAX = 12;
 export const PLAN_SHELF_SAVED_MAX = 4;
 export const READING_REMINDER_DEFAULT = "07:00";

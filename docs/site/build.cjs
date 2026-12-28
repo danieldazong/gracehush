@@ -41,7 +41,7 @@ Someone invited you to a private reading group on GraceHush.
 
 **[Get GraceHush on the App Store]({{APP_STORE_URL}})**
 
-Once GraceHush is on your iPhone, tap your invitation link again, or open GraceHush, tap Join a group on the Bible tab and enter the invitation code from your message.
+Once GraceHush is on your iPhone, tap your invitation link again, or open GraceHush, tap Join a group on the Plans tab and enter the invitation code from your message.
 `;
 
 // Where a friend's link (https://gracehush.com/friend/{code}) lands, in the same way: its message carries the code too.
@@ -49,7 +49,7 @@ const FRIEND_PAGE = `# A friend invited you to GraceHush
 
 **[Get GraceHush on the App Store]({{APP_STORE_URL}})**
 
-Once the newest GraceHush is on your iPhone, tap the invitation link again, or open GraceHush, choose Friends on the Bible tab, then Have a code?, and enter the code from the message.
+Once the newest GraceHush is on your iPhone, tap the invitation link again, or open GraceHush, choose Friends on the Plans tab, then Have a code?, and enter the code from the message.
 `;
 
 const PAGES = [

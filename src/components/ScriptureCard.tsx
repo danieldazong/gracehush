@@ -11,7 +11,7 @@ type ScriptureCardProps = {
   // White inside a tinted bubble (Scholar's answer); blush everywhere else.
   tone?: "blush" | "white";
   // "Read the whole chapter" (prompt 43): only the Reflection screen passes it, and the link shows only under a verified
-  // passage. It opens the Bible tab at the passage's chapter.
+  // passage. It opens the Bible at the passage's chapter.
   onReadChapter?: () => void;
 };
 

@@ -27,8 +27,8 @@ export function useWholeBible(translation: BibleTranslation, start: boolean): { 
   return { state, online };
 }
 
-// The Bible tab's home (the owner's word, 2026-12-24): while it is in front, the whole Bible in the translation being read comes to the
-// phone, so the search and every chapter are ready before they are asked for. The home shows nothing of it.
+// The Bible tab (the owner's word, 2026-12-24): while it is in front, the whole Bible in the translation being read comes to the
+// phone, so the search and every chapter are ready before they are asked for. The tab shows nothing of it.
 export function useBringWholeBible(): void {
   const online = useOfflineStore(selectCanSend);
   const offered = useBibleStore((store) => store.offered);

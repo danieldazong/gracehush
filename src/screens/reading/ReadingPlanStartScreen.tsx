@@ -46,15 +46,17 @@ type Start = "today" | "date" | "beginning";
 type How = "alone" | "together";
 type StepKind = "pace" | "order" | "how" | "start";
 
-// The wizard's steps: the pace, the order, how to read (only while reading groups are open, prompt 47), and when to begin.
-function stepsOf(withGroups: boolean): readonly StepKind[] {
-  return withGroups ? ["pace", "order", "how", "start"] : ["pace", "order", "start"];
+// The wizard's steps: the pace (unless it was chosen under Find plans), the order, how to read (only while reading groups are open,
+// prompt 47), and when to begin.
+function stepsOf(withPace: boolean, withGroups: boolean): readonly StepKind[] {
+  return [...(withPace ? (["pace"] as const) : []), "order", ...(withGroups ? (["how"] as const) : []), "start"];
 }
 
 // Starts a reading plan (prompt 45): the pace, the order, and when to begin (since 2026-12-28 the plan's first day falls today or
 // on a date the person picks), with the daily reminder. One header, one Continue
 // at the bottom that becomes "Start my plan"; the chevron goes a step back and closes the screen on the first step. A plan the
-// person already follows cannot be chosen again, and the plan starts offline too: it is saved on the phone and sent later. When
+// person already follows cannot be chosen again: its order says so and opens that plan, over the wizard, where it can be stopped
+// (2026-12-28). The plan starts offline too: it is saved on the phone and sent later. When
 // it is saved, the person lands on the plan's screen, which becomes the plan opened last. "Begin the next journey" (prompt 49)
 // opens it on its last step with the finished plan chosen. While reading groups are open (prompt 47), a step after the order
 // asks how to read: on one's own, or together, where the last step's Continue opens "Create a reading group" with the plan and
@@ -63,11 +65,11 @@ function stepsOf(withGroups: boolean): readonly StepKind[] {
 export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenProps<"ReadingPlanStart">) {
   const { loading, journeys, today, setLead, canStartWhole } = useReadingPlans();
   const groupsOpen = useGroupsOpen();
-  const [steps] = useState(() => stepsOf(groupsOpen));
+  const [steps] = useState(() => stepsOf(route.params?.span === undefined, groupsOpen));
   const stepCount = steps.length;
   const [step, setStep] = useState(0);
   const [how, setHow] = useState<How | null>(null);
-  const [span, setSpan] = useState<PlanSpan | null>(null);
+  const [span, setSpan] = useState<PlanSpan | null>(route.params?.span ?? null);
   const [arrangement, setArrangement] = useState<PlanArrangement | null>(null);
   const [start, setStart] = useState<Start>("today");
   // The day picked, "YYYY-MM-DD"; null until the person picks one.
@@ -87,6 +89,8 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   const insets = useSafeAreaInsets();
   const stepRef = useRef(step);
   const leaving = useRef(false);
+  // "Start my plan" asks once: a second tap can land before the button shows that it is busy.
+  const asked = useRef(false);
 
   // A plan named by "Begin the next journey": once the plans are read, a plan none of whose journeys runs opens the last step
   // with its pace and order chosen, reading alone; a running or unknown one, and a short plan (prompt 54: it has no wizard), opens
@@ -105,7 +109,9 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
 
   const plan = span !== null && arrangement !== null ? planFor(arrangement, span) : null;
   const { state: file } = usePlanFile(plan?.id ?? null);
-  const running = new Set(journeys.filter((view) => !view.finished).map((view) => view.plan.id));
+  // The plans the person follows, each with its journey.
+  const running = new Map(journeys.filter((view) => !view.finished).map((view) => [view.plan.id, view.journey.id]));
+  const followed = (order: PlanArrangement) => (span === null ? undefined : running.get(planFor(order, span).id));
 
   // The phone's back gesture or key goes a step back too, until the first step. "Create a reading group", pushed over the last
   // step, lets the wizard go when it lands in the group; coming back to the wizard makes the back gesture a step back again.
@@ -190,7 +196,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   }
 
   async function startPlan() {
-    if (plan === null || beginning === null || starting) return;
+    if (plan === null || beginning === null || asked.current) return;
     // Together: the group is made with the plan, on Create (which starts the plan and sends reading_plan_started).
     if (together) {
       leaving.current = true;
@@ -198,22 +204,28 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
       navigation.navigate("ReadingGroupCreate", { planId: plan.id, startsOn: isoDate(groupStart) });
       return;
     }
+    asked.current = true;
     setStarting(true);
     const result = await startReadingJourney(plan.id, start === "date" ? parseIsoDate(chosenDate) : today);
     if (!result.ok) {
+      asked.current = false;
       setStarting(false);
       setNotice(result.message);
       return;
     }
     setLead(result.data.id);
+    // Back from the plan's own page is My plans, where it now stands first.
+    useReadingStore.getState().setPlansChip("mine");
     track("reading_plan_started", { ...planEventProps(plan), start: start === "date" ? "date" : "today" });
     leaving.current = true;
     navigation.replace("ReadingPlan", { journeyId: result.data.id });
   }
 
   const kind = steps[step] ?? "start";
+  // An order chosen at one pace may be a plan the person follows at another: then nothing is chosen.
+  const orderChosen = arrangement !== null && followed(arrangement) === undefined;
   const canContinue =
-    kind === "pace" ? span !== null : kind === "order" ? arrangement !== null : kind === "how" ? how !== null : plan !== null;
+    kind === "pace" ? span !== null : kind === "order" ? orderChosen : kind === "how" ? how !== null : plan !== null;
 
   let body;
   if (presetting) {
@@ -239,7 +251,6 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
             title={words.pace[item].title}
             body={words.pace[item].body}
             chosen={span === item}
-            disabledLine={null}
             onPress={() => setSpan(item)}
           />
         ))}
@@ -252,7 +263,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
           {words.orderTitle}
         </Text>
         {PLAN_ARRANGEMENTS.map((item) => {
-          const taken = span !== null && running.has(planFor(item, span).id);
+          const journeyId = followed(item);
           return (
             <ChoiceCard
               key={item}
@@ -260,7 +271,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
               title={copy.reading.names.arrangement[item]}
               body={words.order[item]}
               chosen={arrangement === item}
-              disabledLine={taken ? words.alreadyFollowing : null}
+              onOpenPlan={journeyId === undefined ? undefined : () => navigation.navigate("ReadingPlan", { journeyId })}
               onPress={() => setArrangement(item)}
             />
           );
@@ -279,7 +290,6 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
           title={words.alone}
           body={words.aloneBody}
           chosen={how === "alone"}
-          disabledLine={null}
           onPress={() => chooseHow("alone")}
         />
         <ChoiceCard
@@ -287,7 +297,6 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
           title={words.together}
           body={words.togetherBody}
           chosen={how === "together"}
-          disabledLine={null}
           onPress={() => chooseHow("together")}
         />
       </View>
@@ -311,7 +320,6 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
               title={words.startToday}
               body={together ? groupTodayLine : aloneTodayLine}
               chosen={start === "today" || (together && todayIsStart)}
-              disabledLine={null}
               onPress={() => setStart("today")}
             />
             {!together ? (
@@ -320,7 +328,6 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
                 title={words.chooseDate}
                 body={start === "date" ? words.startOnBody(formatCalendarDate(chosenDate), firstTitle) : words.chooseDateBody}
                 chosen={start === "date"}
-                disabledLine={null}
                 value={start === "date" ? formatCalendarDate(chosenDate) : undefined}
                 onPress={chooseDate}
               />
@@ -331,7 +338,6 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
                 title={words.startAtBeginning}
                 body={firstTitle === null ? null : words.startOnBody(formatCalendarDate(isoDate(beginning)), firstTitle)}
                 chosen={start === "beginning"}
-                disabledLine={null}
                 onPress={() => setStart("beginning")}
               />
             ) : null}

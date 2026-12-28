@@ -34,7 +34,7 @@ type Item = { kind: "color"; color: MarkColor } | { kind: "passage"; place: Vers
 const referenceOf = ({ book, chapter, first, last }: VersePlace): string => passageReference(book, chapter, first, last);
 const keyOf = (item: Item): string => (item.kind === "color" ? item.color : referenceOf(item.place));
 
-// "Highlights and saved verses" (prompt 52), behind the Bible home's row: everything the person marked, theirs alone. Saved lists the
+// "Highlights and saved verses" (prompt 52), behind the bookmark at the top of the Bible tab: everything the person marked, theirs alone. Saved lists the
 // passages, the newest save first; Highlights has a heading for each color in use, its name in words, with its passages in the
 // Bible's order. A row is the reference, which shows at once, and its words, which come from the chapter in the person's
 // translation (useMarkedWords); it opens the chapter at the passage, and the "⋯" beside it takes the mark off. Nothing here is
