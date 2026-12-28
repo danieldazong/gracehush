@@ -22,6 +22,7 @@ import type {
 import type { AffirmationRow, ConversationRow, EntryRow, HeavyMarkRow, MessageRow } from "@/data/columns";
 import type { UserProfileRow } from "@/types/database";
 import { affirmationPosition } from "@/utils/affirmationOrder";
+import { plainAffirmation, plainEntry, plainMessage } from "@/utils/plainWords";
 
 const TIME_SLOTS: readonly TimeSlot[] = ["morning", "afternoon", "evening"];
 const INPUT_TYPES: readonly InputType[] = ["text", "audio"];
@@ -105,7 +106,7 @@ export function toAffirmation(row: AffirmationRow): Affirmation {
   // as none. Its position is the server's, or its slot's place for a row from before the column. The server's response.ts has
   // the same rules.
   const slot = pick(TIME_SLOTS, row.time_slot);
-  return {
+  return plainAffirmation({
     id: row.id,
     entryId: row.entry_id,
     slot,
@@ -123,7 +124,7 @@ export function toAffirmation(row: AffirmationRow): Affirmation {
             translation: pick(BIBLE_TRANSLATIONS, row.verse_translation) ?? DEFAULT_BIBLE_TRANSLATION,
           }
         : null,
-  };
+  });
 }
 
 function getStatus(row: EntryRow): ProcessingStatus {
@@ -191,7 +192,7 @@ export function toPrayer(row: EntryRow): Prayer | null {
 export function toJournalEntry(row: EntryRow): JournalEntry {
   const status = getStatus(row);
   const finished = isFinished(row);
-  return {
+  return plainEntry({
     id: row.id,
     clientEntryId: row.client_entry_id ?? null,
     createdAt: row.created_at,
@@ -211,7 +212,7 @@ export function toJournalEntry(row: EntryRow): JournalEntry {
     failureCode: pick(ERROR_CODES, row.error_code),
     // A pending or uploading row exists only on this device (decision 9; step 24 may replace it).
     isLocalOnly: status === "pending" || status === "uploading",
-  };
+  });
 }
 
 // ---- Scholar (step 38) -------------------------------------------------------------------------------------------------
@@ -256,7 +257,7 @@ export function toScholarMessage(row: MessageRow): ScholarMessage {
   const help = content?.help;
   const role = row.role === "scholar" ? "scholar" : "user";
   const isHeavy = row.is_heavy === true;
-  return {
+  return plainMessage({
     id: row.id,
     conversationId: row.conversation_id,
     role,
@@ -273,5 +274,5 @@ export function toScholarMessage(row: MessageRow): ScholarMessage {
     // A goodbye (scholar-v5) ends a live talk once it has been spoken; never in a heavy conversation.
     farewell: role === "scholar" && !isHeavy && content?.farewell === true,
     createdAt: row.created_at,
-  };
+  });
 }

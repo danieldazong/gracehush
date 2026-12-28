@@ -1,10 +1,12 @@
 import type { PlanDay, PlanReading, PlanSlot, ReadPlanResponse } from "@/types";
 import { bibleBook } from "@/utils/bible";
+import { plainRange } from "@/utils/plainWords";
 
 // A reading plan's file as the server sends it (prompt 45), checked field by field: the Edge Function gateway accepts an
 // answer only when it has this shape, and the phone's kept copy (db/readingDb.ts) is read through the same check, so a
 // damaged row is "not kept" rather than a crash. A day has its calendar date, or (a short plan's, prompt 54) none at all.
 // Nothing here reads a word of scripture: a reading is a book, a chapter and, for part of a chapter, the first and last verse.
+// The file's ranges ("Genesis 1–3") are read with a short hyphen (utils/plainWords.ts).
 
 const SLOTS: readonly PlanSlot[] = ["old_testament", "new_testament", "psalms", "proverbs"];
 const SECOND_SLOTS: readonly string[] = ["new_testament", "psalms", "proverbs"];
@@ -18,6 +20,7 @@ const isInt = (value: unknown, min: number, max: number): value is number =>
 const isText = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max;
 const isTextOrNull = (value: unknown, max: number): value is string | null => value === null || isText(value, max);
+const rangeOrNull = (text: string | null): string | null => (text === null ? null : plainRange(text));
 
 function readReading(value: unknown): PlanReading | null {
   if (!isRecord(value)) return null;
@@ -30,7 +33,7 @@ function readReading(value: unknown): PlanReading | null {
     const [start, end] = verses;
     if (!isInt(start, 1, 200) || !isInt(end, start, 200)) return null;
   }
-  return { slot: slot as PlanSlot, label, book, chapter, verses: verses === null ? null : [verses[0], verses[1]] };
+  return { slot: slot as PlanSlot, label: plainRange(label), book, chapter, verses: verses === null ? null : [verses[0], verses[1]] };
 }
 
 // A day's month and day of the month: both, or neither.
@@ -62,11 +65,11 @@ function readDay(value: unknown, index: number, totalDays: number): PlanDay | nu
     day,
     year,
     ...date,
-    summary,
+    summary: rangeOrNull(summary),
     era,
     secondSlot: secondSlot as PlanDay["secondSlot"],
-    oldTestament,
-    second,
+    oldTestament: rangeOrNull(oldTestament),
+    second: rangeOrNull(second),
     readings: list,
   };
 }

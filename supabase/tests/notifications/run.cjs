@@ -350,10 +350,10 @@ async function planChecks() {
     const first = p.planAffirmations(planInput({ source: versed() })).slice(0, 3);
     assert.deepEqual(first.map((item) => item.title), ["You are held this morning", "You are held this afternoon", "You are held this evening"]);
     assert.deepEqual(first.map((item) => item.body), [
-      "“God is our refuge and strength, an ever-present help in times of trouble.” — Psalm 46:1 BSB",
+      "“God is our refuge and strength, an ever-present help in times of trouble.” Psalm 46:1 BSB",
       // A verse that is already a speech keeps its own marks: never doubled.
-      "“Be still and know that I am God; I will be exalted among the nations, I will be exalted over the earth.” — Psalm 46:10 BSB",
-      "“The LORD is my shepherd; I shall not want.” — Psalm 23:1 BSB",
+      "“Be still and know that I am God; I will be exalted among the nations, I will be exalted over the earth.” Psalm 46:10 BSB",
+      "“The LORD is my shepherd; I shall not want.” Psalm 23:1 BSB",
     ]);
     // A line that ends in an em dash joins the next with none, as the BSB closes its dashes.
     const dashed = versed(["morning"]);
@@ -364,12 +364,12 @@ async function planChecks() {
     };
     assert.equal(
       p.planAffirmations(planInput({ source: dashed }))[0].body,
-      "“The LORD is my light and my salvation—whom shall I fear? The LORD is the stronghold of my life—whom shall I dread?” — Psalm 27:1 BSB",
+      "“The LORD is my light and my salvation—whom shall I fear? The LORD is the stronghold of my life—whom shall I dread?” Psalm 27:1 BSB",
     );
     // Prompt 43b: the code is the verse's own translation.
     const kjv = versed(["morning"]);
     kjv.affirmations[0].verse = { reference: "Psalm 23:1", text: "The LORD is my shepherd; I shall not want.", translation: "KJV" };
-    assert.equal(p.planAffirmations(planInput({ source: kjv }))[0].body, "“The LORD is my shepherd; I shall not want.” — Psalm 23:1 KJV");
+    assert.equal(p.planAffirmations(planInput({ source: kjv }))[0].body, "“The LORD is my shepherd; I shall not want.” Psalm 23:1 KJV");
     for (const item of p.planAffirmations(planInput({ source: versed() }))) {
       assert.ok(!item.body.includes("\n") && !item.title.includes("\n"), "one line each");
       assert.ok(!JSON.stringify(item).includes("longer words"), "the affirmation's text never goes into a notification");

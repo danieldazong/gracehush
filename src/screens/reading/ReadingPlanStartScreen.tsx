@@ -10,9 +10,11 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { ChoiceCard, SymbolCircle } from "@/components/reading/ChoiceCard";
 import { ReminderRow } from "@/components/reading/ReminderRow";
 import { orderPicture, pacePicture, ReadingPicture } from "@/components/reading/ReadingPicture";
+import { openAndroidStartDate, StartDatePicker } from "@/components/reading/StartDatePicker";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
 import { Skeleton } from "@/components/Skeleton";
 import { StepProgress } from "@/components/StepProgress";
+import { READING_START_DAYS_AHEAD } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { PLAN_ARRANGEMENTS, PLAN_SPANS, planFor, type PlanArrangement, type PlanSpan } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
@@ -26,9 +28,9 @@ import { haptics } from "@/services/haptics";
 import { enableReadingReminder } from "@/services/readingReminder";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDate } from "@/utils/format";
-import { dayTitle, firstReadingDayFrom, isoDate, isStartDate, nextStartDate, sameDay } from "@/utils/planCalendar";
+import { dayTitle, firstReadingDayFrom, isoDate, isStartDate, nextStartDate, parseIsoDate } from "@/utils/planCalendar";
 import { startablePlan } from "@/utils/planProgress";
-import type { CalendarDay } from "@/utils/zonedTime";
+import { addDays, type CalendarDay } from "@/utils/zonedTime";
 
 const words = copy.reading.wizard;
 const icons = {
@@ -39,7 +41,8 @@ const icons = {
 // The air under the Continue button.
 const BOTTOM_AIR = 16;
 
-type Start = "today" | "beginning";
+// "date" is a plan read alone, on the day the person picks; "beginning" is a group's, on the calendar's next start.
+type Start = "today" | "date" | "beginning";
 type How = "alone" | "together";
 type StepKind = "pace" | "order" | "how" | "start";
 
@@ -48,7 +51,8 @@ function stepsOf(withGroups: boolean): readonly StepKind[] {
   return withGroups ? ["pace", "order", "how", "start"] : ["pace", "order", "start"];
 }
 
-// Starts a reading plan (prompt 45): the pace, the order, and when to begin, with the daily reminder. One header, one Continue
+// Starts a reading plan (prompt 45): the pace, the order, and when to begin (since 2026-12-28 the plan's first day falls today or
+// on a date the person picks), with the daily reminder. One header, one Continue
 // at the bottom that becomes "Start my plan"; the chevron goes a step back and closes the screen on the first step. A plan the
 // person already follows cannot be chosen again, and the plan starts offline too: it is saved on the phone and sent later. When
 // it is saved, the person lands on the plan's screen, which becomes the plan opened last. "Begin the next journey" (prompt 49)
@@ -66,6 +70,9 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   const [span, setSpan] = useState<PlanSpan | null>(null);
   const [arrangement, setArrangement] = useState<PlanArrangement | null>(null);
   const [start, setStart] = useState<Start>("today");
+  // The day picked, "YYYY-MM-DD"; null until the person picks one.
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
+  const [dateOpen, setDateOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   // With three plans through the whole Bible running the wizard says so from its first step, never only after its last (2026-12-26).
   const [limitClosed, setLimitClosed] = useState(false);
@@ -125,18 +132,26 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
     else setStep(step - 1);
   }
 
-  // "Start today" begins with today's day (on a rest day, the next day with a reading); "Start at the beginning" begins with
-  // day 1 on the plan's next start date. When today is that date the two are one.
+  // Read alone, a plan begins with day 1, today or on the date picked: tomorrow is the first one, because today is the card above
+  // (so a date the screen stood open past is tomorrow again).
+  const together = how === "together";
+  const firstDate = isoDate(addDays(today, 1));
+  const lastDate = isoDate(addDays(today, READING_START_DAYS_AHEAD));
+  const chosenDate = pickedDate === null || pickedDate < firstDate ? firstDate : pickedDate;
+  // Read with a group, a plan follows the calendar: "Start today" begins with today's day (on a rest day, the next day with a
+  // reading), "Start at the beginning" with day 1 on the next start date. When today is that date the two are one.
   const beginning: CalendarDay | null = plan === null ? null : nextStartDate(plan, today);
   const todayIsStart = plan !== null && isStartDate(plan, today);
-  const firstFromToday = plan === null ? null : firstReadingDayFrom(plan, today, today);
+  const firstFromToday = plan === null ? null : firstReadingDayFrom(plan, today);
   const titleOf = (day: number | undefined) => {
     if (file.status !== "ready" || day === undefined) return null;
     const planDay = file.file.days[day - 1];
     return planDay === undefined ? null : dayTitle(planDay);
   };
-  const todayTitle = titleOf(firstFromToday?.day);
+  const groupTodayTitle = titleOf(firstFromToday?.day);
   const firstTitle = titleOf(1);
+  const groupTodayLine = groupTodayTitle === null ? null : words.groupStartTodayBody(groupTodayTitle);
+  const aloneTodayLine = firstTitle === null ? null : words.startTodayBody(firstTitle);
 
   // The switch ticks once for a changed value, like every toggle in the app (UI Quality Bar): off always changes it, and on only
   // when the reminder is really on (a denied permission leaves the switch off and makes no haptic).
@@ -152,6 +167,20 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
     if (outcome === "on") haptics.selection();
   }
 
+  function chooseHow(next: How) {
+    setHow(next);
+    setStart("today");
+  }
+
+  function chooseDate() {
+    setStart("date");
+    if (Platform.OS === "android") {
+      openAndroidStartDate({ value: chosenDate, first: firstDate, last: lastDate }, setPickedDate);
+      return;
+    }
+    setDateOpen(true);
+  }
+
   function changeTime() {
     if (Platform.OS === "android") {
       openAndroidTimeDialog(reminderTime, setReminderTime);
@@ -162,22 +191,22 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
 
   async function startPlan() {
     if (plan === null || beginning === null || starting) return;
-    const startsOn = start === "today" || todayIsStart ? today : beginning;
     // Together: the group is made with the plan, on Create (which starts the plan and sends reading_plan_started).
-    if (how === "together") {
+    if (together) {
       leaving.current = true;
-      navigation.navigate("ReadingGroupCreate", { planId: plan.id, startsOn: isoDate(startsOn) });
+      const groupStart = start === "today" || todayIsStart ? today : beginning;
+      navigation.navigate("ReadingGroupCreate", { planId: plan.id, startsOn: isoDate(groupStart) });
       return;
     }
     setStarting(true);
-    const result = await startReadingJourney(plan.id, startsOn);
+    const result = await startReadingJourney(plan.id, start === "date" ? parseIsoDate(chosenDate) : today);
     if (!result.ok) {
       setStarting(false);
       setNotice(result.message);
       return;
     }
     setLead(result.data.id);
-    track("reading_plan_started", { ...planEventProps(plan), start: sameDay(startsOn, beginning) ? "beginning" : "today" });
+    track("reading_plan_started", { ...planEventProps(plan), start: start === "date" ? "date" : "today" });
     leaving.current = true;
     navigation.replace("ReadingPlan", { journeyId: result.data.id });
   }
@@ -251,7 +280,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
           body={words.aloneBody}
           chosen={how === "alone"}
           disabledLine={null}
-          onPress={() => setHow("alone")}
+          onPress={() => chooseHow("alone")}
         />
         <ChoiceCard
           picture={<SymbolCircle icon={icons.together} />}
@@ -259,7 +288,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
           body={words.togetherBody}
           chosen={how === "together"}
           disabledLine={null}
-          onPress={() => setHow("together")}
+          onPress={() => chooseHow("together")}
         />
       </View>
     );
@@ -280,16 +309,27 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
             <ChoiceCard
               picture={null}
               title={words.startToday}
-              body={todayTitle === null ? null : words.startTodayBody(todayTitle)}
-              chosen={start === "today" || todayIsStart}
+              body={together ? groupTodayLine : aloneTodayLine}
+              chosen={start === "today" || (together && todayIsStart)}
               disabledLine={null}
               onPress={() => setStart("today")}
             />
-            {!todayIsStart && beginning !== null ? (
+            {!together ? (
+              <ChoiceCard
+                picture={null}
+                title={words.chooseDate}
+                body={start === "date" ? words.startOnBody(formatCalendarDate(chosenDate), firstTitle) : words.chooseDateBody}
+                chosen={start === "date"}
+                disabledLine={null}
+                value={start === "date" ? formatCalendarDate(chosenDate) : undefined}
+                onPress={chooseDate}
+              />
+            ) : null}
+            {together && !todayIsStart && beginning !== null ? (
               <ChoiceCard
                 picture={null}
                 title={words.startAtBeginning}
-                body={firstTitle === null ? null : words.startAtBeginningBody(formatCalendarDate(isoDate(beginning)), firstTitle)}
+                body={firstTitle === null ? null : words.startOnBody(formatCalendarDate(isoDate(beginning)), firstTitle)}
                 chosen={start === "beginning"}
                 disabledLine={null}
                 onPress={() => setStart("beginning")}
@@ -358,6 +398,14 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
         />
       </View>
       <ReminderTimePicker visible={timeOpen} value={reminderTime} onChange={setReminderTime} onClose={() => setTimeOpen(false)} />
+      <StartDatePicker
+        visible={dateOpen}
+        value={chosenDate}
+        first={firstDate}
+        last={lastDate}
+        onChange={setPickedDate}
+        onClose={() => setDateOpen(false)}
+      />
     </SafeAreaView>
   );
 }

@@ -689,37 +689,54 @@ async function hookChecks() {
     assert.equal(h.renders() > 3, true);
   });
 
-  await test("hooks: the calendar's rests and a plan that has not begun: February 29 is a rest, a six-month plan rests from December 29 (the clock read again when the app returns), and a plan that begins next January says so", async (w) => {
+  await test("hooks: a plan read alone counts from its start (2026-12-28): day 1 on the day it begins, one that begins later says so, and both move on when the app returns on another day", async (w) => {
     const r = repo(w);
     const hooks = hooksOf(w);
     await hydrated(w);
-    const { data: j } = await r.startReadingJourney("traditional-order", DAY(2028, 1, 1));
+    const { data: j } = await r.startReadingJourney("traditional-order", DAY(2026, 12, 28));
     later();
-    const { data: k } = await r.startReadingJourney("balanced-6-month", DAY(2029, 1, 1));
+    const { data: k } = await r.startReadingJourney("balanced-6-month", DAY(2027, 1, 1));
     const h = w.renderHook(() => hooks.useReadingPlans());
     await until(() => h.result.current.journeys.length === 2 && h.result.current.journeys.every((v) => v.fileStatus === "ready"), "two plans with files");
     const byId = (id) => h.result.current.journeys.find((v) => v.journey.id === id);
-    assert.deepEqual(byId(j.id).today, { kind: "rest" });
-    assert.deepEqual(hooks.heroStateOf(byId(j.id)), { kind: "rest" });
-    assert.deepEqual(byId(k.id).today, { kind: "notYet", startsOn: DAY(2029, 1, 1) });
+    assert.deepEqual(byId(j.id).today, { kind: "day", day: 1 }, "never day 362");
+    assert.deepEqual(hooks.heroStateOf(byId(j.id)), { kind: "reading", day: 1, title: "Genesis 1" });
+    assert.deepEqual(byId(k.id).today, { kind: "notYet", startsOn: DAY(2027, 1, 1) });
     assert.deepEqual(hooks.heroStateOf(byId(k.id)), { kind: "notYet", title: "Genesis 1 · Matthew 1" });
     assert.equal(h.result.current.lead.journey.id, k.id, "the newest unfinished plan leads");
+    W.clock.now = Date.UTC(2027, 0, 1, 12);
+    w.appState.emit("active");
+    await until(() => byId(k.id)?.today.kind === "day", "the clock read again on return");
+    assert.deepEqual([byId(j.id).today.day, byId(k.id).today.day], [5, 1]);
+    assert.deepEqual([byId(j.id).daysRead, byId(j.id).daysDue], [0, 5]);
+    assert.deepEqual(h.result.current.today, DAY(2027, 1, 1));
+    h.unmount();
+  }, { now: Date.UTC(2026, 11, 28, 12) });
+
+  await test("hooks: a plan read with a group keeps the calendar's rests: February 29, and a six-month plan's December 29 to 31 (the clock read again when the app returns)", async (w) => {
+    const r = repo(w);
+    const hooks = hooksOf(w);
+    await hydrated(w);
+    for (const planId of ["traditional-order", "chronological-6-month"]) assert.equal((await r.loadPlanFile(planId)).ok, true);
+    setOnline(w, false);
+    const inGroup = (id, planId, startsOn, yearOne) =>
+      r.keepServerJourney({ id, planId, startsOn, createdAt: new Date(W.clock.now).toISOString(), finishedAt: null, groupId: "g1", yearOne });
+    await inGroup("j-leap", "traditional-order", "2028-01-01", 2028);
+    const h = w.renderHook(() => hooks.useReadingPlans());
+    await until(() => h.result.current.lead?.fileStatus === "ready", "the group's plan");
+    assert.deepEqual(hooks.heroStateOf(h.result.current.lead), { kind: "rest" });
     h.unmount();
     // A six-month plan on 28 December 2026 (its day 181), then the app returns on 30 December: a rest.
     W.clock.now = Date.UTC(2026, 11, 28, 12);
-    later();
-    const { data: six } = await r.startReadingJourney("balanced-1-year", DAY(2026, 7, 1));
-    await r.stopReadingJourney(six.id);
-    const { data: m } = await r.startReadingJourney("chronological-6-month", DAY(2026, 7, 1));
-    readingStore(w).getState().setLead(m.id);
+    await inGroup("j-six", "chronological-6-month", "2026-07-01", 2026);
+    readingStore(w).getState().setLead("j-six");
     const h2 = w.renderHook(() => hooks.useReadingPlans());
-    await until(() => h2.result.current.lead?.journey.id === m.id && h2.result.current.lead.fileStatus === "ready", "the six-month plan");
+    await until(() => h2.result.current.lead?.journey.id === "j-six" && h2.result.current.lead.fileStatus === "ready", "the six-month plan");
     assert.deepEqual(hooks.heroStateOf(h2.result.current.lead), { kind: "reading", day: 181, title: "Genesis 31" });
     W.clock.now = Date.UTC(2026, 11, 30, 12);
     w.appState.emit("active");
     await until(() => h2.result.current.lead?.today.kind === "rest", "the clock read again on return");
     assert.deepEqual(hooks.heroStateOf(h2.result.current.lead), { kind: "rest" });
-    assert.deepEqual(h2.result.current.today, DAY(2026, 12, 30));
     h2.unmount();
   }, { now: Date.UTC(2028, 1, 29, 12) });
 
@@ -898,23 +915,23 @@ async function hookChecks() {
     await until(() => h.result.current.lead?.fileStatus === "ready", "the plan and its file");
     let lead = h.result.current.lead;
     assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [0, 1, 0], "only today has come round");
-    await r.setReadingRead(j.id, 298, 0, true);
+    await r.setReadingRead(j.id, 1, 0, true);
     await until(() => h.result.current.lead?.todayComplete === true, "today read");
     lead = h.result.current.lead;
     assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [1, 1, 100], "1 of 1 day read: a full bar");
-    await r.setReadingRead(j.id, 299, 0, true);
+    await r.setReadingRead(j.id, 2, 0, true);
     await until(() => h.result.current.lead?.daysComplete === 2, "tomorrow ticked ahead");
     lead = h.result.current.lead;
     assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [1, 1, 100], "a day that has not come round is not counted");
-    hooks.listenToDay(lead, 298);
+    hooks.listenToDay(lead, 1);
     assert.equal(w.readingAudio.starts.length, 1);
     assert.deepEqual(w.readingAudio.starts[0], {
       journeyId: j.id,
       planId: "traditional-order",
       planName: "Traditional order · 1 year",
-      day: 298,
+      day: 1,
       finished: false,
-      readings: [{ position: 0, label: "Genesis 48", read: true }],
+      readings: [{ position: 0, label: "Genesis 1", read: true }],
     });
     hooks.listenToDay(lead, 366);
     assert.equal(w.readingAudio.starts.length, 1, "a day the plan does not have starts nothing");
@@ -1442,15 +1459,17 @@ async function pureChecks() {
     assert.notEqual(shown(null), blocks, "a copy");
   }, { signIn: false });
 
-  await test("reminder plan: a week at the person's time, only days with a reading left: February 29 and a six-month plan's rests skipped, a day read skipped, a time within a minute left out, none for a finished plan or a time that is not one; identifiers hide the account and the plan", async (w) => {
+  await test("reminder plan: a week at the person's time, only days with a reading left: a group's February 29 and a six-month plan's rests skipped, a day read skipped, a time within a minute left out, none for a finished plan or a time that is not one; identifiers hide the account and the plan", async (w) => {
     const { planReadingReminders, isReadingReminderId, readReadingTap } = w.use("@/utils/readingReminder");
     const { planById } = w.use("@/constants/readingPlans");
     const journey = { id: "j1", planId: "traditional-order", startsOn: "2028-01-01", createdAt: "2028-01-01T00:00:00.000Z", finishedAt: null };
     const base = { journey, plan: planById("traditional-order"), file: W.readPlanAnswer("traditional-order"), ticks: [], accountId: "user_a", time: "07:00", timeZone: "UTC", hash: sha };
     const nowMs = Date.UTC(2028, 1, 27, 6, 0);
     const items = await planReadingReminders({ ...base, nowMs });
-    assert.deepEqual(items.map((i) => i.data.day), [58, 59, 60, 61, 62, 63], "27 February to 4 March, without the 29th");
-    assert.deepEqual(items.map((i) => i.identifier.slice(0, 19)), ["read-20280227-0700-", "read-20280228-0700-", "read-20280301-0700-", "read-20280302-0700-", "read-20280303-0700-", "read-20280304-0700-"]);
+    assert.deepEqual(items.map((i) => i.data.day), [58, 59, 60, 61, 62, 63, 64], "27 February to 4 March, the 29th too");
+    const together = await planReadingReminders({ ...base, nowMs, journey: { ...journey, groupId: "g1", yearOne: 2028 } });
+    assert.deepEqual(together.map((i) => i.data.day), [58, 59, 60, 61, 62, 63], "with a group the 29th rests");
+    assert.deepEqual(together.map((i) => i.identifier.slice(0, 19)), ["read-20280227-0700-", "read-20280228-0700-", "read-20280301-0700-", "read-20280302-0700-", "read-20280303-0700-", "read-20280304-0700-"]);
     assert.ok(items.every((i) => /^read-\d{8}-0700-[0-9a-f]{8}$/.test(i.identifier)));
     assert.equal(items[0].fireAt.getTime(), Date.UTC(2028, 1, 27, 7, 0));
     assert.equal(items[0].title, "Today’s reading");
@@ -1458,10 +1477,10 @@ async function pureChecks() {
     assert.deepEqual(items[0].data, { kind: "reading_reminder", journeyId: "j1", day: 58 });
     assert.ok(!items.some((i) => /words|verse/i.test(i.body)));
     const read = await planReadingReminders({ ...base, nowMs, ticks: [{ journeyId: "j1", day: 58, position: 0, readAt: "x" }] });
-    assert.deepEqual(read.map((i) => i.data.day), [59, 60, 61, 62, 63], "a day read is not reminded");
+    assert.deepEqual(read.map((i) => i.data.day), [59, 60, 61, 62, 63, 64], "a day read is not reminded");
     const late = await planReadingReminders({ ...base, nowMs: Date.UTC(2028, 1, 27, 6, 59, 30) });
-    assert.deepEqual(late.map((i) => i.data.day), [59, 60, 61, 62, 63], "a reminder due within a minute is left out");
-    const six = await planReadingReminders({ ...base, journey: { ...journey, planId: "balanced-6-month", startsOn: "2026-07-01" }, plan: planById("balanced-6-month"), file: W.readPlanAnswer("balanced-6-month"), nowMs: Date.UTC(2026, 11, 27, 6) });
+    assert.deepEqual(late.map((i) => i.data.day), [59, 60, 61, 62, 63, 64], "a reminder due within a minute is left out");
+    const six = await planReadingReminders({ ...base, journey: { ...journey, planId: "balanced-6-month", startsOn: "2026-07-01", groupId: "g1", yearOne: 2026 }, plan: planById("balanced-6-month"), file: W.readPlanAnswer("balanced-6-month"), nowMs: Date.UTC(2026, 11, 27, 6) });
     assert.deepEqual(six.map((i) => i.data.day), [180, 181, 1, 2], "29 to 31 December rest, and the plan comes round again");
     assert.equal(six[0].body, "Genesis 30 · Matthew 12");
     const notYet = await planReadingReminders({ ...base, journey: { ...journey, startsOn: "2029-01-01" }, nowMs: Date.UTC(2028, 11, 28, 6) });

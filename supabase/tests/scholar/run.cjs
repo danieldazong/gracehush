@@ -1313,14 +1313,14 @@ async function rowChecks() {
     );
     assert.equal(
       body,
-      "First.\n\nSecond.\n\n“Lord, stay near. Amen.”\n\n“The LORD is my shepherd; I shall not want.”\n— Psalm 23:1–2 (BSB)\n\n“He restores my soul.”\n— Psalm 23:3 (BSB)",
+      "First.\n\nSecond.\n\n“Lord, stay near. Amen.”\n\n“The LORD is my shepherd; I shall not want.”\nPsalm 23:1–2 (BSB)\n\n“He restores my soul.”\nPsalm 23:3 (BSB)",
     );
     assert.ok(body.startsWith("First."), "the share sheet's preview is Scholar's words, not the verse");
     assert.equal(copy.scholar.share.message(body), `${body}\n\nShared from GraceHush`);
     // An answer that is only a verified passage still shares it.
     assert.equal(
       answerShareText(answer([{ type: "passage", scripture: scripture(true, "The LORD is my shepherd; I shall not want.") }])),
-      "“The LORD is my shepherd; I shall not want.”\n— Psalm 23:1–2 (BSB)",
+      "“The LORD is my shepherd; I shall not want.”\nPsalm 23:1–2 (BSB)",
     );
     // A passage that is not verified shares nothing of itself, and an answer with nothing to share is null.
     assert.equal(answerShareText(answer([{ type: "passage", scripture: scripture(false, null) }])), null);
@@ -1353,7 +1353,7 @@ async function rowChecks() {
     );
     assert.equal(
       answerShareText(message),
-      "Rest here.\n\n“The LORD is my shepherd; I shall not want.”\n— Psalm 23:1 (KJV)\n\n“He makes me lie down in green pastures.”\n— Psalm 23:2 (BSB)",
+      "Rest here.\n\n“The LORD is my shepherd; I shall not want.”\nPsalm 23:1 (KJV)\n\n“He makes me lie down in green pastures.”\nPsalm 23:2 (BSB)",
     );
   });
 

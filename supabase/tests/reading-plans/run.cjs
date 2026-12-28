@@ -369,15 +369,20 @@ test("chronological: one chapter sequence shared by all five files", () => {
 });
 
 // ------------------------------------------------------------------ the app's calendar against the files
-test("the app's calendar (utils/planCalendar.ts) gives every day of every file its number, from a start on January 1 of year one", () => {
-  const { dayOn } = makeEnv().use("@/utils/planCalendar");
+test("the app (utils/planCalendar.ts) gives every day of every file its number: with a group on the file's own date, from January 1 of year one; read alone on the days after its start, whatever the date", () => {
+  const env = makeEnv();
+  const { dayOn } = env.use("@/utils/planCalendar");
+  const { addDays } = env.use("@/utils/zonedTime");
   const faults = [];
   for (const [id, plan] of plans) {
     const info = appCatalog.find((item) => item.id === id);
     const startsOn = { year: 2026, month: 1, day: 1 };
     for (const day of plan.days) {
       const date = { year: 2026 + (day.year ?? 1) - 1, month: day.month, day: day.day_of_month };
-      const state = dayOn(info, startsOn, date);
+      const state = dayOn(info, startsOn, date, 2026);
+      const begun = { year: 2026, month: 12, day: 28 };
+      const alone = dayOn(info, begun, addDays(begun, day.day - 1));
+      if (alone.kind !== "day" || alone.day !== day.day) faults.push(`${id} day ${day.day}, read alone: ${JSON.stringify(alone)}`);
       if (state.kind !== "day" || state.day !== day.day) {
         faults.push(`${id} day ${day.day} (${date.year}-${date.month}-${date.day}): ${JSON.stringify(state)}`);
         if (faults.length > 8) break;

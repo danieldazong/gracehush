@@ -173,7 +173,7 @@ export const copy = {
     rhythm: {
       eyebrow: "Your rhythm",
       title: "When would you like a gentle word?",
-      subtitle: "Three gentle affirmations drawn from your own prayers — waiting on your lock screen at the times you choose.",
+      subtitle: "Three gentle affirmations drawn from your own prayers, waiting on your lock screen at the times you choose.",
       slots: {
         morning: { name: "Morning", descriptor: "Dawn stillness & focus" },
         afternoon: { name: "Afternoon", descriptor: "Midday breather & peace" },
@@ -327,10 +327,10 @@ export const copy = {
     // the affirmation's headline (step 28): the lock screen shows nothing else.
     affirmationTitle: (slotName: string) => `${slotName} affirmation`,
     // Step 37: an affirmation with a verse is its headline in bold (the title) over the verse, in curly quotes as one line,
-    // and its reference: “God is our refuge and strength, an ever-present help in times of trouble.” — Psalm 46:1 BSB. Since
-    // prompt 43b the code is the verse's own translation (“— Psalm 46:1 KJV”).
+    // and its reference: “God is our refuge and strength, an ever-present help in times of trouble.” Psalm 46:1 BSB. Since
+    // prompt 43b the code is the verse's own translation (“Psalm 46:1 KJV”).
     affirmationVerse: (quotedVerse: string, reference: string, translation: BibleTranslation) =>
-      `${quotedVerse} — ${reference} ${translation}`,
+      `${quotedVerse} ${reference} ${translation}`,
     // The trial-end reminder (2026-11-18, reworded the same day): one notification, about two days before a free trial ends. It leads
     // with what the person keeps (unlimited devotionals) and what opens when the plan begins (Scholar, which the trial does not
     // include), says plainly what happens after the trial (the plan continues at the price the store showed: the store's own string
@@ -603,7 +603,7 @@ export const copy = {
     speak: {
       eyebrow: "Sanctuary of voice",
       title: "What’s on your heart today?",
-      helper: "Take a breath. Speak freely — there is no wrong way to pray.",
+      helper: "Take a breath. Speak freely. There is no wrong way to pray.",
       // The caption under the orb follows the state. After a recording it says how long it was (`recorded`).
       captionIdle: "Tap to begin",
       captionRecording: "Tap to stop",
@@ -930,7 +930,7 @@ export const copy = {
     // arrives already in quotes (quoteVerse).
     share: {
       message: (quotedVerse: string, reference: string, translation: BibleTranslation) =>
-        `${quotedVerse}\n— ${reference} (${translation})\n\nShared from GraceHush`,
+        `${quotedVerse}\n${reference} (${translation})\n\nShared from GraceHush`,
     },
     states: {
       loading: "Loading your reflection",
@@ -1040,7 +1040,7 @@ export const copy = {
       },
     },
     banner: {
-      lead: "Look how faithful He has been — ",
+      lead: "Look how faithful He has been: ",
       count: (count: number) => (count === 1 ? "1 answered prayer." : `${count} answered prayers.`),
       caption: "Recorded in your sanctuary journey",
     },
@@ -1169,7 +1169,7 @@ export const copy = {
       counter: (count: number, max: number) => `${count.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`,
       save: "Save Answered Prayer",
       saveNote: "Save note",
-      notYet: "Not yet — keep in active prayers",
+      notYet: "Not yet, keep in active prayers",
       cancel: "Cancel",
     },
     discard: {
@@ -1471,10 +1471,15 @@ export const copy = {
       },
       alreadyFollowing: "You’re already following this plan.",
       startTitle: "When would you like to begin?",
+      // Since 2026-12-28 (the lead) a plan begins at its first day, today or on a date the person picks.
       startToday: "Start today",
-      startTodayBody: (title: string) => `Begin with today’s reading: ${title}.`,
+      startTodayBody: (title: string) => `Begin today with ${title}.`,
+      chooseDate: "Choose a date",
+      chooseDateBody: "Pick the day you’d like to begin.",
+      startOnBody: (date: string, title: string | null) => (title === null ? `Begin on ${date}.` : `Begin on ${date} with ${title}.`),
+      // A group's plan still follows the calendar, where "Start today" begins mid-way (utils/planCalendar.ts).
+      groupStartTodayBody: (title: string) => `Begin with today’s reading: ${title}.`,
       startAtBeginning: "Start at the beginning",
-      startAtBeginningBody: (date: string, title: string) => `Begin on ${date} with ${title}.`,
       remind: "Remind me each day",
       startPlan: "Start my plan",
       // Prompt 47 (draft 05), after the order while reading groups are open.

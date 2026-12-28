@@ -44,7 +44,7 @@ const wanted = (name) => process.env.ONLY === undefined || process.env.ONLY.spli
 const FORBIDDEN_IN_LOGS = /user_a|tokA|short-\d|Christmas|Grief|traditional|Words of|GEN|LUK/;
 const NOW = "2026-12-26T12:00:00Z";
 const host = (...names) => ({ __esModule: true, ...Object.fromEntries(names.map((name) => [name, name])) });
-async function test(name, run, { real = [] } = {}) {
+async function test(name, run, { real = [], fakes = {} } = {}) {
   if (!wanted(name) || stopped) return;
   const startedAt = process.hrtime.bigint();
   running = name;
@@ -63,9 +63,11 @@ async function test(name, run, { real = [] } = {}) {
     },
     "@/components/reading/ReminderRow": host("ReminderRow"),
     "@/components/ReminderTimePicker": { ...host("ReminderTimePicker"), openAndroidTimeDialog: () => undefined },
+    "@/components/reading/StartDatePicker": { ...host("StartDatePicker"), openAndroidStartDate: () => undefined },
     "@/components/StepProgress": host("StepProgress"),
     "@/components/ChoiceChip": host("ChoiceChip"),
     "@/components/ProgressScrubber": host("ProgressScrubber"),
+    ...fakes,
   });
   for (const component of real) delete rig.fakes[component];
   const w = W.makeLiveWorld({ fakes: rig.fakes });
@@ -538,11 +540,126 @@ async function homeChecks() {
   });
 }
 
+// ================================================================== when a plan begins (2026-12-28, the lead): day 1, today or on a date
+async function beginChecks() {
+  const words = (w) => copyOf(w).reading.wizard;
+  const cards = (nodes) => nodes.filter((node) => node.type === "Pressable" && node.props.accessibilityRole === "radio");
+  const card = (nodes, title) => cards(nodes).find((node) => node.props.accessibilityLabel.startsWith(title));
+  const lines = (nodes, title) => textOf(inside(nodes, card(nodes, title)));
+  const wheel = (nodes) => nodes.find((node) => node.type === "StartDatePicker").props;
+  // The last step, with a plan chosen: how "Begin the next journey" opens it.
+  async function lastStep(w, planId = "traditional-order", file = true) {
+    const stack = makeStack(w);
+    stack.begin("ReadingPlanStart", { planId });
+    const wizard = stack.show();
+    await wizard.shown((nodes) => cards(nodes).length > 0 && (!file || textOf(nodes).some((line) => /^Begin today with /.test(line))), "the last step");
+    return { stack, wizard };
+  }
+  const started = async (w, stack) => {
+    await until(() => stack.top().name === "ReadingPlan", "the plan's own page");
+    const [journey] = await repo(w).readJourneys();
+    assert.deepEqual(stack.pages(), [["ReadingPlan", { journeyId: journey.id }]]);
+    await drained(w);
+    return journey;
+  };
+
+  await test("the last step: “Start today” is chosen and begins with the plan's first day, late in December too, and “Choose a date” stands under it; nothing begins mid-way", async (w) => {
+    const { stack, wizard } = await lastStep(w);
+    const nodes = await wizard.still();
+    assert.deepEqual(cards(nodes).map((node) => [node.props.accessibilityLabel, node.props.accessibilityState.checked]), [["Start today, chosen", true], ["Choose a date", false]]);
+    assert.deepEqual(lines(nodes, "Start today"), ["Start today", "Begin today with Genesis 1."]);
+    assert.deepEqual(lines(nodes, "Choose a date"), ["Choose a date", "Pick the day you’d like to begin."]);
+    assert.equal(wheel(nodes).visible, false);
+    await pressButton(wizard, words(w).startPlan);
+    const journey = await started(w, stack);
+    assert.equal(journey.startsOn, "2026-12-26");
+    const { dayOn, parseIsoDate } = w.use("@/utils/planCalendar");
+    const { calendarPlanById } = w.use("@/constants/readingPlans");
+    assert.deepEqual(dayOn(calendarPlanById(journey.planId), parseIsoDate(journey.startsOn), DAY(2026, 12, 26), journey.yearOne), { kind: "day", day: 1 });
+    assert.deepEqual(w.analyticsCalls.filter(([event]) => event === "reading_plan_started").map(([, props]) => props), [{ arrangement: "traditional", span: "1_year", start: "today" }]);
+    wizard.close();
+  });
+
+  await test("“Choose a date”: the wheel opens on tomorrow with a year ahead of it; the card says the day at once and a screen reader hears it; the plan begins on that day, here and on the server", async (w) => {
+    const { stack, wizard } = await lastStep(w);
+    let nodes = await wizard.press("Choose a date");
+    const { visible, value, first, last } = wheel(nodes);
+    assert.deepEqual({ visible, value, first, last }, { visible: true, value: "2026-12-27", first: "2026-12-27", last: "2027-12-26" });
+    assert.equal(lines(nodes, "Choose a date")[1], "Begin on December 27, 2026 with Genesis 1.");
+    wheel(nodes).onChange("2027-01-01");
+    nodes = await wizard.still();
+    assert.equal(wheel(nodes).value, "2027-01-01");
+    assert.equal(lines(nodes, "Choose a date")[1], "Begin on January 1, 2027 with Genesis 1.");
+    assert.deepEqual([card(nodes, "Choose a date").props.accessibilityLabel, card(nodes, "Choose a date").props.accessibilityValue], ["Choose a date, chosen", { text: "January 1, 2027" }]);
+    assert.deepEqual([card(nodes, "Start today").props.accessibilityState.checked, card(nodes, "Start today").props.accessibilityValue], [false, undefined]);
+    wheel(nodes).onClose();
+    assert.equal(wheel(await wizard.still()).visible, false);
+    await pressButton(wizard, words(w).startPlan);
+    const journey = await started(w, stack);
+    assert.equal(journey.startsOn, "2027-01-01");
+    assert.deepEqual(w.server.state.readingJourneys.map((row) => row.starts_on), ["2027-01-01"]);
+    assert.deepEqual(w.analyticsCalls.filter(([event]) => event === "reading_plan_started").map(([, props]) => props.start), ["date"], "never which date");
+    wizard.close();
+  });
+
+  await test("a change of mind: back to “Start today” begins today, and the day picked is there again after; a day that passed while the screen stood open is tomorrow again", async (w) => {
+    const { stack, wizard } = await lastStep(w);
+    let nodes = await wizard.press("Choose a date");
+    wheel(nodes).onChange("2027-02-10");
+    wheel(nodes).onClose();
+    nodes = await wizard.press("Start today");
+    assert.equal(lines(nodes, "Choose a date")[1], "Pick the day you’d like to begin.");
+    nodes = await wizard.press("Choose a date");
+    assert.equal(wheel(nodes).value, "2027-02-10");
+    wheel(nodes).onChange("2026-12-27");
+    await wizard.still();
+    W.clock.now = Date.parse("2026-12-28T12:00:00Z");
+    w.appState.emit("active");
+    nodes = await wizard.shown((drawn) => wheel(drawn).first === "2026-12-29", "the new day");
+    assert.deepEqual([wheel(nodes).value, lines(nodes, "Choose a date")[1]], ["2026-12-29", "Begin on December 29, 2026 with Genesis 1."]);
+    await wizard.press("Start today");
+    await pressButton(wizard, words(w).startPlan);
+    assert.equal((await started(w, stack)).startsOn, "2026-12-28");
+    wizard.close();
+  });
+
+  await test("without the plan's file both choices are there and say the day alone, and the plan can be started", async (w) => {
+    w.use("@/store/offlineStore").useOfflineStore.getState().setNet(false, false);
+    const { stack, wizard } = await lastStep(w, "balanced-2-year", false);
+    let nodes = await wizard.still();
+    assert.deepEqual([lines(nodes, "Start today"), lines(nodes, "Choose a date")], [["Start today"], ["Choose a date", "Pick the day you’d like to begin."]]);
+    nodes = await wizard.press("Choose a date");
+    wheel(nodes).onChange("2027-01-01");
+    assert.equal(lines(await wizard.still(), "Choose a date")[1], "Begin on January 1, 2027.");
+    await pressButton(wizard, words(w).startPlan);
+    await until(() => stack.top().name === "ReadingPlan", "the plan's own page, offline too");
+    assert.equal((await repo(w).readJourneys())[0].startsOn, "2027-01-01");
+    wizard.close();
+  });
+
+  await test("read together: a group's plan still follows the calendar, with its own two starts and no date to pick", async (w) => {
+    const { wizard } = await lastStep(w);
+    await wizard.press("Choose a date");
+    // A step back, to how to read; the plan's choice of a day does not go with it.
+    const back = wizard.draw().find((node) => node.type === "Pressable" && node.props.accessibilityLabel === copyOf(w).reading.a11y.back);
+    back.props.onPress();
+    await wizard.shown((nodes) => card(nodes, words(w).together) !== undefined, "how to read");
+    await wizard.press(words(w).together);
+    await pressButton(wizard, words(w).continue);
+    const nodes = await wizard.shown((drawn) => card(drawn, words(w).startToday) !== undefined, "the last step");
+    assert.deepEqual(cards(nodes).map((node) => node.props.accessibilityLabel), ["Start today, chosen", "Start at the beginning"]);
+    assert.match(lines(nodes, "Start today")[1], /^Begin with today’s reading: Genesis \d+\.$/);
+    assert.equal(lines(nodes, "Start at the beginning")[1], "Begin on January 1, 2027 with Genesis 1.");
+    wizard.close();
+  }, { fakes: { "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => true, useMyGroups: () => new Map() } } });
+}
+
 (async () => {
   await pageChecks();
   await dayChecks();
   await endChecks();
   await homeChecks();
+  await beginChecks();
   finished = true;
   for (const failure of failures) console.log(`  FAIL ${failure}`);
   console.log(`a plan's page and its days: ${passed} of ${passed + failures.length} checks passed`);

@@ -2,17 +2,22 @@ import type { CalendarPlan } from "@/constants/readingPlans";
 import type { PlanDay } from "@/types";
 import { addDays, type CalendarDay } from "@/utils/zonedTime";
 
-// The reading plans' calendar (prompt 45, Decisions 1, 2, 4 and 5), for the lead's fifteen alone: a short plan (prompt 54) has
-// no date, and its day for today is planProgress.ts's shortPlanDay. The guide fixes every plan to the calendar: day 1 is
-// January 1, day 365 is December 31, and February 29 has no reading (a rest). A six-month plan runs twice a year: the second
-// run begins July 1, its day 181 is December 28, and December 29 to 31 rest. A multi-year plan's year one is the calendar year
-// the journey started in, or, for a journey read with a group (prompt 47), the journey's `yearOne`: the calendar year of the
-// group's start, so every member is on the group's day; after its last year, year one comes round again. Nothing here reads a clock: the caller gives the
-// calendar day of the phone's zone (utils/zonedTime.ts), so every function is pure.
+// Which day of a plan a date is, for the lead's fifteen alone: a short plan (prompt 54) has no date, and its day for today is
+// planProgress.ts's shortPlanDay.
+//
+// Since 2026-12-28 (the lead) a plan a person reads on their own counts from its start: day 1 is the day it begins, today or a
+// date they chose, every date after it is the next day, and after the last day it goes round again.
+//
+// A journey with a `yearOne` is read with a group (prompt 47), or was, and keeps the guide's calendar until the groups come: day 1
+// is January 1, day 365 is December 31, and February 29 rests; a six-month plan runs twice a year (the second run begins July 1,
+// its day 181 is December 28, and December 29 to 31 rest); `yearOne` is the calendar year of the group's start, so every member is
+// on the group's day, and after a plan's last year, year one comes round again.
+//
+// Nothing here reads a clock: the caller gives the calendar day of the phone's zone (utils/zonedTime.ts), so every function is pure.
 
 export type PlanDayState =
   | { kind: "day"; day: number }
-  // No reading today: February 29, or December 29 to 31 of a six-month plan's second run.
+  // No reading today, for a group's calendar alone: February 29, or December 29 to 31 of a six-month plan's second run.
   | { kind: "rest" }
   // The plan has not begun: it begins on `startsOn`.
   | { kind: "notYet"; startsOn: CalendarDay };
@@ -52,20 +57,25 @@ function dayOfYear(date: CalendarDay): number | null {
 const isSixMonths = (plan: CalendarPlan) => plan.totalDays === HALF_YEAR_DAYS;
 const yearsOf = (plan: CalendarPlan) => Math.max(1, Math.round(plan.totalDays / YEAR_DAYS));
 
-// A day a plan can begin on from day 1: January 1, and July 1 for a six-month plan.
+// How many days after `from` a date is (UTC has no change of the clock).
+function daysBetween(from: CalendarDay, date: CalendarDay): number {
+  return Math.round((Date.UTC(date.year, date.month - 1, date.day) - Date.UTC(from.year, from.month - 1, from.day)) / 86_400_000);
+}
+
+// A day a group's plan can begin on from day 1: January 1, and July 1 for a six-month plan.
 export function isStartDate(plan: CalendarPlan, day: CalendarDay): boolean {
   return (day.month === 1 && day.day === 1) || (isSixMonths(plan) && day.month === 7 && day.day === 1);
 }
 
-// "Start at the beginning": today when today is a start date, else the next one.
+// A group's "Start at the beginning": today when today is a start date, else the next one.
 export function nextStartDate(plan: CalendarPlan, today: CalendarDay): CalendarDay {
   if (isStartDate(plan, today)) return today;
   if (isSixMonths(plan) && today.month <= 6) return { year: today.year, month: 7, day: 1 };
   return { year: today.year + 1, month: 1, day: 1 };
 }
 
-// Which day of the plan a calendar date is, for a journey that started on `startsOn`, whose year one is `yearOne` when it has one
-// (a group journey's) and else its start's year.
+// Which day of the plan a date is, for a journey that began on `startsOn`: counted from there, or by the calendar when it has a
+// `yearOne` (a group's).
 export function dayOn(
   plan: CalendarPlan,
   startsOn: CalendarDay,
@@ -73,6 +83,7 @@ export function dayOn(
   yearOne: number | null = null,
 ): PlanDayState {
   if (compareDays(date, startsOn) < 0) return { kind: "notYet", startsOn };
+  if (yearOne === null) return { kind: "day", day: (daysBetween(startsOn, date) % plan.totalDays) + 1 };
   const ordinal = dayOfYear(date);
   if (ordinal === null) return { kind: "rest" };
   if (isSixMonths(plan)) {
@@ -80,7 +91,7 @@ export function dayOn(
     return day <= HALF_YEAR_DAYS ? { kind: "day", day } : { kind: "rest" };
   }
   const years = yearsOf(plan);
-  const yearIndex = (((date.year - (yearOne ?? startsOn.year)) % years) + years) % years;
+  const yearIndex = (((date.year - yearOne) % years) + years) % years;
   return { kind: "day", day: yearIndex * YEAR_DAYS + ordinal };
 }
 
@@ -124,30 +135,25 @@ export function dateOfDay(
   return startsOn;
 }
 
-// The first day with a reading on or after a date: today's day, or on a rest day the next day that has one (the wizard's
-// "Start today" names it). Null only when the plan never reaches one from there, which no plan does.
-export function firstReadingDayFrom(
-  plan: CalendarPlan,
-  startsOn: CalendarDay,
-  date: CalendarDay,
-  yearOne: number | null = null,
-): CameRoundDay | null {
-  let candidate = compareDays(date, startsOn) < 0 ? startsOn : date;
+// The first day with a reading of a group that starts on a date: that date's day, or on a rest day the next one's (a group's "Start
+// today" names it). Null only when the plan never reaches one from there, which no plan does.
+export function firstReadingDayFrom(plan: CalendarPlan, startsOn: CalendarDay): CameRoundDay | null {
+  let candidate = startsOn;
   for (let ahead = 0; ahead <= 7; ahead += 1, candidate = addDays(candidate, 1)) {
-    const state = dayOn(plan, startsOn, candidate, yearOne);
+    const state = dayOn(plan, startsOn, candidate, startsOn.year);
     if (state.kind === "day") return { day: state.day, date: candidate };
   }
   return null;
 }
 
-// A day's title: the file's summary ("Genesis 1–3"; a short plan's day has a title of ours), or a Balanced day's two titles
+// A day's title: the file's summary ("Genesis 1-3"; a short plan's day has a title of ours), or a Balanced day's two titles
 // joined with a middle dot.
 export function dayTitle(day: Pick<PlanDay, "summary" | "oldTestament" | "second">): string {
   if (day.summary !== null) return day.summary;
   return [day.oldTestament, day.second].filter((part): part is string => part !== null).join(" · ");
 }
 
-// A day's passages by their places in the Bible ("1 Peter 5:6–7 · Psalm 62:5–8"): what a short plan's reminder says in place of
+// A day's passages by their places in the Bible ("1 Peter 5:6-7 · Psalm 62:5-8"): what a short plan's reminder says in place of
 // the day's title, because the title can tell what the plan is about (prompt 54, Decision 4).
 export function dayPassages(day: Pick<PlanDay, "readings">): string {
   return day.readings.map((reading) => reading.label).join(" · ");

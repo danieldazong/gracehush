@@ -268,7 +268,7 @@ async function pureChecks() {
         assert.equal(three, there.length === 0 ? null : there.map((n) => wordsOf(translation, book, chapter, n)).join(" "), `${translation} around ${at}`);
       }
     }
-    // The end of Romans, which the WEB prints as 14:24–26.
+    // The end of Romans, which the WEB prints as 14:24-26.
     const end = place("ROM", 16, 25, 27);
     assert.deepEqual(["BSB", "KJV", "WEB", "ASV"].map((code) => markedText(chapterBlocks(16, code, "ROM"), end) !== null), [true, true, false, true]);
     assert.ok(markedText(chapterBlocks(14, "WEB", "ROM"), place("ROM", 14, 24, 26)) !== null);
@@ -594,10 +594,10 @@ async function selectionChecks() {
     const [page] = nodes.filter((node) => node.type === "ScrollView");
     assert.equal(page.props.contentContainerStyle.paddingBottom, 34 + 36 + 180, "the page gains the bar's height at its end");
     nodes = await screen.tap(17);
-    assert.deepEqual([selectedOn(nodes), textOf(barOf(nodes))[0]], [[16, 17], "John 3:16–17"]);
+    assert.deepEqual([selectedOn(nodes), textOf(barOf(nodes))[0]], [[16, 17], "John 3:16-17"]);
     assert.deepEqual(w.rig.said, [
       "John 3:16 selected. The actions are at the bottom of the screen.",
-      "John 3:16–17 selected. The actions are at the bottom of the screen.",
+      "John 3:16-17 selected. The actions are at the bottom of the screen.",
     ]);
     const [bar] = nodes.filter((node) => node.type === "View" && node.at.includes("/SelectionBar") && node.props.onLayout !== undefined);
     assert.deepEqual(bar.props.style, { position: "absolute", bottom: 0, left: 0, right: 0 });
@@ -676,7 +676,7 @@ async function selectionChecks() {
   await test("a plan's day: the same bar over the day's readings; a verse of another reading of the same chapter, or of another chapter, starts the selection again; the marks are the chapter's", async (w) => {
     const file = W.readPlanAnswer("traditional-order");
     const reading = (label, book, chapter, verses) => ({ slot: "old_testament", label, book, chapter, verses });
-    file.days[0].readings = [reading("John 3:1–5", "JHN", 3, [1, 5]), reading("John 3:6–9", "JHN", 3, [6, 9]), reading("Psalm 23", "PSA", 23, null)];
+    file.days[0].readings = [reading("John 3:1-5", "JHN", 3, [1, 5]), reading("John 3:6-9", "JHN", 3, [6, 9]), reading("Psalm 23", "PSA", 23, null)];
     w.server.state.functions["read-plan"].push(() => W.json(200, file));
     const { data: journey } = await w.use("@/data/readingRepository").startReadingJourney("traditional-order", { year: 2026, month: 12, day: 24 });
     await marksOf(w).highlightVerses(place("JHN", 3, 4, 7), "gold");
@@ -688,7 +688,7 @@ async function selectionChecks() {
     const ofPsalm = (node) => node.props.accessibilityLabel.includes("PSA");
     await screen.tap(4, 300, ofJohn);
     nodes = await screen.tap(5, 300, ofJohn);
-    assert.deepEqual(textOf(barOf(nodes))[0], "John 3:4–5");
+    assert.deepEqual(textOf(barOf(nodes))[0], "John 3:4-5");
     assert.deepEqual(labelsOf(barOf(nodes), "Pressable"), ["Clear selection", "Highlight rose", "Gold, chosen", "Highlight sage", "Highlight lavender", "Save", "Ask Scholar about this", "Write about this verse", "Share", "Copy"]);
     nodes = await screen.tap(6, 300, ofJohn);
     assert.deepEqual([textOf(barOf(nodes))[0], selectedOn(nodes)], ["John 3:6", [6]], "the next number, but in the other reading");
@@ -831,7 +831,7 @@ async function barChecks() {
     nodes = await screen.press("Write about this verse");
     assert.equal(barOf(nodes), null);
     assert.deepEqual(w.rig.navigated, [
-      ["Conversation", { compose: "type", prefill: "What does John 3:16–17 mean?" }],
+      ["Conversation", { compose: "type", prefill: "What does John 3:16-17 mean?" }],
       ["NewEntry", { mode: "write", origin: "today", title: "John 3:16", returnTo: "back" }],
     ]);
     assert.equal(w.server.state.functionCalls.filter((call) => call.name !== "read-bible").length, 0, "nothing was sent");
@@ -867,7 +867,7 @@ async function barChecks() {
     await screen.tap(16);
     await screen.tap(17);
     let nodes = await screen.press("Copy");
-    const copied = `“${wordsOf("KJV", "JHN", 3, 16)} ${wordsOf("KJV", "JHN", 3, 17)}”\nJohn 3:16–17 (KJV)`;
+    const copied = `“${wordsOf("KJV", "JHN", 3, 16)} ${wordsOf("KJV", "JHN", 3, 17)}”\nJohn 3:16-17 (KJV)`;
     assert.deepEqual([w.rig.clipboard.texts, w.rig.shared, barOf(nodes)], [[copied], [], null]);
     assert.ok(textOf(nodes).includes("Copied"));
     await W.advance(2600);
@@ -897,7 +897,7 @@ async function barChecks() {
       {
         headline: "A verse for you",
         detail: `“${wordsOf("BSB", "JHN", 3, 16)} ${wordsOf("BSB", "JHN", 3, 17)}”`,
-        reference: "John 3:16–17 · BSB",
+        reference: "John 3:16-17 · BSB",
         scene: 42 % 20,
         width: 390 - 40,
         fontScale: 1,
@@ -973,7 +973,7 @@ async function drawingChecks() {
 
   await test("a reflection's passage: marked in blush as before and scrolled to; where the person's own color meets it their color is drawn, and it is still read as marked", async (w) => {
     await marksOf(w).highlightVerses(place("PHP", 4, 7, 8), "gold");
-    const screen = await openChapter(w, { reference: "Philippians 4:6–7" });
+    const screen = await openChapter(w, { reference: "Philippians 4:6-7" });
     const nodes = await screen.still();
     assert.deepEqual([5, 6, 7, 8].map((verse) => drawn(nodes, verse).background), [null, "bg-blush", "bg-mark-gold", "bg-mark-gold"]);
     assert.ok(drawn(nodes, 6).label.startsWith("Verse 6, marked. "));
@@ -1039,15 +1039,15 @@ async function listChecks() {
     assert.ok(textOf(nodes).includes("Highlights and saved verses"));
     assert.deepEqual([chip(nodes, "Saved").props.accessibilityState.selected, chip(nodes, "Highlights").props.accessibilityState.selected], [true, false]);
     const said = (book, chapter, ...verses) => verses.map((verse) => wordsOf("BSB", book, chapter, verse)).join(" ");
-    assert.deepEqual(listOf(nodes), [`John 3:16. ${said("JHN", 3, 16)}`, `Psalm 23:1–2. ${said("PSA", 23, 1, 2)}`]);
+    assert.deepEqual(listOf(nodes), [`John 3:16. ${said("JHN", 3, 16)}`, `Psalm 23:1-2. ${said("PSA", 23, 1, 2)}`]);
     const [quote] = nodes.filter((node) => node.type === "Text" && node.props.numberOfLines === 4);
     assert.equal(quote.props.className, "text-body text-ink");
     chip(nodes, "Highlights").props.onPress();
     nodes = await screen.shown((all) => listOf(all).filter((row) => row.includes(". ")).length === 3, "the highlights' words");
-    assert.deepEqual(listOf(nodes), ["[Rose]", `Genesis 1:1. ${said("GEN", 1, 1)}`, `John 3:16–17. ${said("JHN", 3, 16, 17)}`, "[Sage]", `Romans 8:28. ${said("ROM", 8, 28)}`]);
+    assert.deepEqual(listOf(nodes), ["[Rose]", `Genesis 1:1. ${said("GEN", 1, 1)}`, `John 3:16-17. ${said("JHN", 3, 16, 17)}`, "[Sage]", `Romans 8:28. ${said("ROM", 8, 28)}`]);
     assert.deepEqual(nodes.find((node) => node.type === "FlatList").props.stickyHeaderIndices, [0, 3], "each color's name stays at the top over its passages");
-    await screen.press(`John 3:16–17. ${said("JHN", 3, 16, 17)}`);
-    assert.deepEqual(w.rig.navigated, [["BibleChapter", { reference: "John 3:16–17" }]]);
+    await screen.press(`John 3:16-17. ${said("JHN", 3, 16, 17)}`);
+    assert.deepEqual(w.rig.navigated, [["BibleChapter", { reference: "John 3:16-17" }]]);
     screen.close();
   });
 
@@ -1063,9 +1063,9 @@ async function listChecks() {
     nodes = await screen.shown((all) => listOf(all).length === 2, "the highlight");
     assert.equal(chip(nodes, "Highlights").props.accessibilityState.selected, true);
     const row = listOf(await screen.shown((all) => listOf(all)[1].includes(". "), "its words"))[1];
-    assert.ok(row.startsWith("Psalm 119:1–7. "));
+    assert.ok(row.startsWith("Psalm 119:1-7. "));
     await screen.press(row);
-    assert.deepEqual(w.rig.navigated, [["BibleChapter", { reference: "Psalm 119:1–7" }]]);
+    assert.deepEqual(w.rig.navigated, [["BibleChapter", { reference: "Psalm 119:1-7" }]]);
     chip(screen.draw(), "Saved").props.onPress();
     assert.ok(textOf(await screen.still()).includes("Verses you save will be here."));
     await marksOf(w).highlightVerses(place("PSA", 119, 1, 7), null);
@@ -1082,8 +1082,8 @@ async function listChecks() {
     const screen = await openMarks(w);
     let nodes = await screen.shown((all) => listOf(all).every((row) => row.includes(". ")), "the words");
     assert.deepEqual(listOf(nodes).sort(), [
-      `John 5:3–5. ${[3, 4, 5].map((verse) => wordsOf("WEB", "JHN", 5, verse)).join(" ")}`,
-      "Romans 16:25–27. Not in the World English Bible.",
+      `John 5:3-5. ${[3, 4, 5].map((verse) => wordsOf("WEB", "JHN", 5, verse)).join(" ")}`,
+      "Romans 16:25-27. Not in the World English Bible.",
     ]);
     w.setFocused(false);
     chooseTranslation(w, "BSB");
@@ -1091,8 +1091,8 @@ async function listChecks() {
     w.setFocused(true);
     nodes = await screen.shown((all) => listOf(all).every((row) => row.includes("BSB")), "the words in the BSB");
     assert.deepEqual(listOf(nodes).sort(), [
-      `John 5:3–5. ${[3, 5].map((verse) => wordsOf("BSB", "JHN", 5, verse)).join(" ")}`,
-      `Romans 16:25–27. ${[25, 26, 27].map((verse) => wordsOf("BSB", "ROM", 16, verse)).join(" ")}`,
+      `John 5:3-5. ${[3, 5].map((verse) => wordsOf("BSB", "JHN", 5, verse)).join(" ")}`,
+      `Romans 16:25-27. ${[25, 26, 27].map((verse) => wordsOf("BSB", "ROM", 16, verse)).join(" ")}`,
     ]);
     assert.deepEqual(chaptersAsked(w).sort(), ["BSB JHN 5", "BSB ROM 16", "WEB JHN 5", "WEB ROM 16"]);
     screen.close();
@@ -1172,15 +1172,15 @@ async function listChecks() {
     await marksOf(w).highlightVerses(place("JHN", 3, 16, 17), "rose");
     const screen = await openMarks(w);
     await screen.shown((all) => listOf(all).length === 1, "the saved passage");
-    let nodes = await screen.press("More for John 3:16–17");
+    let nodes = await screen.press("More for John 3:16-17");
     const sheet = () => screen.draw().find((node) => node.type === "BottomSheet");
-    assert.deepEqual(textOf(inside(nodes, sheet())), ["John 3:16–17", "Remove from saved"]);
+    assert.deepEqual(textOf(inside(nodes, sheet())), ["John 3:16-17", "Remove from saved"]);
     nodes = await screen.press("Remove from saved");
     assert.deepEqual([sheet(), await onPhone(w), listOf(nodes)], [undefined, ["JHN 3:16 rose", "JHN 3:17 rose"], []]);
     chip(nodes, "Highlights").props.onPress();
     await screen.still();
-    nodes = await screen.press("More for John 3:16–17");
-    assert.deepEqual(textOf(inside(nodes, sheet())), ["John 3:16–17", "Remove highlight"]);
+    nodes = await screen.press("More for John 3:16-17");
+    assert.deepEqual(textOf(inside(nodes, sheet())), ["John 3:16-17", "Remove highlight"]);
     await screen.press("Remove highlight");
     assert.deepEqual(await onPhone(w), []);
     screen.close();
@@ -1210,7 +1210,7 @@ async function listChecks() {
     assert.ok(!labelsOf(nodes).includes("Highlights and saved verses"), "and the row goes");
     await screen.press("Share the verse of the day");
     const [{ headline, reference, scene }] = w.rig.picture.made;
-    assert.deepEqual([headline, reference, scene], ["Verse of the day", `Lamentations 3:${day.first}–${day.last} · BSB`, 3]);
+    assert.deepEqual([headline, reference, scene], ["Verse of the day", `Lamentations 3:${day.first}-${day.last} · BSB`, 3]);
     screen.close();
   }, { now: Date.parse("2027-01-03T12:00:00Z") });
 }
@@ -1267,7 +1267,7 @@ async function fileChecks() {
     const text = words(w);
     assert.deepEqual(text.colors, { rose: "Rose", gold: "Gold", sage: "Sage", lavender: "Lavender" });
     assert.deepEqual([text.title, text.views.saved, text.views.highlights], ["Highlights and saved verses", "Saved", "Highlights"]);
-    assert.equal(text.clipboard("“Words.”", "John 3:16–17", "BSB"), "“Words.”\nJohn 3:16–17 (BSB)");
+    assert.equal(text.clipboard("“Words.”", "John 3:16-17", "BSB"), "“Words.”\nJohn 3:16-17 (BSB)");
     assert.equal(text.notIn("World English Bible"), "Not in the World English Bible.");
     const lines = (value) => (typeof value === "string" ? [value] : typeof value === "object" ? Object.values(value).flatMap(lines) : []);
     assert.equal(lines(text).length, 26, "every fixed word of it");

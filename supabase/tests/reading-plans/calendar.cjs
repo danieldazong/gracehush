@@ -12,6 +12,7 @@ const { READING_PLANS, planFor } = env.use("@/constants/readingPlans");
 const { dayOn, cameRound, dateOfDay, firstReadingDayFrom, nextStartDate, isStartDate, dayTitle, parseIsoDate, isoDate } =
   env.use("@/utils/planCalendar");
 const { passageBlocks } = env.use("@/utils/planPassage");
+const { addDays } = env.use("@/utils/zonedTime");
 
 const d = (iso) => parseIsoDate(iso);
 const oneYear = planFor("traditional", "1_year");
@@ -43,102 +44,110 @@ test("ISO dates read and written: 2026-03-04 is March 4, written back with its z
   assert.equal(isoDate({ year: 2026, month: 3, day: 4 }), "2026-03-04");
 });
 
-test("day 1 is January 1 and day 365 is December 31, from a start on January 1", () => {
+// ------------------------------------------------------------------ read alone (2026-12-28): the days count from the start
+test("read alone, day 1 is the day a plan begins, whatever the date, and every date after it is the next day, February 29 too", () => {
+  const start = d("2026-12-28");
+  for (const plan of READING_PLANS) assert.deepEqual(dayOn(plan, start, start), { kind: "day", day: 1 }, plan.id);
+  assert.deepEqual(dayOn(oneYear, start, d("2026-12-29")), { kind: "day", day: 2 });
+  assert.deepEqual(dayOn(oneYear, start, d("2027-01-01")), { kind: "day", day: 5 }, "the new year changes nothing");
+  assert.deepEqual(dayOn(oneYear, start, d("2027-12-27")), { kind: "day", day: 365 });
+  assert.deepEqual(dayOn(twoYears, start, d("2027-12-28")), { kind: "day", day: 366 });
+  assert.deepEqual(dayOn(twoYears, start, d("2028-12-26")), { kind: "day", day: 730 }, "over a leap year");
+  assert.deepEqual(dayOn(sixMonths, start, d("2027-06-26")), { kind: "day", day: 181 });
+  assert.deepEqual(dayOn(oneYear, d("2028-02-28"), d("2028-02-29")), { kind: "day", day: 2 });
+  assert.deepEqual(dayOn(oneYear, d("2028-02-28"), d("2028-03-01")), { kind: "day", day: 3 });
+  assert.deepEqual(dayOn(oneYear, start, start, null), { kind: "day", day: 1 }, "no year one, or null: read alone");
+});
+
+test("read alone, a plan has no rest, and after its last day it goes round again", () => {
+  const start = d("2026-07-01");
+  for (let date = start, day = 1; day <= 181; date = addDays(date, 1), day += 1) assert.deepEqual(dayOn(sixMonths, start, date), { kind: "day", day });
+  assert.deepEqual(dayOn(sixMonths, start, d("2026-12-29")), { kind: "day", day: 1 }, "the day after day 181");
+  assert.deepEqual(dayOn(oneYear, start, d("2027-07-01")), { kind: "day", day: 1 });
+  assert.deepEqual(dayOn(threeYears, start, d("2029-06-29")), { kind: "day", day: 1095 });
+  assert.deepEqual(dayOn(threeYears, start, d("2029-06-30")), { kind: "day", day: 1 });
+});
+
+test("read alone, the earlier days are the ones since the start, the newest first, each on the latest date it came round", () => {
+  const start = d("2026-03-14");
+  let earlier = cameRound(oneYear, start, d("2026-03-20"));
+  assert.deepEqual(earlier.map((item) => [item.day, isoDate(item.date)]), [[6, "2026-03-19"], [5, "2026-03-18"], [4, "2026-03-17"], [3, "2026-03-16"], [2, "2026-03-15"], [1, "2026-03-14"]]);
+  assert.deepEqual(cameRound(oneYear, start, start), [], "nothing on the first day");
+  earlier = cameRound(oneYear, start, d("2027-03-20"));
+  assert.equal(earlier.length, 365, "every day has come round once the plan has run a year");
+  assert.deepEqual(earlier.find((item) => item.day === 1).date, d("2027-03-14"), "the second time round");
+  assert.deepEqual(earlier.find((item) => item.day === 100).date, d("2026-06-21"));
+  // The date of a day: the latest it came round on, today's own included, or the next it will.
+  assert.deepEqual(dateOfDay(oneYear, start, d("2026-03-20"), 7), d("2026-03-20"));
+  assert.deepEqual(dateOfDay(oneYear, start, d("2026-03-20"), 1), start);
+  assert.deepEqual(dateOfDay(oneYear, start, d("2026-03-20"), 365), d("2027-03-13"));
+  assert.deepEqual(dateOfDay(oneYear, d("2027-01-01"), d("2026-12-28"), 3), d("2027-01-03"), "a plan that has not begun");
+});
+
+test("before the start the plan has not begun: not yet, with the date it begins", () => {
+  const begins = d("2027-01-01");
+  assert.deepEqual(dayOn(oneYear, begins, d("2026-12-31")), { kind: "notYet", startsOn: begins });
+  assert.deepEqual(dayOn(oneYear, begins, d("2026-03-14")), { kind: "notYet", startsOn: begins });
+  assert.deepEqual(dayOn(oneYear, begins, d("2027-01-01")), { kind: "day", day: 1 });
+  assert.deepEqual(cameRound(oneYear, begins, d("2026-12-31")), [], "nothing has come round before the start");
+});
+
+// ------------------------------------------------------------------ read with a group: the guide's calendar, by the group's year one
+const grouped = (plan, start, date, yearOne = start.year) => dayOn(plan, start, date, yearOne);
+
+test("with a group, day 1 is January 1 and day 365 is December 31; in a leap year February 29 rests", () => {
   const start = d("2026-01-01");
-  assert.deepEqual(dayOn(oneYear, start, d("2026-01-01")), { kind: "day", day: 1 });
-  assert.deepEqual(dayOn(oneYear, start, d("2026-12-31")), { kind: "day", day: 365 });
-  assert.deepEqual(dayOn(oneYear, start, d("2026-02-28")), { kind: "day", day: 59 });
-  assert.deepEqual(dayOn(oneYear, start, d("2026-03-01")), { kind: "day", day: 60 });
+  assert.deepEqual(grouped(oneYear, start, d("2026-01-01")), { kind: "day", day: 1 });
+  assert.deepEqual(grouped(oneYear, start, d("2026-12-31")), { kind: "day", day: 365 });
+  assert.deepEqual(grouped(oneYear, start, d("2026-03-01")), { kind: "day", day: 60 });
+  const leap = d("2028-01-01");
+  assert.deepEqual(grouped(oneYear, leap, d("2028-02-28")), { kind: "day", day: 59 });
+  assert.deepEqual(grouped(oneYear, leap, d("2028-02-29")), { kind: "rest" });
+  assert.deepEqual(grouped(oneYear, leap, d("2028-03-01")), { kind: "day", day: 60 });
+  assert.deepEqual(grouped(oneYear, leap, d("2028-12-31")), { kind: "day", day: 365 });
+  assert.deepEqual(grouped(twoYears, d("2027-01-01"), d("2028-02-29")), { kind: "rest" }, "year two of a two-year plan");
 });
 
-test("in a leap year March 1 is the day after February 28, and February 29 rests", () => {
-  const start = d("2028-01-01");
-  assert.deepEqual(dayOn(oneYear, start, d("2028-02-28")), { kind: "day", day: 59 });
-  assert.deepEqual(dayOn(oneYear, start, d("2028-02-29")), { kind: "rest" });
-  assert.deepEqual(dayOn(oneYear, start, d("2028-03-01")), { kind: "day", day: 60 });
-  assert.deepEqual(dayOn(oneYear, start, d("2028-12-31")), { kind: "day", day: 365 });
-  assert.deepEqual(dayOn(twoYears, d("2027-01-01"), d("2028-02-29")), { kind: "rest" }, "year two of a two-year plan");
-});
-
-test("a multi-year plan: year one is the calendar year of the start, and after the last year, year one comes round again", () => {
-  const start = d("2026-03-14"); // started today, mid-way
-  assert.deepEqual(dayOn(twoYears, start, d("2026-03-14")), { kind: "day", day: 73 });
-  assert.deepEqual(dayOn(twoYears, start, d("2026-12-31")), { kind: "day", day: 365 });
-  assert.deepEqual(dayOn(twoYears, start, d("2027-01-01")), { kind: "day", day: 366 });
-  assert.deepEqual(dayOn(twoYears, start, d("2027-12-31")), { kind: "day", day: 730 });
-  assert.deepEqual(dayOn(twoYears, start, d("2028-01-01")), { kind: "day", day: 1 }, "year one again");
-  assert.deepEqual(dayOn(twoYears, start, d("2028-03-13")), { kind: "day", day: 72 }, "the last day still unread comes round");
-  assert.deepEqual(dayOn(threeYears, d("2027-01-01"), d("2029-12-31")), { kind: "day", day: 1095 });
-  assert.deepEqual(dayOn(threeYears, d("2027-01-01"), d("2030-01-01")), { kind: "day", day: 1 });
-  assert.deepEqual(dayOn(threeYears, d("2027-01-01"), d("2028-06-01")), { kind: "day", day: 365 + 152 });
-});
-
-test("a group journey (prompt 47): year one is the group's, so a member who joins a two-year group in its second calendar year is on the group's day", () => {
+test("with a group, a multi-year plan's year one is the group's, and after the last year it comes round again", () => {
+  const start = d("2026-03-14"); // started mid-way
+  assert.deepEqual(grouped(twoYears, start, d("2026-03-14")), { kind: "day", day: 73 });
+  assert.deepEqual(grouped(twoYears, start, d("2027-01-01")), { kind: "day", day: 366 });
+  assert.deepEqual(grouped(twoYears, start, d("2027-12-31")), { kind: "day", day: 730 });
+  assert.deepEqual(grouped(twoYears, start, d("2028-01-01")), { kind: "day", day: 1 }, "year one again");
+  assert.deepEqual(grouped(threeYears, d("2027-01-01"), d("2029-12-31")), { kind: "day", day: 1095 });
   // The group began on 2026-01-01; the member joins on 2027-03-14, which is their own start, and keeps the group's year one.
   const joined = d("2027-03-14");
-  assert.deepEqual(dayOn(twoYears, joined, d("2027-03-14"), 2026), { kind: "day", day: 365 + 73 }, "the group's day");
-  assert.deepEqual(dayOn(twoYears, joined, d("2027-12-31"), 2026), { kind: "day", day: 730 });
-  assert.deepEqual(dayOn(twoYears, joined, d("2028-01-01"), 2026), { kind: "day", day: 1 }, "the group's year one comes round again");
-  assert.deepEqual(dayOn(twoYears, joined, d("2027-03-13"), 2026).kind, "notYet", "nothing before the member's own start");
+  assert.deepEqual(grouped(twoYears, joined, joined, 2026), { kind: "day", day: 365 + 73 }, "the group's day");
+  assert.deepEqual(grouped(twoYears, joined, d("2028-01-01"), 2026), { kind: "day", day: 1 }, "the group's year one comes round again");
+  assert.equal(grouped(twoYears, joined, d("2027-03-13"), 2026).kind, "notYet", "nothing before the member's own start");
   // What has come round for the member begins at their own start, on the group's days, the newest first.
   assert.deepEqual(cameRound(twoYears, joined, d("2027-03-16"), 2026).map((item) => item.day), [365 + 74, 365 + 73]);
   assert.deepEqual(dateOfDay(twoYears, joined, d("2027-03-16"), 365 + 74, 2026), d("2027-03-15"));
-  assert.deepEqual(firstReadingDayFrom(twoYears, joined, d("2027-03-14"), 2026), { day: 365 + 73, date: d("2027-03-14") });
   // A three-year group begun in 2026, joined in its third calendar year (2028, a leap year: February 29 rests).
-  assert.deepEqual(dayOn(threeYears, d("2028-06-01"), d("2028-06-01"), 2026), { kind: "day", day: 730 + 152 });
+  assert.deepEqual(grouped(threeYears, d("2028-06-01"), d("2028-06-01"), 2026), { kind: "day", day: 730 + 152 });
   // A one-year group: any year agrees, so a member joining a year later is on the same day.
-  assert.deepEqual(dayOn(oneYear, d("2027-03-14"), d("2027-03-14"), 2026), { kind: "day", day: 73 });
+  assert.deepEqual(grouped(oneYear, joined, joined, 2026), { kind: "day", day: 73 });
 });
 
-test("a journey read alone keeps its own start's year: no year one, or year one null, is the start's year", () => {
-  const start = d("2027-03-14");
-  assert.deepEqual(dayOn(twoYears, start, d("2027-03-14")), { kind: "day", day: 73 });
-  assert.deepEqual(dayOn(twoYears, start, d("2027-03-14"), null), { kind: "day", day: 73 });
-  assert.deepEqual(dayOn(twoYears, start, d("2028-03-13"), null), { kind: "day", day: 365 + 72 });
-  assert.deepEqual(
-    cameRound(twoYears, start, d("2027-03-16"), null).map((item) => item.day),
-    cameRound(twoYears, start, d("2027-03-16")).map((item) => item.day),
-  );
-  // A journey that left its group keeps its year one, so its day never jumps (Decision 3): it reads as the group's.
-  assert.deepEqual(dayOn(twoYears, start, d("2027-03-14"), 2027), { kind: "day", day: 73 });
-});
-
-test("a six-month plan runs twice a year: the second run begins July 1, day 181 is December 28 and December 29 to 31 rest", () => {
+test("with a group, a six-month plan runs twice a year: the second run begins July 1, day 181 is December 28 and December 29 to 31 rest", () => {
   const start = d("2026-07-01");
-  assert.deepEqual(dayOn(sixMonths, start, d("2026-07-01")), { kind: "day", day: 1 });
-  assert.deepEqual(dayOn(sixMonths, start, d("2026-12-28")), { kind: "day", day: 181 });
-  assert.deepEqual(dayOn(sixMonths, start, d("2026-12-29")), { kind: "rest" });
-  assert.deepEqual(dayOn(sixMonths, start, d("2026-12-31")), { kind: "rest" });
-  assert.deepEqual(dayOn(sixMonths, start, d("2027-01-01")), { kind: "day", day: 1 }, "the first run again");
-  assert.deepEqual(dayOn(sixMonths, start, d("2027-06-30")), { kind: "day", day: 181 });
-  assert.deepEqual(dayOn(sixMonths, d("2026-01-01"), d("2026-06-30")), { kind: "day", day: 181 }, "the first run ends June 30");
-  assert.deepEqual(dayOn(sixMonths, d("2028-01-01"), d("2028-02-29")), { kind: "rest" });
-  assert.deepEqual(dayOn(sixMonths, d("2028-01-01"), d("2028-06-30")), { kind: "day", day: 181 }, "a leap year changes nothing");
-});
-
-test("a start today in March: the days before it have not come round, and come round next year", () => {
-  const start = d("2026-03-14");
-  let earlier = cameRound(oneYear, start, d("2026-03-20"));
-  assert.deepEqual(earlier.map((item) => item.day), [78, 77, 76, 75, 74, 73], "newest first, today excluded");
-  assert.deepEqual(earlier[0].date, d("2026-03-19"));
-  assert.deepEqual(cameRound(oneYear, start, d("2026-03-14")), [], "nothing on the first day");
-  earlier = cameRound(oneYear, start, d("2027-01-02"));
-  assert.equal(earlier[0].day, 1, "January 1 came round");
-  assert.deepEqual(earlier[0].date, d("2027-01-01"));
-  assert.equal(earlier[1].day, 365);
-  assert.ok(!earlier.some((item) => item.day === 72), "March 13 has not come round until next year");
-  assert.equal(earlier.length, 365 - 72 + 1, "days 73 to 365, and day 1");
-  // A day that came round twice keeps its latest date (a one-year plan into its second year).
-  earlier = cameRound(oneYear, start, d("2027-03-20"));
-  const day73 = earlier.find((item) => item.day === 73);
-  assert.deepEqual(day73.date, d("2027-03-14"));
-  assert.equal(earlier.length, 365, "every day has come round once the plan has run a year");
+  assert.deepEqual(grouped(sixMonths, start, d("2026-07-01")), { kind: "day", day: 1 });
+  assert.deepEqual(grouped(sixMonths, start, d("2026-12-28")), { kind: "day", day: 181 });
+  assert.deepEqual(grouped(sixMonths, start, d("2026-12-29")), { kind: "rest" });
+  assert.deepEqual(grouped(sixMonths, start, d("2026-12-31")), { kind: "rest" });
+  assert.deepEqual(grouped(sixMonths, start, d("2027-01-01")), { kind: "day", day: 1 }, "the first run again");
+  assert.deepEqual(grouped(sixMonths, d("2026-01-01"), d("2026-06-30")), { kind: "day", day: 181 }, "the first run ends June 30");
+  assert.deepEqual(grouped(sixMonths, d("2028-01-01"), d("2028-02-29")), { kind: "rest" });
+  assert.deepEqual(grouped(sixMonths, d("2028-01-01"), d("2028-06-30")), { kind: "day", day: 181 }, "a leap year changes nothing");
   // Rest days never come round.
-  earlier = cameRound(sixMonths, d("2026-07-01"), d("2027-01-01"));
+  const earlier = cameRound(sixMonths, start, d("2027-01-01"), 2026);
   assert.deepEqual(earlier.slice(0, 2).map((item) => [item.day, isoDate(item.date)]), [[181, "2026-12-28"], [180, "2026-12-27"]]);
 });
 
-test("start at the beginning: the next January 1, or July 1 for a six-month plan in its first half; today when today is one", () => {
+test("a group's two starts: today's day by the calendar (on a rest day the next one's), or the next January 1, July 1 too for a six-month plan", () => {
+  assert.deepEqual(firstReadingDayFrom(twoYears, d("2027-03-14")), { day: 73, date: d("2027-03-14") });
+  assert.deepEqual(firstReadingDayFrom(sixMonths, d("2026-12-30")), { day: 1, date: d("2027-01-01") });
+  assert.deepEqual(firstReadingDayFrom(oneYear, d("2028-02-29")), { day: 60, date: d("2028-03-01") });
   assert.deepEqual(nextStartDate(oneYear, d("2026-03-14")), d("2027-01-01"));
   assert.deepEqual(nextStartDate(twoYears, d("2026-12-31")), d("2027-01-01"));
   assert.deepEqual(nextStartDate(oneYear, d("2026-01-01")), d("2026-01-01"), "today");
@@ -150,19 +159,10 @@ test("start at the beginning: the next January 1, or July 1 for a six-month plan
   assert.equal(isStartDate(sixMonths, d("2026-01-01")), true);
 });
 
-test("before the start the plan has not begun: not yet, with the date it begins", () => {
-  const begins = d("2027-01-01");
-  assert.deepEqual(dayOn(oneYear, begins, d("2026-12-31")), { kind: "notYet", startsOn: begins });
-  assert.deepEqual(dayOn(oneYear, begins, d("2026-03-14")), { kind: "notYet", startsOn: begins });
-  assert.deepEqual(dayOn(oneYear, begins, d("2027-01-01")), { kind: "day", day: 1 });
-  assert.deepEqual(dayOn(sixMonths, d("2026-07-01"), d("2026-06-30")), { kind: "notYet", startsOn: d("2026-07-01") });
-  assert.deepEqual(cameRound(oneYear, begins, d("2026-12-31")), [], "nothing has come round before the start");
-});
-
 test("a day's title: the summary, or the two Balanced titles joined with a middle dot", () => {
-  assert.equal(dayTitle({ summary: "Genesis 1–3", oldTestament: null, second: null }), "Genesis 1–3");
-  assert.equal(dayTitle({ summary: null, oldTestament: "Genesis 1–2", second: "Matthew 1" }), "Genesis 1–2 · Matthew 1");
-  assert.equal(dayTitle({ summary: null, oldTestament: "Genesis 1–2", second: null }), "Genesis 1–2");
+  assert.equal(dayTitle({ summary: "Genesis 1-3", oldTestament: null, second: null }), "Genesis 1-3");
+  assert.equal(dayTitle({ summary: null, oldTestament: "Genesis 1-2", second: "Matthew 1" }), "Genesis 1-2 · Matthew 1");
+  assert.equal(dayTitle({ summary: null, oldTestament: "Genesis 1-2", second: null }), "Genesis 1-2");
 });
 
 // A chapter as read-bible gives it: headings, paragraph breaks and verses. Matthew 17 here has no verse 21 (a footnoted

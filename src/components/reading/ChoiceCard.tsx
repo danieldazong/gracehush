@@ -25,18 +25,21 @@ type ChoiceCardProps = {
   chosen: boolean;
   // A line that says why the card cannot be chosen; the card is then not a choice.
   disabledLine: string | null;
+  // What a screen reader says after the title, for a card whose choice has a value of its own (a chosen date).
+  value?: string;
   onPress: () => void;
 };
 
 // One choice of a step: a picture where the step has one, a title, a line, and a mark when it is chosen. Moved here unchanged
 // from ReadingPlanStartScreen (prompt 50): the wizard, Create a reading group and the group's listing sheet use it.
-export function ChoiceCard({ picture, title, body, chosen, disabledLine, onPress }: ChoiceCardProps) {
+export function ChoiceCard({ picture, title, body, chosen, disabledLine, value, onPress }: ChoiceCardProps) {
   const disabled = disabledLine !== null;
   return (
     <Pressable
       accessibilityRole="radio"
       accessibilityState={{ checked: chosen, disabled }}
       accessibilityLabel={copy.reading.a11y.pace(title, chosen)}
+      accessibilityValue={value === undefined ? undefined : { text: value }}
       accessibilityHint={disabledLine ?? undefined}
       disabled={disabled}
       onPress={onPress}

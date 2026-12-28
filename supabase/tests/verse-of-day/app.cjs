@@ -324,7 +324,7 @@ async function textChecks() {
     assert.deepEqual(bodies(w, "read-bible")[0], { bookId: "JHN", chapter: 3, translation: "BSB" });
   });
 
-  await test("words: a range shows every verse of it, a psalm's lines flowing into the paragraph; its reference has an en dash", async (w) => {
+  await test("words: a range shows every verse of it, a psalm's lines flowing into the paragraph; its reference has a short hyphen", async (w) => {
     w.server.state.bibleBlocks = (chapter, translation, book) =>
       chapterBlocks(chapter, translation, book).map((block) =>
         block.type === "verse" ? { ...block, poetic: true, text: `${block.text}\nIts second line.` } : block,
@@ -332,7 +332,7 @@ async function textChecks() {
     const home = await openReady(w);
     const { book, chapter, first, last } = home.now.verse.place;
     assert.ok(last > first, "January 3 is a range");
-    assert.equal(home.now.verse.reference, `Lamentations 3:${first}–${last}`);
+    assert.equal(home.now.verse.reference, `Lamentations 3:${first}-${last}`);
     const shown = textOf(drawCard(w, home))[1];
     for (let verse = first; verse <= last; verse += 1) assert.ok(shown.includes(wordsOf("BSB", book, chapter, verse)), `verse ${verse}`);
     assert.ok(!shown.includes("\n") && !shown.includes(wordsOf("BSB", book, chapter, last + 1)), shown);
@@ -725,16 +725,16 @@ async function actionChecks() {
     const { sheet } = home.now;
     sheet.openPassage({ book: "PHP", chapter: 4, first: 6, last: 7 });
     await until(() => home.now.sheet.visible, "the sheet");
-    assert.equal(home.now.sheet.content.reference, "Philippians 4:6–7");
+    assert.equal(home.now.sheet.content.reference, "Philippians 4:6-7");
     const { VerseSheet } = w.use("@/components/bible/VerseSheet");
     const drawSheet = (props) => draw(VerseSheet({ visible: true, content: { reference: "John 3:16", showPro: false }, onClose() {}, onAskScholar() {}, ...props }));
     const actions = drawSheet({ onReadChapter() {}, onWrite() {} });
     assert.deepEqual(textOf(actions), ["John 3:16", "Read the whole chapter", "Ask Scholar about this", "Write about this verse"]);
     assert.deepEqual(labels(drawSheet({ content: { reference: "John 3:16", showPro: true } })), ["Ask Scholar about this, Pro"]);
     for (const [action, expected] of [
-      ["readChapter", ["BibleChapter", { reference: "Philippians 4:6–7" }]],
-      ["askScholar", ["Conversation", { compose: "type", prefill: "What does Philippians 4:6–7 mean?" }]],
-      ["writeAbout", ["NewEntry", { mode: "write", origin: "today", title: "Philippians 4:6–7", returnTo: "back" }]],
+      ["readChapter", ["BibleChapter", { reference: "Philippians 4:6-7" }]],
+      ["askScholar", ["Conversation", { compose: "type", prefill: "What does Philippians 4:6-7 mean?" }]],
+      ["writeAbout", ["NewEntry", { mode: "write", origin: "today", title: "Philippians 4:6-7", returnTo: "back" }]],
     ]) {
       home.now.sheet.openPassage({ book: "PHP", chapter: 4, first: 6, last: 7 });
       await until(() => home.now.sheet.visible, action);
@@ -757,7 +757,7 @@ async function actionChecks() {
     const keeps = new Function(...values, `const named = ${line("named")}; return ${line("hasContent")};`);
     const open = (title, { name = title ?? "", text = "", hasAudio = false } = {}) =>
       keeps(true, name, text, hasAudio, undefined, false, { params: { title } });
-    for (const title of ["Isaiah 9:6", "2 Peter 1–3"]) {
+    for (const title of ["Isaiah 9:6", "2 Peter 1-3"]) {
       assert.equal(open(title), false, `${title}: the name the app filled in`);
       assert.equal(open(title, { name: `${title} ` }), false, "a space is not a change");
       assert.equal(open(title, { name: "" }), false, "a name taken away leaves nothing");
@@ -773,10 +773,10 @@ async function actionChecks() {
     has(screen, 'usePreventRemove((allowed || isPrayer) && !asking && (phase !== "editing" || hasContent), ', "what leaving asks by");
   });
 
-  await test("reference: a passage is written as reflections write one: one verse, a range with an en dash, a psalm in the singular", async (w) => {
+  await test("reference: a passage is written as reflections write one: one verse, a range with a short hyphen, a psalm in the singular", async (w) => {
     const { passageReference } = w.use("@/utils/bible");
     assert.equal(passageReference("PSA", 46, 10, 10), "Psalm 46:10");
-    assert.equal(passageReference("PHP", 4, 6, 7), "Philippians 4:6–7");
+    assert.equal(passageReference("PHP", 4, 6, 7), "Philippians 4:6-7");
     assert.equal(passageReference("1JN", 4, 19, 19), "1 John 4:19");
   });
 }

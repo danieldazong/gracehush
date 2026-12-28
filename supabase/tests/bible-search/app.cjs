@@ -476,7 +476,7 @@ async function readingChecks() {
       return [ok, data.bookId, data.chapter, data.highlight, data.blocks.length > 3];
     };
     assert.deepEqual(await opened("John 3:16"), [true, "JHN", 3, { start: 16, end: 16 }, true]);
-    assert.deepEqual(await opened("Psalm 119:1–40"), [true, "PSA", 119, { start: 1, end: 40 }, true]);
+    assert.deepEqual(await opened("Psalm 119:1-40"), [true, "PSA", 119, { start: 1, end: 40 }, true]);
     assert.deepEqual(await opened("Jude 1"), [true, "JUD", 1, null, true]);
     assert.equal((await repo(w).readReference("John 30:1")).code, "NOT_FOUND");
     assert.deepEqual(calls(w), []);
@@ -643,8 +643,8 @@ async function screenChecks() {
     await screen.press("Go to Psalm 23");
     assert.deepEqual(params(w), ["BibleChapter", { bookId: "PSA", chapter: 23 }]);
     nodes = await type(w, screen, "jn 3 16-18");
-    await screen.press("Go to John 3:16–18");
-    assert.deepEqual(params(w), ["BibleChapter", { reference: "John 3:16–18" }]);
+    await screen.press("Go to John 3:16-18");
+    assert.deepEqual(params(w), ["BibleChapter", { reference: "John 3:16-18" }]);
     nodes = await type(w, screen, "john 30");
     assert.ok(textOf(nodes).includes("John has 21 chapters."));
     assert.deepEqual(rowsOf(nodes), ["John"]);

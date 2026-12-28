@@ -3,6 +3,7 @@ import { decryptText, encryptText } from "@/db/fieldCrypto";
 import type { Affirmation, JournalEntry } from "@/types";
 import { affirmationPosition, byPosition } from "@/utils/affirmationOrder";
 import { readAffirmationVerse } from "@/utils/affirmationVerse";
+import { plainAffirmation, plainEntry } from "@/utils/plainWords";
 
 // The read cache (step 24): the entries and affirmations this phone has seen, so Journal and Reflection can open without a
 // network. Rows hold the mapped models (the same JournalEntry and Affirmation the screens use) as an encrypted JSON token.
@@ -77,12 +78,15 @@ async function readEntries(rows: EntryRow[]): Promise<JournalEntry[]> {
     } else {
       // An entry cached before prompt 42 has no prayedAt: it was never a prayer of the person's own. One cached before prompt 44
       // has no name: the next read from the server brings it.
+      // One cached before 1.6 still has its long dashes (utils/plainWords.ts).
       const entry = value as JournalEntry;
-      entries.push({
-        ...entry,
-        prayedAt: typeof entry.prayedAt === "string" ? entry.prayedAt : null,
-        name: typeof entry.name === "string" ? entry.name : null,
-      });
+      entries.push(
+        plainEntry({
+          ...entry,
+          prayedAt: typeof entry.prayedAt === "string" ? entry.prayedAt : null,
+          name: typeof entry.name === "string" ? entry.name : null,
+        }),
+      );
     }
   }
   return entries;
@@ -199,11 +203,13 @@ export async function listAffirmationsForEntry(entryId: string): Promise<Affirma
       // Step 37: a row cached before verses existed has no verse; it is read as none. A row cached before 2026-11-09 has no
       // position: it is read as its slot's place.
       const affirmation = value as Affirmation;
-      list.push({
-        ...affirmation,
-        position: affirmationPosition(affirmation.position, affirmation.slot),
-        verse: readAffirmationVerse(affirmation.verse),
-      });
+      list.push(
+        plainAffirmation({
+          ...affirmation,
+          position: affirmationPosition(affirmation.position, affirmation.slot),
+          verse: readAffirmationVerse(affirmation.verse),
+        }),
+      );
     }
   }
   return list.sort(byPosition);

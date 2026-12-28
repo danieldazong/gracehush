@@ -160,7 +160,7 @@ async function verseChecks() {
     assert.deepEqual([w.f.sent("share"), toastsOf(nodes)], [[], []]);
     await screen.tap(17);
     nodes = await screen.press("Share with friends");
-    assert.deepEqual(dialogOf(nodes).slice(0, 2), ["John 3:16–17", "Your friends will see these verses for 30 days, or until you share three more things."]);
+    assert.deepEqual(dialogOf(nodes).slice(0, 2), ["John 3:16-17", "Your friends will see these verses for 30 days, or until you share three more things."]);
   });
 
   await test("a yes sends the place and nothing else, once, spinning in its button; the selection ends, a line says so, one event with its kind alone, and the view is read again", async (w) => {
@@ -353,7 +353,7 @@ async function cardChecks() {
     assert.deepEqual(cardsOf(nodes).map(cardLabel), [
       "Cal Morrow finished a reading plan. Today, 11:00 AM. Traditional order · 1 year",
       `You shared a verse. Today, 10:00 AM. ${wordsOf("BSB", "PSA", 23, 1)} Psalm 23:1 Berean Standard Bible`,
-      `Ben Kindly shared some verses. Today, 9:00 AM. ${wordsOf("BSB", "JHN", 3, 16)} ${wordsOf("BSB", "JHN", 3, 17)} John 3:16–17 Berean Standard Bible`,
+      `Ben Kindly shared some verses. Today, 9:00 AM. ${wordsOf("BSB", "JHN", 3, 16)} ${wordsOf("BSB", "JHN", 3, 17)} John 3:16-17 Berean Standard Bible`,
     ]);
     const [plan] = cardsOf(nodes);
     assert.deepEqual(textOf(plan).slice(0, 4), ["Cal Morrow", "Today, 11:00 AM", "Finished a reading plan", "Traditional order · 1 year"]);
@@ -374,7 +374,7 @@ async function cardChecks() {
     open.onPress();
     openPlan.onPress();
     assert.deepEqual(went(w), [
-      ["BibleChapter", { reference: "Philippians 4:6–7" }],
+      ["BibleChapter", { reference: "Philippians 4:6-7" }],
       ["ReadingPlanPreview", { planId: "short-13" }],
     ]);
   });

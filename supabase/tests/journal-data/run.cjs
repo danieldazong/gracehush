@@ -37,6 +37,8 @@ const {
 } = W;
 
 const REPO = process.env.GRACEHUSH_REPO;
+// How the app shows what the server wrote (src/utils/plainWords.ts): a range with a short hyphen.
+const asShown = (answer) => JSON.parse(JSON.stringify(answer).replace(/(\d)–(?=\d)/g, "$1-"));
 let passed = 0;
 const failures = [];
 let finished = false;
@@ -226,14 +228,51 @@ async function gatewayChecks() {
     assert.deepEqual(result.data.affirmations.map((item) => item.verse), [{ ...verse, translation: "KJV" }, null, null]);
   });
 
-  await test("gateway: every response the function can give is accepted as it is (the seven fixtures of the contract)", async (w) => {
+  await test("gateway: every response the function can give is accepted as it is, a range of verses with a short hyphen (the seven fixtures of the contract)", async (w) => {
     const api = w.use("@/api/journalApi");
     for (const fixture of fixtures) {
       w.server.state.functions["process-entry"].push(() => json(200, fixture.expected));
       const result = await api.processEntry(text("c1"));
       assert.equal(result.ok, true, `${fixture.name}: ${JSON.stringify(result).slice(0, 200)}`);
-      assert.deepEqual(result.data, fixture.expected, fixture.name);
+      assert.deepEqual(result.data, asShown(fixture.expected), fixture.name);
     }
+  });
+
+  await test("words (2026-12-28): a function's answers and a copy an earlier version kept lose the AI's long dashes too; the person's words and the Bible's stay", async (w) => {
+    const api = w.use("@/api/journalApi");
+    const { expected } = fixtures.find(({ expected: { entry, affirmations } }) => entry.devotional !== null && entry.scripture?.text && affirmations.length > 0);
+    const verse = "the stronghold of my life—\nwhom shall I dread?";
+    const written = {
+      entry: {
+        ...expected.entry,
+        transcript: "I waited — and waited",
+        scripture: { ...expected.entry.scripture, text: verse },
+        devotional: { ...expected.entry.devotional, script: "He is near — closer than you think." },
+      },
+      affirmations: expected.affirmations.map((item) => ({ ...item, text: "I am held — today." })),
+    };
+    const right = (entry, affirmations) => {
+      assert.deepEqual([entry.devotional.script, entry.transcript, entry.scripture.text], ["He is near, closer than you think.", "I waited — and waited", verse]);
+      assert.ok(!entry.scripture.reference.includes("–"));
+      assert.deepEqual(new Set(affirmations.map((item) => item.text)), new Set(["I am held, today."]));
+    };
+    w.server.state.functions["process-entry"].push(() => json(200, written));
+    const answer = await api.processEntry(text("c1"));
+    right(answer.data.entry, answer.data.affirmations);
+    w.server.state.functions["confirm-scripture"].push(() => json(200, { scripture: { ...written.entry.scripture, reference: "Psalm 27:1–2" } }));
+    const confirmed = await api.confirmScripture("e1");
+    assert.deepEqual([confirmed.data.scripture.reference, confirmed.data.scripture.text], ["Psalm 27:1-2", verse]);
+    const at = "2026-12-28T09:00:00.000Z";
+    const said = (role) => ({ id: role, conversationId: "k", role, replyTo: null, inputType: "text", status: "ready", errorCode: null, blocks: [{ type: "text", text: "Grace — a gift." }], isHeavy: false, helpLine: null, createdAt: at });
+    const conversation = { id: "k", entryId: null, title: null, isHeavy: false, lastMessageAt: at, createdAt: at };
+    w.server.state.functions["scholar-turn"].push(() => json(200, { conversation, message: said("user"), answer: said("scholar"), usage: null }));
+    const turn = await api.scholarTurn({ conversationId: "k", messageId: "user", input: { type: "text", text: "Grace — a gift." } });
+    assert.deepEqual([turn.data.answer.blocks[0].text, turn.data.message.blocks[0].text], ["Grace, a gift.", "Grace — a gift."], "Scholar's words, and the person's");
+    // What 1.0.0 kept on the phone, as it kept it.
+    const cache = w.use("@/db/cache");
+    await cache.upsertEntry(written.entry);
+    await cache.upsertAffirmations(written.entry.id, written.affirmations);
+    right(await cache.getEntry(written.entry.id), await cache.listAffirmationsForEntry(written.entry.id));
   });
 
   await test("gateway: an answer that is not what the contract promises is UNKNOWN with status 200, never a crash", async (w) => {
@@ -1373,11 +1412,11 @@ async function processorChecks() {
     w.server.state.functions["process-entry"].push(() => json(200, raw));
     const outcome = await processor.processItem(item, () => undefined);
     assert.equal(outcome.ok, true);
-    assert.deepEqual(outcome.entry, answered.entry, "the same entry, with the same instants, in the canonical form");
-    assert.deepEqual(outcome.affirmations, answered.affirmations);
+    assert.deepEqual(outcome.entry, asShown(answered.entry), "the same entry, with the same instants, in the canonical form");
+    assert.deepEqual(outcome.affirmations, asShown(answered.affirmations));
     const crisis = fixtures[2].expected;
     w.server.state.functions["process-entry"].push(() => json(200, crisis));
-    assert.deepEqual((await processor.processItem(item, () => undefined)).entry, crisis.entry, "an entry with no prayer passes through");
+    assert.deepEqual((await processor.processItem(item, () => undefined)).entry, asShown(crisis.entry), "an entry with no prayer passes through");
   });
 
   await test("processor: an upload that failed stops there, and each failure maps to the code the engine understands", async (w) => {

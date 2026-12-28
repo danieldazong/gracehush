@@ -107,6 +107,7 @@ import { readAffirmationVerse } from "@/utils/affirmationVerse";
 import { readBlocks } from "@/utils/bible";
 import { readInviteCode } from "@/utils/groupCode";
 import { readPrayer } from "@/utils/guidedPrayer";
+import { plainAffirmation, plainEntry, plainMessage, plainScripture } from "@/utils/plainWords";
 import { readPlanResponse } from "@/utils/planFile";
 import { NO_SESSION_ERROR_NAME } from "@/utils/supabaseErrors";
 import { normalizeTimestamp } from "@/utils/timestamp";
@@ -284,10 +285,14 @@ function isAddAffirmationResponse(value: unknown): value is AddAffirmationRespon
   return isRecord(value) && Array.isArray(value.affirmations) && value.affirmations.every(isAffirmation);
 }
 
-// What the gateway hands on of an affirmation: its verse, or null (a function from before step 37 sends none), and its position (a
-// function from before 2026-11-09 sends none: its slot's place).
+// What the gateway hands on of an affirmation: its verse, or null (a function from before step 37 sends none), its position (a
+// function from before 2026-11-09 sends none: its slot's place), and its words without long dashes (utils/plainWords.ts).
 function normalizeAffirmation(item: Affirmation): Affirmation {
-  return { ...item, position: affirmationPosition(item.position, item.slot), verse: readAffirmationVerse(item.verse) };
+  return plainAffirmation({
+    ...item,
+    position: affirmationPosition(item.position, item.slot),
+    verse: readAffirmationVerse(item.verse),
+  });
 }
 
 function isConfirmScriptureResponse(value: unknown): value is ConfirmScriptureResponse {
@@ -563,11 +568,11 @@ export async function processEntry(request: ProcessEntryRequest): Promise<Functi
   return {
     ok: true,
     data: {
-      entry: {
+      entry: plainEntry({
         ...entry,
         prayedAt: entry.prayedAt ?? null,
         name: entry.name ?? null,
-      },
+      }),
       affirmations: result.data.affirmations.map(normalizeAffirmation),
     },
   };
@@ -1068,8 +1073,10 @@ const inOurTime = <T extends { sharedAt: string; answeredAt: string | null }>(re
 });
 
 // confirm-scripture (step 20): the passage of one reflection, read again from the Bible.
-export function confirmScripture(entryId: string): Promise<FunctionResult<ConfirmScriptureResponse>> {
-  return callFunction("confirm-scripture", { entryId }, CONFIRM_SCRIPTURE_TIMEOUT_MS, isConfirmScriptureResponse);
+export async function confirmScripture(entryId: string): Promise<FunctionResult<ConfirmScriptureResponse>> {
+  const result = await callFunction("confirm-scripture", { entryId }, CONFIRM_SCRIPTURE_TIMEOUT_MS, isConfirmScriptureResponse);
+  if (!result.ok || result.data.scripture === null) return result;
+  return { ok: true, data: { ...result.data, scripture: plainScripture(result.data.scripture) } };
 }
 
 // add-affirmation (2026-11-09): one more affirmation for a finished reflection, written by the model from the entry with a verse
@@ -1111,9 +1118,11 @@ export function deleteAccount(appleAuthorizationCode: string | null): Promise<Fu
 // scholar-turn (step 38): one message of a Scholar conversation and its answer, screened before any of it is shown. A spoken
 // message waits longer (its recording is transcribed first). LIMIT_REACHED (402) carries the plan (scholar_plan) or a Pro
 // account's credits (readScholarUsage).
-export function scholarTurn(request: ScholarTurnRequest): Promise<FunctionResult<ScholarTurnResponse>> {
+export async function scholarTurn(request: ScholarTurnRequest): Promise<FunctionResult<ScholarTurnResponse>> {
   const timeout = request.input.type === "audio" ? SCHOLAR_SPOKEN_TURN_TIMEOUT_MS : SCHOLAR_TURN_TIMEOUT_MS;
-  return callFunction("scholar-turn", request, timeout, isScholarTurnResponse, FunctionRegion.UsEast1);
+  const result = await callFunction("scholar-turn", request, timeout, isScholarTurnResponse, FunctionRegion.UsEast1);
+  if (!result.ok) return result;
+  return { ok: true, data: { ...result.data, answer: plainMessage(result.data.answer) } };
 }
 
 // scholar-speak (step 38): one part of a saved answer read aloud, as a base64 WAV that is stored nowhere.

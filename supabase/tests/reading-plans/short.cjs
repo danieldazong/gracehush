@@ -125,7 +125,8 @@ test("every file is served by the server's own check, and the phone reads what i
     const answer = { planId: info.id, version: "0123456789abcdef", ...checked.plan };
     const read = readPlanResponse(JSON.parse(JSON.stringify(answer)));
     if (read === null) faults.push(`${info.id}: the phone refuses it`);
-    else assert.deepEqual(read, answer, info.id);
+    // The phone shows a range of verses with a short hyphen (src/utils/plainWords.ts).
+    else assert.deepEqual(read, JSON.parse(JSON.stringify(answer).replace(/(\d)–(?=\d)/g, "$1-")), info.id);
   }
   none(faults);
 });

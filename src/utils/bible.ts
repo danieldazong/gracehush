@@ -117,11 +117,11 @@ export function verseReference(bookId: string, chapter: number, verse: number): 
   return `${name} ${chapter}:${verse}`;
 }
 
-// A passage's reference as reflections write one: "Psalm 46:10", and a range with an en dash, "Philippians 4:6–7" (the verse of
-// the day, prompt 51). read-bible reads it back and marks its verses.
+// A passage's reference as reflections write one: "Psalm 46:10", and a range with a short hyphen, "Philippians 4:6-7" (the verse of
+// the day, prompt 51; utils/plainWords.ts). read-bible reads it back and marks its verses.
 export function passageReference(bookId: string, chapter: number, first: number, last: number): string {
   const start = verseReference(bookId, chapter, first);
-  return last > first ? `${start}–${last}` : start;
+  return last > first ? `${start}-${last}` : start;
 }
 
 export type VerseBlock = Extract<BibleBlock, { type: "verse" }>;

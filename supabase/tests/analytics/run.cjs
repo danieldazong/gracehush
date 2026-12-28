@@ -434,6 +434,8 @@ async function policyChecks() {
       ["scholar_talk_ended", { length: "under_1", ended_by: "goodbye" }],
       ["scholar_talk_ended", { length: "1_to_5", ended_by: "person" }],
       ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "beginning" }],
+      ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "today" }],
+      ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "date" }],
       ["reading_plan_started", { arrangement: "short", span: "days", start: "today" }],
       ["reading_plan_finished", { arrangement: "short", span: "days" }],
       ["reading_day_completed", {}],
@@ -467,6 +469,10 @@ async function policyChecks() {
     const listen = sanitizeEvent(message("reading_listen_started", { voice: "google", plan: "traditional-order" }));
     assert.equal(listen.properties.voice, "google");
     assert.equal("plan" in listen.properties, false, "the plan is stripped from reading_listen_started");
+    // 2026-12-28: a plan started on a day the person picked says so, and never which day.
+    assert.equal(sanitizeEvent(message("reading_plan_started", { arrangement: "balanced", span: "6_months", start: "2027-01-01" })), null);
+    const picked = sanitizeEvent(message("reading_plan_started", { arrangement: "balanced", span: "6_months", start: "date", startsOn: "2027-01-01" }));
+    assert.deepEqual([picked.properties.start, "startsOn" in picked.properties], ["date", false]);
     // Prompt 47: the group events keep nothing of their own: never a group, a name, a post's words or a day.
     for (const name of ["reading_group_created", "reading_group_joined", "group_post_sent"]) {
       const out = sanitizeEvent(message(name, { groupId: "g", name: "Grace Group", body: "words", day: 3, planId: "p" }));

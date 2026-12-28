@@ -138,7 +138,7 @@ export function answerShareText(message: ScholarMessage): string | null {
     if (block.type === "passage") {
       const { scripture } = block;
       if (scripture.verified && scripture.text !== null && scripture.text.trim().length > 0) {
-        passages.push(`${quoteVerse(scripture.text)}\n— ${scripture.reference} (${scripture.translation})`);
+        passages.push(`${quoteVerse(scripture.text)}\n${scripture.reference} (${scripture.translation})`);
       }
     } else if (block.text.trim().length > 0) {
       words.push(block.type === "text" ? block.text.trim() : copy.reflection.closingPrayer(block.text.trim()));
