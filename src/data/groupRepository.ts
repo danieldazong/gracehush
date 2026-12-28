@@ -129,7 +129,7 @@ const canAsk = (): boolean => getDataSource() !== "mock" && selectCanSend(useOff
 
 let statusAsk: Promise<void> | null = null;
 
-// The server's switch, asked at most once a day (or when forced: an invitation link arrived). Until the first answer the store
+// The server's switch, asked at most once a day (or when forced: a session's start, an invitation link). Until the first answer the store
 // holds null, and nothing of groups shows. Offline or on the mock, nothing is asked. Prompt 50: the answer carries the second
 // switch too; while it is not known (a copy kept before prompt 50, or an action's answer that said only the first), the next
 // look asks at once.
@@ -203,14 +203,15 @@ export function refreshMyGroups(force = false): Promise<void> {
 
 // Once a session (a sign-in or an app start: components/SupabaseAuthBridge), as soon as the account's database is open: the
 // switch, then, while groups are open, the account's groups, so the push token follows them from the start (prompt 48, Decision
-// 10) and not only once a screen that shows groups takes focus. Offline, on the mock or while groups are closed nothing more is
-// read: a screen's focus reads them later. The answer stops the wait when the session ends.
+// 10) and not only once a screen that shows groups takes focus. The switch is asked at every start, however recent its last answer,
+// as Friends' is (2026-12-28): groups switched on are there at the next start, not a day later. Offline, on the mock or while groups
+// are closed nothing more is read: a screen's focus reads them later. The answer stops the wait when the session ends.
 export function readGroupsAtSessionStart(): () => void {
   let started = false;
   const read = (): void => {
     if (started || !useOfflineStore.getState().dbReady) return;
     started = true;
-    void refreshGroupStatus().then(() => (selectGroupsOpen(useGroupStore.getState()) ? refreshMyGroups(true) : undefined));
+    void refreshGroupStatus(true).then(() => (selectGroupsOpen(useGroupStore.getState()) ? refreshMyGroups(true) : undefined));
   };
   const stopWaiting = useOfflineStore.subscribe((state, previous) => {
     if (state.dbReady && !previous.dbReady) read();

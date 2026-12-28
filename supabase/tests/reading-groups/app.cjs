@@ -1340,10 +1340,12 @@ async function sharingChecks() {
     await W.settle(10);
     assert.deepEqual(counts(), [1, 1, 1], "once a session");
     stop();
-    // An app start: the database is open already and the switch's answer is less than a day old, so only the groups are read.
+    // An app start: the database is open already. The switch is asked again however recent its last answer is (2026-12-28: groups
+    // switched on in the evening stayed hidden on a phone that had asked in the afternoon, however often the app was opened).
+    answer(w, "reading-group", { enabled: true });
     stop = g.readGroupsAtSessionStart();
     await W.settle(10);
-    assert.deepEqual(counts(), [1, 2, 2]);
+    assert.deepEqual(counts(), [2, 2, 2]);
     assert.equal(w.pushCalls.at(-1), "groups read 1");
     stop();
     // A session that ended before its database opened reads nothing.
@@ -1352,21 +1354,28 @@ async function sharingChecks() {
     stop();
     offline.getState().setDatabase("ready");
     await W.settle(10);
-    assert.deepEqual(counts(), [1, 2, 2], "nothing once the session ended");
+    assert.deepEqual(counts(), [2, 2, 2], "nothing once the session ended");
     // Groups closed (a sign-out forgot the answer, and the server says no): the switch alone.
     g.forgetGroupMemory();
     answer(w, "reading-group", { enabled: false });
     stop = g.readGroupsAtSessionStart();
     await W.settle(10);
     assert.equal(store.getState().enabled, false);
-    assert.deepEqual(counts(), [2, 2, 2], "no groups read while groups are closed");
+    assert.deepEqual(counts(), [3, 2, 2], "no groups read while groups are closed");
+    stop();
+    // Switched on since: the next app start finds out, and the groups are there.
+    answer(w, "reading-group", { enabled: true });
+    stop = g.readGroupsAtSessionStart();
+    await W.settle(10);
+    assert.equal(store.getState().enabled, true, "open at the next app start, not a day later");
+    assert.deepEqual(counts(), [4, 3, 3]);
     stop();
     // Offline: nothing is asked; a screen's focus reads them later.
     g.forgetGroupMemory();
     setOnline(w, false);
     stop = g.readGroupsAtSessionStart();
     await W.settle(10);
-    assert.deepEqual(counts(), [2, 2, 2], "nothing offline");
+    assert.deepEqual(counts(), [4, 3, 3], "nothing offline");
     stop();
     setOnline(w, true);
     // The auth bridge starts it with the session, right after the push registration, and stops it when the session ends.
