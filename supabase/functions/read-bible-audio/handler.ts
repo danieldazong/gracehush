@@ -49,6 +49,10 @@ import { readJsonBody } from "../process-entry/validate.ts";
 // someone listens. Our parts are made once and kept under google/prayer/, one file for every translation, and the verse inside a prayer is
 // the verse of the day's own file, so the card's Listen and the prayer share it. It has a switch of its own, GUIDED_PRAYER_ENABLED, and a
 // phone names the version of the words it shows: a prayer corrected or taken away since is NOT_FOUND, and the phone lets go of it.
+//
+// Since 2026-12-28 it also reads a whole chapter, asked for by its book and its number (the Bible tab's Listen): never a range of the
+// phone's own choosing, so the cost keeps its ceiling, the Bible's 1,189 chapters in each translation. A chapter is the same file whether a
+// plan's day or the Bible tab asks for it, and everything after its place is the same.
 
 export const AUDIO_BUCKET = "bible-audio";
 // How long a part's link lasts: the phone downloads the part at once, as it does the devotional.
@@ -56,7 +60,7 @@ export const LINK_SECONDS = 300;
 // Google's time for one part: the longest part is about two minutes of speech, which took the devotional's voice up to about
 // 20 seconds; within this a busy answer is tried once more (ttsTiming).
 export const SPEECH_DEADLINE_MS = 45_000;
-// The largest body this function reads: a plan id, three numbers and a translation's code (or a passage's place and the code).
+// The largest body this function reads: a plan id, three numbers and a translation's code (or a chapter's or a passage's place and the code).
 const MAX_BODY_BYTES = 1_024;
 const MAX_PLAN_ID_LENGTH = 64;
 const PLAN_KEYS = new Set(["planId", "day", "position", "part", "translation"]);
@@ -64,6 +68,8 @@ const VERSE_KEYS = new Set(["verseOfDay", "translation"]);
 const PRAYER_KEYS = new Set(["guidedPrayer"]);
 const PRAYER_PART_KEYS = new Set(["guidedPrayer", "version", "part", "translation"]);
 const PLACE_KEYS = new Set(["book", "chapter", "first", "last"]);
+const CHAPTER_KEYS = new Set(["chapter", "part", "translation"]);
+const CHAPTER_PLACE_KEYS = new Set(["book", "chapter"]);
 const PRAYER_VERSION = /^[0-9a-f]{16}$/;
 // Of a prayer's six spoken parts one is the verse.
 const PRAYER_PARTS = 6;
@@ -75,6 +81,7 @@ const WAV_BYTES_PER_MS = 48;
 
 type PlanRequest = { planId: string; day: number; position: number; part: number; translation: BibleTranslation };
 type VerseRequest = { place: ReadingPlace; part: 1; translation: BibleTranslation };
+type ChapterRequest = { chapter: ReadingPlace; part: number; translation: BibleTranslation };
 type Place = { book: string; chapter: number; first: number; last: number };
 type PrayerWordsRequest = { prayer: Place };
 type PrayerPartRequest = { prayer: Place; version: string; part: number; translation: BibleTranslation };
@@ -165,6 +172,23 @@ function readPrayerRequest(body: Record<string, unknown>): PrayerWordsRequest | 
 }
 
 // The translation asked for; the BSB when none is, as every build before 1.6 asks. A code that is not one of the four is refused.
+// A whole chapter, by its book and its number, with the part asked for.
+function readChapterRequest(body: Record<string, unknown>): ChapterRequest {
+  requireKeys(body, CHAPTER_KEYS);
+  const { chapter: place, part } = body;
+  if (!isRecord(place)) throw new AppError("INVALID_REQUEST", "chapter");
+  requireKeys(place, CHAPTER_PLACE_KEYS);
+  const book = typeof place.book === "string" ? bookById(place.book) : null;
+  // A chapter its book does not have is NOT_FOUND when it is read (readBlocks), before anything is.
+  if (book === null || !isCount(place.chapter, 1)) throw new AppError("INVALID_REQUEST", "chapter");
+  if (!isCount(part, 1)) throw new AppError("INVALID_REQUEST", "part");
+  return {
+    chapter: { book: book.id, chapter: place.chapter, verses: null },
+    part,
+    translation: readTranslation(body.translation),
+  };
+}
+
 function readTranslation(value: unknown): BibleTranslation {
   if (value === undefined) return "BSB";
   if (!isBibleTranslation(value)) throw new AppError("INVALID_REQUEST", "translation");
@@ -172,9 +196,12 @@ function readTranslation(value: unknown): BibleTranslation {
 }
 
 // The request, one of its shapes and nothing else, with the translation's code when one is asked for: a plan id and three whole numbers,
-// the verse of the day's place, or a guided prayer's (two shapes, above). A key of another shape, a verse range of its own or any other
-// key is refused: the server speaks only what a plan's day lists, what the calendar holds and the prayers' own words.
-async function readRequest(req: Request): Promise<PlanRequest | VerseRequest | PrayerWordsRequest | PrayerPartRequest> {
+// a whole chapter's book and number, the verse of the day's place, or a guided prayer's (two shapes, above). A key of another shape, a
+// verse range of its own or any other key is refused: the server speaks only what a plan's day lists, a whole chapter, what the calendar
+// holds and the prayers' own words.
+async function readRequest(
+  req: Request,
+): Promise<PlanRequest | ChapterRequest | VerseRequest | PrayerWordsRequest | PrayerPartRequest> {
   let body: unknown;
   try {
     body = await readJsonBody(req, MAX_BODY_BYTES);
@@ -187,6 +214,7 @@ async function readRequest(req: Request): Promise<PlanRequest | VerseRequest | P
   }
   if (!isRecord(body)) throw new AppError("INVALID_REQUEST", "body_shape");
   if (Object.hasOwn(body, "guidedPrayer")) return readPrayerRequest(body);
+  if (Object.hasOwn(body, "chapter")) return readChapterRequest(body);
   const asksVerse = Object.hasOwn(body, "verseOfDay");
   requireKeys(body, asksVerse ? VERSE_KEYS : PLAN_KEYS);
   const translation = readTranslation(body.translation);
@@ -495,6 +523,8 @@ export function makeHandler(catalog: readonly PlanInfo[] = PLAN_CATALOG): (req: 
     const translation = servedTranslation(request.translation);
     const speech = "place" in request
       ? await verseSpeech(request.place, translation, context)
+      : "chapter" in request
+      ? await readingSpeech(request.chapter, request.part, translation, context)
       : await readingSpeech(await planPlace(request, context), request.part, translation, context);
     const body = await voicePart(createAdmin(), context, inFlight, speech, readVoice(context), translation);
     return jsonResponse(200, body, corsHeaders);

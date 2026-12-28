@@ -571,6 +571,12 @@ export type ReadBibleAudioRequest =
     translation?: BibleTranslation;
   }
   | {
+    // A whole chapter, by its book and number (the Bible tab's Listen, 2026-12-28): never a range.
+    chapter: { book: string; chapter: number };
+    part: number; // 1-based
+    translation?: BibleTranslation;
+  }
+  | {
     verseOfDay: { book: string; chapter: number; first: number; last: number };
     translation?: BibleTranslation;
   }

@@ -460,6 +460,88 @@ Deno.test(
   }),
 );
 
+// ---- a whole chapter, for the Bible tab's Listen (2026-12-28)
+
+const PSALM_23 = { chapter: { book: "PSA", chapter: 23 }, part: 1 };
+
+Deno.test(
+  "a whole chapter by its book and number: the same file a plan's reading of that chapter has, made once whoever asks first, in the translation asked for, with no plan read and nothing of its place in the log",
+  flow(async (world, handle) => {
+    const own = await answer(await listen(world, handle, PSALM_23));
+    assertEquals([own.part, own.voice, own.translation], [1, "google", "BSB"]);
+    assert(own.url.includes(`/object/sign/${AUDIO_BUCKET}/google/PSA/23/whole/1-`), own.url);
+    assertEquals(
+      [world.ttsCalls.length, world.planDownloads.length],
+      [1, 0],
+      "spoken once, and no plan's file is read",
+    );
+    const plans = await answer(await listen(world, handle, PSALM, { sub: "user_other" }));
+    assertEquals([plans.url, plans.durationMs, plans.parts], [own.url, own.durationMs, own.parts]);
+    assertEquals(world.ttsCalls.length, 1, "the plan's reading is that file");
+    assertEquals(lastLog(world).reason, "found");
+    // A chapter of several parts: each by its number, and one past the last is NOT_FOUND.
+    const parts = buildReadingScript(blocksOf("DEU_31", "DEU", 31), { book: "DEU", chapter: 31, verses: null });
+    assert(parts !== null && parts.length > 1);
+    const last = await answer(
+      await listen(world, handle, { chapter: { book: "DEU", chapter: 31 }, part: parts.length }),
+    );
+    assertEquals([last.part, last.parts], [parts.length, parts.length]);
+    assertEquals(markupOf(world.ttsCalls.at(-1)!), parts.at(-1));
+    await refused(
+      await listen(world, handle, { chapter: { book: "DEU", chapter: 31 }, part: parts.length + 1 }),
+      404,
+      "NOT_FOUND",
+    );
+    assertEquals(restCalls(world), 0, "no table is touched");
+    for (const line of world.logs) assert(!/PSA|DEU|Psalm|Deuteronomy|whole/.test(line), line);
+  }),
+);
+
+Deno.test(
+  "a chapter is whole or nothing: a verse range, a book or a chapter the Bible does not have, a part that is no number or any other key is refused before a book is read or a word is spoken; the switch off answers AUDIO_OFF",
+  flow(async (world, handle) => {
+    const nothing =
+      () => [world.bibleCalls.length, world.ttsCalls.length, world.bibleAudioUploads.length, world.signs.length];
+    for (
+      const body of [
+        { chapter: { book: "PSA", chapter: 23, first: 1, last: 3 }, part: 1 },
+        { chapter: { book: "PSA", chapter: 23, verses: [1, 3] }, part: 1 },
+        { chapter: { book: "XYZ", chapter: 1 }, part: 1 },
+        { chapter: { book: "PSA", chapter: 0 }, part: 1 },
+        { chapter: { book: "PSA", chapter: 1.5 }, part: 1 },
+        { chapter: { book: "PSA", chapter: "23" }, part: 1 },
+        { chapter: "PSA 23", part: 1 },
+        { chapter: { book: "PSA", chapter: 23 } },
+        { chapter: { book: "PSA", chapter: 23 }, part: 0 },
+        { chapter: { book: "PSA", chapter: 23 }, part: 1, day: 1 },
+        { chapter: { book: "PSA", chapter: 23 }, part: 1, translation: "NIV" },
+        { chapter: { book: "PSA", chapter: 23 }, part: 1, planId: PLAN.id },
+      ]
+    ) {
+      await refused(await listen(world, handle, body), 400, "INVALID_REQUEST", JSON.stringify(body));
+    }
+    await refused(await listen(world, handle, { chapter: { book: "PSA", chapter: 151 }, part: 1 }), 404, "NOT_FOUND");
+    await refused(await listen(world, handle, { chapter: { book: "JUD", chapter: 2 }, part: 1 }), 404, "NOT_FOUND");
+    assertEquals(nothing(), [0, 0, 0, 0]);
+    Deno.env.delete("BIBLE_AUDIO_ENABLED");
+    await refused(await listen(world, handle, PSALM_23), 503, "AUDIO_OFF");
+    assertEquals(nothing(), [0, 0, 0, 0]);
+  }),
+);
+
+Deno.test(
+  "a whole chapter in another translation is that translation's own file, and the BSB while the translations' switch is off",
+  flow(async (world, handle) => {
+    const off = await answer(await listen(world, handle, { ...PSALM_23, translation: "KJV" }));
+    assertEquals(off.translation, "BSB");
+    bibleTranslationsOn();
+    const kjv = await answer(await listen(world, handle, { ...PSALM_23, translation: "KJV" }));
+    assertEquals(kjv.translation, "KJV");
+    assert(kjv.url !== off.url, "its own file");
+    assertEquals(world.ttsCalls.length, 2);
+  }),
+);
+
 // ---- the verse of the day (prompt 51)
 
 const JOHN_3_16 = { verseOfDay: { book: "JHN", chapter: 3, first: 16, last: 16 } };
