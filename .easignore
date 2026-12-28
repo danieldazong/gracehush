@@ -1,0 +1,58 @@
+# What EAS leaves out when it uploads the project for a build. EAS reads this file INSTEAD of .gitignore, so a rule added there
+# is added here too: without it, a private file would be uploaded. How to look at what would be sent: "Before a store build" in
+# docs/rules/testing-and-release.md.
+
+# Part 1: every rule of .gitignore, in the same order (the reasons are written there)
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+.env*.local
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env
+supabase/functions/.env.*
+!supabase/functions/.env.example
+deno.lock
+tts-audition/
+tone-eval/
+scholar-eval/
+groups-eval/
+*-service-account*.json
+gracehush-tts*.json
+*.tsbuildinfo
+example
+/ios
+/android
+.claude/skills/
+.commandcode/
+/site/
+/docs/site/facts.json
+/reading-plans/
+/bible-text/
+/guided-prayers/
+
+# Part 2: what the app is not built from (2026-12-28: an upload of 146 MB was cut off on a weak connection). The paintings the
+# app shows are in assets/; Images/ holds the originals. Without .git here EAS would send a second copy of every file in git.
+.git
+/.agents
+/.claude
+/Images
+/docs
+/prompt_material
+/prompts
+/supabase
