@@ -374,7 +374,7 @@ async function listenChecks() {
     tab.close();
   });
 
-  await test("the page and the voice stay together: the page follows the voice to the next chapter, starting nothing; a page the person turns takes the voice along while it speaks, and lets a paused one go; another translation ends it; a page that was never heard does none of it", async (w) => {
+  await test("the page and the voice stay together: the page follows the voice to the next chapter, starting nothing; a page the person turns takes the voice along while it speaks, and lets a paused one go; another translation is the voice's too, from the place its clock says; a page that was never heard does none of it", async (w) => {
     const tab = openTab(w);
     await tab.shown(reads("JHN 1"), "John 1");
     hears(w, 1);
@@ -392,13 +392,21 @@ async function listenChecks() {
     await tab.press("Next chapter, John 4");
     nodes = await tab.shown(reads("JHN 4"), "John 4");
     assert.deepEqual([w.readingAudio.starts.length, w.readingAudio.stops, controls(nodes)], [1, 1, ["Listen to this chapter"]], "a paused voice is let go");
-    // Another translation: the voice read the old one.
+    // Another translation: the voice goes on in it. With no part of the listen in the player yet its place is what its clock says,
+    // half-way through the chapter here.
+    w.readingAudio.translation = "BSB";
     hears(w, 4, { from: 4 });
     await tab.still();
     await tab.press("Bible translation, Berean Standard Bible");
     tab.draw().find((node) => node.type === "Pressable" && node.props.accessibilityRole === "radio" && node.props.accessibilityLabel.startsWith("King James Version")).props.onPress();
     await tab.shown((all) => labelsOf(all, "Pressable").includes("Bible translation, King James Version"), "John 4 in the KJV");
-    assert.deepEqual([w.readingAudio.starts.length, w.readingAudio.stops], [1, 2]);
+    await tab.still();
+    {
+      const { readingParts, verseAtShare, placeOf } = w.use("@/utils/readingParts");
+      const john4 = (translation) => readingParts(w.server.state.bibleBlocks(4, translation, "JHN"), { book: "JHN", chapter: 4, verses: null });
+      assert.deepEqual(w.readingAudio.starts.at(-1).from, { position: 4, ...placeOf(john4("KJV"), verseAtShare(john4("BSB"), 0.5)), translation: "KJV", paused: false });
+    }
+    assert.deepEqual([w.readingAudio.starts.length, w.readingAudio.stops], [2, 1]);
     // The voice reads another chapter than the page's: turning pages changes nothing of it.
     hears(w, 9, { from: 9 });
     await tab.still();
@@ -406,7 +414,7 @@ async function listenChecks() {
     await tab.shown((all) => versesOf(all)[0]?.props.accessibilityLabel.includes("JHN 5") ?? false, "John 5");
     hears(w, 10, { from: 9 });
     await tab.still();
-    assert.deepEqual([place(w), w.readingAudio.starts.length, w.readingAudio.stops], ["JHN 5", 1, 2]);
+    assert.deepEqual([place(w), w.readingAudio.starts.length, w.readingAudio.stops], ["JHN 5", 2, 1]);
     // A listen that ended is nobody's any more: turning the page from its last chapter stops nothing.
     hears(w, 5, { from: 5 });
     await tab.still();
@@ -414,7 +422,7 @@ async function listenChecks() {
     await tab.still();
     await tab.press("Next chapter, John 6");
     await tab.shown((all) => versesOf(all)[0]?.props.accessibilityLabel.includes("JHN 6") ?? false, "John 6");
-    assert.deepEqual([w.readingAudio.starts.length, w.readingAudio.stops], [1, 2]);
+    assert.deepEqual([w.readingAudio.starts.length, w.readingAudio.stops], [2, 1]);
     tab.close();
   });
 }
@@ -776,6 +784,401 @@ async function todayChecks() {
   });
 }
 
+// ================================================================== another translation keeps the place (2026-12-29, the lead)
+// A chapter in made-up words that take more room in the KJV, so that its sound is cut into other parts there.
+const wordsIn = (translation, book, chapter) =>
+  Array.from({ length: 40 }, (_, at) => ({ type: "verse", number: at + 1, text: `Words of ${book} ${chapter}:${at + 1}, which go on for a while so that a chapter is several parts${translation === "KJV" ? ", and longer still in this one, as an older tongue taketh more room" : ""}.`, poetic: false }));
+const chosenAs = (name) => (nodes) => labelsOf(nodes, "Pressable").includes(`Bible translation, ${name}`);
+
+async function placeChecks() {
+  const choose = async (tab, name) => {
+    await tab.press(labelsOf(tab.draw(), "Pressable").find((label) => label.startsWith("Bible translation, ")));
+    tab.draw().find((node) => node.type === "Pressable" && node.props.accessibilityRole === "radio" && node.props.accessibilityLabel.startsWith(name)).props.onPress();
+    return tab.still();
+  };
+
+  await test("another translation takes the voice along: the old voice reads on, over the old words, while the new ones come; then the listen begins again in them at the verse it was at, in the part of the new sound that holds it; a paused one is loaded there in silence; one asked for again before it has loaded keeps the verse it was carried to; when the new words cannot be had the voice stops; a listen of another chapter is left alone", async (w) => {
+    const { readingParts, verseAt, placeOf } = w.use("@/utils/readingParts");
+    w.server.state.bibleBlocks = (chapter, translation, book) => wordsIn(translation, book, chapter);
+    bible(w).getState().setLast({ bookId: "JHN", chapter: 4 });
+    const tab = openTab(w);
+    await tab.shown(reads("JHN 4"), "John 4");
+    const john4 = { book: "JHN", chapter: 4, verses: null };
+    const [bsb, kjv] = ["BSB", "KJV"].map((code) => readingParts(wordsIn(code, "JHN", 4), john4));
+    assert.ok(bsb.length >= 3 && JSON.stringify(bsb) !== JSON.stringify(kjv), "the two are cut differently");
+    const { starts } = w.readingAudio;
+    // The voice reads the page's chapter, well into its second part.
+    w.readingAudio.translation = "BSB";
+    hears(w, 4, { from: 4 });
+    w.readingAudio.point = { position: 4, part: 2, at: 0.6 };
+    await tab.still();
+    let answer;
+    w.server.state.gate = new Promise((resolve) => (answer = resolve));
+    let nodes = await choose(tab, "King James Version");
+    assert.ok(reads("JHN 4")(nodes) && !nodes.some((node) => node.props?.accessibilityLabel === words(w).bible.a11y.loading), "the old words stay, with no empty page");
+    assert.deepEqual([starts.length, w.readingAudio.stops], [0, 0], "and the old voice reads on");
+    answer();
+    w.server.state.gate = null;
+    await tab.shown(chosenAs("King James Version"), "John 4 in the KJV");
+    await tab.still();
+    const heard = verseAt(bsb, 2, 0.6);
+    assert.deepEqual(w.readingAudio.brought, [["KJV", 4, placeOf(kjv, heard).part]], "the part it begins with was brought to the phone first");
+    assert.deepEqual(starts.at(-1).from, { position: 4, ...placeOf(kjv, heard), translation: "KJV", paused: false });
+    assert.deepEqual([starts.length, starts.at(-1).day, starts.at(-1).planName, starts.at(-1).readings[0].position, w.readingAudio.stops], [1, 43004, "King James Version", 4, 0]);
+    // Paused: loaded at its place in silence.
+    hears(w, 4, { from: 4, status: "paused" });
+    w.readingAudio.point = { position: 4, part: 1, at: 0.9 };
+    await tab.still();
+    await choose(tab, "Berean Standard Bible");
+    await tab.shown(chosenAs("Berean Standard Bible"), "back in the BSB");
+    assert.deepEqual(starts.at(-1).from, { position: 4, ...placeOf(bsb, verseAt(kjv, 1, 0.9)), translation: "BSB", paused: true });
+    assert.deepEqual([starts.length, w.readingAudio.stops, w.readingAudio.brought.length], [2, 0, 1], "a paused one waits for no part");
+    // Asked for again before that listen has loaded a part: the verse it was carried to is still the place.
+    assert.equal(w.readingAudio.point, null);
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "the KJV again");
+    assert.deepEqual([starts.length, starts.at(-1).from.part, starts.at(-1).from.at], [3, placeOf(kjv, verseAt(kjv, 1, 0.9)).part, placeOf(kjv, verseAt(kjv, 1, 0.9)).at]);
+    // A listen of another chapter is not this page's: nothing is done to it.
+    hears(w, 9, { from: 9 });
+    w.readingAudio.point = { position: 9, part: 1, at: 0.5 };
+    await tab.still();
+    await choose(tab, "World English Bible");
+    await tab.shown(chosenAs("World English Bible"), "the WEB");
+    assert.deepEqual([starts.length, w.readingAudio.stops], [3, 0]);
+    // Nor is a plan's day, though the reading heard there has this chapter's number.
+    hears(w, 4, { from: 4, planId: "traditional-order", journeyId: "a-journey", day: 12 });
+    w.readingAudio.point = { position: 4, part: 1, at: 0.5 };
+    await tab.still();
+    await choose(tab, "Berean Standard Bible");
+    await tab.shown(chosenAs("Berean Standard Bible"), "the BSB");
+    await tab.still();
+    assert.deepEqual([starts.length, w.readingAudio.stops, w.readingAudio.brought.length], [3, 0, 1]);
+    // The new words cannot be had: the voice, which read the old ones, stops.
+    w.readingAudio.translation = "BSB";
+    hears(w, 4, { from: 4 });
+    w.readingAudio.point = { position: 4, part: 1, at: 0.5 };
+    await tab.still();
+    setOnline(w, false);
+    await choose(tab, "American Standard Version");
+    await tab.shown((all) => textOf(all).includes(words(w).bible.offline), "no connection");
+    assert.deepEqual([starts.length, w.readingAudio.stops], [3, 1]);
+    tab.close();
+  });
+
+  // John 4 open in the BSB with the voice reading it there, and the chapter's parts in the BSB and the KJV.
+  const heardInJohn4 = async (w, point) => {
+    const { readingParts, verseAt, placeOf } = w.use("@/utils/readingParts");
+    w.server.state.bibleBlocks = (chapter, translation, book) => wordsIn(translation, book, chapter);
+    bible(w).getState().setLast({ bookId: "JHN", chapter: 4 });
+    const tab = openTab(w);
+    await tab.shown(reads("JHN 4"), "John 4");
+    w.readingAudio.translation = "BSB";
+    hears(w, 4, { from: 4 });
+    w.readingAudio.point = point;
+    await tab.still();
+    const [bsb, kjv] = ["BSB", "KJV"].map((code) => readingParts(wordsIn(code, "JHN", 4), { book: "JHN", chapter: 4, verses: null }));
+    // Where a place of the BSB's sound is in the KJV's.
+    return { tab, inKjv: (part, at) => placeOf(kjv, verseAt(bsb, part, at)) };
+  };
+  // A part that comes to the phone when the check lets it.
+  const coming = (w) => {
+    let here;
+    const promise = new Promise((resolve) => (here = resolve));
+    w.readingAudio.coming = promise;
+    return () => {
+      // The parts asked for from now on are here at once, unless a check has another one coming.
+      if (w.readingAudio.coming === promise) w.readingAudio.coming = null;
+      here();
+    };
+  };
+
+  // 2026-12-29, the walk-through: the new sound took 6 to 11 seconds to come, and the voice was silent meanwhile.
+  await test("the old voice reads on until the new one can be heard: the part the listen will begin with is brought to the phone first, and the listen begins when it is here, at the verse the voice has reached by then", async (w) => {
+    const { tab, inKjv } = await heardInJohn4(w, { position: 4, part: 2, at: 0.4 });
+    const { starts, brought } = w.readingAudio;
+    const here = coming(w);
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "John 4 in the KJV");
+    await tab.still();
+    assert.deepEqual([brought, starts.length, w.readingAudio.stops], [[["KJV", 4, inKjv(2, 0.4).part]], 0, 0], "its part is on its way, and the old voice reads on over the new words");
+    // The voice has read two verses more by the time the part is here.
+    assert.ok(inKjv(2, 0.6).part === inKjv(2, 0.4).part && inKjv(2, 0.6).at > inKjv(2, 0.4).at, "further on in the same part");
+    w.readingAudio.point = { position: 4, part: 2, at: 0.6 };
+    here();
+    await tab.still();
+    assert.deepEqual(starts.at(-1).from, { position: 4, ...inKjv(2, 0.6), translation: "KJV", paused: false }, "from where the voice is by then");
+    assert.deepEqual([starts.length, brought.length, w.readingAudio.stops], [1, 1, 0], "begun once, and nothing was stopped");
+    tab.close();
+  });
+
+  await test("should the voice have read on into another part by the time the first is here, that one is brought too, two in all; then the listen begins where the voice is, with no third", async (w) => {
+    assert.equal(w.use("@/constants/app").READING_CARRY_BRINGS, 2);
+    const { tab, inKjv } = await heardInJohn4(w, { position: 4, part: 3, at: 0.2 });
+    const { starts, brought } = w.readingAudio;
+    assert.deepEqual([inKjv(3, 0.2).part, inKjv(3, 0.3).part, inKjv(3, 0.8).part], [3, 4, 5], "three parts of the KJV");
+    const first = coming(w);
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "John 4 in the KJV");
+    await tab.still();
+    w.readingAudio.point = { position: 4, part: 3, at: 0.3 };
+    const second = coming(w);
+    first();
+    await tab.still();
+    assert.deepEqual([brought, starts.length], [[["KJV", 4, 3], ["KJV", 4, 4]], 0], "the part the voice is in by then is brought too, and the voice reads on");
+    w.readingAudio.point = { position: 4, part: 3, at: 0.8 };
+    second();
+    await tab.still();
+    assert.deepEqual([brought.length, starts.length, starts.at(-1).from], [2, 1, { position: 4, ...inKjv(3, 0.8), translation: "KJV", paused: false }]);
+    tab.close();
+  });
+
+  await test("while a part comes: a voice paused meanwhile is loaded at its place in silence; back in the voice's own translation nothing begins, and the part that comes late changes nothing; a listen stopped meanwhile is not begun again", async (w) => {
+    const { tab } = await heardInJohn4(w, { position: 4, part: 2, at: 0.4 });
+    const { starts, brought } = w.readingAudio;
+    let here = coming(w);
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "John 4 in the KJV");
+    await tab.still();
+    hears(w, 4, { from: 4, status: "paused" });
+    here();
+    await tab.still();
+    assert.deepEqual([starts.length, starts.at(-1).from.paused, starts.at(-1).from.translation, brought.length], [1, true, "KJV", 1]);
+    // It plays again, in the KJV; the BSB is asked for, and the KJV again before the BSB's part is here.
+    hears(w, 4, { from: 4 });
+    w.readingAudio.point = { position: 4, part: 3, at: 0.5 };
+    await tab.still();
+    here = coming(w);
+    await choose(tab, "Berean Standard Bible");
+    await tab.shown(chosenAs("Berean Standard Bible"), "the BSB");
+    await tab.still();
+    assert.deepEqual([brought.length, brought.at(-1)[0]], [2, "BSB"]);
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "the KJV again");
+    here();
+    await tab.still();
+    assert.deepEqual([starts.length, brought.length, w.readingAudio.stops], [1, 2, 0], "the voice read the KJV all the while");
+    // Stopped while a part comes.
+    here = coming(w);
+    await choose(tab, "Berean Standard Bible");
+    await tab.shown(chosenAs("Berean Standard Bible"), "the BSB");
+    await tab.still();
+    assert.equal(brought.length, 3);
+    w.readingAudio.translation = null;
+    heardBy(w).setState(w.use("@/store/readingPlayerStore").READING_PLAYER_IDLE);
+    await tab.still();
+    here();
+    await tab.still();
+    assert.deepEqual([starts.length, w.readingAudio.stops], [1, 0]);
+    tab.close();
+  });
+
+  await test("the voice gone on to the next chapter while its part came: the page follows it, and the listen begins there in the new translation, from what its clock says of a chapter whose old words this page never showed", async (w) => {
+    const { readingParts, verseAtShare, placeOf } = w.use("@/utils/readingParts");
+    const { tab, inKjv } = await heardInJohn4(w, { position: 4, part: 3, at: 0.9 });
+    const { starts, brought } = w.readingAudio;
+    const here = coming(w);
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "John 4 in the KJV");
+    await tab.still();
+    assert.deepEqual(brought, [["KJV", 4, inKjv(3, 0.9).part]]);
+    // John 5, half-way, in the BSB still.
+    hears(w, 5, { from: 4 });
+    w.readingAudio.point = { position: 5, part: 2, at: 0.1 };
+    await tab.shown(reads("JHN 5"), "the page follows the voice");
+    await tab.still();
+    const kjv5 = readingParts(wordsIn("KJV", "JHN", 5), { book: "JHN", chapter: 5, verses: null });
+    const there = placeOf(kjv5, verseAtShare(kjv5, 0.5));
+    assert.deepEqual([brought.at(-1), starts.length], [["KJV", 5, there.part], 0]);
+    here();
+    await tab.still();
+    assert.deepEqual(starts.map((listen) => [listen.day, listen.readings[0].position, listen.from]), [[43005, 5, { position: 5, ...there, translation: "KJV", paused: false }]]);
+    tab.close();
+  });
+
+  await test("a change begins one listen: should the player go on saying the old translation, the page drawn again begins no other", async (w) => {
+    const { tab } = await heardInJohn4(w, { position: 4, part: 2, at: 0.4 });
+    w.readingAudio.deaf = true;
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "John 4 in the KJV");
+    await tab.still();
+    assert.deepEqual([w.readingAudio.starts.length, w.readingAudio.brought.length], [1, 1]);
+    // The same chapter as a listen begun a chapter earlier: the page is drawn again.
+    hears(w, 4, { from: 3 });
+    await tab.still();
+    assert.deepEqual([w.readingAudio.starts.length, w.readingAudio.brought.length], [1, 1]);
+    tab.close();
+  });
+
+  await test("the hook on a page of two readings: the voice gone on to the next reading while its part came is taken along there, from the verse its old words say; a page left open under another, which still shows the old words, takes nothing back; words in a translation no longer offered take nothing along", async (w) => {
+    const { useListenCarry } = w.use("@/hooks/useListenCarry");
+    const { readingParts, verseAt, placeOf } = w.use("@/utils/readingParts");
+    const setting = async (bibleTranslation) => assert.equal((await w.use("@/data/journalRepository").updateProfile({ bibleTranslation })).ok, true);
+    await W.settle(4);
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV"]);
+    const places = [{ book: "GEN", chapter: 1, verses: null }, { book: "MAT", chapter: 1, verses: null }];
+    const page = (code) => places.map((place, position) => ({ position, place, words: { translation: code, blocks: wordsIn(code, place.book, 1) }, failed: false }));
+    const parts = (code, position) => readingParts(wordsIn(code, places[position].book, 1), places[position]);
+    const listen = { journeyId: "j", planId: "p", planName: "A plan", day: 1, finished: false, readings: [{ position: 0, label: "Genesis 1", read: false }, { position: 1, label: "Matthew 1", read: false }] };
+    const voice = (position, extra = {}) => heardBy(w).setState({ prayer: null, planId: "p", journeyId: "j", day: 1, position, status: "playing", isBuffering: false, positionMs: 0, durationMs: 60_000, ...extra });
+    const { starts, brought } = w.readingAudio;
+    let given = { readings: page("BSB"), asked: "BSB" };
+    const hook = w.renderHook(() => useListenCarry(true, given.readings, given.asked, () => listen));
+    const told = async (next) => {
+      given = { ...given, ...next };
+      hook.rerender();
+      await W.settle(4);
+    };
+    w.readingAudio.translation = "BSB";
+    voice(0);
+    w.readingAudio.point = { position: 0, part: 3, at: 0.9 };
+    await told({});
+    const here = coming(w);
+    // The page's own words change first: the person's translation is still the BSB, and nothing is taken along.
+    await told({ readings: page("KJV"), asked: "KJV" });
+    assert.deepEqual([brought, starts.length], [[], 0], "the voice reads the person's translation");
+    await setting("KJV");
+    await told({});
+    assert.deepEqual([brought, starts.length], [[["KJV", 0, placeOf(parts("KJV", 0), verseAt(parts("BSB", 0), 3, 0.9)).part]], 0]);
+    // The voice goes on to the second reading, in the BSB still.
+    voice(1);
+    w.readingAudio.point = { position: 1, part: 2, at: 0.4 };
+    here();
+    await W.settle(4);
+    const there = placeOf(parts("KJV", 1), verseAt(parts("BSB", 1), 2, 0.4));
+    assert.deepEqual([brought.at(-1), starts.length], [["KJV", 1, there.part], 1], "its part is here at once this time, and the listen begins");
+    assert.deepEqual(starts[0].from, { position: 1, ...there, translation: "KJV", paused: false });
+    // The same page left open under another one, where the person went back to the BSB and the voice went with them: this page
+    // still shows the KJV, and takes nothing back.
+    await setting("BSB");
+    w.readingAudio.translation = "BSB";
+    voice(0);
+    w.readingAudio.point = { position: 0, part: 1, at: 0.5 };
+    await told({});
+    assert.deepEqual([starts.length, brought.length, w.readingAudio.stops], [1, 2, 0], "or the two pages would hand the voice to each other for ever");
+    // Words the page kept in a translation that is no longer offered: the person's translation is read in the BSB then.
+    await setting("KJV");
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB"]);
+    await told({});
+    assert.deepEqual([starts.length, brought.length, w.readingAudio.stops], [1, 2, 0]);
+    hook.unmount?.();
+  });
+
+  // 2026-12-29, read through before the push: a day that had failed to load one passage stopped the voice of another.
+  await test("the hook, by the reading heard: another reading whose words could not be had, before the change or after it, stops nothing, and the voice goes on; the one heard, once its new words cannot be had, stops; and a page turned to another chapter of the same number never tells the verse from the chapter before", async (w) => {
+    const { useListenCarry } = w.use("@/hooks/useListenCarry");
+    const { readingParts, verseAt, verseAtShare, placeOf } = w.use("@/utils/readingParts");
+    const setting = async (bibleTranslation) => assert.equal((await w.use("@/data/journalRepository").updateProfile({ bibleTranslation })).ok, true);
+    await W.settle(4);
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV"]);
+    const john = { book: "JHN", chapter: 4, verses: null };
+    const mark = { book: "MRK", chapter: 4, verses: null };
+    const words = (code, place) => ({ translation: code, blocks: wordsIn(code, place.book, place.chapter) });
+    const partsOf = (code, place) => readingParts(wordsIn(code, place.book, place.chapter), place);
+    const listen = { journeyId: "j", planId: "p", planName: "A plan", day: 1, finished: false, readings: [{ position: 0, label: "John 4", read: false }, { position: 1, label: "Mark 4", read: false }] };
+    const { starts } = w.readingAudio;
+    let given = { asked: "BSB", readings: [{ position: 0, place: john, words: words("BSB", john), failed: false }, { position: 1, place: mark, words: null, failed: true }] };
+    const hook = w.renderHook(() => useListenCarry(true, given.readings, given.asked, () => listen));
+    const told = async (next) => {
+      given = { ...given, ...next };
+      hook.rerender();
+      await W.settle(4);
+    };
+    w.readingAudio.translation = "BSB";
+    heardBy(w).setState({ prayer: null, planId: "p", journeyId: "j", day: 1, position: 0, status: "playing", isBuffering: false, positionMs: 15_000, durationMs: 60_000 });
+    w.readingAudio.point = { position: 0, part: 2, at: 0.6 };
+    await told({});
+    await setting("KJV");
+    await told({ asked: "KJV" });
+    assert.deepEqual([starts.length, w.readingAudio.stops], [0, 0], "the other passage had failed before: the voice reads on");
+    await told({ readings: [{ position: 0, place: john, words: words("KJV", john), failed: false }, { position: 1, place: mark, words: null, failed: true }] });
+    assert.deepEqual([starts.length, starts.at(-1)?.from, w.readingAudio.stops], [1, { position: 0, ...placeOf(partsOf("KJV", john), verseAt(partsOf("BSB", john), 2, 0.6)), translation: "KJV", paused: false }, 0]);
+    // Back to the BSB, whose words of the reading heard cannot be had now.
+    w.readingAudio.point = { position: 0, part: 1, at: 0.5 };
+    await setting("BSB");
+    await told({ asked: "BSB" });
+    assert.equal(w.readingAudio.stops, 0);
+    await told({ readings: [{ position: 0, place: john, words: null, failed: true }, { position: 1, place: mark, words: words("BSB", mark), failed: false }] });
+    assert.deepEqual([starts.length, w.readingAudio.stops], [1, 1]);
+    // The page turned from John 4, shown in both, to Mark 4, whose words in the voice's translation never came to it: the place is
+    // the clock's, a quarter of the way, and not a verse of John's.
+    w.readingAudio.translation = "BSB";
+    await told({ readings: [{ position: 0, place: john, words: words("BSB", john), failed: false }] });
+    w.readingAudio.point = { position: 0, part: 3, at: 0.9 };
+    await told({ readings: [{ position: 0, place: mark, words: null, failed: false }] });
+    await setting("KJV");
+    await told({ asked: "KJV", readings: [{ position: 0, place: mark, words: words("KJV", mark), failed: false }] });
+    const inMark = partsOf("KJV", mark);
+    assert.deepEqual([starts.length, starts.at(-1).from], [2, { position: 0, ...placeOf(inMark, verseAtShare(inMark, 0.25)), translation: "KJV", paused: false }]);
+    hook.unmount?.();
+  });
+
+  await test("the kept place is one page's: told of another page it ends, though no moment passed without a page", async (w) => {
+    const { useKeptPlace } = w.use("@/hooks/useKeptPlace");
+    const scrolls = [];
+    const ref = { current: { scrollTo: (to) => void scrolls.push(to) } };
+    let given = { page: "a", asked: "BSB", settled: true };
+    const hook = w.renderHook(() => useKeptPlace(ref, given.page, given.asked, given.settled));
+    const told = async (next) => {
+      given = { ...given, ...next };
+      hook.rerender();
+      await W.settle(2);
+    };
+    await W.settle(2);
+    hook.result.current.onContentSizeChange(390, 4000);
+    hook.result.current.onScroll({ nativeEvent: { contentOffset: { y: 1000 } } });
+    await told({ asked: "KJV", settled: false });
+    hook.result.current.onContentSizeChange(390, 4400);
+    assert.deepEqual(scrolls, [{ y: 1100, animated: false }]);
+    await told({ page: "b" });
+    hook.result.current.onContentSizeChange(390, 5000);
+    assert.equal(scrolls.length, 1, "another page is not moved");
+    hook.unmount?.();
+  });
+
+  await test("another translation's words come where the old ones were: the page is put back as far down its words as it was, each time their heights change while they settle, and not after; the person's own finger ends it at once, and another chapter begins at its own top", async (w) => {
+    w.server.state.bibleBlocks = (chapter, translation, book) => wordsIn(translation, book, chapter);
+    bible(w).getState().setLast({ bookId: "JHN", chapter: 4 });
+    const tab = openTab(w);
+    await tab.shown(reads("JHN 4"), "John 4");
+    const page = () => tab.draw().find((node) => node.type === "ScrollView");
+    const sized = (height) => page().props.onContentSizeChange(390, height);
+    const scrolledTo = (y) => page().props.onScroll({ nativeEvent: { contentOffset: { y } } });
+    sized(4000);
+    scrolledTo(1000);
+    sized(4010);
+    assert.deepEqual(w.rig.scrolls, [], "a page that only grows is left where it is");
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "John 4 in the KJV");
+    sized(4411);
+    assert.deepEqual(w.rig.scrolls, [{ y: Math.round((1000 / 4010) * 4411), animated: false }]);
+    sized(4420);
+    assert.deepEqual(w.rig.scrolls.at(-1), { y: Math.round((1000 / 4010) * 4420), animated: false }, "again while the heights settle");
+    await W.advance(2_000);
+    sized(4500);
+    assert.equal(w.rig.scrolls.length, 2, "then the page is the person's");
+    // A finger on the page while the new words are on their way: it stays where the person puts it.
+    scrolledTo(1100);
+    let answer;
+    w.server.state.gate = new Promise((resolve) => (answer = resolve));
+    await choose(tab, "Berean Standard Bible");
+    page().props.onScrollBeginDrag();
+    answer();
+    w.server.state.gate = null;
+    await tab.shown(chosenAs("Berean Standard Bible"), "back in the BSB");
+    sized(4000);
+    assert.equal(w.rig.scrolls.length, 2);
+    // Another translation, then another chapter before its heights came: the new chapter is not moved.
+    scrolledTo(900);
+    await choose(tab, "King James Version");
+    await tab.shown(chosenAs("King James Version"), "the KJV");
+    await tab.press("Next chapter, John 5");
+    await tab.shown(reads("JHN 5"), "John 5");
+    sized(5000);
+    assert.equal(w.rig.scrolls.length, 2);
+    tab.close();
+  });
+}
+
 // ================================================================== the reader's settings (2026-12-28, the lead)
 const reader = (w) => w.use("@/store/readerStore").useReaderStore;
 const flat = (style) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
@@ -1026,6 +1429,7 @@ async function readerChecks() {
 (async () => {
   await bibleChecks();
   await readerChecks();
+  await placeChecks();
   await listenChecks();
   await barChecks();
   await iconChecks();

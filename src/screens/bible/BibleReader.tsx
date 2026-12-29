@@ -5,6 +5,7 @@ import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
 import { copy } from "@/constants/copy";
 import type { BibleChapter } from "@/data/bibleRepository";
 import type { ChapterMarks } from "@/hooks/useChapterMarks";
+import type { KeptPlace } from "@/hooks/useKeptPlace";
 import { useReaderLook } from "@/hooks/useReaderLook";
 import type { VerseSelection } from "@/hooks/useVerseSelection";
 import { bibleBook, nextChapter, previousChapter, type ChapterPlace } from "@/utils/bible";
@@ -16,6 +17,8 @@ type BibleReaderProps = {
   marks: ChapterMarks;
   selection: VerseSelection;
   scrollRef: RefObject<ScrollViewInstance | null>;
+  // What keeps the page where it was while its words come in another translation (hooks/useKeptPlace.ts).
+  keptPlace: KeptPlace;
   paddingBottom: number;
   indicatorBottom: number;
   onMove: (place: ChapterPlace) => void;
@@ -25,9 +28,9 @@ type BibleReaderProps = {
 // the one the server served), then the blocks in order (components/bible/ChapterBlocks.tsx, shared since prompt 45 with a
 // reading plan's day), with the person's own marks and selection (prompt 52). The passage a reflection sent is marked and scrolled
 // into view once. At the end, the chapter before and after, across books. The screen keys this view by the chapter, so each
-// chapter starts at its top.
+// chapter starts at its top, and the same chapter in another translation stays where it was.
 export function BibleReader(props: BibleReaderProps) {
-  const { chapter, marks, selection, scrollRef, paddingBottom, indicatorBottom, onMove } = props;
+  const { chapter, marks, selection, scrollRef, keptPlace, paddingBottom, indicatorBottom, onMove } = props;
   const here: ChapterPlace = { bookId: chapter.bookId, chapter: chapter.chapter };
   const previous = previousChapter(here);
   const next = nextChapter(here);
@@ -37,7 +40,12 @@ export function BibleReader(props: BibleReaderProps) {
   return (
     <ScrollView
       ref={scrollRef}
-      onScroll={selection.onScroll}
+      onScroll={(event) => {
+        selection.onScroll(event);
+        keptPlace.onScroll(event);
+      }}
+      onScrollBeginDrag={keptPlace.onScrollBeginDrag}
+      onContentSizeChange={keptPlace.onContentSizeChange}
       scrollEventThrottle={16}
       // The content runs under what is below the screen; the indicator stops above it.
       scrollIndicatorInsets={{ bottom: indicatorBottom }}

@@ -19,17 +19,19 @@ import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { layout } from "@/constants/theme";
+import { bibleTranslationToRead } from "@/data/bibleRepository";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
+import { useKeptPlace } from "@/hooks/useKeptPlace";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
+import { useListenCarry } from "@/hooks/useListenCarry";
 import { type ReaderLook, useReaderLook } from "@/hooks/useReaderLook";
 import { useReadingDay, type ReadingView, useStartShortPlan } from "@/hooks/useReadingPlans";
 import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackScreenProps } from "@/navigation/types";
-import { hearAsJourney, startReadings, stopReadings } from "@/services/readingPlayer";
+import { hearAsJourney, startReadings } from "@/services/readingPlayer";
 import { useReadingPlayerStore } from "@/store/readingPlayerStore";
 import { useReadingStore } from "@/store/readingStore";
-import type { BibleTranslation } from "@/types";
 import { formatCalendarDayLong } from "@/utils/format";
 import { planOnLockScreen, planReadLine } from "@/utils/planName";
 
@@ -52,7 +54,9 @@ const BOTTOM_AIR = 36;
 // its end is ticked as a tap would tick it. Every day ends in the person's own prayer: "Speak your prayer" opens an entry with the
 // microphone, and "Write about this reading" one to write. Since 2026-12-28 (the owner) the header has the Bible tab's translation chip,
 // search and highlights; a new translation is the day's words' and its voice's. Once the player's card has scrolled away its controls
-// float at the foot of the page (FloatingPlayer), so the voice can be started and stopped from anywhere in the day.
+// float at the foot of the page (FloatingPlayer), so the voice can be started and stopped from anywhere in the day. Since 2026-12-29
+// another translation takes nothing from the person: the page stays as far down its words as it was (useKeptPlace), and a voice that
+// reads the day goes on in the new translation from the verse it was at (useListenCarry).
 //
 // Since 2026-12-26 a day opens before its plan starts too, by the plan alone: all of it is there but the ticks, and "Start this plan"
 // stands where "Mark as complete" will. Once the plan runs, started here or on another phone, the page goes on as that journey's day,
@@ -119,12 +123,30 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   // Beside the gear the title has little room on a narrow phone, where it may take a second line.
   const narrow = useWindowDimensions().width < layout.narrowBreakpoint;
 
-  // A listen of this day goes on in the translation it began in, so it ends here: play begins it again in the new one.
-  function changeTranslation(next: BibleTranslation) {
-    setChosen(next);
-    const heard = useReadingPlayerStore.getState();
-    if (view !== null && heard.planId === view.plan.id && heard.day === day) stopReadings();
-  }
+  // Another translation (2026-12-29): a listen of this day goes on in it from the verse it was at, once the reading's new words are
+  // here, and the page stays as far down its words as it was while they come.
+  const heardLoaded = useReadingPlayerStore((heard) => heard.status !== "idle" && heard.status !== "done");
+  useListenCarry(
+    heardHere && heardLoaded,
+    view === null
+      ? []
+      : view.readings.map(({ position, reading, passage }) => ({
+          position,
+          place: reading,
+          words: passage.status === "ready" ? { translation: passage.translation, blocks: passage.blocks } : null,
+          failed: passage.status === "offline" || passage.status === "unavailable",
+        })),
+    chosen,
+    () => dayToPlay,
+  );
+  const readIn = bibleTranslationToRead(chosen);
+  const keptPlace = useKeptPlace(
+    scrollRef,
+    view === null ? null : `${view.plan.id}/${day}`,
+    chosen,
+    view !== null &&
+      view.readings.every(({ passage }) => (passage.status === "ready" ? passage.translation === readIn : passage.status !== "loading")),
+  );
 
   let body;
   if (state.status === "offline" || state.status === "unavailable") {
@@ -160,8 +182,11 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         ref={scrollRef}
         onScroll={(event) => {
           selection.onScroll(event);
+          keptPlace.onScroll(event);
           setPastCard(cardEnd !== null && event.nativeEvent.contentOffset.y > cardEnd);
         }}
+        onScrollBeginDrag={keptPlace.onScrollBeginDrag}
+        onContentSizeChange={keptPlace.onContentSizeChange}
         scrollEventThrottle={16}
         scrollEnabled={!touching}
         scrollIndicatorInsets={{ bottom: Math.max(insets.bottom, selection.footRoom) }}
@@ -267,7 +292,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               {total === null ? "" : words.numbers.dayOf(day, total)}
             </Text>
             <ReaderSettingsButton translation={view?.translation ?? null} />
-            {view !== null ? <TranslationChip shown={view.translation} chosen={chosen} onChosen={changeTranslation} /> : null}
+            {view !== null ? <TranslationChip shown={view.translation} chosen={chosen} onChosen={setChosen} /> : null}
             <BibleTools />
           </View>
           {view !== null && readLine !== null ? <ProgressBar percent={view.percent} label={readLine} tone={look.dark ? "dark" : "light"} /> : null}

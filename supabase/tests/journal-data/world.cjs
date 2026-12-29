@@ -1901,11 +1901,27 @@ function makeLiveWorld({
   // stand-in counts what recorder.ts, talkAudio.ts and account.ts ask of it, and keeps each day a card asks it to start
   // (useReadingPlans' listenToDay; supabase/tests/reading-plans/listen.cjs runs the
   // real player with readingPlayer: "real" and fakes of its own).
-  const readingAudio = { pauses: 0, stops: 0, clears: 0, starts: [], handovers: [], pressed: [] };
+  // `point`: where a check says the voice is (listenPoint); a listen that begins has none until a check gives it one, as the real
+  // player has none until a part is loaded. A listen told where to begin is kept with its `from`.
+  // `translation`: what a check says the voice reads in (listenTranslation), null for none; a listen told where to begin reads in the
+  // translation it is told, unless a check makes the player `deaf` to it. `brought`: the parts asked to the phone ahead of a listen
+  // (bringPart); each is here at once, or when the promise a check left in `coming` is kept.
+  const readingAudio = { pauses: 0, stops: 0, clears: 0, starts: [], handovers: [], pressed: [], point: null, translation: null, deaf: false, brought: [], coming: null };
   if (readingPlayer === "fake") {
     fakes["@/services/readingPlayer"] = {
       __esModule: true,
-      startReadings: async (input) => void readingAudio.starts.push(input),
+      startReadings: async (input, from) => {
+        readingAudio.point = null;
+        if (from !== undefined && !readingAudio.deaf) readingAudio.translation = from.translation;
+        readingAudio.starts.push(from === undefined ? input : { ...input, from });
+      },
+      listenPoint: () => readingAudio.point,
+      listenTranslation: () => readingAudio.translation,
+      bringPart: async (input, translation, part) => {
+        readingAudio.brought.push([translation, part.position, part.part]);
+        await readingAudio.coming;
+        return true;
+      },
       pauseReadings: () => void (readingAudio.pauses += 1),
       stopReadings: () => void (readingAudio.stops += 1),
       // The controls a drawn player presses, by name.

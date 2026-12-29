@@ -17,7 +17,9 @@ import { useBibleChapter } from "@/hooks/useBibleChapter";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterListen } from "@/hooks/useChapterListen";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
+import { useKeptPlace } from "@/hooks/useKeptPlace";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
+import { useListenCarry } from "@/hooks/useListenCarry";
 import { useReaderLook } from "@/hooks/useReaderLook";
 import { useVerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackParamList } from "@/navigation/types";
@@ -78,7 +80,9 @@ type ChapterViewProps = {
 // the date alone, never which chapter. Since 2026-12-28 the chapter can be heard: a play button floats at its foot (FloatingPlayer), and
 // while the voice reads it the page and the voice stay together (useChapterListen). The same day a gear came before the translation's
 // chip: the reader's settings (ReaderSettings), which the page follows (useReaderLook): in the dark theme the page is black and its
-// words white, from the header down, while the books to choose from stay light.
+// words white, from the header down, while the books to choose from stay light. Since 2026-12-29 another translation takes nothing from
+// the person: the old words stay until the new ones come, the page is as far down them as it was (useKeptPlace), and a voice that
+// reads the chapter goes on in the new translation from the verse it was at (useListenCarry).
 export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelecting, onDark }: ChapterViewProps) {
   const offered = useBibleStore((state) => state.offered);
   const reference = params.reference ?? null;
@@ -125,8 +129,32 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
   useEffect(() => onSelecting?.(selecting), [onSelecting, selecting]);
   const bookName = ready?.bookName ?? (current !== null ? bibleBook(current.bookId)?.name : undefined);
   const placeName = current !== null && bookName !== undefined ? words.place(bookName, current.chapter) : null;
+  // The chip names the translation shown, or the one a chapter is opening in.
+  const shownIn = ready?.translation ?? bibleTranslationToRead(chosen);
   // The chapter read aloud (2026-12-28): the page follows the voice to the next chapter, and the voice a turned page.
-  const listening = useChapterListen(current, bookName ?? null, chosen, onOpen);
+  const listening = useChapterListen(current, bookName ?? null, shownIn, onOpen);
+  // Another translation (2026-12-29): the voice goes on in it from the verse it was at, and the page stays as far down its words.
+  useListenCarry(
+    listening.mine,
+    current === null
+      ? []
+      : [
+          {
+            position: current.chapter,
+            place: { book: current.bookId, chapter: current.chapter, verses: null },
+            words: ready === null ? null : { translation: ready.translation, blocks: ready.blocks },
+            failed: state.phase === "offline" || state.phase === "unavailable",
+          },
+        ],
+    chosen,
+    listening.listenIn,
+  );
+  const keptPlace = useKeptPlace(
+    scrollRef,
+    ready === null ? null : `${ready.bookId}/${ready.chapter}`,
+    chosen,
+    ready !== null && ready.translation === bibleTranslationToRead(chosen),
+  );
 
   function open(target: ChapterPlace) {
     setPicker(null);
@@ -156,9 +184,6 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
 
   const title = step?.step === "chapters" ? (bibleBook(step.bookId)?.name ?? "") : step?.step === "books" ? words.pickerTitle : null;
 
-  // The chip names the translation shown, or the one a chapter is opening in.
-  const shownIn = ready?.translation ?? bibleTranslationToRead(chosen);
-
   let body;
   if (step !== null) {
     body = (
@@ -182,6 +207,7 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
         marks={marks}
         selection={selection}
         scrollRef={scrollRef}
+        keptPlace={keptPlace}
         paddingBottom={chapterPaddingBottom}
         indicatorBottom={Math.max(bottom, selection.footRoom)}
         onMove={open}

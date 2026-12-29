@@ -438,7 +438,7 @@ async function dayChecks() {
     card.close();
   }, { real: ["@/components/reading/ReadingPlayerCard"] });
 
-  await test("a day's header has the Bible tab's own controls (2026-12-28): the search, the highlights, and the translation, whose change is the words', each passage read again, and ends this day's listen, never another's; an answer in the old one that comes late is not shown", async (w) => {
+  await test("a day's header has the Bible tab's own controls (2026-12-28): the search, the highlights, and the translation, whose change is the words', each passage read again, and is this day's listen's too, never another's (at its very start, the day's start); an answer in the old one that comes late is not shown", async (w) => {
     w.server.state.bibleBlocks = (chapter, translation, book) => [{ type: "verse", number: 1, text: `${translation} ${book} ${chapter}.`, poetic: false }];
     w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV", "WEB", "ASV"]);
     const id = await follow(w, "traditional-order");
@@ -501,21 +501,93 @@ async function dayChecks() {
     assert.equal(w.readingAudio.stops, 0, "another day's listen goes on");
     nodes = await day.shown(inside1("KJV"), "the day in the KJV");
     assert.ok(textOf(nodes).includes("King James Version"));
-    player.setState({ planId: "traditional-order", journeyId: id, day: 1, status: "playing" });
+    // This day's listen, in the KJV as the page is; nothing of it is in the player yet.
+    w.readingAudio.translation = "KJV";
+    player.setState({ planId: "traditional-order", journeyId: id, day: 1, position: 0, status: "playing" });
     // The WEB is slow: the person has gone on to the ASV, and reads it, by the time the WEB's answer comes.
     let answer;
     w.server.state.gate = new Promise((resolve) => (answer = resolve));
     await choose("World English Bible");
-    assert.equal(w.readingAudio.stops, 1);
+    assert.equal(w.readingAudio.stops, 0, "the voice reads on while the new words come");
     assert.ok(inside1("KJV")(day.draw()), "the words stay until the new ones come");
     w.server.state.gate = null;
     await choose("American Standard Version");
     await day.shown(inside1("ASV"), "the day in the ASV");
+    await day.still();
+    assert.deepEqual([w.readingAudio.stops, w.readingAudio.starts.length, w.readingAudio.starts.at(-1)?.from.part, w.readingAudio.starts.at(-1)?.from.before, w.readingAudio.starts.at(-1)?.from.translation], [0, 1, 1, 0, "ASV"], "a listen that had not begun begins the day in the new words");
+    assert.deepEqual(w.readingAudio.brought, [["ASV", 0, 1]], "never a part in the WEB, whose words never came to the page");
     answer();
     await W.settle(30);
     assert.ok(inside1("ASV")(await day.still()), "the late answer in the WEB is not shown");
     assert.equal(w.use("@/data/journalRepository").getKnownBibleTranslation(), "ASV", "the person's setting, for the Bible tab too");
     day.close();
+  });
+
+  // 2026-12-29, the lead: a new translation goes on from the place the one before stopped at.
+  await test("another translation takes a day's voice along: once the reading heard has its new words the listen begins again in them at the verse it was at, in the part of the new sound that holds it, playing or in silence as it was; and the page is put back as far down its words as it was while they come", async (w) => {
+    const { readingParts, verseAt, placeOf } = w.use("@/utils/readingParts");
+    const wordsOf = (translation, book, chapter) =>
+      Array.from({ length: 40 }, (_, at) => ({ type: "verse", number: at + 1, text: `${translation} ${book} ${chapter}:${at + 1}, words that go on for a while so that a chapter is several parts${translation === "KJV" ? ", and longer still in this one, as an older tongue taketh more room" : ""}.`, poetic: false }));
+    w.server.state.bibleBlocks = (chapter, translation, book) => wordsOf(translation, book, chapter);
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV", "WEB", "ASV"]);
+    const id = await follow(w, "traditional-order");
+    const stack = makeStack(w);
+    stack.begin("ReadingDay", { journeyId: id, day: 1 });
+    const day = stack.show();
+    const inWords = (code) => (nodes) => versesOf(nodes).length > 0 && versesOf(nodes).every((node) => node.props.accessibilityLabel.includes(`${code} GEN`));
+    await day.shown(inWords("BSB"), "the day");
+    const choose = async (name) => {
+      await day.press(labelsOf(day.draw(), "Pressable").find((label) => label.startsWith("Bible translation, ")));
+      day.draw().find((node) => node.type === "Pressable" && node.props.accessibilityRole === "radio" && node.props.accessibilityLabel.startsWith(name)).props.onPress();
+      return day.still();
+    };
+    const page = () => day.draw().find((node) => node.type === "ScrollView" && node.props.horizontal !== true);
+    // The day's one reading.
+    const place = { book: "GEN", chapter: 1, verses: null };
+    const [bsb, kjv] = ["BSB", "KJV"].map((code) => readingParts(wordsOf(code, "GEN", 1), place));
+    assert.ok(bsb.length >= 3 && JSON.stringify(bsb) !== JSON.stringify(kjv));
+    const player = w.use("@/store/readingPlayerStore").useReadingPlayerStore;
+    const hears = { planId: "traditional-order", journeyId: id, day: 1, position: 0, label: "Genesis 1", readingIndex: 0, readingCount: 1, status: "playing", positionMs: 50_000, durationMs: 300_000 };
+    w.readingAudio.translation = "BSB";
+    player.setState(hears);
+    w.readingAudio.point = { position: 0, part: 2, at: 0.4 };
+    w.readingAudio.starts.length = 0;
+    page().props.onContentSizeChange(390, 6000);
+    page().props.onScroll({ nativeEvent: { contentOffset: { y: 1500 } } });
+    await day.still();
+    w.rig.scrolls.length = 0;
+    await choose("King James Version");
+    await day.shown(inWords("KJV"), "the day in the KJV");
+    await day.still();
+    const { starts } = w.readingAudio;
+    assert.deepEqual(w.readingAudio.brought, [["KJV", 0, placeOf(kjv, verseAt(bsb, 2, 0.4)).part]], "its part was brought to the phone first");
+    assert.deepEqual(starts.at(-1).from, { position: 0, ...placeOf(kjv, verseAt(bsb, 2, 0.4)), translation: "KJV", paused: false });
+    assert.deepEqual([starts.length, starts.at(-1).planId, starts.at(-1).journeyId, starts.at(-1).day, w.readingAudio.stops], [1, "traditional-order", id, 1, 0]);
+    page().props.onContentSizeChange(390, 6600);
+    assert.deepEqual(w.rig.scrolls.at(-1), { y: 1650, animated: false }, "as far down its words as it was");
+    // Paused: loaded at its place in silence.
+    player.setState({ ...hears, status: "paused" });
+    w.readingAudio.point = { position: 0, part: 1, at: 0.8 };
+    await day.still();
+    await choose("Berean Standard Bible");
+    await day.shown(inWords("BSB"), "back in the BSB");
+    assert.deepEqual(starts.at(-1).from, { position: 0, ...placeOf(bsb, verseAt(kjv, 1, 0.8)), translation: "BSB", paused: true });
+    assert.deepEqual([starts.length, w.readingAudio.stops], [2, 0]);
+    // A day that ended is nobody's to take along.
+    player.setState({ ...hears, status: "done" });
+    await day.still();
+    await choose("World English Bible");
+    await day.shown(inWords("WEB"), "the WEB");
+    assert.deepEqual([starts.length, w.readingAudio.stops], [2, 0]);
+    // The new words of the reading heard cannot be had: the voice, which read the old ones, stops.
+    w.readingAudio.translation = "WEB";
+    player.setState(hears);
+    w.readingAudio.point = { position: 0, part: 1, at: 0.5 };
+    await day.still();
+    w.use("@/store/offlineStore").useOfflineStore.getState().setNet(false, false);
+    await choose("American Standard Version");
+    await day.shown((nodes) => textOf(nodes).includes(copyOf(w).reading.state.offlinePassage), "no connection");
+    assert.deepEqual([starts.length, w.readingAudio.stops], [2, 1]);
   });
 
   await test("a day's player floats once its own card has scrolled away (2026-12-28): one play button that starts the day from anywhere on the page; while the day is heard, its capsule; back at the top, and while a verse is selected, it is gone; the page ends above it", async (w) => {

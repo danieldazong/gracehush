@@ -97,6 +97,11 @@ export const NEW_REFLECTION_AMBIENT = {
 // How loud the music is under the Bible read aloud (2026-12-29, the lead: "the same volume level" as a reflection's): a new reflection's.
 export const READING_MUSIC_VOLUME = NEW_REFLECTION_AMBIENT.ambientVolume;
 
+// A listen that goes on in another translation begins this long before the verse it was at (2026-12-29). Where a verse stands in the
+// sound is told from the words' lengths alone (utils/readingParts.ts), good to a few seconds: beginning a little early, the voice may
+// say a sentence again and does not pass one over.
+export const READING_RESUME_LEAD_MS = 3_000;
+
 // How long Profile's preview plays, its fade in included, before it fades out by itself.
 export const AMBIENT_PREVIEW_MS = 8_000;
 

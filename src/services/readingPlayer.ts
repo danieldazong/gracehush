@@ -9,6 +9,7 @@ import {
   READING_AUDIO_FOLDER,
   READING_DOWNLOAD_RETRY_MS,
   READING_MUSIC_VOLUME,
+  READING_RESUME_LEAD_MS,
 } from "@/constants/audio";
 import { BIBLE_TRANSLATIONS } from "@/constants/app";
 import { copy } from "@/constants/copy";
@@ -50,6 +51,7 @@ import {
   type DayToPlay,
   emptyReadingAudio,
   isLastPart,
+  type ListenFrom,
   listeningOrder,
   nextPartToQueue,
   partAt,
@@ -92,6 +94,11 @@ import { dayOfYear } from "@/utils/verseOfDay";
 // Since 2026-12-29 (the lead) the Bible read aloud has music under the voice too, a day's readings and a chapter alike: the sound chosen
 // in the reader's settings, Gentle Piano until the person chooses another or none, at the level a new reflection has (the bed, at the
 // end of this file).
+//
+// The same day a listen learned to begin part-way (startReadings' `from`): when the person's translation changes while a chapter or a
+// day is heard, the new one goes on from the verse the old one was at, in the part of its sound that holds that verse and a little
+// before it. Which part that is, the caller tells from the words (utils/readingParts.ts); the parts before it are never asked for.
+// That part is brought to the phone first (bringPart), while the old voice reads on: the change is then no silence.
 
 // What the server said of a part, or what the phone knows of one it holds while offline (parts null: the count is unknown
 // until the server says).
@@ -123,6 +130,8 @@ type Session = PartSource & {
   read: Set<number>;
   // The analytics event was sent (once, when the voice first starts).
   announced: boolean;
+  // Where the listen begins, until its first part is in the playlist.
+  from: ListenFrom | null;
 };
 
 const PART_SUFFIX = ".part";
@@ -587,6 +596,22 @@ async function fillOnce(gen: number): Promise<boolean> {
       }
     }
     show(index);
+    const { from } = current;
+    current.from = null;
+    const partMs = outcome.answer.durationMs;
+    if (index === 0 && from !== null && from.position === next.position && from.part === next.part && partMs !== null) {
+      // Told where to begin: a little before the place, before a sound is heard, and the clock counts what the parts before it take. A
+      // part whose length the server has not said (one kept on the phone, offline) is played from its start.
+      const audio = audioOf(current, next.position);
+      audio.beforeMs = Math.round(from.before * partMs);
+      const offsetMs = Math.max(0, Math.round(from.at * partMs) - READING_RESUME_LEAD_MS);
+      patch({ positionMs: timeHeardMs(audio, next.part, offsetMs), durationMs: readingLengthMs(audio) });
+      if (offsetMs > 0) {
+        const list = playlist;
+        await list.seekTo(offsetMs / 1000).catch(() => undefined);
+        if (gen !== generation || session !== current || playlist !== list) return false;
+      }
+    }
     if (wantsPlaying) {
       patch({ status: "playing", isBuffering: true });
       startSound();
@@ -714,9 +739,12 @@ function onTrackChanged(change: { previousIndex: number; currentIndex: number })
 const isUnderWay = (status: ReadingPlayerState["status"]) => status === "playing" || status === "paused" || status === "loading";
 
 // Listens to a day from the first reading not yet read. The same day already loaded plays on; another day, or the same day
-// after it finished or failed, starts afresh. The files of another day go first.
-export async function startReadings(input: DayToPlay): Promise<void> {
+// after it finished or failed, starts afresh. The files of another day go first. `from` (2026-12-29) says where to begin in its
+// place: one of the day's readings and a place in its sound, in the translation named. The readings before that one are not this
+// listen's, the ones after it that would be heard anyway follow, and the listen always starts afresh, also over the same day.
+export async function startReadings(input: DayToPlay, from?: ListenFrom): Promise<void> {
   if (input.readings.length === 0) return;
+  const begun = from !== undefined && input.readings.some((reading) => reading.position === from.position) ? from : null;
   const now = session?.input;
   const sameDay =
     now !== undefined &&
@@ -724,15 +752,17 @@ export async function startReadings(input: DayToPlay): Promise<void> {
     now.planId === input.planId &&
     now.journeyId === input.journeyId &&
     now.day === input.day;
-  if (sameDay && isUnderWay(useReadingPlayerStore.getState().status)) {
+  if (begun === null && sameDay && isUnderWay(useReadingPlayerStore.getState().status)) {
     playReadings();
     return;
   }
+  const order = listeningOrder(input.readings);
   await begin(
     input,
-    listeningOrder(input.readings),
+    begun === null ? order : [begun.position, ...order.filter((position) => position > begun.position)],
     new Map(input.readings.map((reading) => [reading.position, reading.label])),
     new Set(input.readings.filter((reading) => reading.read).map((reading) => reading.position)),
+    begun,
   );
 }
 
@@ -753,7 +783,7 @@ export async function startPrayer(input: PrayerToPlay): Promise<void> {
     playReadings();
     return;
   }
-  await begin(input, input.moments.map((_, index) => index), new Map(), new Set());
+  await begin(input, input.moments.map((_, index) => index), new Map(), new Set(), null);
 }
 
 // The lock screen's card for what is loaded: the reading heard, or the prayer, which stays one card from its first word to its last. It says
@@ -767,7 +797,13 @@ function takeLockScreen(list: AudioPlaylist, { input, labels }: Session, positio
   activatePrayerLockScreen(list, words, dayOfYear(input.date) % playerSceneSquares.length);
 }
 
-async function begin(input: Listen, order: number[], labels: Map<number, string>, read: Set<number>): Promise<void> {
+async function begin(
+  input: Listen,
+  order: number[],
+  labels: Map<number, string>,
+  read: Set<number>,
+  from: ListenFrom | null,
+): Promise<void> {
   generation += 1;
   const gen = generation;
   release();
@@ -776,7 +812,7 @@ async function begin(input: Listen, order: number[], labels: Map<number, string>
   if (session === null || isPrayer(session.input) || isPrayer(input)) bedOn = false;
   if (isPrayer(input)) forgetPrayerAnswers();
   else keepOnlyDay(input);
-  const asked = getKnownBibleTranslation();
+  const asked = from?.translation ?? getKnownBibleTranslation();
   session = {
     input,
     asked,
@@ -788,8 +824,12 @@ async function begin(input: Listen, order: number[], labels: Map<number, string>
     finished: new Set(),
     read,
     announced: false,
+    from,
   };
-  wantsPlaying = true;
+  // The reading it begins in begins at the part that holds the place: the queue asks for that part first (nextPartToQueue).
+  if (from !== null) audioOf(session, from.position).first = from.part;
+  // Begun in silence, it is loaded at its place and waits for the person: nothing else is quieted for it.
+  wantsPlaying = from === null || !from.paused;
   const first = order[0] ?? 0;
   patch({
     ...READING_PLAYER_IDLE,
@@ -800,10 +840,10 @@ async function begin(input: Listen, order: number[], labels: Map<number, string>
     label: session.labels.get(first) ?? "",
     readingIndex: 0,
     readingCount: order.length,
-    status: "loading",
-    isBuffering: true,
+    status: wantsPlaying ? "loading" : "paused",
+    isBuffering: wantsPlaying,
   });
-  quietOthers();
+  if (wantsPlaying) quietOthers();
   await setSessionMode("playback");
   if (gen !== generation) return;
   try {
@@ -895,7 +935,9 @@ async function jumpToReading(position: number): Promise<void> {
   if (current === null || list === null) return;
   const gen = generation;
   const move = ++moveSeq;
-  let index = current.tracks.findIndex((queued) => queued.position === position && queued.part === 1);
+  // The reading's first part: part 1, or for a reading begun part-way the part it began at.
+  const start = { position, part: audioOf(current, position).first };
+  let index = current.tracks.findIndex((queued) => queued.position === position && queued.part === start.part);
   if (index === -1) {
     // Not here yet: the sound waits while the part is fetched. The pause is the app's own, so the report of it is not read as
     // something else pausing the voice (playRequested is set again when the part plays).
@@ -911,20 +953,20 @@ async function jumpToReading(position: number): Promise<void> {
       position,
       label: current.labels.get(position) ?? "",
       readingIndex: Math.max(0, current.order.indexOf(position)),
-      part: 1,
+      part: start.part,
       parts: null,
       positionMs: 0,
       durationMs: null,
     });
-    const outcome = await ensurePart(current, { position, part: 1 });
+    const outcome = await ensurePart(current, start);
     // A later move, or a stop, won: this one is over.
     if (gen !== generation || session !== current || playlist !== list || move !== moveSeq) return;
     if (!outcome.ok) {
       fail(outcome.code);
       return;
     }
-    learn(current, { position, part: 1 }, outcome.answer);
-    current.tracks.push({ position, part: 1 });
+    learn(current, start, outcome.answer);
+    current.tracks.push(start);
     index = current.tracks.length - 1;
     try {
       list.add({ uri: outcome.uri });
@@ -957,7 +999,8 @@ async function jumpToReading(position: number): Promise<void> {
     current.finished.delete(j);
   }
   show(index);
-  patch({ positionMs: 0 });
+  // The reading's start: for one begun part-way, what the parts before it take.
+  patch({ positionMs: timeHeardMs(audioOf(current, position), start.part, 0) });
   if (wantsPlaying) {
     patch({ status: "playing", isBuffering: true });
     startSound();
@@ -1017,6 +1060,37 @@ export function seekReadingTo(ms: number): void {
     if (wantsPlaying) startSound();
   }
   void list.seekTo(target.offsetMs / 1000).catch(() => undefined);
+}
+
+// Where the voice is, for whoever must tell the verse from the words (hooks/useListenCarry.ts): the reading, the part of it that
+// plays, and how far the sound is into that part, from 0 to 1. Null when no reading is loaded, or the part's length is not known yet.
+export function listenPoint(): { position: number; part: number; at: number } | null {
+  const current = session;
+  const list = playlist;
+  if (current === null || list === null || isPrayer(current.input)) return null;
+  const queued = current.tracks[currentTrack];
+  if (queued === undefined) return null;
+  try {
+    const { currentTime, duration } = list.currentStatus;
+    if (!(duration > 0)) return null;
+    return { position: queued.position, part: queued.part, at: Math.min(1, Math.max(0, currentTime / duration)) };
+  } catch {
+    return null;
+  }
+}
+
+// The translation the listen loaded reads in (the one its parts are looked for in), for whoever must tell whether a page's words are
+// the voice's (hooks/useListenCarry.ts). Null when no reading is loaded.
+export function listenTranslation(): BibleTranslation | null {
+  return session === null || isPrayer(session.input) ? null : session.keptIn;
+}
+
+// One part of a listen brought to this phone ahead of the listen that begins with it (startReadings' `from`). Another translation's
+// sound takes seconds to come, more the first time anyone asks for it: brought first, the voice heard reads on meanwhile, and the
+// listen that begins then finds its part here. Nothing of the listen loaded is touched. True when the part is on the phone.
+export async function bringPart(input: DayToPlay, translation: BibleTranslation, part: QueuedPart): Promise<boolean> {
+  const outcome = await ensurePart({ input, asked: translation, keptIn: bibleTranslationToRead(translation) }, part);
+  return outcome.ok;
 }
 
 // The speed, kept on the phone; the voice keeps its pitch.

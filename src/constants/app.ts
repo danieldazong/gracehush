@@ -269,6 +269,14 @@ export const READING_START_DAYS_AHEAD = 365;
 export const READER_TEXT_SIZES = [13, 15, 17, 19, 21, 24, 27] as const;
 export const READER_TEXT_SIZE_DEFAULT = 17;
 export const READER_LINE_SPACINGS = { compact: 1.35, normal: 1.53, relaxed: 1.8 } as const;
+// How long a page of the Bible is still put back where it was after another translation's words have come to it (2026-12-29,
+// hooks/useKeptPlace.ts): the heights settle within a frame or two, and after this the page is the person's alone again.
+export const KEPT_PLACE_SETTLE_MS = 1_500;
+// A voice that goes on in another translation: the part its new listen begins with is brought to the phone first, while the old voice
+// reads on (the walk-through of 2026-12-29 measured 6 to 11 seconds of silence without that). Should the voice have read on into
+// another part by the time it is here, that one is brought too, and no more than this many in all: after that the listen begins where
+// the voice is, with a moment's wait for its part if it needs one.
+export const READING_CARRY_BRINGS = 2;
 // The music under the Bible read aloud until a person chooses another sound, or none (2026-12-29, the lead: "just like that one from
 // the reflection"): the sound a reflection made on this phone starts with (NEW_REFLECTION_AMBIENT in constants/audio.ts; a check holds
 // the two equal).

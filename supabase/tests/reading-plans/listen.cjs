@@ -472,6 +472,266 @@ async function started(w, extra = {}) {
   return { journey, day };
 }
 
+// ================================================================== a reading begun part-way (2026-12-29, the lead: a new translation
+// goes on from the place the one before stopped at)
+const { makeEnv } = require("../profile-sync/loader.cjs");
+// Words that are nobody's, shaped as the Bible's are: a bracket whose words are kept, curly quotes, a long dash with room around it
+// and one with none, a word in capitals.
+const madeUp = (count, long = 0) =>
+  Array.from({ length: count }, (_, at) => {
+    const number = at + 1;
+    const more = at < long ? " and more words follow these to make a long verse of many letters, as the longest ones are, line upon line" : "";
+    const text = number % 5 === 0 ? `Then came [the made up] words ${number} – so—then; “said the LORD,” and ‘it was’ so${more}.` : `These are made up words of verse ${number}${more}.`;
+    return { type: "verse", number, text, poetic: false };
+  });
+
+async function partsChecks() {
+  const env = makeEnv();
+  const { buildReadingScript } = env.use("../supabase/functions/_shared/bible/audioScript");
+  const { cleanScripture } = env.use("../supabase/functions/_shared/tts/script");
+  const { readingParts, verseAt, verseAtShare, placeOf } = env.use("@/utils/readingParts");
+  const { BIBLE_BOOKS } = env.use("@/constants/bibleBooks");
+  // A verse's words as the server's voice is given them, worked out once for each verse.
+  const saidOnce = new WeakMap();
+  const said = (block) => {
+    if (!saidOnce.has(block)) saidOnce.set(block, cleanScripture(block.text));
+    return saidOnce.get(block);
+  };
+  // The phone's parts against the server's script: as many, as long, and every verse where its words are.
+  const same = (blocks, place, where) => {
+    const script = buildReadingScript(blocks, place);
+    const parts = readingParts(blocks, place);
+    if (script === null) return assert.equal(parts, null, where);
+    assert.equal(parts.length, script.length, `${where}: as many parts`);
+    const [first, last] = place.verses ?? [0, Infinity];
+    const read = blocks.filter((block) => block.type === "verse" && block.number >= first && block.number <= (place.book === "ROM" && place.chapter === 14 && last === 23 ? Infinity : last) && said(block) !== "");
+    const byNumber = new Map(read.map((block) => [block.number, block]));
+    assert.deepEqual(parts.flatMap((part) => part.verses.map((verse) => verse.number)), read.map((block) => block.number), `${where}: every verse once, in order`);
+    script.forEach((text, at) => {
+      assert.equal(parts[at].chars, text.length, `${where}, part ${at + 1}: as long`);
+      for (const verse of parts[at].verses) {
+        const words = said(byNumber.get(verse.number));
+        if (text.slice(verse.start, verse.start + words.length) !== words) assert.fail(`${where}, verse ${verse.number}: not where its words are`);
+      }
+    });
+    return script.length;
+  };
+
+  await ftest("parts: the phone cuts a reading into the server's own parts, every verse where the script has it: a chapter, a psalm, a book of one chapter, a numbered book and a range of verses, in made-up words with a bracket, curly quotes, a long dash and a word in capitals", () => {
+    const counts = [
+      same(madeUp(40, 12), { book: "GEN", chapter: 24, verses: null }, "a chapter"),
+      same(madeUp(30), { book: "PSA", chapter: 23, verses: null }, "a psalm"),
+      same(madeUp(25, 25), { book: "JUD", chapter: 1, verses: null }, "a book of one chapter"),
+      same(madeUp(21), { book: "1JN", chapter: 2, verses: null }, "a numbered book"),
+      same(madeUp(48, 20), { book: "MAT", chapter: 5, verses: [1, 26] }, "a range"),
+      same(madeUp(30), { book: "PSA", chapter: 119, verses: [9, 16] }, "a range of a psalm"),
+      same(madeUp(25), { book: "JUD", chapter: 1, verses: [24, 25] }, "a range of a book of one chapter"),
+      same(madeUp(3), { book: "GEN", chapter: 1, verses: [3, 3] }, "one verse"),
+    ];
+    assert.ok(counts[0] >= 3 && counts[2] >= 3, `long readings are cut: ${counts.join(", ")}`);
+    assert.equal(readingParts([{ type: "heading", text: "A heading" }], { book: "GEN", chapter: 1, verses: null }), null, "nothing to read");
+    assert.equal(readingParts(madeUp(5), { book: "XXX", chapter: 1, verses: null }), null, "no such book");
+  });
+
+  await ftest("parts: where the Bible's own files are on this machine, every chapter of the four translations is cut as the server cuts it, and a range of each", () => {
+    const text = path.join(REPO, "bible-text");
+    if (!fs.existsSync(text)) return;
+    let chapters = 0;
+    for (const code of ["BSB", "KJV", "WEB", "ASV"]) {
+      for (const book of BIBLE_BOOKS) {
+        const kept = JSON.parse(fs.readFileSync(path.join(text, `${code}-${book.id}.json`), "utf8")).chapters;
+        kept.forEach(({ blocks }, at) => {
+          const chapter = at + 1;
+          same(blocks, { book: book.id, chapter, verses: null }, `${code} ${book.id} ${chapter}`);
+          const last = blocks.filter((block) => block.type === "verse").at(-1)?.number ?? 0;
+          // A range of each chapter in one translation: the rule for a range is the same in all four.
+          if (code === "BSB" && last >= 3) same(blocks, { book: book.id, chapter, verses: [2, Math.min(last, 23)] }, `${code} ${book.id} ${chapter}:2 on`);
+          chapters += 1;
+        });
+      }
+    }
+    assert.equal(chapters, 4 * 1189);
+  });
+
+  await ftest("parts: the verse heard is the one whose words the sound has reached, by how far the sound is into its part; a verse's place is its part, how far into it its words begin, and how long the parts before are against it; a verse the reading lacks is the one before it", () => {
+    const parts = readingParts(madeUp(40, 12), { book: "GEN", chapter: 24, verses: null });
+    assert.ok(parts.length >= 3);
+    // The reading's name comes first: until the first verse's words, the first verse.
+    assert.equal(verseAt(parts, 1, 0), 1);
+    for (const [at, part] of parts.entries()) {
+      for (const [index, verse] of part.verses.entries()) {
+        const next = part.verses[index + 1]?.start ?? part.chars;
+        assert.equal(verseAt(parts, at + 1, (verse.start + 1) / part.chars), verse.number, "just into its words");
+        assert.equal(verseAt(parts, at + 1, (next - 1) / part.chars), verse.number, "at their end");
+        const place = placeOf(parts, verse.number);
+        const before = parts.slice(0, at).reduce((sum, earlier) => sum + earlier.chars, 0);
+        assert.deepEqual([place.part, place.at, place.before], [at + 1, verse.start / part.chars, before / part.chars]);
+      }
+    }
+    assert.equal(verseAt(parts, 1, 1), parts[0].verses.at(-1).number, "the part's end");
+    assert.equal(verseAt(parts, 2, -1), parts[1].verses[0].number);
+    assert.equal(verseAt(parts, 99, 0.5), null, "no such part");
+    // By how far the sound is into the whole reading: its start, its end, and each part's own share.
+    const whole = parts.reduce((sum, part) => sum + part.chars, 0);
+    assert.deepEqual([verseAtShare(parts, 0), verseAtShare(parts, 1), verseAtShare(parts, 7), verseAtShare([], 0.5)], [1, 40, 40, null]);
+    let before = 0;
+    for (const part of parts) {
+      assert.equal(verseAtShare(parts, (before + part.verses.at(-1).start + 1) / whole), part.verses.at(-1).number);
+      before += part.chars;
+    }
+    // A verse this translation leaves out: the one before it; before the first one read, the reading's start.
+    const range = readingParts(madeUp(30), { book: "MAT", chapter: 5, verses: [10, 20] });
+    assert.deepEqual(placeOf(range, 99), placeOf(range, 20));
+    assert.deepEqual([placeOf(range, 4).part, placeOf(range, 4).at, placeOf(range, 4).before], [1, 0, 0]);
+    assert.equal(placeOf([], 3), null);
+  });
+
+  await ftest("pure: a reading begun part-way is its own: the first part asked for is the one it begins at; the time heard counts what the parts before it take; its length is known once the parts from there on are; and a moment falls among the parts on the phone, one before them at the first one's start", () => {
+    const u = env.use("@/utils/readingAudio");
+    assert.deepEqual([u.emptyReadingAudio().first, u.emptyReadingAudio().beforeMs], [1, 0]);
+    const audio = { parts: 5, durations: new Map([[3, 30_000], [4, 20_000]]), estimateMs: 200_000, first: 3, beforeMs: 45_000 };
+    assert.deepEqual(u.nextPartToQueue([7, 8], [], new Map([[7, audio]])), { position: 7, part: 3 });
+    assert.deepEqual(u.nextPartToQueue([7, 8], [{ position: 7, part: 3 }], new Map([[7, audio]])), { position: 7, part: 4 });
+    assert.deepEqual(u.nextPartToQueue([7, 8], [], new Map()), { position: 7, part: 1 }, "any other reading from its first part");
+    assert.equal(u.timeHeardMs(audio, 3, 5_000), 50_000);
+    assert.equal(u.timeHeardMs(audio, 4, 1_000), 76_000);
+    assert.equal(u.readingLengthMs(audio), 200_000, "the estimate while a later part is unknown");
+    assert.equal(u.readingLengthMs({ ...audio, durations: new Map([[3, 30_000], [4, 20_000], [5, 25_000]]) }), 120_000, "what is before, and the parts from there on");
+    assert.deepEqual(u.partAt(audio, 10_000, 2), { part: 3, offsetMs: 0 }, "before the parts on the phone");
+    assert.deepEqual(u.partAt(audio, 50_000, 2), { part: 3, offsetMs: 5_000 });
+    assert.deepEqual(u.partAt(audio, 80_000, 2), { part: 4, offsetMs: 5_000 });
+    assert.deepEqual(u.partAt(audio, 500_000, 2), { part: 4, offsetMs: 20_000 });
+    assert.deepEqual(u.partAt(audio, 80_000, 1), { part: 3, offsetMs: 30_000 }, "only the first of them on the phone");
+  });
+}
+
+// A listen told where to begin: the second part of the day's first reading, half-way into it, with one part of the same length before.
+const beginAt = (extra = {}) => ({ position: 0, part: 2, at: 0.5, before: 1, translation: "BSB", paused: false, ...extra });
+
+async function fromChecks() {
+  await test("from: a listen told where to begin asks for that part alone, never one before it, in the translation it is told; the sound begins a little before the place and before a sound is heard, the clock counts what the parts before it take, and the reading after it follows; a reading heard from there to its end is ticked", async (w) => {
+    const { READING_RESUME_LEAD_MS } = w.use("@/constants/audio");
+    assert.ok(READING_RESUME_LEAD_MS >= 2_000 && READING_RESUME_LEAD_MS <= 5_000, "a few seconds");
+    const began = 15_000 - READING_RESUME_LEAD_MS;
+    chooseTranslation(w, "BSB");
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV", "WEB", "ASV"]);
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    assert.equal(svc(w).listenPoint(), null, "nothing loaded");
+    await svc(w).startReadings(dayOf(journey.id), beginAt({ translation: "KJV" }));
+    await playing(w);
+    assert.deepEqual(calls(w)[0], partBody(0, 2, "KJV"), "the part that holds the place, in the translation told, though the setting is another");
+    assert.equal(live(w).sources[0].uri, partUri(0, 2, "KJV"));
+    const asked = live(w).calls;
+    assert.ok(asked.indexOf(`seekTo ${began / 1000}`) > 0 && asked.indexOf(`seekTo ${began / 1000}`) < asked.indexOf("play"), asked.join(" | "));
+    const s = state(w);
+    assert.deepEqual([s.position, s.label, s.readingIndex, s.readingCount, s.part, s.parts, s.durationMs, s.status], [0, "Genesis 48", 0, 2, 2, 2, 60_000, "playing"]);
+    assert.equal(s.positionMs, 30_000 + began, "what the part before takes, and how far into this one");
+    assert.deepEqual(svc(w).listenPoint(), { position: 0, part: 2, at: began / 30_000 });
+    await until(() => calls(w).length === 2, "the next reading's first part");
+    assert.deepEqual(calls(w), [partBody(0, 2, "KJV"), partBody(1, 1, "KJV")], "never the part before the place");
+    await W.advance(30_000 - began + 1_000);
+    await until(() => state(w).position === 1 && state(w).status === "playing", "the next reading");
+    assert.deepEqual(await ticks(w, journey.id), [0], "heard from there to its end");
+  });
+
+  await test("from: begun in silence, the listen is loaded at the place and paused: its part is fetched and nothing else is quieted; play goes on from there and quiets the others then", async (w) => {
+    const { READING_RESUME_LEAD_MS } = w.use("@/constants/audio");
+    const began = 15_000 - READING_RESUME_LEAD_MS;
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    await svc(w).startReadings(dayOf(journey.id), beginAt({ paused: true }));
+    assert.equal(state(w).status, "paused", "never 'preparing'");
+    await until(() => (live(w)?.sources.length ?? 0) >= 1, "its part on the phone");
+    await W.settle(8);
+    assert.deepEqual([state(w).status, live(w).playing, state(w).positionMs], ["paused", false, 30_000 + began]);
+    assert.deepEqual([w.rig.player.pauses, w.rig.bed.ambientStops, w.scholarAudio.stops, w.rig.sample.stops], [0, 0, 0, 0], "nothing else was quieted");
+    assert.ok(live(w).calls.includes(`seekTo ${began / 1000}`) && !live(w).calls.includes("play"), live(w).calls.join(" | "));
+    assert.equal(bedNow(w).on, false, "no music either");
+    svc(w).playReadings();
+    await playing(w);
+    assert.deepEqual([w.rig.player.pauses, w.rig.bed.ambientStops], [1, 1]);
+    assert.ok(live(w).currentTime * 1000 >= began && live(w).currentTime * 1000 < began + 2_000, "from the place");
+  });
+
+  await test("from: the readings before the one it begins at are not this listen's, and the ones after follow; a place near a part's start begins at the part's start; a moment before the parts on the phone lands at the first one's start; a place in a reading the day does not have begins the day as any listen", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    await svc(w).startReadings(dayOf(journey.id), beginAt({ position: 1, at: 0.05 }));
+    await playing(w);
+    assert.deepEqual(calls(w), [partBody(1, 2)], "the first reading is never asked for");
+    assert.deepEqual([state(w).position, state(w).readingIndex, state(w).readingCount, state(w).positionMs], [1, 0, 1, 30_000]);
+    assert.ok(!live(w).calls.some((call) => call.startsWith("seekTo")), "the part's start needs no move");
+    await W.advance(10_000);
+    svc(w).seekReadingTo(5_000);
+    assert.deepEqual([live(w).calls.at(-1), state(w).positionMs], ["seekTo 0", 30_000], "before the parts on the phone");
+    svc(w).seekReadingTo(50_000);
+    assert.deepEqual([live(w).calls.at(-1), state(w).positionMs], ["seekTo 20", 50_000]);
+    svc(w).stopReadings();
+    const asked = calls(w).length;
+    await svc(w).startReadings(dayOf(journey.id), beginAt({ position: 7 }));
+    await playing(w);
+    assert.deepEqual(calls(w)[asked], partBody(0, 1), "from the day's first reading, as ever");
+    assert.equal(state(w).positionMs < 2_000, true);
+  });
+
+  await test("from: when it takes over from a reading that is being heard, of the same day too, the listen begins again at the place and the music plays on, as for a turned page", async (w) => {
+    const { journey } = await started(w);
+    const before = live(w);
+    await svc(w).startReadings(dayOf(journey.id), beginAt());
+    await playing(w);
+    assert.deepEqual([before.released, live(w).sources[0].uri], [true, partUri(0, 2)], "begun again, at the part that holds the place");
+    assert.deepEqual([bedNow(w), bedTurns(w)], [under("gentle-piano", true), [false, true]]);
+  });
+
+  await test("from: moving back to the reading it began in begins at the part it began at, never at a part this listen does not have, and the clock still counts what is before it; where the voice is, is said by the part that plays", async (w) => {
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    await svc(w).startReadings(dayOf(journey.id), beginAt({ at: 0 }));
+    await playing(w);
+    await W.advance(6_000);
+    assert.deepEqual(svc(w).listenPoint(), { position: 0, part: 2, at: 0.2 });
+    svc(w).nextReading();
+    await until(() => state(w).position === 1 && state(w).status === "playing", "the next reading");
+    assert.deepEqual([svc(w).listenPoint().position, svc(w).listenPoint().part], [1, 1]);
+    svc(w).previousReading();
+    await until(() => state(w).position === 0 && state(w).status === "playing", "back to the reading it began in");
+    assert.deepEqual([state(w).part, state(w).positionMs, calls(w).some((call) => call.position === 0 && call.part === 1)], [2, 30_000, false]);
+  });
+
+  // 2026-12-29, the walk-through: another translation's sound took 6 to 11 seconds to come, in silence.
+  await test("from: the part a listen will begin with can be brought to the phone first: the server is asked for that part alone, in the translation told, and the listen heard meanwhile is not touched; the listen that begins there finds it on the phone and asks the server nothing for it; with no connection nothing is brought; a listen says the translation it reads in, at once, and none when nothing is loaded", async (w) => {
+    chooseTranslation(w, "BSB");
+    assert.equal(svc(w).listenTranslation(), null, "nothing loaded");
+    const { day } = await started(w);
+    assert.equal(svc(w).listenTranslation(), "BSB");
+    // The server offers the four (said once the store has read what it kept).
+    w.use("@/store/bibleStore").useBibleStore.getState().setOffered(["BSB", "KJV", "WEB", "ASV"]);
+    const before = { asked: calls(w).length, list: live(w), sources: live(w).sources.length, at: state(w).positionMs };
+    assert.equal(await svc(w).bringPart(day, "KJV", { position: 0, part: 2 }), true);
+    assert.deepEqual(calls(w).slice(before.asked), [partBody(0, 2, "KJV")], "that part alone, in the translation told");
+    assert.ok(kept(w).includes(`KJV-${PLAN}-${DAY_N}-0-2.wav`), kept(w).join(" "));
+    assert.deepEqual(
+      [live(w) === before.list, live(w).sources.length, live(w).playing, state(w).status, state(w).positionMs >= before.at, svc(w).listenTranslation()],
+      [true, before.sources, true, "playing", true, "BSB"],
+      "the listen heard reads on",
+    );
+    // The listen begins there: its part is on the phone.
+    const asked = calls(w).length;
+    await svc(w).startReadings(day, beginAt({ translation: "KJV" }));
+    assert.equal(svc(w).listenTranslation(), "KJV", "at once");
+    await playing(w);
+    assert.equal(live(w).sources[0].uri, partUri(0, 2, "KJV"));
+    assert.ok(!calls(w).slice(asked).some((call) => call.position === 0 && call.part === 2), "the server is not asked for it again");
+    setOnline(w, false);
+    assert.equal(await svc(w).bringPart(day, "WEB", { position: 0, part: 2 }), false, "no connection");
+    svc(w).stopReadings();
+    assert.equal(svc(w).listenTranslation(), null);
+  });
+
+  await test("from: a prayer says no translation, for nothing of it is taken along", async (w) => {
+    putPrayer(w);
+    await prayed(w);
+    assert.equal(svc(w).listenTranslation(), null);
+  });
+}
+
 // ================================================================== the music under the voice (2026-12-29, the lead)
 // The reader's settings, the bed as the reading player last asked for it, and what it is when nothing is loaded.
 const reader = (w) => w.use("@/store/readerStore").useReaderStore;
@@ -620,12 +880,12 @@ async function pureChecks() {
       { position: 0, label: "A", read: false },
       { position: 1, label: "B", read: true },
     ]);
-    const audio = new Map([[1, { parts: 2, durations: new Map(), estimateMs: null }]]);
+    const audio = new Map([[1, { parts: 2, durations: new Map(), estimateMs: null, first: 1, beforeMs: 0 }]]);
     assert.deepEqual(u.nextPartToQueue([1, 2], [], audio), { position: 1, part: 1 }, "the first part of the first reading");
     assert.deepEqual(u.nextPartToQueue([1, 2], [{ position: 1, part: 1 }], audio), { position: 1, part: 2 }, "the reading's next part");
     assert.deepEqual(u.nextPartToQueue([1, 2], [{ position: 1, part: 1 }, { position: 1, part: 2 }], audio), { position: 2, part: 1 }, "then the next reading");
     assert.deepEqual(u.nextPartToQueue([1, 2], [{ position: 2, part: 1 }], audio), { position: 2, part: 2 }, "a count not known yet asks for the next part");
-    assert.equal(u.nextPartToQueue([1, 2], [{ position: 2, part: 1 }], new Map([[2, { parts: 1, durations: new Map(), estimateMs: null }]])), null, "the day's end");
+    assert.equal(u.nextPartToQueue([1, 2], [{ position: 2, part: 1 }], new Map([[2, { parts: 1, durations: new Map(), estimateMs: null, first: 1, beforeMs: 0 }]])), null, "the day's end");
     assert.equal(u.nextPartToQueue([], [], audio), null);
     assert.deepEqual(u.readingAfter([1, 2], 1), { position: 2, part: 1 });
     assert.equal(u.readingAfter([1, 2], 2), null);
@@ -639,7 +899,7 @@ async function pureChecks() {
 
   await test("pure: the time heard counts the parts before; a reading's length is the sum once every part is known, else the estimate and never under what is known; a moment falls in a part on the phone or at the end of the last; the speed cycles 0.8, 1, 1.2", async (w) => {
     const u = utils(w);
-    const audio = { parts: 3, durations: new Map([[1, 30_000], [2, 20_000]]), estimateMs: 70_000 };
+    const audio = { parts: 3, durations: new Map([[1, 30_000], [2, 20_000]]), estimateMs: 70_000, first: 1, beforeMs: 0 };
     assert.equal(u.timeHeardMs(audio, 1, 5_000), 5_000);
     assert.equal(u.timeHeardMs(audio, 2, 5_000), 35_000);
     assert.equal(u.timeHeardMs(audio, 3, 0), 50_000);
@@ -647,8 +907,8 @@ async function pureChecks() {
     assert.equal(u.readingLengthMs(audio), 70_000, "the estimate while a part is unknown");
     assert.equal(u.readingLengthMs({ ...audio, estimateMs: 40_000 }), 50_000, "never under what is known");
     assert.equal(u.readingLengthMs({ ...audio, durations: new Map([[1, 30_000], [2, 20_000], [3, 25_000]]) }), 75_000, "the sum once all are known");
-    assert.equal(u.readingLengthMs({ parts: null, durations: new Map(), estimateMs: null }), null);
-    assert.equal(u.readingLengthMs({ parts: null, durations: new Map([[1, 30_000]]), estimateMs: null }), 30_000);
+    assert.equal(u.readingLengthMs({ parts: null, durations: new Map(), estimateMs: null, first: 1, beforeMs: 0 }), null);
+    assert.equal(u.readingLengthMs({ parts: null, durations: new Map([[1, 30_000]]), estimateMs: null, first: 1, beforeMs: 0 }), 30_000);
     assert.deepEqual(u.partAt(audio, 10_000, 2), { part: 1, offsetMs: 10_000 });
     assert.deepEqual(u.partAt(audio, 30_000, 2), { part: 2, offsetMs: 0 });
     assert.deepEqual(u.partAt(audio, 45_000, 2), { part: 2, offsetMs: 15_000 });
@@ -1724,8 +1984,10 @@ async function sourceChecks() {
 }
 
 (async () => {
+  await partsChecks();
   await pureChecks();
   await playerChecks();
+  await fromChecks();
   await musicChecks();
   await prayerChecks();
   await sourceChecks();
