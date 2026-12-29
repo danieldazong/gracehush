@@ -81,6 +81,8 @@ The tabs are labeled **Today**, **Prayers**, **Bible** and **Scholar**, in that 
 | `petal`      | `#EADFDB` | Borders, dividers                                   |
 | `crisis`     | `#B4443A` | Recording, crisis support, destructive actions ONLY |
 | `glass`      | `#F7E9DF` | The floating tab bar's glass tint (the Hopeful badge's background, under the name of its role; step 08b follow-up) |
+| `night`, `night-raised` | `#000000`, `#1C1C1E` | The Bible reader's dark page and a pane set in it or floating on it, nothing else (2026-12-28) |
+| `words-of-jesus`, `words-of-jesus-night` | `#A8281F`, `#FF8A7A` | Jesus' words in the reader, on a light page or a pale colour and on the black page, nothing else (2026-12-28) |
 | `mark-rose`, `mark-gold`, `mark-sage`, `mark-lavender` | `#F5CCDA`, `#F8E3AB`, `#CDE0C2`, `#DACFF0` | The Bible's highlights and their dots, nothing else (prompt 52) |
 
 **Marks in the Bible (prompt 52).** On a mark's color the words are ink and the small verse number is plum (rosewood would be too faint there). The four stay apart from each other, from blush and from the page in every kind of color vision; a new one is measured the same way first. Color is never the only sign: a screen reader hears the color's name, and the list of highlights writes it. A class is written whole (`markClasses` in `theme.ts`), or Tailwind does not see it. **Saved is a bookmark everywhere in the Bible and its plans** (a plan, a verse, the list's button on the Bible tab); a heart is a kept affirmation or a heart on a group's post. No haptic for a selection, a color, a save or a copy.
