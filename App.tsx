@@ -103,8 +103,8 @@ function AppShell() {
       <NavigationContainer ref={navigationRef} onReady={onNavigationChange} onStateChange={onNavigationChange}>
         <RootNavigator />
       </NavigationContainer>
-      {/* Light over the plum launch screen, dark over the app's linen from the moment the launch screen starts to fade. */}
-      <StatusBar style={ready ? "dark" : "light"} animated />
+      {/* Dark over the linen launch screen and over the app's linen (the launch screen was plum, under a light clock, until 2026-12-29). */}
+      <StatusBar style="dark" animated />
     </SafeAreaProvider>
   );
 }

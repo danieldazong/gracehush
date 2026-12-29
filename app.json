@@ -14,7 +14,7 @@
       "associatedDomains": ["applinks:gracehush.com"],
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "UIStatusBarStyle": "UIStatusBarStyleLightContent",
+        "UIStatusBarStyle": "UIStatusBarStyleDarkContent",
         "LSApplicationQueriesSchemes": ["whatsapp"]
       }
     },
@@ -36,7 +36,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#3E2741",
+          "backgroundColor": "#FBF7F2",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200
         }
