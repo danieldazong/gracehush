@@ -8,6 +8,7 @@ import type { ChapterMarks } from "@/hooks/useChapterMarks";
 import type { KeptPlace } from "@/hooks/useKeptPlace";
 import { useReaderLook } from "@/hooks/useReaderLook";
 import type { VerseSelection } from "@/hooks/useVerseSelection";
+import type { VoiceFollow } from "@/hooks/useVoiceFollow";
 import { bibleBook, nextChapter, previousChapter, type ChapterPlace } from "@/utils/bible";
 
 const { bible: words } = copy;
@@ -19,6 +20,8 @@ type BibleReaderProps = {
   scrollRef: RefObject<ScrollViewInstance | null>;
   // What keeps the page where it was while its words come in another translation (hooks/useKeptPlace.ts).
   keptPlace: KeptPlace;
+  // What moves the page with the voice that reads it (hooks/useVoiceFollow.ts).
+  follow: VoiceFollow;
   paddingBottom: number;
   indicatorBottom: number;
   onMove: (place: ChapterPlace) => void;
@@ -28,9 +31,10 @@ type BibleReaderProps = {
 // the one the server served), then the blocks in order (components/bible/ChapterBlocks.tsx, shared since prompt 45 with a
 // reading plan's day), with the person's own marks and selection (prompt 52). The passage a reflection sent is marked and scrolled
 // into view once. At the end, the chapter before and after, across books. The screen keys this view by the chapter, so each
-// chapter starts at its top, and the same chapter in another translation stays where it was.
+// chapter starts at its top, and the same chapter in another translation stays where it was. The blocks sit in the content's
+// first view, which begins at the page's top: where a verse stands there is where it stands on the page.
 export function BibleReader(props: BibleReaderProps) {
-  const { chapter, marks, selection, scrollRef, keptPlace, paddingBottom, indicatorBottom, onMove } = props;
+  const { chapter, marks, selection, scrollRef, keptPlace, follow, paddingBottom, indicatorBottom, onMove } = props;
   const here: ChapterPlace = { bookId: chapter.bookId, chapter: chapter.chapter };
   const previous = previousChapter(here);
   const next = nextChapter(here);
@@ -43,9 +47,18 @@ export function BibleReader(props: BibleReaderProps) {
       onScroll={(event) => {
         selection.onScroll(event);
         keptPlace.onScroll(event);
+        follow.onScroll(event);
       }}
-      onScrollBeginDrag={keptPlace.onScrollBeginDrag}
-      onContentSizeChange={keptPlace.onContentSizeChange}
+      onScrollBeginDrag={() => {
+        keptPlace.onScrollBeginDrag();
+        follow.onScrollBeginDrag();
+      }}
+      onScrollEndDrag={follow.onScrollEndDrag}
+      onLayout={follow.onLayout}
+      onContentSizeChange={(width, height) => {
+        keptPlace.onContentSizeChange(width, height);
+        follow.onContentSizeChange(width, height);
+      }}
       scrollEventThrottle={16}
       // The content runs under what is below the screen; the indicator stops above it.
       scrollIndicatorInsets={{ bottom: indicatorBottom }}
@@ -67,6 +80,7 @@ export function BibleReader(props: BibleReaderProps) {
           onVerse={(verse, pageY) => selection.tap({ book, chapter: number, blocks, translation }, verse, pageY)}
           scrollRef={scrollRef}
           place={{ translation, bookId: book, chapter: number }}
+          onVerseLayout={follow.verses(number)}
         />
         <View className="mt-10 flex-row flex-wrap gap-3">
           {previous ? <MoveButton label={words.previous} place={previous} onPress={() => onMove(previous)} /> : null}

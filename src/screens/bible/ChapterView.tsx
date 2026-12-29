@@ -19,9 +19,10 @@ import { useChapterListen } from "@/hooks/useChapterListen";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
 import { useKeptPlace } from "@/hooks/useKeptPlace";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
-import { useListenCarry } from "@/hooks/useListenCarry";
+import { type ReadingOnPage, useListenCarry } from "@/hooks/useListenCarry";
 import { useReaderLook } from "@/hooks/useReaderLook";
 import { useVerseSelection } from "@/hooks/useVerseSelection";
+import { useVoiceFollow } from "@/hooks/useVoiceFollow";
 import type { RootStackParamList } from "@/navigation/types";
 import { useBibleStore } from "@/store/bibleStore";
 import { bibleBook, isChapterPlace, type ChapterPlace } from "@/utils/bible";
@@ -82,7 +83,8 @@ type ChapterViewProps = {
 // chip: the reader's settings (ReaderSettings), which the page follows (useReaderLook): in the dark theme the page is black and its
 // words white, from the header down, while the books to choose from stay light. Since 2026-12-29 another translation takes nothing from
 // the person: the old words stay until the new ones come, the page is as far down them as it was (useKeptPlace), and a voice that
-// reads the chapter goes on in the new translation from the verse it was at (useListenCarry).
+// reads the chapter goes on in the new translation from the verse it was at (useListenCarry). The same day the page began to move
+// with the voice that reads it (useVoiceFollow).
 export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelecting, onDark }: ChapterViewProps) {
   const offered = useBibleStore((state) => state.offered);
   const reference = params.reference ?? null;
@@ -133,9 +135,8 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
   const shownIn = ready?.translation ?? bibleTranslationToRead(chosen);
   // The chapter read aloud (2026-12-28): the page follows the voice to the next chapter, and the voice a turned page.
   const listening = useChapterListen(current, bookName ?? null, shownIn, onOpen);
-  // Another translation (2026-12-29): the voice goes on in it from the verse it was at, and the page stays as far down its words.
-  useListenCarry(
-    listening.mine,
+  // The chapter as the voice's one reading of this page.
+  const pageReadings: ReadingOnPage[] =
     current === null
       ? []
       : [
@@ -145,16 +146,13 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
             words: ready === null ? null : { translation: ready.translation, blocks: ready.blocks },
             failed: state.phase === "offline" || state.phase === "unavailable",
           },
-        ],
-    chosen,
-    listening.listenIn,
-  );
-  const keptPlace = useKeptPlace(
-    scrollRef,
-    ready === null ? null : `${ready.bookId}/${ready.chapter}`,
-    chosen,
-    ready !== null && ready.translation === bibleTranslationToRead(chosen),
-  );
+        ];
+  // Another translation (2026-12-29): the voice goes on in it from the verse it was at, and the page stays as far down its words.
+  useListenCarry(listening.mine, pageReadings, chosen, listening.listenIn);
+  const shownPage = ready === null ? null : `${ready.bookId}/${ready.chapter}`;
+  const keptPlace = useKeptPlace(scrollRef, shownPage, chosen, ready !== null && ready.translation === bibleTranslationToRead(chosen));
+  // The page moves with the voice (2026-12-29, the lead), while it is the page in front and nothing is selected on it.
+  const follow = useVoiceFollow(scrollRef, shownPage, listening.mine && focused && !selecting, pageReadings);
 
   function open(target: ChapterPlace) {
     setPicker(null);
@@ -208,6 +206,7 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
         selection={selection}
         scrollRef={scrollRef}
         keptPlace={keptPlace}
+        follow={follow}
         paddingBottom={chapterPaddingBottom}
         indicatorBottom={Math.max(bottom, selection.footRoom)}
         onMove={open}

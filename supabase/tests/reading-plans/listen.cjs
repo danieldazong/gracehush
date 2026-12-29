@@ -489,7 +489,7 @@ async function partsChecks() {
   const env = makeEnv();
   const { buildReadingScript } = env.use("../supabase/functions/_shared/bible/audioScript");
   const { cleanScripture } = env.use("../supabase/functions/_shared/tts/script");
-  const { readingParts, verseAt, verseAtShare, placeOf } = env.use("@/utils/readingParts");
+  const { readingParts, verseAt, verseAtShare, placeOf, spotAt } = env.use("@/utils/readingParts");
   const { BIBLE_BOOKS } = env.use("@/constants/bibleBooks");
   // A verse's words as the server's voice is given them, worked out once for each verse.
   const saidOnce = new WeakMap();
@@ -571,6 +571,18 @@ async function partsChecks() {
     assert.equal(verseAt(parts, 1, 1), parts[0].verses.at(-1).number, "the part's end");
     assert.equal(verseAt(parts, 2, -1), parts[1].verses[0].number);
     assert.equal(verseAt(parts, 99, 0.5), null, "no such part");
+    // And how far through the verse's own words (2026-12-29: the page moves with the voice): nothing at their start, half-way at
+    // their middle, all of it at their end, which for a part's last verse is the part's end; the reading's name is none of it.
+    for (const [at, part] of parts.entries()) {
+      for (const [index, verse] of part.verses.entries()) {
+        const next = part.verses[index + 1]?.start ?? part.chars;
+        const into = (share) => spotAt(parts, at + 1, (verse.start + (next - verse.start) * share) / part.chars);
+        assert.ok(into(0.001).verse === verse.number && into(0.001).into < 0.01, "their start");
+        assert.ok(into(0.5).verse === verse.number && Math.abs(into(0.5).into - 0.5) < 1e-9, "its middle");
+        assert.ok(into(0.999).verse === verse.number && into(0.999).into > 0.99, "its end");
+      }
+    }
+    assert.deepEqual([spotAt(parts, 1, 0), spotAt(parts, 1, 1), spotAt(parts, 99, 0.5)], [{ verse: 1, into: 0 }, { verse: parts[0].verses.at(-1).number, into: 1 }, null]);
     // By how far the sound is into the whole reading: its start, its end, and each part's own share.
     const whole = parts.reduce((sum, part) => sum + part.chars, 0);
     assert.deepEqual([verseAtShare(parts, 0), verseAtShare(parts, 1), verseAtShare(parts, 7), verseAtShare([], 0.5)], [1, 40, 40, null]);

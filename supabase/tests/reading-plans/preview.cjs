@@ -590,6 +590,50 @@ async function dayChecks() {
     assert.deepEqual([starts.length, w.readingAudio.stops], [2, 1]);
   });
 
+  // 2026-12-29, the lead: the page scrolls by itself as the voice reads.
+  await test("a day's page moves with the voice that reads it: a verse stands where its reading, its passage and the verse itself say, and the page is moved to keep the line read a share of its window down; a finger on it stops the moving, and so does another day's listen", async (w) => {
+    const { readingParts, spotAt } = w.use("@/utils/readingParts");
+    const wordsOf = (translation, book, chapter) =>
+      Array.from({ length: 40 }, (_, at) => ({ type: "verse", number: at + 1, text: `${translation} ${book} ${chapter}:${at + 1}, words that go on for a while so that a chapter is several parts.`, poetic: false }));
+    w.server.state.bibleBlocks = (chapter, translation, book) => wordsOf(translation, book, chapter);
+    // The rig lays a reading out 2,000 down the page, its passage 60 down the reading and verse 7 700 down the passage; every
+    // view is 180 tall.
+    w.rig.yOf = (node) => {
+      const verse = /^Verse (\d+)[.,]/.exec(node.props?.accessibilityLabel ?? "");
+      if (verse !== null) return Number(verse[1]) * 100;
+      return node.props?.className === "mt-6" ? 2_000 : node.props?.className === "mt-2" ? 60 : 0;
+    };
+    const id = await follow(w, "traditional-order");
+    const stack = makeStack(w);
+    stack.begin("ReadingDay", { journeyId: id, day: 1 });
+    const day = stack.show();
+    await day.shown((nodes) => versesOf(nodes).length > 0, "the day");
+    const page = () => day.draw().find((node) => node.type === "ScrollView" && node.props.horizontal !== true);
+    page().props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } });
+    page().props.onContentSizeChange(390, 9_000);
+    const player = w.use("@/store/readingPlayerStore").useReadingPlayerStore;
+    const hears = { planId: "traditional-order", journeyId: id, day: 1, position: 0, label: "Genesis 1", readingIndex: 0, readingCount: 1, status: "playing", isBuffering: false, positionMs: 50_000, durationMs: 300_000 };
+    w.readingAudio.translation = "BSB";
+    player.setState(hears);
+    w.readingAudio.point = { position: 0, part: 3, at: 0.5 };
+    await day.still();
+    w.rig.scrolls.length = 0;
+    await W.advance(100);
+    const { verse, into } = spotAt(readingParts(wordsOf("BSB", "GEN", 1), { book: "GEN", chapter: 1, verses: null }), 3, 0.5);
+    assert.deepEqual(w.rig.scrolls, [{ y: 2_000 + 60 + verse * 100 + into * 180 - 600 * 0.3, animated: true }]);
+    // A finger on the page.
+    page().props.onScrollBeginDrag();
+    w.readingAudio.point = { position: 0, part: 3, at: 0.9 };
+    await W.advance(3_000);
+    assert.equal(w.rig.scrolls.length, 1);
+    page().props.onScrollEndDrag();
+    // Another day's listen is not this page's.
+    player.setState({ ...hears, day: 2 });
+    await day.still();
+    await W.advance(8_000);
+    assert.equal(w.rig.scrolls.length, 1);
+  });
+
   await test("a day's player floats once its own card has scrolled away (2026-12-28): one play button that starts the day from anywhere on the page; while the day is heard, its capsule; back at the top, and while a verse is selected, it is gone; the page ends above it", async (w) => {
     const id = await follow(w, "traditional-order");
     const stack = makeStack(w);

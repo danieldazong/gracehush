@@ -277,6 +277,17 @@ export const KEPT_PLACE_SETTLE_MS = 1_500;
 // another part by the time it is here, that one is brought too, and no more than this many in all: after that the listen begins where
 // the voice is, with a moment's wait for its part if it needs one.
 export const READING_CARRY_BRINGS = 2;
+// A page of the Bible moves with the voice that reads it (2026-12-29, the lead: "scroll down gradually", hooks/useVoiceFollow.ts).
+// The words being read stand FOLLOW_ANCHOR of the way down the page's window. The page is moved every FOLLOW_FRAME_MS by a share of
+// the way still to go (most of a gap is closed in FOLLOW_EASE_MS), so it glides at the voice's own pace and never jerks. A place
+// farther off than FOLLOW_JUMP_PX is gone to in one move, which is given FOLLOW_JUMP_MS. A finger on the page stops it, and it goes
+// on FOLLOW_RESUME_MS after the finger has left.
+export const FOLLOW_ANCHOR = 0.3;
+export const FOLLOW_FRAME_MS = 33;
+export const FOLLOW_EASE_MS = 500;
+export const FOLLOW_JUMP_PX = 240;
+export const FOLLOW_JUMP_MS = 600;
+export const FOLLOW_RESUME_MS = 5_000;
 // The music under the Bible read aloud until a person chooses another sound, or none (2026-12-29, the lead: "just like that one from
 // the reflection"): the sound a reflection made on this phone starts with (NEW_REFLECTION_AMBIENT in constants/audio.ts; a check holds
 // the two equal).

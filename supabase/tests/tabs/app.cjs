@@ -1179,6 +1179,240 @@ async function placeChecks() {
   });
 }
 
+// ================================================================== the page moves with the voice (2026-12-29, the lead)
+// The rig lays a verse out where its number says: verse 7 stands 700 down, and every view is 180 tall.
+const versesByNumber = (node) => {
+  const verse = /^Verse (\d+)[.,]/.exec(node.props?.accessibilityLabel ?? "");
+  return verse === null ? 0 : Number(verse[1]) * 100;
+};
+
+async function followChecks() {
+  // A page of one reading, John 4 in made-up words: its 40 verses stand 100 apart and are 100 tall, the first 100 down, in a window
+  // 600 tall over 4,300 of words. The page is where it was last put, as a real one says by its own scroll event.
+  const followed = async (w) => {
+    const { useVoiceFollow } = w.use("@/hooks/useVoiceFollow");
+    const { readingParts } = w.use("@/utils/readingParts");
+    const { FOLLOW_ANCHOR } = w.use("@/constants/app");
+    const place = { book: "JHN", chapter: 4, verses: null };
+    const blocks = wordsIn("BSB", "JHN", 4);
+    const parts = readingParts(blocks, place);
+    const scrolls = [];
+    let hook = null;
+    const on = () => hook.result.current;
+    const ref = {
+      current: {
+        scrollTo: (to) => {
+          scrolls.push(to);
+          on().onScroll({ nativeEvent: { contentOffset: { y: to.y } } });
+        },
+      },
+    };
+    let given = { page: "JHN/4", mine: true, readings: [{ position: 4, place, words: { translation: "BSB", blocks }, failed: false }] };
+    hook = w.renderHook(() => useVoiceFollow(ref, given.page, given.mine, given.readings));
+    const told = async (next) => {
+      given = { ...given, ...next };
+      hook.rerender();
+      await W.settle(3);
+    };
+    const laidOut = () => {
+      on().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } });
+      on().onContentSizeChange(390, 4300);
+      for (let verse = 1; verse <= 40; verse += 1) on().verses(4)(verse, verse * 100, 100);
+    };
+    laidOut();
+    // The voice at a verse and a share of its words; what comes back is where the page belongs then: the line read, a share of
+    // the window from its top, and never past the page's ends.
+    const voiceAt = (verse, into) => {
+      const part = parts.findIndex((each) => each.verses.some((one) => one.number === verse));
+      const index = parts[part].verses.findIndex((one) => one.number === verse);
+      const { start } = parts[part].verses[index];
+      const end = parts[part].verses[index + 1]?.start ?? parts[part].chars;
+      w.readingAudio.point = { position: 4, part: part + 1, at: (start + (end - start) * into) / parts[part].chars };
+      return Math.min(4300 - 600, Math.max(0, verse * 100 + into * 100 - 600 * FOLLOW_ANCHOR));
+    };
+    w.readingAudio.translation = "BSB";
+    hears(w, 4, { from: 4 });
+    await W.settle(3);
+    return { on, told, scrolls, voiceAt, laidOut, close: () => hook.unmount() };
+  };
+  const near = (a, b) => Math.abs(a - b) < 1.5;
+
+  await test("the page moves with the voice: at a reading's start it stays at its top until the voice has read that far down; then it is moved a little, many times a second and never back, so that the line read stays a share of the window from its top; at the end it stops with the page", async (w) => {
+    const f = await followed(w);
+    assert.equal(f.voiceAt(1, 0.5), 0);
+    await W.advance(1_000);
+    assert.deepEqual(f.scrolls, [], "the line read is still above its place in the window");
+    const first = f.voiceAt(3, 0.5);
+    assert.equal(first, 170);
+    await W.advance(3_000);
+    assert.ok(f.scrolls.length > 20, `many small moves: ${f.scrolls.length}`);
+    assert.ok(f.scrolls.every((to) => to.animated === false), "the page is put there, with no animation of its own");
+    assert.ok(f.scrolls.every((to, at) => (at === 0 ? to.y > 0 : to.y > f.scrolls[at - 1].y) && to.y - (f.scrolls[at - 1]?.y ?? 0) < 12), "down, a little each time");
+    assert.ok(near(f.scrolls.at(-1).y, first), `to its place: ${f.scrolls.at(-1).y}`);
+    // The voice reads on, and the page with it.
+    const second = f.voiceAt(4, 0.5);
+    const before = f.scrolls.length;
+    await W.advance(3_000);
+    assert.ok(f.scrolls.length > before && f.scrolls.slice(before).every((to, at, all) => to.y > (all[at - 1]?.y ?? first - 1) && to.y <= second), "on, and never past the voice");
+    assert.ok(near(f.scrolls.at(-1).y, second));
+    // The reading's last words: the page has no more to give.
+    f.voiceAt(40, 0.9);
+    await W.advance(4_000);
+    assert.equal(Math.max(...f.scrolls.map((to) => to.y)), 4300 - 600);
+    f.close();
+  });
+
+  await test("a place far off is gone to in one move, which is given its time; a finger on the page stops the moving, which goes on a while after the finger has left, from wherever the person left the page", async (w) => {
+    const { FOLLOW_JUMP_MS, FOLLOW_JUMP_PX, FOLLOW_RESUME_MS } = w.use("@/constants/app");
+    const f = await followed(w);
+    const far = f.voiceAt(20, 0.5);
+    assert.ok(far > FOLLOW_JUMP_PX);
+    await W.advance(100);
+    assert.deepEqual(f.scrolls, [{ y: far, animated: true }]);
+    const on = f.voiceAt(20, 0.9);
+    await W.advance(FOLLOW_JUMP_MS - 150);
+    assert.equal(f.scrolls.length, 1, "the move is left to finish");
+    await W.advance(3_000);
+    assert.ok(f.scrolls.length > 5 && f.scrolls.slice(1).every((to) => to.animated === false) && near(f.scrolls.at(-1).y, on), "then on with the voice");
+    // A finger: the page is the person's.
+    const before = f.scrolls.length;
+    f.on().onScrollBeginDrag();
+    f.voiceAt(22, 0.5);
+    await W.advance(3_000);
+    assert.equal(f.scrolls.length, before);
+    f.on().onScroll({ nativeEvent: { contentOffset: { y: 300 } } });
+    f.on().onScrollEndDrag();
+    await W.advance(FOLLOW_RESUME_MS - 200);
+    assert.equal(f.scrolls.length, before, "not while the person may still be reading there");
+    const back = f.voiceAt(22, 0.6);
+    await W.advance(400);
+    assert.deepEqual(f.scrolls.slice(before), [{ y: back, animated: true }], "then to where the voice is");
+    // A finger that only rested there: the page had not gone far, and glides on.
+    await W.advance(FOLLOW_JUMP_MS);
+    f.on().onScrollBeginDrag();
+    f.on().onScrollEndDrag();
+    const next = f.voiceAt(23, 0.2);
+    const held = f.scrolls.length;
+    await W.advance(FOLLOW_RESUME_MS + 3_000);
+    assert.ok(f.scrolls.length > held && f.scrolls.slice(held).every((to) => to.animated === false) && near(f.scrolls.at(-1).y, next));
+    f.close();
+  });
+
+  await test("the page is moved only while the voice is heard, the listen is the page's, the page's words are the voice's own and the app is in front; a page that has not said where its verses stand is not moved, and another page begins with none", async (w) => {
+    const f = await followed(w);
+    const wanted = f.voiceAt(3, 0.5);
+    const none = async (what) => {
+      await W.advance(1_500);
+      assert.deepEqual(f.scrolls, [], what);
+    };
+    hears(w, 4, { from: 4, status: "paused" });
+    await none("paused");
+    hears(w, 4, { from: 4, isBuffering: true });
+    await none("a part is waited for");
+    hears(w, 4, { from: 4 });
+    await f.told({ mine: false });
+    await none("another page's listen, or this page behind another");
+    await f.told({ mine: true });
+    w.readingAudio.translation = "KJV";
+    await none("another translation is on its way: the page keeps its place");
+    w.readingAudio.translation = "BSB";
+    hears(w, 9, { from: 4 });
+    await none("the voice reads a chapter this page does not show");
+    hears(w, 4, { from: 4 });
+    w.readingAudio.point = null;
+    await none("the voice does not say where it is yet");
+    f.voiceAt(3, 0.5);
+    w.appState.emit("background");
+    await none("the app is not in front");
+    // The page before was left far down; another page begins at its top, with no verse placed.
+    f.on().onScroll({ nativeEvent: { contentOffset: { y: 3_000 } } });
+    await f.told({ page: "JHN/5" });
+    w.appState.emit("active");
+    await none("another page: where its verses stand is not known yet");
+    f.laidOut();
+    await W.advance(3_000);
+    assert.ok(f.scrolls.length > 20 && f.scrolls.every((to) => to.animated === false) && f.scrolls[0].y < 12, "it glides from the new page's own top, not from where the page before was left");
+    assert.ok(near(f.scrolls.at(-1).y, wanted), "and with all of it, it moves");
+    f.close();
+  });
+
+  await test("under Reduce Motion nothing glides: the page steps to each verse as the voice reaches it, once, and stays while the voice reads that verse", async (w) => {
+    w.rig.reduceMotion = true;
+    const f = await followed(w);
+    f.voiceAt(5, 0.1);
+    await W.advance(500);
+    assert.deepEqual(f.scrolls, [{ y: 500 - 180, animated: false }], "the verse's first line at its place in the window");
+    f.voiceAt(5, 0.9);
+    await W.advance(2_000);
+    assert.equal(f.scrolls.length, 1);
+    // A page the person has moved meanwhile is left where they put it until the voice reaches the next verse.
+    f.on().onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
+    await W.advance(2_000);
+    assert.equal(f.scrolls.length, 1);
+    f.voiceAt(20, 0.5);
+    await W.advance(500);
+    assert.deepEqual(f.scrolls.at(-1), { y: 2000 - 180, animated: false }, "a far verse too, with no animation");
+    assert.equal(f.scrolls.length, 2);
+    f.close();
+  });
+
+  await test("on a page of several readings a verse stands where its reading, its passage and the verse itself each say: the three are added; the voice's reading is the one that is followed", async (w) => {
+    const { useVoiceFollow } = w.use("@/hooks/useVoiceFollow");
+    const { readingParts, spotAt } = w.use("@/utils/readingParts");
+    const places = [{ book: "GEN", chapter: 1, verses: null }, { book: "MAT", chapter: 1, verses: null }];
+    const readings = places.map((place, position) => ({ position, place, words: { translation: "BSB", blocks: wordsIn("BSB", place.book, 1) }, failed: false }));
+    const scrolls = [];
+    const hook = w.renderHook(() => useVoiceFollow({ current: { scrollTo: (to) => void scrolls.push(to) } }, "plan/1", true, readings));
+    const on = () => hook.result.current;
+    on().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } });
+    on().onContentSizeChange(390, 12_000);
+    for (const position of [0, 1]) {
+      on().within(position, "reading")({ nativeEvent: { layout: { x: 0, y: 500 + position * 4_500, width: 390, height: 4_400 } } });
+      on().within(position, "passage")({ nativeEvent: { layout: { x: 0, y: 60, width: 390, height: 4_300 } } });
+      for (let verse = 1; verse <= 40; verse += 1) on().verses(position)(verse, verse * 100, 100);
+    }
+    w.readingAudio.translation = "BSB";
+    heardBy(w).setState({ prayer: null, planId: "plan", journeyId: "j", day: 1, position: 1, status: "playing", isBuffering: false, positionMs: 0, durationMs: 60_000 });
+    w.readingAudio.point = { position: 1, part: 2, at: 0.5 };
+    await W.settle(3);
+    await W.advance(100);
+    const { verse, into } = spotAt(readingParts(readings[1].words.blocks, places[1]), 2, 0.5);
+    assert.deepEqual(scrolls, [{ y: 5_000 + 60 + verse * 100 + into * 100 - 180, animated: true }]);
+    hook.unmount();
+  });
+
+  await test("the Bible tab's page moves with the voice that reads its chapter: its verses say where they stand, its window and its words how tall they are, and a finger on it stops the moving; not while verses are selected", async (w) => {
+    const { readingParts, spotAt } = w.use("@/utils/readingParts");
+    w.server.state.bibleBlocks = (chapter, translation, book) => wordsIn(translation, book, chapter);
+    w.rig.yOf = versesByNumber;
+    bible(w).getState().setLast({ bookId: "JHN", chapter: 4 });
+    const tab = openTab(w);
+    await tab.shown(reads("JHN 4"), "John 4");
+    const page = () => tab.draw().find((node) => node.type === "ScrollView");
+    page().props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } });
+    page().props.onContentSizeChange(390, 4300);
+    const { verse, into } = spotAt(readingParts(wordsIn("BSB", "JHN", 4), { book: "JHN", chapter: 4, verses: null }), 3, 0.5);
+    w.readingAudio.translation = "BSB";
+    hears(w, 4, { from: 4 });
+    w.readingAudio.point = { position: 4, part: 3, at: 0.5 };
+    await tab.still();
+    await W.advance(100);
+    assert.deepEqual(w.rig.scrolls, [{ y: verse * 100 + into * 180 - 180, animated: true }], "the rig's verses are 180 tall");
+    // A finger on the page.
+    page().props.onScrollBeginDrag();
+    w.readingAudio.point = { position: 4, part: 3, at: 0.9 };
+    await W.advance(3_000);
+    assert.equal(w.rig.scrolls.length, 1);
+    page().props.onScrollEndDrag();
+    // Verses selected: the page is the person's while they act on them.
+    await tab.press(versesOf(tab.draw()).find((each) => each.number === 2).props.accessibilityLabel);
+    await tab.still();
+    await W.advance(8_000);
+    assert.equal(w.rig.scrolls.length, 1, "the page is not moved while a verse is selected");
+    tab.close();
+  });
+}
+
 // ================================================================== the reader's settings (2026-12-28, the lead)
 const reader = (w) => w.use("@/store/readerStore").useReaderStore;
 const flat = (style) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
@@ -1430,6 +1664,7 @@ async function readerChecks() {
   await bibleChecks();
   await readerChecks();
   await placeChecks();
+  await followChecks();
   await listenChecks();
   await barChecks();
   await iconChecks();

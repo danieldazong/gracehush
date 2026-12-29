@@ -24,10 +24,11 @@ import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
 import { useKeptPlace } from "@/hooks/useKeptPlace";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
-import { useListenCarry } from "@/hooks/useListenCarry";
+import { type ReadingOnPage, useListenCarry } from "@/hooks/useListenCarry";
 import { type ReaderLook, useReaderLook } from "@/hooks/useReaderLook";
 import { useReadingDay, type ReadingView, useStartShortPlan } from "@/hooks/useReadingPlans";
 import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
+import { useVoiceFollow, type VoiceFollow } from "@/hooks/useVoiceFollow";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { hearAsJourney, startReadings } from "@/services/readingPlayer";
 import { useReadingPlayerStore } from "@/store/readingPlayerStore";
@@ -56,7 +57,8 @@ const BOTTOM_AIR = 36;
 // search and highlights; a new translation is the day's words' and its voice's. Once the player's card has scrolled away its controls
 // float at the foot of the page (FloatingPlayer), so the voice can be started and stopped from anywhere in the day. Since 2026-12-29
 // another translation takes nothing from the person: the page stays as far down its words as it was (useKeptPlace), and a voice that
-// reads the day goes on in the new translation from the verse it was at (useListenCarry).
+// reads the day goes on in the new translation from the verse it was at (useListenCarry). The same day the page began to move with
+// the voice that reads it (useVoiceFollow).
 //
 // Since 2026-12-26 a day opens before its plan starts too, by the plan alone: all of it is there but the ticks, and "Start this plan"
 // stands where "Mark as complete" will. Once the plan runs, started here or on another phone, the page goes on as that journey's day,
@@ -126,8 +128,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   // Another translation (2026-12-29): a listen of this day goes on in it from the verse it was at, once the reading's new words are
   // here, and the page stays as far down its words as it was while they come.
   const heardLoaded = useReadingPlayerStore((heard) => heard.status !== "idle" && heard.status !== "done");
-  useListenCarry(
-    heardHere && heardLoaded,
+  const dayReadings: ReadingOnPage[] =
     view === null
       ? []
       : view.readings.map(({ position, reading, passage }) => ({
@@ -135,18 +136,19 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
           place: reading,
           words: passage.status === "ready" ? { translation: passage.translation, blocks: passage.blocks } : null,
           failed: passage.status === "offline" || passage.status === "unavailable",
-        })),
-    chosen,
-    () => dayToPlay,
-  );
+        }));
+  useListenCarry(heardHere && heardLoaded, dayReadings, chosen, () => dayToPlay);
   const readIn = bibleTranslationToRead(chosen);
+  const shownPage = view === null ? null : `${view.plan.id}/${day}`;
   const keptPlace = useKeptPlace(
     scrollRef,
-    view === null ? null : `${view.plan.id}/${day}`,
+    shownPage,
     chosen,
     view !== null &&
       view.readings.every(({ passage }) => (passage.status === "ready" ? passage.translation === readIn : passage.status !== "loading")),
   );
+  // The page moves with the voice (2026-12-29, the lead), while it is the page in front and nothing is selected on it.
+  const follow = useVoiceFollow(scrollRef, shownPage, heardHere && focused && selection.passage === null, dayReadings);
 
   let body;
   if (state.status === "offline" || state.status === "unavailable") {
@@ -183,10 +185,19 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         onScroll={(event) => {
           selection.onScroll(event);
           keptPlace.onScroll(event);
+          follow.onScroll(event);
           setPastCard(cardEnd !== null && event.nativeEvent.contentOffset.y > cardEnd);
         }}
-        onScrollBeginDrag={keptPlace.onScrollBeginDrag}
-        onContentSizeChange={keptPlace.onContentSizeChange}
+        onScrollBeginDrag={() => {
+          keptPlace.onScrollBeginDrag();
+          follow.onScrollBeginDrag();
+        }}
+        onScrollEndDrag={follow.onScrollEndDrag}
+        onLayout={follow.onLayout}
+        onContentSizeChange={(width, height) => {
+          keptPlace.onContentSizeChange(width, height);
+          follow.onContentSizeChange(width, height);
+        }}
         scrollEventThrottle={16}
         scrollEnabled={!touching}
         scrollIndicatorInsets={{ bottom: Math.max(insets.bottom, selection.footRoom) }}
@@ -211,6 +222,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               look={look}
               reading={reading}
               selection={selection}
+              follow={follow}
               ticks={shown.journey !== null}
               readOnly={shown.finished}
               onToggle={() => setRead(reading.position, !reading.read)}
@@ -316,6 +328,8 @@ type ReadingProps = {
   look: ReaderLook;
   reading: ReadingView;
   selection: VerseSelection;
+  // What moves the page with the voice: it is told where this reading and its verses stand.
+  follow: VoiceFollow;
   // Whether the reading has a tick: not while its plan has not started.
   ticks: boolean;
   readOnly: boolean;
@@ -325,12 +339,12 @@ type ReadingProps = {
 };
 
 // One reading of the day: its label as a heading with the tick beside it, then its passage.
-function Reading({ look, reading, selection, ticks, readOnly, onToggle, onWholeChapter, onRetry }: ReadingProps) {
+function Reading({ look, reading, selection, follow, ticks, readOnly, onToggle, onWholeChapter, onRetry }: ReadingProps) {
   const { label, verses, book, chapter } = reading.reading;
-  const { passage } = reading;
+  const { passage, position } = reading;
   const marks = useChapterMarks(book, chapter);
   return (
-    <View className="mt-6">
+    <View className="mt-6" onLayout={follow.within(position, "reading")}>
       <View className="min-h-11 flex-row items-center gap-2">
         {ticks ? (
           <Pressable
@@ -351,7 +365,7 @@ function Reading({ look, reading, selection, ticks, readOnly, onToggle, onWholeC
         </Text>
       </View>
       {passage.status === "ready" ? (
-        <View className="mt-2">
+        <View className="mt-2" onLayout={follow.within(position, "passage")}>
           <ChapterBlocks
             blocks={passage.blocks}
             highlight={null}
@@ -361,6 +375,7 @@ function Reading({ look, reading, selection, ticks, readOnly, onToggle, onWholeC
               selection.tap({ book, chapter, blocks: passage.blocks, translation: passage.translation }, verse, pageY)
             }
             place={{ translation: passage.translation, bookId: book, chapter }}
+            onVerseLayout={follow.verses(position)}
           />
           {verses !== null ? (
             <Pressable

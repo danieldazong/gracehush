@@ -95,18 +95,26 @@ export function readingParts(blocks: readonly BibleBlock[], place: ReadingPlace)
   return parts;
 }
 
-// The verse the voice has reached: `at` is how far the sound is into its part, from 0 to 1. Before the first verse's words (the
-// reading's name) it is the first verse. Null when the reading has no such part.
-export function verseAt(parts: readonly ReadingPart[], part: number, at: number): number | null {
+// The verse the voice has reached, and how far through that verse's own words it is, from 0 to 1 (for a page that moves with the
+// voice, hooks/useVoiceFollow.ts): `at` is how far the sound is into its part, from 0 to 1. Before the first verse's words (the
+// reading's name) it is the first verse, at its start. A part ends with its last verse. Null when the reading has no such part.
+export function spotAt(parts: readonly ReadingPart[], part: number, at: number): { verse: number; into: number } | null {
   const heard = parts[part - 1];
   if (heard === undefined) return null;
   const reached = Math.min(1, Math.max(0, at)) * heard.chars;
-  let verse = heard.verses[0].number;
-  for (const next of heard.verses) {
+  let index = 0;
+  for (const [each, next] of heard.verses.entries()) {
     if (next.start > reached) break;
-    verse = next.number;
+    index = each;
   }
-  return verse;
+  const { number, start } = heard.verses[index];
+  const end = heard.verses[index + 1]?.start ?? heard.chars;
+  return { verse: number, into: end > start ? Math.min(1, Math.max(0, (reached - start) / (end - start))) : 0 };
+}
+
+// The verse alone.
+export function verseAt(parts: readonly ReadingPart[], part: number, at: number): number | null {
+  return spotAt(parts, part, at)?.verse ?? null;
 }
 
 // The same by how far the sound is into the whole reading, for when the part that plays cannot be said (nothing of the listen is in

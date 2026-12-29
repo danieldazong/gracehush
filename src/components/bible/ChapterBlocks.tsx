@@ -33,6 +33,9 @@ type ChapterBlocksProps = {
   scrollRef?: RefObject<ScrollViewInstance | null>;
   // Which chapter the blocks are of, and in which translation: where Jesus' words stand in it (utils/wordsOfJesus.ts).
   place?: { translation: BibleTranslation; bookId: string; chapter: number };
+  // Told where each verse stands in the view that holds the blocks, and how tall it is, whenever that changes: for a page that
+  // moves with the voice (hooks/useVoiceFollow.ts).
+  onVerseLayout?: (verse: number, y: number, height: number) => void;
 };
 
 // The blocks of a chapter of the Bible as the server read it (prompt 43; shared since prompt 45 by the chapter screen and a
@@ -44,7 +47,7 @@ type ChapterBlocksProps = {
 // with its own title above. Since 2026-12-28 the page has the person's own look (hooks/useReaderLook.ts): light or dark, the size of
 // the words and the room between their lines, and, where they chose it, Jesus' words in red. A verse on a highlight or in a
 // reflection's passage stands on a pale colour in both themes, so there the words are ink and the red is the light page's.
-export function ChapterBlocks({ blocks, highlight, marks, selected, onVerse, scrollRef, place }: ChapterBlocksProps) {
+export function ChapterBlocks({ blocks, highlight, marks, selected, onVerse, scrollRef, place, onVerseLayout }: ChapterBlocksProps) {
   const look = useReaderLook();
   const ofJesus = look.wordsOfJesus && place !== undefined ? wordsOfJesusIn(place.translation, place.bookId, place.chapter) : null;
   const reduceMotion = useReduceMotion();
@@ -93,7 +96,14 @@ export function ChapterBlocks({ blocks, highlight, marks, selected, onVerse, scr
             accessibilityHint={words.a11y.verseHint}
             accessibilityState={{ selected: chosen }}
             onPress={(event) => onVerse(block.number, event.nativeEvent.pageY)}
-            onLayout={block.number === firstOfPassage ? bringIntoView : undefined}
+            onLayout={
+              onVerseLayout === undefined && block.number !== firstOfPassage
+                ? undefined
+                : (event) => {
+                    onVerseLayout?.(block.number, event.nativeEvent.layout.y, event.nativeEvent.layout.height);
+                    if (block.number === firstOfPassage) bringIntoView(event);
+                  }
+            }
             style={({ pressed }) => pressed && styles.pressed}
           >
             <View className={`${background === null ? "" : `-mx-2 rounded px-2 ${background}`} ${block.poetic ? "pl-3" : ""} py-0.5`}>
