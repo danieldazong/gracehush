@@ -29,8 +29,8 @@
     {
       "layers" : [
         {
-          "image-name" : "logo-mark.png",
-          "name" : "logo-mark",
+          "image-name" : "bible.png",
+          "name" : "bible",
           "position" : {
             "scale" : 1,
             "translation-in-points" : [
