@@ -76,7 +76,7 @@ function AffirmationsPane({ affirmations, add }: { affirmations: Affirmation[]; 
           className="flex-row items-start gap-3 rounded-xl border border-petal bg-linen/80 p-3"
         >
           <View className="size-8 items-center justify-center rounded-full border border-petal bg-blush">
-            {/* The mark at 18, as the Rhythm step's sample notification draws it: a GraceHush affirmation. */}
+            {/* The mark at 18: a GraceHush affirmation. */}
             <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
           </View>
           <View className="flex-1">

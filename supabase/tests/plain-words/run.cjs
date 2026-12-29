@@ -137,6 +137,14 @@ test("no long dash in any word of ours: copy.ts, its comments left out, and the 
   assert.equal(copy.reflection.share.message("“I shall not want.”", "Psalm 23:1", "BSB"), "“I shall not want.”\nPsalm 23:1 (BSB)\n\nShared from GraceHush");
 });
 
+test("the app's name: Bible where the phone shows it, GraceHush for the project and in our own words", () => {
+  const { expo } = JSON.parse(fs.readFileSync(path.join(REPO, "app.json"), "utf8"));
+  const onPhone = expo.ios.infoPlist.CFBundleDisplayName;
+  assert.deepEqual([onPhone, expo.name, copy.header.wordmark.grace + copy.header.wordmark.hush], ["Bible", "GraceHush", "GraceHush"]);
+  assert.equal(copy.onboarding.rhythm.sample.app, onPhone, "the sample notification names the app as a real one will");
+  assert.equal(copy.reading.notice.allowNotifications, "Allow notifications in Settings.", "Settings lists the app as Bible");
+});
+
 for (const failure of failures) console.log(`  FAIL ${failure}`);
 console.log(`plain words: ${passed} of ${passed + failures.length} checks passed`);
 if (failures.length > 0) process.exit(1);

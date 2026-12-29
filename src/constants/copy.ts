@@ -184,10 +184,11 @@ export const copy = {
       // notification's own builder writes it, marked as a sample, over a headline the model really wrote (step 34b, B4).
       // Step 37: the sample is the new form, the headline in bold over a verse of the Berean Standard Bible and its reference.
       // The verse is Psalm 23:1's own words (a check in supabase/tests/notifications compares it with the Bible's chapter) and
-      // the headline is written from it, by the rules the model follows.
+      // the headline is written from it, by the rules the model follows. The app's name here is the one the phone shows under the
+      // icon and in Settings (app.json's CFBundleDisplayName), since a sample shows what the phone will show (2026-12-30).
       sample: {
         tag: "Sample",
-        app: "GraceHush",
+        app: "Bible",
         headline: "Your shepherd knows what you need",
         verse: { reference: "Psalm 23:1", text: "The LORD is my shepherd;\nI shall not want." },
         a11y: (time: string, headline: string, verse: string) => `Sample affirmation at ${time}: ${headline}. ${verse}`,
@@ -1606,8 +1607,9 @@ export const copy = {
       limit: "You can follow up to three plans through the whole Bible at a time. To start another, stop one first.",
       // Beyond the prompt's list: the server refused a start for another reason (a plan it does not have).
       failed: "We couldn’t start this plan. Try again later.",
-      // The reminder's switch when notifications are off for GraceHush: the whole line opens the phone's Settings.
-      allowNotifications: "Allow notifications for GraceHush in Settings.",
+      // The reminder's switch when notifications are off for GraceHush: the whole line opens the app's own page in the phone's
+      // Settings. No name: the phone calls the app Bible there (2026-12-30).
+      allowNotifications: "Allow notifications in Settings.",
     },
     // Find a plan (prompt 54): the shelf under Find plans, the Find screen and a short plan's page before it starts. The titles and
     // the sentences are GraceHush's own words, for the lead's approval; a plan without them does not compile. A title never leaves
@@ -2413,9 +2415,10 @@ export const copy = {
       deleteFinal: {
         title: "Are you sure?",
         body: "Your sanctuary and everything in it will be removed.",
-        // An account that signed in with Apple (step 35): Apple's sheet comes next, and this says why before it appears.
+        // An account that signed in with Apple (step 35): Apple's sheet comes next, and this says why before it appears. The list in
+        // Settings names an app as the store or the phone does, so the full name holds both (2026-12-30).
         bodyApple:
-          "Your sanctuary and everything in it will be removed. Apple will ask you to confirm, so GraceHush stops using your Apple sign-in. If it can’t, you can remove GraceHush in Settings, under your name, Sign-In & Security.",
+          "Your sanctuary and everything in it will be removed. Apple will ask you to confirm, so GraceHush stops using your Apple sign-in. If it can’t, you can remove Bible by GraceHush in Settings, under your name, Sign-In & Security.",
         confirm: "Delete forever",
         cancel: "Keep my account",
       },

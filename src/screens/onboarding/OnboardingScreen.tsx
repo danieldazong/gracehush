@@ -419,7 +419,8 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
                   })}
                 </View>
                 {/* What arrives at the afternoon time, as a sample (2026-11-01, round 2; step 37 the new form): the app's
-                    name, marked as a sample, then the headline in bold over the verse line, as a notification writes them.
+                    icon and name as the phone shows them, marked as a sample, then the headline in bold over the verse
+                    line, as a notification writes them.
                     One element for a screen reader, which hears it is a sample first. */}
                 <View
                   accessible
@@ -428,7 +429,7 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
                   style={shadows.card}
                 >
                   <View className="flex-row items-center gap-2">
-                    <Image source={images.logoMark} contentFit="contain" style={styles.sampleMark} />
+                    <Image source={images.appIcon} contentFit="contain" style={styles.sampleIcon} />
                     <Text className="shrink font-dm text-[13px] leading-[18px] text-mauve">
                       {rhythm.sample.app} · {rhythm.sample.tag}
                     </Text>
@@ -507,5 +508,5 @@ const styles = StyleSheet.create({
   coverContent: { flexGrow: 1 },
   coverText: { marginTop: -LOCKUP_OVERLAP },
   coverHeader: { position: "absolute", top: 0, left: 0, right: 0 },
-  sampleMark: { width: 18, height: 18 },
+  sampleIcon: { width: 18, height: 18 },
 });

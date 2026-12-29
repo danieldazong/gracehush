@@ -13,6 +13,7 @@
       "usesAppleSignIn": true,
       "associatedDomains": ["applinks:gracehush.com"],
       "infoPlist": {
+        "CFBundleDisplayName": "Bible",
         "ITSAppUsesNonExemptEncryption": false,
         "UIStatusBarStyle": "UIStatusBarStyleDarkContent",
         "LSApplicationQueriesSchemes": ["whatsapp"]
