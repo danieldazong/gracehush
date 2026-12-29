@@ -12,7 +12,7 @@ RootNavigator
 │   └── SignIn
 └── AppStack               (signed in)
     ├── Tabs               (in this order: Today · Bible · Plans · Scholar · Prayers; Plans joined them on 2026-12-28, the rest is the owner's order of 2026-12-17)
-    │   ├── Journal        → JournalFeedScreen (labelled Today since 2026-11-16: the route keeps its name)
+    │   ├── Journal        → JournalFeedScreen (labelled Today from 2026-11-16 and Home since 2026-12-29: the route keeps its name)
     │   ├── Bible          → BibleScreen (the Bible itself, open where the person stopped; the reading plans' home from prompt 45 until 2026-12-28)
     │   ├── Plans          → PlansScreen (2026-12-28: My plans, Find plans, Completed, and Friends while it is open)
     │   ├── Scholar        → ScholarScreen (step 38)
