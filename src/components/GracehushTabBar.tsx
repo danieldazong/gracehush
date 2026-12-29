@@ -64,7 +64,7 @@ type TabConfig = {
 
 // The bar itself follows the navigator's routes, so the order lives there alone (MainTabs).
 const tabs: Record<keyof MainTabParamList, TabConfig> = {
-  // The first tab, route "Journal", is Today (2026-11-16): a sun for the day.
+  // The first tab, route "Journal": Today from 2026-11-16, with a sun for the day, and called Home since 2026-12-29 (the lead).
   Journal: {
     label: copy.tabs.today,
     icon: { android: "wb_sunny", ios: "sun.max" },

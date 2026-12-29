@@ -236,8 +236,10 @@ export const copy = {
     defaultDevotionalTitle: "Your devotional",
   },
   tabs: {
-    // The first tab (route "Journal") is called Today since 2026-11-16: it opens on the hero, the day's word and the history.
-    today: "Today",
+    // The first tab (route "Journal"): it opens on the hero, the day's word and the history. Called Today from 2026-11-16, and Home
+    // since 2026-12-29 (the lead); the code and the rules go on calling the screen Today. A line that names it says "Home", or "your
+    // Home tab" where "Home" alone could be taken for the phone's own Home Screen.
+    today: "Home",
     scholar: "Scholar",
     prayers: "Prayers",
     // The second tab (prompt 43): the Bible, chapter by chapter (in four public-domain translations since prompt 43b).
@@ -251,7 +253,7 @@ export const copy = {
   },
   header: {
     // The wordmark is two spans, so the header colours Grace and Hush apart; a screen reader hears one name
-    // and the screen it is on ("GraceHush, Today"). The screen name itself is no longer drawn.
+    // and the screen it is on ("GraceHush, Home"). The screen name itself is no longer drawn.
     wordmark: { grace: "Grace", hush: "Hush" },
     a11y: (screen: string) => `GraceHush, ${screen}`,
     openProfile: "Open profile",
@@ -873,7 +875,7 @@ export const copy = {
       },
     },
     footer: {
-      returnToJournal: "Back to Today",
+      returnToJournal: "Back to Home",
       share: "Share scripture",
     },
     // The one quiet line under a heavy moment's devotional (2026-11-08, when Support Resources was removed), chosen since
@@ -945,7 +947,7 @@ export const copy = {
       // the reason (copy.problems.reason) comes first, then this; the card on Journal offers Review.
       refused: {
         title: "We couldn’t finish this reflection.",
-        body: "It’s on your Today screen, where Review shows what you can do.",
+        body: "It’s on your Home tab, where Review shows what you can do.",
       },
       failed: {
         title: "We couldn’t finish this reflection.",
@@ -1053,7 +1055,7 @@ export const copy = {
       view: "View in Answered",
       // Remove from Prayers and Delete reflection… (step 29b). Since prompt 44 a saved prayer can be removed too; either way the
       // entry stays on Today.
-      removed: "Removed from Prayers. It’s still on Today.",
+      removed: "Removed from Prayers. It’s still on Home.",
       deleted: "Reflection deleted.",
       failed: "We couldn’t save that change.",
       // A prayer of the person's own (prompt 42): saved in New Entry from this tab (prompt 44), deleted, or no reflection could
@@ -1127,7 +1129,7 @@ export const copy = {
     // flag, so it is removed at once.
     removeFromPrayers: {
       title: "Remove this from Prayers?",
-      body: "Its answered date and gratitude note will be removed. The entry stays on Today.",
+      body: "Its answered date and gratitude note will be removed. The entry stays on Home.",
       confirm: "Remove",
       cancel: "Keep",
     },
@@ -1585,7 +1587,7 @@ export const copy = {
       earlierHint: "Opens the plans you have finished",
       daysRead: (days: string) => `${days} days read`,
       close: "Close",
-      closeHint: "Takes this card off Today",
+      closeHint: "Takes this card off Home",
       remove: "Remove this journey",
       removeTitle: (name: string) => `Remove ${name}?`,
       removeBody: "It leaves your completed plans, with the readings you marked. You can read the plan again at any time.",

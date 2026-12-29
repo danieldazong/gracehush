@@ -3052,7 +3052,7 @@ async function reflectionChecks() {
     for (const gone of ["stages", "ProcessingStage"]) lacks(home, gone, "Journal keeps no stages");
     const copyText = read("src/constants/copy.ts");
     lacks(copyText, "Reflecting on what you shared…", "the stage lines are gone");
-    has(copyText, 'body: "It’s on your Today screen, where Review shows what you can do.",', "the refused view's words");
+    has(copyText, 'body: "It’s on your Home tab, where Review shows what you can do.",', "the refused view's words");
     has(copyText, 'body: "It’ll appear here as soon as it’s ready.",', "the preparing view no longer sends the person to Journal");
     has(copyText, 'note: "Your reflection is saved. It’ll open in a moment.",', "the overlay's note");
     has(copyText, 'sent: "Sent. Preparing your devotional, which opens in a moment.",', "the overlay's last announcement");
@@ -3327,7 +3327,14 @@ async function todayChecks() {
   await test("today: the words say what you get, in curly punctuation, with no promise, no time and no privacy claim", async (w) => {
     const { copy } = w.use("@/constants/copy");
     const { today } = copy;
-    assert.equal(copy.tabs.today, "Today");
+    // The first tab is called Home since 2026-12-29 (the lead), and so is every word that names it. Never "your Home screen": that
+    // is the iPhone's own.
+    assert.equal(copy.tabs.today, "Home");
+    assert.deepEqual(
+      [copy.reflection.footer.returnToJournal, copy.prayers.removeFromPrayers.body, copy.header.a11y(copy.tabs.today)],
+      ["Back to Home", "Its answered date and gratitude note will be removed. The entry stays on Home.", "GraceHush, Home"],
+    );
+    assert.ok(!/Home screen/i.test(JSON.stringify(copy)), "the phone's own Home Screen is never meant");
     assert.equal(today.hero.title, copy.newEntry.speak.title, "the hero asks what New Entry asks");
     assert.deepEqual(Object.values(today.hero.gets), ["Scripture", "Spoken devotional", "Affirmations"]);
     // Since 2026-12-16 the orb and the pen open New Entry, as the dock on Prayers does: they say what the dock says (prompt 44:

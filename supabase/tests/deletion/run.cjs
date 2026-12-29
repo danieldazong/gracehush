@@ -970,7 +970,7 @@ async function menuChecks() {
     assert.ok(/internet/i.test(text.offline), "the offline line says what is needed");
     assert.ok(copy.prayers.menu.deleteReflection.endsWith("…"), "the delete row opens a dialog, so it ends in an ellipsis");
     assert.ok(!/delete|forever/i.test(copy.prayers.menu.removeFromPrayers), "Remove from Prayers does not sound like a delete");
-    assert.ok(/still on Today/.test(copy.prayers.notice.removed), "prompt 44: a removed entry, reflection or not, stays on Today");
+    assert.equal(copy.prayers.notice.removed, "Removed from Prayers. It’s still on Home.", "prompt 44: a removed entry, reflection or not, stays on the first tab");
   }, { signIn: false });
 }
 

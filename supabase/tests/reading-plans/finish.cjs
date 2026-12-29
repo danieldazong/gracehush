@@ -898,7 +898,7 @@ async function sourceChecks() {
     assert.equal(f.earlierHint, "Opens the plans you have finished");
     assert.equal(f.daysRead("181"), "181 days read");
     assert.equal(f.close, "Close");
-    assert.equal(f.closeHint, "Takes this card off Today");
+    assert.equal(f.closeHint, "Takes this card off Home");
     assert.equal(f.remove, "Remove this journey");
     assert.equal(f.removeTitle("Traditional order · 6 months"), "Remove Traditional order · 6 months?");
     assert.equal(f.removeBody, "It leaves your completed plans, with the readings you marked. You can read the plan again at any time.");

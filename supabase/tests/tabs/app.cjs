@@ -443,10 +443,10 @@ function drawBar(w, index, options = {}) {
 }
 
 async function barChecks() {
-  await test("the bar: Today, Bible, Plans, Scholar, Prayers, each said with its place; a tap opens the tab, once; the dock stands on Prayers alone", async (w) => {
+  await test("the bar: Home (the first tab, called Today until 2026-12-29), Bible, Plans, Scholar, Prayers, each said with its place; a tap opens the tab, once; the dock stands on Prayers alone", async (w) => {
     const { bar, events } = drawBar(w, 0);
     let nodes = await bar.still();
-    assert.deepEqual(labelsOf(nodes, "Pressable"), ["Today, tab, 1 of 5", "Bible, tab, 2 of 5", "Plans, tab, 3 of 5", "Scholar, tab, 4 of 5", "Prayers, tab, 5 of 5"]);
+    assert.deepEqual(labelsOf(nodes, "Pressable"), ["Home, tab, 1 of 5", "Bible, tab, 2 of 5", "Plans, tab, 3 of 5", "Scholar, tab, 4 of 5", "Prayers, tab, 5 of 5"]);
     assert.deepEqual(nodes.filter((node) => node.type === "Pressable").map((node) => node.props.accessibilityState.selected), [true, false, false, false, false]);
     // Five share the capsule's width evenly, inside its padding.
     const widths = nodes.filter((node) => node.type === "Pressable").map((node) => Object.assign({}, ...[node.props.style({ pressed: false })].flat(Infinity).filter(Boolean)).width);
