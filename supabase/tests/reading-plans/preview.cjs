@@ -448,7 +448,7 @@ async function dayChecks() {
     const inside1 = (code) => (nodes) => versesOf(nodes).length > 0 && versesOf(nodes).every((node) => node.props.accessibilityLabel.includes(`${code} GEN`));
     let nodes = await day.shown(inside1("BSB"), "the day");
     const header = labelsOf(nodes, "Pressable").slice(0, 5);
-    assert.deepEqual(header, ["Back", "Reading settings", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    assert.deepEqual(header, ["Back", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses", "Reading settings"]);
     // The day is a page of the Bible: it follows the reader's settings (2026-12-28), from its header to its last link.
     const reader = w.use("@/store/readerStore").useReaderStore;
     const classOf = (all, line) => all.find((node) => node.type === "Text" && inside(all, node).some((inner) => inner.type === "text" && inner.text === line))?.props.className ?? "";

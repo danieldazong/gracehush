@@ -269,9 +269,9 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
           {title === null ? (
             // At the header's right end, whatever the place button's width.
             <View className="ml-auto flex-row items-center">
-              <ReaderSettingsButton translation={shownIn} />
               <TranslationChip shown={shownIn} chosen={chosen} onChosen={setChosen} />
               {actions}
+              <ReaderSettingsButton translation={shownIn} />
             </View>
           ) : null}
         </View>

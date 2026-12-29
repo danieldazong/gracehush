@@ -35,25 +35,29 @@ const MUSIC: readonly { sound: AmbientSound; icon: SymbolViewProps["name"] }[] =
   { sound: "off", icon: { android: "volume_off", ios: "speaker.slash" } },
 ];
 
-// The gear in the header of a chapter and of a reading plan's day (2026-12-28, the lead), before the translation's chip: it opens the
-// reader's settings. `translation` is the one the page is in, or null while none is known.
+// The gear in the header of a chapter and of a reading plan's day (2026-12-28, the lead): it opens the reader's settings. It is the
+// last control of the header since 2026-12-29 (the lead: the first from the right), after the translation's chip, the search and the
+// highlights, with its picture at the page's own edge. `translation` is the one the page is in, or null while none is known.
 export function ReaderSettingsButton({ translation }: { translation: BibleTranslation | null }) {
   const [open, setOpen] = useState(false);
   const look = useReaderLook();
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={words.title}
-        // 40 wide beside its neighbours, so a narrow header keeps room for its title; the touch area is 44.
-        hitSlop={{ left: 2, right: 2 }}
-        onPress={() => setOpen(true)}
-        style={({ pressed }) => pressed && styles.pressed}
-      >
-        <View className="h-11 w-10 items-center justify-center">
-          <Icon name={icons.gear} size={22} color={look.accent} />
-        </View>
-      </Pressable>
+      {/* Drawn 8 into the page's margin, so the gear itself stands at the edge the words below end at; the button keeps its size. */}
+      <View className="-mr-2">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={words.title}
+          // 40 wide beside its neighbours, so a narrow header keeps room for its title; the touch area is 44.
+          hitSlop={{ left: 2, right: 2 }}
+          onPress={() => setOpen(true)}
+          style={({ pressed }) => pressed && styles.pressed}
+        >
+          <View className="h-11 w-10 items-center justify-center">
+            <Icon name={icons.gear} size={22} color={look.accent} />
+          </View>
+        </Pressable>
+      </View>
       <ReaderSettingsSheet visible={open} translation={translation} onClose={() => setOpen(false)} />
     </>
   );

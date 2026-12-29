@@ -13,13 +13,14 @@ const icons = {
   marks: { android: "bookmark", ios: "bookmark" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 
-// The Bible's search and what the person highlighted or saved, at the right end of the Bible tab's header and, since 2026-12-28, of a
-// reading plan's day. They stand on the reader's page, so they take its theme's colour.
+// The Bible's search and what the person highlighted or saved, in the Bible tab's header and, since 2026-12-28, a reading plan's
+// day's, before the reader's gear, which ends the header since 2026-12-29. They stand on the reader's page, so they take its theme's
+// colour.
 export function BibleTools() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { accent } = useReaderLook();
   return (
-    <View className="-mr-2.5 flex-row">
+    <View className="flex-row">
       <Tool icon={icons.search} color={accent} label={copy.bible.search.title} onPress={() => navigation.navigate("BibleSearch")} />
       <Tool icon={icons.marks} color={accent} label={copy.bible.marks.title} onPress={() => navigation.navigate("BibleMarks")} />
     </View>

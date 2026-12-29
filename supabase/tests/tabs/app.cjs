@@ -241,7 +241,7 @@ async function bibleChecks() {
     bible(w).getState().setLast({ bookId: "1TH", chapter: 5 });
     const tab = openTab(w);
     let nodes = await tab.shown(reads("1TH 5"), "1 Thessalonians 5");
-    assert.deepEqual(labelsOf(nodes, "Pressable").slice(0, 5), [titled("1TH 5"), "Reading settings", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    assert.deepEqual(labelsOf(nodes, "Pressable").slice(0, 5), [titled("1TH 5"), "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses", "Reading settings"]);
     const [name, number] = inside(nodes, only(nodes, titled("1TH 5"))).filter((node) => node.type === "Text");
     assert.deepEqual([name.props.children, name.props.numberOfLines, /\bshrink\b/.test(name.props.className)], ["Book 1TH", 1, true]);
     assert.deepEqual([number.props.children, number.props.numberOfLines, /\bshrink\b/.test(number.props.className)], [5, undefined, false]);
@@ -1193,7 +1193,7 @@ async function readerChecks() {
     bible(w).getState().setLast({ bookId: "JHN", chapter: 3 });
     const tab = openTab(w);
     let nodes = await tab.shown(reads("JHN 3"), "John 3");
-    assert.deepEqual(labelsOf(nodes, "Pressable").slice(0, 5), [titled("JHN 3"), "Reading settings", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    assert.deepEqual(labelsOf(nodes, "Pressable").slice(0, 5), [titled("JHN 3"), "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses", "Reading settings"]);
     // As the page was before there were settings.
     assert.deepEqual([flat(wordsOfVerse(nodes, 1).props.style), barOf(nodes), clockOf(nodes)], [{ fontSize: 17, lineHeight: 26 }, "border-b border-petal bg-linen", []]);
     assert.equal(inside(nodes, only(nodes, "Next chapter, John 4")).find((node) => node.type === "View").props.className, "min-h-14 justify-center px-4 py-3 rounded-card border border-petal bg-card");

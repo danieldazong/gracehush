@@ -291,9 +291,9 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
             >
               {total === null ? "" : words.numbers.dayOf(day, total)}
             </Text>
-            <ReaderSettingsButton translation={view?.translation ?? null} />
             {view !== null ? <TranslationChip shown={view.translation} chosen={chosen} onChosen={setChosen} /> : null}
             <BibleTools />
+            <ReaderSettingsButton translation={view?.translation ?? null} />
           </View>
           {view !== null && readLine !== null ? <ProgressBar percent={view.percent} label={readLine} tone={look.dark ? "dark" : "light"} /> : null}
         </View>
