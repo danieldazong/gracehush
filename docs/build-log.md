@@ -5190,3 +5190,9 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
   - Looked at: the sample's heading drawn at three pixels to a point from the app's own font and picture, beside the old one. Read: Apple's pages on app names (2 to 30 characters, changed only with a new version) and guideline 2.3.8.
 - Not verified: the label on a phone (it is native, so it needs a build), and that the store's name is free, which App Store Connect says when it is entered.
 - Phone walk-through: with a build that carries this, B1 of the icon's entry above also reads the label (Bible), and Settings lists the app as Bible.
+
+**The line under the store's name (2026-12-30).**
+
+- What happened: the lead sent a table of the brand (the product name "Bible by GraceHush", "Bible" on the phone, the tagline "Read. Understand. Grow.", "Bible Scholar" as the flagship feature). The owner asked which of it goes under the name in the App Store, saw that the agent's "Bible Study & Prayer Journal" was not in the table, and then chose it: "go ahead with Bible Study & Prayer Journal".
+- What decided it: that line of the store's first 14 results for "Bible", read on their public pages the same day (one showed none). None is a slogan; YouVersion's reads "Daily Study, Audio & Prayer", and none of the 14 says "journal". Apple's search reads the line, so it holds words people type. Scholar is part of Pro, so it is not the first promise; it gets a picture and a part of the text.
+- For the 1.6.0 store page, drafted outside the repo and entered by the owner on the day: the name, this line, the keywords, and a promotional text that opens with the lead's tagline. The category stays Reference, then Lifestyle: the table's category is not one of Apple's. No app code changed.
