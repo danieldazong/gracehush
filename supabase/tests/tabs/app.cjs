@@ -802,7 +802,7 @@ async function readerChecks() {
     for (const line of ["Reading settings", "Light", "Dark", "Compact", "Normal", "Relaxed", "Jesus’ words in red"]) assert.ok(textOf(sheet()).includes(line), line);
     // Two pages to choose between, and three spacings: each one choice among its own.
     const groups = () => sheet().filter((node) => node.props?.accessibilityRole === "radiogroup").map((group) => [group.props.accessibilityLabel, inside(tab.draw(), group).filter((node) => node.props?.accessibilityRole === "radio").map((node) => `${node.props.accessibilityLabel}${node.props.accessibilityState.checked ? " ✓" : ""}`)]);
-    assert.deepEqual(groups(), [["Theme", ["Light ✓", "Dark"]], ["Line spacing", ["Compact", "Normal ✓", "Relaxed"]]]);
+    assert.deepEqual(groups(), [["Theme", ["Light ✓", "Dark"]], ["Line spacing", ["Compact", "Normal ✓", "Relaxed"]], ["Background music", ["Background music, Gentle Piano ✓", "Background music, Soft Rain", "Background music, Morning Birds", "Background music, Off"]]]);
     const size = () => [only(tab.draw(), "Smaller text"), only(tab.draw(), "Larger text")].map((node) => node.props.accessibilityValue.text);
     assert.deepEqual(size(), ["17 pt", "17 pt"]);
     // The steps of the size, drawn: seven, the third reached.
@@ -861,6 +861,35 @@ async function readerChecks() {
     nodes = await over.still();
     assert.deepEqual([barOf(nodes), clockOf(nodes), flat(wordsOfVerse(nodes, 1).props.style)], ["border-b border-white/15 bg-night", ["light"], { fontSize: 13, lineHeight: 18 }]);
     over.close();
+  });
+
+  // 2026-12-29, the lead: the reflection's music under the Bible read aloud, chosen from the gear.
+
+  await test("the reader's settings choose the music under the voice: Gentle Piano, Soft Rain, Morning Birds or none, each a picture with one word and its whole name for a screen reader, Gentle Piano until a person chooses; a choice is kept at once and handed to the player to be heard, and closing the settings ends what was heard", async (w) => {
+    bible(w).getState().setLast({ bookId: "JHN", chapter: 3 });
+    const tab = openTab(w);
+    await tab.shown(reads("JHN 3"), "John 3");
+    await tab.press("Reading settings");
+    const sheet = () => inside(tab.draw(), tab.draw().find((node) => node.type === "BottomSheet"));
+    const choices = () => inside(tab.draw(), sheet().find((node) => node.props?.accessibilityRole === "radiogroup" && node.props.accessibilityLabel === "Background music")).filter((node) => node.props?.accessibilityRole === "radio");
+    const said = () => choices().map((node) => `${node.props.accessibilityLabel}${node.props.accessibilityState.checked ? " ✓" : ""}`);
+    assert.deepEqual(said(), ["Background music, Gentle Piano ✓", "Background music, Soft Rain", "Background music, Morning Birds", "Background music, Off"]);
+    // What is drawn: a picture and one word each, the chosen one plum.
+    const drawn = () => choices().map((choice) => { const mine = inside(tab.draw(), choice); const picture = mine.find((node) => node.type === "Icon"); return [picture.props.name.ios, picture.props.color, textOf(mine).join("")]; });
+    assert.deepEqual(drawn(), [["pianokeys", "#5B3A5E", "Piano"], ["cloud.rain", "#6E636D", "Rain"], ["bird", "#6E636D", "Birds"], ["speaker.slash", "#6E636D", "Off"]]);
+    for (const line of ["Background music", "Plays softly under the voice."]) assert.ok(textOf(sheet()).includes(line), line);
+    assert.equal(reader(w).getState().music, "gentle-piano");
+    const asked = () => w.readingAudio.pressed.splice(0);
+    asked();
+    await tab.press("Background music, Soft Rain");
+    assert.deepEqual([reader(w).getState().music, asked(), said()[1]], ["soft-rain", [["previewReadingMusic", "soft-rain"]], "Background music, Soft Rain ✓"]);
+    assert.equal(drawn()[1][1], "#5B3A5E");
+    await tab.press("Background music, Off");
+    assert.deepEqual([reader(w).getState().music, asked(), said()[3]], ["off", [["previewReadingMusic", "off"]], "Background music, Off ✓"]);
+    tab.draw().find((node) => node.type === "BottomSheet").props.onClose();
+    await tab.still();
+    assert.deepEqual(asked(), [["stopReadingMusicPreview"]], "closing ends a preview");
+    tab.close();
   });
 
   // 2026-12-28, the owner: what floats on the black page is of it. A white capsule there was a lamp in a dark room.
@@ -932,14 +961,16 @@ async function readerChecks() {
   await test("the reader's settings on the phone: what is kept is read back, and a damaged save changes nothing it cannot read", async (w) => {
     const store = reader(w);
     const { READER_TEXT_SIZES } = w.use("@/constants/app");
-    assert.deepEqual([store.getState().theme, store.getState().textSize, store.getState().spacing, store.getState().wordsOfJesus], ["light", 17, "normal", false]);
+    assert.deepEqual([store.getState().theme, store.getState().textSize, store.getState().spacing, store.getState().wordsOfJesus, store.getState().music], ["light", 17, "normal", false, "gentle-piano"]);
     assert.ok(READER_TEXT_SIZES.includes(17) && [...READER_TEXT_SIZES].every((size, at, all) => at === 0 || size > all[at - 1]));
     const { merge } = store.persist.getOptions();
-    const kept = (saved) => { const { theme, textSize, spacing, wordsOfJesus } = merge(saved, store.getState()); return [theme, textSize, spacing, wordsOfJesus]; };
-    assert.deepEqual(kept({ theme: "dark", textSize: 21, spacing: "relaxed", wordsOfJesus: true }), ["dark", 21, "relaxed", true]);
-    assert.deepEqual(kept({ theme: "sepia", textSize: 18, spacing: "wide", wordsOfJesus: "yes" }), ["light", 17, "normal", false]);
-    assert.deepEqual(kept(null), ["light", 17, "normal", false]);
-    assert.deepEqual(Object.keys(store.persist.getOptions().partialize(store.getState())).sort(), ["spacing", "textSize", "theme", "wordsOfJesus"]);
+    const kept = (saved) => { const { theme, textSize, spacing, wordsOfJesus, music } = merge(saved, store.getState()); return [theme, textSize, spacing, wordsOfJesus, music]; };
+    assert.deepEqual(kept({ theme: "dark", textSize: 21, spacing: "relaxed", wordsOfJesus: true, music: "off" }), ["dark", 21, "relaxed", true, "off"]);
+    assert.deepEqual(kept({ theme: "sepia", textSize: 18, spacing: "wide", wordsOfJesus: "yes", music: "jazz" }), ["light", 17, "normal", false, "gentle-piano"]);
+    assert.deepEqual(kept(null), ["light", 17, "normal", false, "gentle-piano"]);
+    // A save from before there was music keeps its page, and has the music every reader starts with.
+    assert.deepEqual(kept({ theme: "dark", textSize: 21, spacing: "relaxed", wordsOfJesus: true }), ["dark", 21, "relaxed", true, "gentle-piano"]);
+    assert.deepEqual(Object.keys(store.persist.getOptions().partialize(store.getState())).sort(), ["music", "spacing", "textSize", "theme", "wordsOfJesus"]);
     // It is how a phone shows a page, nothing of a person: a sign-out leaves it.
     assert.ok(!fs.readFileSync(path.join(REPO, "src", "services", "account.ts"), "utf8").includes("readerStore"));
   });

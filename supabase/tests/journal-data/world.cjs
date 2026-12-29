@@ -1910,7 +1910,7 @@ function makeLiveWorld({
       stopReadings: () => void (readingAudio.stops += 1),
       // The controls a drawn player presses, by name.
       ...Object.fromEntries(
-        ["toggleReadings", "retryReadings", "nextReading", "previousReading", "seekReadingTo", "setReadingRate"].map((name) => [
+        ["toggleReadings", "retryReadings", "nextReading", "previousReading", "seekReadingTo", "setReadingRate", "previewReadingMusic", "stopReadingMusicPreview"].map((name) => [
           name,
           (...args) => void readingAudio.pressed.push([name, ...args]),
         ]),

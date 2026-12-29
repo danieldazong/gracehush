@@ -269,6 +269,10 @@ export const READING_START_DAYS_AHEAD = 365;
 export const READER_TEXT_SIZES = [13, 15, 17, 19, 21, 24, 27] as const;
 export const READER_TEXT_SIZE_DEFAULT = 17;
 export const READER_LINE_SPACINGS = { compact: 1.35, normal: 1.53, relaxed: 1.8 } as const;
+// The music under the Bible read aloud until a person chooses another sound, or none (2026-12-29, the lead: "just like that one from
+// the reflection"): the sound a reflection made on this phone starts with (NEW_REFLECTION_AMBIENT in constants/audio.ts; a check holds
+// the two equal).
+export const READER_MUSIC_DEFAULT: AmbientSound = "gentle-piano";
 // Whether the short plans (prompt 54) are offered. The lead, 2026-12-28: this version has the plans through the whole Bible alone, and
 // the rest waits for a later one. While it is false no short plan can be found (Find plans, the Bible's search); one an account
 // already follows goes on under My plans.

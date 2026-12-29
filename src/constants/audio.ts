@@ -94,6 +94,9 @@ export const NEW_REFLECTION_AMBIENT = {
   ambientVolume: 1,
 } as const satisfies AmbientDefault;
 
+// How loud the music is under the Bible read aloud (2026-12-29, the lead: "the same volume level" as a reflection's): a new reflection's.
+export const READING_MUSIC_VOLUME = NEW_REFLECTION_AMBIENT.ambientVolume;
+
 // How long Profile's preview plays, its fade in included, before it fades out by itself.
 export const AMBIENT_PREVIEW_MS = 8_000;
 

@@ -9,14 +9,16 @@ import { copy } from "@/constants/copy";
 import { colors, shadows } from "@/constants/theme";
 import { useReaderLook } from "@/hooks/useReaderLook";
 import { haptics } from "@/services/haptics";
+import { previewReadingMusic, stopReadingMusicPreview } from "@/services/readingPlayer";
 import { type ReaderSpacing, type ReaderTheme, useReaderStore } from "@/store/readerStore";
-import type { BibleTranslation } from "@/types";
+import type { AmbientSound, BibleTranslation } from "@/types";
 import { marksWordsOfJesus } from "@/utils/wordsOfJesus";
 
 const words = copy.bible.settings;
 const icons = {
   gear: { android: "settings", ios: "gearshape" },
   check: { android: "check", ios: "checkmark" },
+  music: { android: "music_note", ios: "music.note" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 const THEMES: readonly ReaderTheme[] = ["light", "dark"];
 // Each spacing with the room its picture leaves between three lines.
@@ -24,6 +26,13 @@ const SPACINGS: readonly { value: ReaderSpacing; gap: number }[] = [
   { value: "compact", gap: 2 },
   { value: "normal", gap: 4 },
   { value: "relaxed", gap: 6 },
+];
+// The music under the voice, as it is offered: the one every reader starts with, the other two sounds, then none. Each with its picture.
+const MUSIC: readonly { sound: AmbientSound; icon: SymbolViewProps["name"] }[] = [
+  { sound: "gentle-piano", icon: { android: "piano", ios: "pianokeys" } },
+  { sound: "soft-rain", icon: { android: "rainy", ios: "cloud.rain" } },
+  { sound: "morning-birds", icon: { android: "raven", ios: "bird" } },
+  { sound: "off", icon: { android: "volume_off", ios: "speaker.slash" } },
 ];
 
 // The gear in the header of a chapter and of a reading plan's day (2026-12-28, the lead), before the translation's chip: it opens the
@@ -53,18 +62,30 @@ export function ReaderSettingsButton({ translation }: { translation: BibleTransl
 type ReaderSettingsSheetProps = { visible: boolean; translation: BibleTranslation | null; onClose: () => void };
 
 // The reader's settings (redrawn 2026-12-28, the owner: the first sheet was a form). The page stays in view behind the sheet
-// with no veil over it, and follows each choice at once, so the page itself is the preview. Three groups, each a thing to look at
+// with no veil over it, and follows each choice at once, so the page itself is the preview. Four groups, each a thing to look at
 // more than to read: the theme as two small pages to choose between; the text in one card, its size as two letters with the
-// steps between them and its spacing as three pictures of lines; and Jesus' words as a switch beside red letters. Each choice is
-// kept on the phone the moment it is made (store/readerStore.ts). Where the page's translation marks no words of Jesus (the ASV),
-// a line under the switch says so; the switch stays, because it is for the other translations too.
+// steps between them and its spacing as three pictures of lines; Jesus' words as a switch beside red letters; and, since
+// 2026-12-29 (the lead), the music under the voice when the Bible is read aloud, as four pictures: a reflection's three sounds, or
+// none. Each choice is kept on the phone the moment it is made (store/readerStore.ts). Where the page's translation marks no words
+// of Jesus (the ASV), a line under the switch says so; the switch stays, because it is for the other translations too.
 function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSheetProps) {
-  const { theme, textSize, spacing, wordsOfJesus, setTheme, stepTextSize, setSpacing, setWordsOfJesus } = useReaderStore();
+  const { theme, textSize, spacing, wordsOfJesus, music, setTheme, stepTextSize, setSpacing, setWordsOfJesus, setMusic } = useReaderStore();
   const sizeAt = READER_TEXT_SIZES.findIndex((size) => size === textSize);
   const unmarked = translation !== null && !marksWordsOfJesus(translation);
+  // A sound is kept the moment it is chosen and handed to the player: under the voice it changes at once, and while nothing is read
+  // aloud it is heard for a few seconds, so nobody chooses among sounds they cannot hear. Closing the settings ends that.
+  const chooseMusic = (sound: AmbientSound) => {
+    if (sound !== music) haptics.selection();
+    setMusic(sound);
+    previewReadingMusic(sound);
+  };
+  const close = () => {
+    stopReadingMusicPreview();
+    onClose();
+  };
 
   return (
-    <BottomSheet visible={visible} scrim={false} onClose={onClose}>
+    <BottomSheet visible={visible} scrim={false} onClose={close}>
       <Text accessibilityRole="header" className="text-headline text-ink">
         {words.title}
       </Text>
@@ -136,6 +157,24 @@ function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSh
       {unmarked ? (
         <Text className="mt-2 px-1 text-body-sm text-mauve">{words.noMarks(copy.bible.translations.names[translation])}</Text>
       ) : null}
+
+      <View className="mt-3 rounded-card border border-petal bg-card" style={shadows.card}>
+        <View className="min-h-16 flex-row items-center gap-3 px-3 py-2">
+          <View className="size-10 items-center justify-center rounded-input bg-blush">
+            <Icon name={icons.music} size={20} color={colors.plum} />
+          </View>
+          <View className="flex-1">
+            <Text className="text-label-lg text-ink">{words.music}</Text>
+            <Text className="text-body-sm text-mauve">{words.musicNote}</Text>
+          </View>
+        </View>
+        <View className="mx-4 h-px bg-petal" />
+        <View accessibilityRole="radiogroup" accessibilityLabel={words.music} className="flex-row gap-1 p-1.5">
+          {MUSIC.map(({ sound, icon }) => (
+            <MusicChoice key={sound} sound={sound} icon={icon} chosen={music === sound} onPress={() => chooseMusic(sound)} />
+          ))}
+        </View>
+      </View>
     </BottomSheet>
   );
 }
@@ -223,6 +262,26 @@ function SpacingChoice({ spacing, gap, chosen, onPress }: SpacingChoiceProps) {
           <View className={bar} />
         </View>
         <Text className={`text-center text-label-md ${chosen ? "text-plum" : "text-mauve"}`}>{words.spacings[spacing]}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+type MusicChoiceProps = { sound: AmbientSound; icon: SymbolViewProps["name"]; chosen: boolean; onPress: () => void };
+
+// A sound as its picture over one word; the one chosen stands on blush, in plum. A screen reader hears the sound's whole name.
+function MusicChoice({ sound, icon, chosen, onPress }: MusicChoiceProps) {
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: chosen }}
+      accessibilityLabel={words.musicChoice(copy.ambient.labels[sound])}
+      onPress={onPress}
+      style={({ pressed }) => [styles.grow, pressed && styles.pressed]}
+    >
+      <View className={`min-h-14 items-center justify-center gap-1.5 rounded-input px-1 py-2 ${chosen ? "bg-blush" : ""}`}>
+        <Icon name={icon} size={20} color={chosen ? colors.plum : colors.mauve} />
+        <Text className={`text-center text-label-md ${chosen ? "text-plum" : "text-mauve"}`}>{words.sounds[sound]}</Text>
       </View>
     </Pressable>
   );

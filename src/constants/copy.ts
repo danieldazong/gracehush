@@ -1225,6 +1225,12 @@ export const copy = {
       wordsOfJesus: "Jesus’ words in red",
       // Under the switch while the page is in a translation whose publisher marks none.
       noMarks: (translation: string) => `The ${translation} doesn’t mark Jesus’ words.`,
+      // The music under the voice while the Bible is read aloud (2026-12-29, the lead): a reflection's three sounds, or none. Under
+      // each sound's picture stands one word; a screen reader hears the group's name and the sound's whole one (copy.ambient.labels).
+      music: "Background music",
+      musicNote: "Plays softly under the voice.",
+      sounds: { "gentle-piano": "Piano", "soft-rain": "Rain", "morning-birds": "Birds", off: "Off" } satisfies Record<AmbientSound, string>,
+      musicChoice: (name: string) => `Background music, ${name}`,
     },
     // The translations (prompt 43b): each one's name (the reader's eyebrow, the reading day's, a verse's spoken label, a row of
     // the sheet the chapter screen's chip opens, beside its code), the sheet's words, and the chip's own. The chip and the sheet's

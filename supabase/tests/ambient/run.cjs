@@ -717,7 +717,8 @@ const view = (store) => {
       assert.equal(w.live().calls.play, 0);
     });
 
-    // ============================================================ F2. its two owners, the devotional and the guided prayer
+    // ============================================================ F2. its two owners, the devotional and the reading player (a guided prayer, and
+    // since 2026-12-29 the Bible read aloud)
     await test(`${tag}: a prayer's player keeps the audio session while the prayer is paused and is let go of with it; the devotional's never keeps it, and neither plays in the other's`, async () => {
       const w = rig({ platform });
       const store = await loaded(w);
@@ -727,20 +728,20 @@ const view = (store) => {
       const devotionals = w.ambient();
       assert.equal(devotionals.options.keepAudioSessionActive, false);
       const service = w.ambientService();
-      service.setAmbientBed("prayer", PRAYER_BED);
+      service.setAmbientBed("reading", PRAYER_BED);
       await W.advance(1500);
       const prayers = w.ambient();
       assert.equal(devotionals.released, true);
       assert.equal(prayers.options.keepAudioSessionActive, true);
       assert.deepEqual([prayers.source, prayers.sound], [W.SOUNDS["gentle-piano"], true]);
       assert.ok(near(prayers.volume, gainOf(w, 1)));
-      service.setAmbientBed("prayer", { ...PRAYER_BED, on: false });
+      service.setAmbientBed("reading", { ...PRAYER_BED, on: false });
       await W.advance(60_000);
       assert.deepEqual([prayers.sound, prayers.volume, prayers.released], [false, 0, false], "silent, and still there");
-      service.setAmbientBed("prayer", PRAYER_BED);
+      service.setAmbientBed("reading", PRAYER_BED);
       await W.advance(1500);
       assert.deepEqual([w.ambient() === prayers, prayers.sound], [true, true], "the same player goes on");
-      service.setAmbientBed("prayer", PRAYER_OVER);
+      service.setAmbientBed("reading", PRAYER_OVER);
       await W.advance(1500);
       assert.equal(prayers.released, true, "over: the session is handed back, though a devotional has a sound");
       await heard(w, store);
@@ -752,7 +753,7 @@ const view = (store) => {
       const w = rig({ platform });
       const store = await loaded(w);
       const service = w.ambientService();
-      service.setAmbientBed("prayer", PRAYER_BED);
+      service.setAmbientBed("reading", PRAYER_BED);
       await W.advance(1500);
       const player = w.ambient();
       store.getState().setRate(1.2);
@@ -774,11 +775,13 @@ const view = (store) => {
       await W.advance(1000);
       const service = w.ambientService();
       const asked = [];
-      service.setAmbientRemoteHandler("prayer", (command) => {
+      // As the reading player does: when its voice plays again it asks that what plays for anyone else stops, then turns its bed on.
+      service.setAmbientRemoteHandler("reading", (command) => {
         asked.push(command);
-        service.setAmbientBed("prayer", { ...PRAYER_BED, on: command === "play" });
+        if (command === "play") service.stopAmbientOfOthers("reading");
+        service.setAmbientBed("reading", { ...PRAYER_BED, on: command === "play" });
       });
-      service.setAmbientBed("prayer", PRAYER_BED);
+      service.setAmbientBed("reading", PRAYER_BED);
       await W.advance(3000);
       const plays = w.live().calls.play;
       const player = w.ambient();
@@ -797,10 +800,10 @@ const view = (store) => {
       const store = await loaded(w);
       const service = w.ambientService();
       const asked = [];
-      service.setAmbientRemoteHandler("prayer", (command) => void asked.push(command));
-      service.setAmbientBed("prayer", PRAYER_BED);
+      service.setAmbientRemoteHandler("reading", (command) => void asked.push(command));
+      service.setAmbientBed("reading", PRAYER_BED);
       await W.advance(3000);
-      service.setAmbientBed("prayer", PRAYER_OVER);
+      service.setAmbientBed("reading", PRAYER_OVER);
       await W.advance(1500);
       await heard(w, store);
       store.getState().pause();
@@ -816,13 +819,78 @@ const view = (store) => {
       const service = w.ambientService();
       service.previewAmbient("morning-birds", 1);
       await W.advance(1000);
-      service.setAmbientBed("prayer", PRAYER_BED);
+      service.setAmbientBed("reading", PRAYER_BED);
       assert.equal(service.isPreviewing(), false);
       await W.advance(2000);
       assert.deepEqual([w.ambient().source, w.ambient().options.keepAudioSessionActive], [W.SOUNDS["gentle-piano"], true]);
       service.previewAmbient("morning-birds", 1);
       assert.equal(service.isPreviewing(), false);
       assert.equal(w.ambient().source, W.SOUNDS["gentle-piano"]);
+    });
+
+    // 2026-12-29: the Bible read aloud has a bed, and Profile's preview must not become a button that does nothing while it reads.
+    await test(`${tag}: a preview asked for while the reading player's voice is heard has that voice give way first (it pauses), then plays in a player that does not keep the session; over a devotional it is still refused`, async () => {
+      const w = rig({ platform });
+      const store = await loaded(w);
+      const service = w.ambientService();
+      const asked = [];
+      service.setAmbientRemoteHandler("reading", (command) => {
+        asked.push(command);
+        service.setAmbientBed("reading", { ...PRAYER_BED, on: command === "play" });
+      });
+      service.setAmbientBed("reading", PRAYER_BED);
+      await W.advance(1500);
+      service.previewAmbient("morning-birds", 1);
+      assert.deepEqual(asked, ["pause"], "the voice is asked to pause, once");
+      assert.equal(service.isPreviewing(), true);
+      await W.advance(2000);
+      assert.deepEqual([w.ambient().source, w.ambient().options.keepAudioSessionActive, w.ambient().sound], [W.SOUNDS["morning-birds"], false, true]);
+      service.stopPreview();
+      await W.advance(2000);
+      assert.deepEqual(asked, ["pause"], "the preview's end starts nothing");
+      await heard(w, store);
+      service.previewAmbient("morning-birds", 1);
+      assert.equal(service.isPreviewing(), false, "never over a devotional");
+      assert.deepEqual(asked, ["pause"]);
+    });
+
+    // 2026-12-29, the owner's walk-through: after a pause the Bible's music began its loop again, where a reflection's goes on.
+    await test(`${tag}: before the reading player's voice is heard, what plays for anyone else stops at once and its own player stays, so after a pause its sound goes on from where it was; a devotional's bed and a preview are let go of`, async () => {
+      const w = rig({ platform });
+      const store = await loaded(w);
+      const service = w.ambientService();
+      service.setAmbientBed("reading", PRAYER_BED);
+      await W.advance(5000);
+      const own = w.ambient();
+      service.stopAmbientOfOthers("reading");
+      assert.deepEqual([own.released, own.sound], [false, true], "its own, playing");
+      service.setAmbientBed("reading", { ...PRAYER_BED, on: false });
+      await W.advance(3000);
+      const at = own.currentTime;
+      assert.ok(at > 3 && own.sound === false, `paused part-way: ${at}`);
+      service.stopAmbientOfOthers("reading");
+      assert.equal(own.released, false, "its own, paused");
+      service.setAmbientBed("reading", PRAYER_BED);
+      await W.advance(2000);
+      assert.deepEqual([w.ambient() === own, own.sound], [true, true], "the same player");
+      assert.ok(own.currentTime > at, "from where it was");
+      // A devotional's bed.
+      service.setAmbientBed("reading", PRAYER_OVER);
+      await W.advance(1500);
+      await heard(w, store);
+      const devotionals = w.ambient();
+      assert.notEqual(devotionals, own);
+      service.stopAmbientOfOthers("reading");
+      assert.equal(devotionals.released, true, "a devotional's bed stops at once");
+      // A preview.
+      store.getState().pause();
+      await W.advance(1500);
+      service.previewAmbient("morning-birds", 1);
+      await W.advance(1500);
+      const previews = w.ambient();
+      assert.equal(service.isPreviewing(), true);
+      service.stopAmbientOfOthers("reading");
+      assert.deepEqual([service.isPreviewing(), previews.released], [false, true], "and so does a preview");
     });
   }
 

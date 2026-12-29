@@ -288,7 +288,9 @@ function makeRig() {
   });
   const player = { pauses: 0, stops: 0, status: "paused", listeners: new Set() };
   // `calls` is what was asked of the sound under the voice, by its owner; `remote` what each owner does with a start or a stop from outside.
-  const bed = { calls: [], remote: {}, ambientStops: 0, previewStops: 0, previewing: false, listeners: new Set() };
+  // ambientStops: how often the reading player asked that what plays for anyone else stops (stoppedFor: for whom it kept the player);
+  // hardStops: how often it stopped the bed outright, which it never does.
+  const bed = { calls: [], previews: [], remote: {}, ambientStops: 0, stoppedFor: [], hardStops: 0, previewStops: 0, previewing: false, listeners: new Set() };
   const sample = { stops: 0, playing: false, listeners: new Set() };
   const subscribe = (set) => (fn) => {
     set.add(fn);
@@ -313,9 +315,14 @@ function makeRig() {
     },
     "@/services/ambientPlayer": {
       __esModule: true,
-      stopAmbient: () => void (bed.ambientStops += 1),
+      stopAmbient: () => void (bed.hardStops += 1),
+      stopAmbientOfOthers: (owner) => {
+        bed.ambientStops += 1;
+        bed.stoppedFor.push(owner);
+      },
       stopPreview: () => void (bed.previewStops += 1),
       isPreviewing: () => bed.previewing,
+      previewAmbient: (sound, volume) => void bed.previews.push({ sound, volume }),
       setAmbientBed: (owner, next) => void bed.calls.push({ owner, ...next }),
       setAmbientRemoteHandler: (owner, handler) => void (bed.remote[owner] = handler),
       subscribePreview: subscribe(bed.listeners),
@@ -463,6 +470,137 @@ async function started(w, extra = {}) {
   await playing(w);
   await until(() => live(w).sources.length === 2, "one part queued ahead");
   return { journey, day };
+}
+
+// ================================================================== the music under the voice (2026-12-29, the lead)
+// The reader's settings, the bed as the reading player last asked for it, and what it is when nothing is loaded.
+const reader = (w) => w.use("@/store/readerStore").useReaderStore;
+const bedNow = (w) => w.rig.bed.calls.at(-1);
+const under = (sound, on) => ({ owner: "reading", sound, volume: 1, on });
+const NO_BED = { owner: "reading", sound: "off", volume: 0, on: false };
+const john = (w, chapter) => w.use("@/utils/bibleListen").chapterListen({ bookId: "JHN", chapter }, (n) => `John ${n}`, "Berean Standard Bible");
+
+async function musicChecks() {
+  await test("music: a day's readings are heard with the reader's music under the voice, Gentle Piano at a new reflection's level until the person chooses: not before the first word, then through the wait for a late part and from one reading to the next; it goes while the voice is paused and stays its own, and is let go of at the day's end and when the listen is left", async (w) => {
+    const { NEW_REFLECTION_AMBIENT } = w.use("@/constants/audio");
+    assert.deepEqual([reader(w).getState().music, NEW_REFLECTION_AMBIENT.ambientSound, NEW_REFLECTION_AMBIENT.ambientVolume], ["gentle-piano", "gentle-piano", 1], "what a new reflection starts with");
+    const { data: journey } = await repo(w).startReadingJourney(PLAN, DAY(2026, 1, 1));
+    const seen = [];
+    store(w).subscribe(({ status }) => void (seen.at(-1) !== status && seen.push(status)));
+    // Part 2 is lost twice while part 1 plays, so the sound runs out at part 1's end and waits for it.
+    w.rig.fsScript.downloads.push({}, { error: "lost" }, { error: "lost" });
+    await svc(w).startReadings(dayOf(journey.id));
+    assert.deepEqual(bedTurns(w), [false], "not before the voice");
+    await playing(w);
+    assert.deepEqual(bedNow(w), under("gentle-piano", true));
+    await W.advance(1_500);
+    await W.settle(10);
+    await W.advance(30_000);
+    await until(() => state(w).part === 2 && state(w).status === "playing", "part 2, after the wait");
+    assert.deepEqual(seen.slice(0, 4), ["loading", "playing", "loading", "playing"], "the sound ran out and came back");
+    assert.deepEqual(bedTurns(w), [false, true], "through the wait for a late part");
+    await W.advance(31_000);
+    await until(() => state(w).position === 1 && state(w).status === "playing", "the next reading");
+    assert.deepEqual(bedTurns(w), [false, true], "and from one reading to the next");
+    svc(w).pauseReadings();
+    assert.deepEqual(bedNow(w), under("gentle-piano", false), "silent, and still its own");
+    svc(w).playReadings();
+    await playing(w);
+    assert.deepEqual(bedTurns(w), [false, true, false, true]);
+    await W.advance(61_000);
+    await until(() => state(w).status === "done", "the day's end");
+    assert.deepEqual(bedNow(w), NO_BED, "let go of at the end");
+    await svc(w).startReadings(dayOf(journey.id));
+    await playing(w);
+    assert.deepEqual(bedNow(w), under("gentle-piano", true));
+    svc(w).stopReadings();
+    assert.deepEqual(bedNow(w), NO_BED, "and when the listen is left");
+  });
+
+  await test("music: another sound chosen in the reader's settings is heard at once and Off is none; chosen while the voice is silent, another sound is the bed's at once and Off waits for the voice, so the bed that keeps the phone's sound while a listen is paused is not let go of; a voice that cannot be had has no music", async (w) => {
+    const { journey } = await started(w);
+    reader(w).getState().setMusic("soft-rain");
+    assert.deepEqual(bedNow(w), under("soft-rain", true), "at once, under the voice");
+    reader(w).getState().setMusic("off");
+    assert.deepEqual(bedNow(w), under("off", true), "none");
+    reader(w).getState().setMusic("morning-birds");
+    assert.deepEqual(bedNow(w), under("morning-birds", true));
+    svc(w).pauseReadings();
+    reader(w).getState().setMusic("gentle-piano");
+    assert.deepEqual(bedNow(w), under("gentle-piano", false), "another sound while paused");
+    reader(w).getState().setMusic("off");
+    assert.deepEqual(bedNow(w), under("gentle-piano", false), "Off while paused: as it was");
+    svc(w).playReadings();
+    await playing(w);
+    assert.deepEqual(bedNow(w), under("off", true), "none, once the voice is heard");
+    // The reader's other settings are not the bed's business.
+    const calls = w.rig.bed.calls.length;
+    reader(w).getState().setTheme("dark");
+    reader(w).getState().stepTextSize(1);
+    assert.equal(w.rig.bed.calls.filter((call, at) => at >= calls && JSON.stringify(call) !== JSON.stringify(under("off", true))).length, 0);
+    // No connection at the next part: the voice stops, and the music with it.
+    reader(w).getState().setMusic("gentle-piano");
+    svc(w).stopReadings();
+    setOnline(w, false);
+    await svc(w).startReadings(dayOf(journey.id, { day: 299 }));
+    await until(() => state(w).status === "offline", "offline");
+    assert.deepEqual(bedNow(w), under("gentle-piano", false));
+  });
+
+  await test("music: when one reading takes over from another that is being heard (a page turned in the Bible) the music is never asked off and plays on through the wait; a listen that begins any other way begins in silence; the reading player only ever asks that what plays for anyone else stops, never that its own bed does", async (w) => {
+    await svc(w).startReadings(john(w, 3));
+    await playing(w);
+    assert.deepEqual(bedNow(w), under("gentle-piano", true), "a chapter of the Bible has it too");
+    let release;
+    w.server.state.gate = new Promise((resolve) => (release = resolve));
+    await svc(w).startReadings(john(w, 4));
+    await W.settle(5);
+    assert.equal(state(w).status, "loading", "the next chapter is on its way");
+    assert.deepEqual(bedNow(w), under("gentle-piano", true), "the music plays on");
+    release();
+    w.server.state.gate = null;
+    await playing(w);
+    assert.deepEqual([state(w).position, bedTurns(w)], [4, [false, true]], "and never went off");
+    // Paused, then another chapter: a new listen, from silence.
+    svc(w).pauseReadings();
+    await svc(w).startReadings(john(w, 5));
+    assert.equal(bedNow(w).on, false);
+    await playing(w);
+    assert.deepEqual(bedTurns(w), [false, true, false, true]);
+    // A prayer that takes over from a reading being heard begins in silence too: its sound is not the reader's.
+    w.server.state.guidedPrayers = { [KEY]: { version: OLD, moments: MOMENTS } };
+    await svc(w).startPrayer(prayerOf());
+    assert.equal(bedNow(w).on, false, "not before its first word");
+    // Every start asked the bed's player the same thing: stop what plays for others, keep this player's own. So a bed that is paused goes
+    // on from where it was (the owner's walk-through, 2026-12-29: after a pause the music began its loop again).
+    assert.deepEqual([w.rig.bed.hardStops, [...new Set(w.rig.bed.stoppedFor)], w.rig.bed.ambientStops], [0, ["reading"], 4]);
+  });
+
+  await test("music: a sound chosen in the reader's settings while nothing is read aloud is heard for a few seconds at the music's own level, the playback mode first; Off ends it, and so does closing the settings, also before it began; while a listen is loaded nothing is previewed, because the bed itself follows the choice", async (w) => {
+    svc(w).previewReadingMusic("soft-rain");
+    assert.deepEqual(w.rig.bed.previews, [], "the mode first");
+    await W.settle(4);
+    assert.deepEqual(w.rig.bed.previews, [{ sound: "soft-rain", volume: 1 }]);
+    assert.deepEqual(w.rig.audio.modes.map((mode) => [mode.playsInSilentMode, mode.allowsRecording]), [[true, false]]);
+    svc(w).previewReadingMusic("off");
+    assert.equal(w.rig.bed.previewStops, 1, "Off ends it");
+    svc(w).stopReadingMusicPreview();
+    assert.equal(w.rig.bed.previewStops, 2, "so do the settings closing");
+    svc(w).previewReadingMusic("morning-birds");
+    svc(w).stopReadingMusicPreview();
+    await W.settle(4);
+    assert.equal(w.rig.bed.previews.length, 1, "closed before it began: nothing is heard");
+    await started(w);
+    svc(w).previewReadingMusic("gentle-piano");
+    svc(w).pauseReadings();
+    svc(w).previewReadingMusic("soft-rain");
+    await W.settle(4);
+    assert.equal(w.rig.bed.previews.length, 1, "never while a listen is loaded");
+    svc(w).stopReadings();
+    svc(w).previewReadingMusic("gentle-piano");
+    await W.settle(4);
+    assert.deepEqual(w.rig.bed.previews.at(-1), { sound: "gentle-piano", volume: 1 }, "again once the listen is left");
+  });
 }
 
 // ================================================================== the pure rules
@@ -1175,8 +1313,8 @@ const chooseSound = (w, ambientSound, ambientVolume) => {
   const prefs = w.use("@/store/profilePrefsStore").useProfilePrefsStore;
   prefs.getState().saveSnapshot("user_a", { ...prefs.getState().byUser.user_a.server, ambientSound, ambientVolume });
 };
-// Whether the sound was asked for under the prayer, each change once.
-const bedTurns = (w) => w.rig.bed.calls.filter((call) => call.owner === "prayer").map((call) => call.on).filter((on, index, all) => on !== all[index - 1]);
+// Whether the sound was asked for under the voice, each change once.
+const bedTurns = (w) => w.rig.bed.calls.filter((call) => call.owner === "reading").map((call) => call.on).filter((on, index, all) => on !== all[index - 1]);
 
 // The prayer started, its opening playing and the whole of it queued.
 async function prayed(w, version = OLD) {
@@ -1428,33 +1566,32 @@ async function prayerChecks() {
     await heardAt(w, 6, "asked for again");
   });
 
-  await test("prayer: the sound under it is the person's own, from the first word heard through every silence and the verse; it goes while paused, at the end and when the prayer is left; none under a day's readings", async (w) => {
+  await test("prayer: the sound under it is the person's own, from the first word heard through every silence and the verse; it goes while paused, at the end and when the prayer is left; a day's readings after it have the reader's music, never the prayer's", async (w) => {
     putPrayer(w);
     chooseSound(w, "gentle-piano", 0.7);
     await svc(w).startPrayer(prayerOf());
     assert.deepEqual(bedTurns(w), [false], "not before the voice");
     await playing(w);
     await until(() => live(w).sources.length === MOMENTS.length, "queued");
-    assert.deepEqual(w.rig.bed.calls.at(-1), { owner: "prayer", sound: "gentle-piano", volume: 0.7, on: true });
+    assert.deepEqual(w.rig.bed.calls.at(-1), { owner: "reading", sound: "gentle-piano", volume: 0.7, on: true });
     await W.advance(80_000);
     assert.deepEqual(bedTurns(w), [false, true], "through the verse and the silences");
-    w.rig.bed.remote.prayer("pause");
+    w.rig.bed.remote.reading("pause");
     assert.equal(state(w).status, "paused", "a stop that reached the sound is the prayer's");
-    assert.deepEqual(w.rig.bed.calls.at(-1), { owner: "prayer", sound: "gentle-piano", volume: 0.7, on: false }, "off, and still its own");
-    w.rig.bed.remote.prayer("play");
+    assert.deepEqual(w.rig.bed.calls.at(-1), { owner: "reading", sound: "gentle-piano", volume: 0.7, on: false }, "off, and still its own");
+    w.rig.bed.remote.reading("play");
     await playing(w);
     assert.deepEqual(bedTurns(w), [false, true, false, true], "and so is a start");
     await W.advance(80_000);
     assert.equal(state(w).status, "done");
-    const gone = { owner: "prayer", sound: "off", volume: 0, on: false };
+    const gone = { owner: "reading", sound: "off", volume: 0, on: false };
     assert.deepEqual(w.rig.bed.calls.at(-1), gone, "let go of at the end");
     await prayed(w);
     svc(w).stopReadings();
     assert.deepEqual(w.rig.bed.calls.at(-1), gone, "and when the prayer is left");
-    const before = w.rig.bed.calls.length;
+    reader(w).getState().setMusic("morning-birds");
     await started(w);
-    await W.advance(20_000);
-    assert.ok(w.rig.bed.calls.slice(before).every((call) => !call.on && call.sound === "off"), "nothing plays under Scripture");
+    assert.deepEqual(w.rig.bed.calls.at(-1), { owner: "reading", sound: "morning-birds", volume: 1, on: true }, "the reader's own sound at its own level");
   });
 
   const pictures = [];
@@ -1589,6 +1726,7 @@ async function sourceChecks() {
 (async () => {
   await pureChecks();
   await playerChecks();
+  await musicChecks();
   await prayerChecks();
   await sourceChecks();
   finished = true;

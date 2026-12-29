@@ -3,7 +3,13 @@ import { Directory, File, Paths } from "expo-file-system";
 import { AppState } from "react-native";
 
 import { readBibleAudio } from "@/api/journalApi";
-import { MIN_READING_PART_BYTES, PLAYER_UPDATE_MS, READING_AUDIO_FOLDER, READING_DOWNLOAD_RETRY_MS } from "@/constants/audio";
+import {
+  MIN_READING_PART_BYTES,
+  PLAYER_UPDATE_MS,
+  READING_AUDIO_FOLDER,
+  READING_DOWNLOAD_RETRY_MS,
+  READING_MUSIC_VOLUME,
+} from "@/constants/audio";
 import { BIBLE_TRANSLATIONS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { playerSceneSquares } from "@/constants/images";
@@ -14,9 +20,10 @@ import { getKnownAmbient, getKnownBibleTranslation } from "@/data/journalReposit
 import { readTicks, setReadingRead } from "@/data/readingRepository";
 import {
   isPreviewing,
+  previewAmbient,
   setAmbientBed,
   setAmbientRemoteHandler,
-  stopAmbient,
+  stopAmbientOfOthers,
   stopPreview,
   subscribePreview,
 } from "@/services/ambientPlayer";
@@ -35,8 +42,9 @@ import { getScholarListenState, stopScholarAudio, subscribeScholarListen } from 
 import { isSamplePlaying, stopSample, subscribeSample } from "@/services/samplePlayer";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { useReaderStore } from "@/store/readerStore";
 import { READING_PLAYER_IDLE, type ReadingPlayerState, useReadingPlayerStore } from "@/store/readingPlayerStore";
-import type { BibleTranslation, PlaybackRate, ReadBibleAudioRequest } from "@/types";
+import type { AmbientSound, BibleTranslation, PlaybackRate, ReadBibleAudioRequest } from "@/types";
 import { closingMoment, nextMoment, prayerKey, type PrayerToPlay, previousMoment, quietWav } from "@/utils/guidedPrayer";
 import {
   type DayToPlay,
@@ -80,6 +88,10 @@ import { dayOfYear } from "@/utils/verseOfDay";
 // small: the whole prayer is queued as it arrives, it always plays at 1x (a faster one would shorten the silences), it ticks nothing, the
 // person's own ambient sound plays under it, and every listen online begins with the server's word on it, so a prayer that was corrected,
 // taken away or switched off is never played from the phone.
+//
+// Since 2026-12-29 (the lead) the Bible read aloud has music under the voice too, a day's readings and a chapter alike: the sound chosen
+// in the reader's settings, Gentle Piano until the person chooses another or none, at the level a new reflection has (the bed, at the
+// end of this file).
 
 // What the server said of a part, or what the phone knows of one it holds while offline (parts null: the count is unknown
 // until the server says).
@@ -135,6 +147,9 @@ let dry = false;
 let currentTrack = 0;
 // Bumped by every move to another reading: of two taps in a row, only the last one's part is added and moved to.
 let moveSeq = 0;
+// The bed under the voice is on (the end of this file), and the sound last asked for under this listen.
+let bedOn = false;
+let bedSound: AmbientSound = "off";
 // One filler at a time keeps one part ahead; an ask while it runs makes it look again when it is done.
 let filling = false;
 let fillAgain = false;
@@ -197,10 +212,11 @@ function release(): void {
   }
 }
 
-// What quietBeforeTalk quiets: two voices never speak at once, and no bed plays under Scripture.
+// What quietBeforeTalk quiets: two voices never speak at once. A bed that a devotional left, and a preview, stop at once; the bed this
+// player's own voice has is kept, so it plays on while another reading takes over (begin) and, after a pause, goes on from where it was.
 function quietOthers(): void {
   usePlayerStore.getState().pause();
-  stopAmbient();
+  stopAmbientOfOthers("reading");
   stopPreview();
   stopScholarAudio();
   stopSample();
@@ -755,6 +771,9 @@ async function begin(input: Listen, order: number[], labels: Map<number, string>
   generation += 1;
   const gen = generation;
   release();
+  // The music plays on only while one reading takes over from another that is being heard (a page turned in the Bible, another day):
+  // every other listen begins in silence, and a prayer's sound is never a reading's.
+  if (session === null || isPrayer(session.input) || isPrayer(input)) bedOn = false;
   if (isPrayer(input)) forgetPrayerAnswers();
   else keepOnlyDay(input);
   const asked = getKnownBibleTranslation();
@@ -1059,23 +1078,64 @@ AppState.addEventListener("change", (state) => {
   }
 });
 
-// ---- the bed under a guided prayer (prompt 58): the person's own ambient sound, from the first word heard until the prayer is paused, over
-// or left. It stays through the silences, the verse and the wait for a part that is late. A day's readings never have one.
+// ---- the bed under the voice: a sound mixed on the phone by services/ambientPlayer.ts, from the first word heard until the listen is
+// paused, over or left. It stays through a prayer's silences and its verse, the wait for a part that is late and the change from one
+// reading to the next. Under a guided prayer (prompt 58) it is the person's own ambient sound, Profile's. Under the Bible read aloud, a
+// day's readings and a chapter (2026-12-29, the lead), it is the reader's music (store/readerStore.ts), at the level a new reflection has.
 
-let prayerBedOn = false;
-useReadingPlayerStore.subscribe(({ prayer, status, isBuffering }) => {
-  if (prayer === null || status === "done") {
-    prayerBedOn = false;
-    setAmbientBed("prayer", { sound: "off", volume: 0, on: false });
+function tuneBed({ prayer, planId, status, isBuffering }: ReadingPlayerState): void {
+  if ((prayer === null && planId === null) || status === "idle" || status === "done") {
+    bedOn = false;
+    bedSound = "off";
+    setAmbientBed("reading", { sound: "off", volume: 0, on: false });
     return;
   }
-  if (status === "playing" && !isBuffering) prayerBedOn = true;
-  else if (status !== "playing" && status !== "loading") prayerBedOn = false;
+  if (status === "playing" && !isBuffering) bedOn = true;
+  else if (status !== "playing" && status !== "loading") bedOn = false;
   const { ambientSound, ambientVolume } = getKnownAmbient();
-  setAmbientBed("prayer", { sound: ambientSound, volume: ambientVolume, on: prayerBedOn });
+  const wanted = prayer !== null ? ambientSound : useReaderStore.getState().music;
+  // None, chosen while the voice is silent, waits for the voice: until then the bed's player stays as it is. It keeps the iPhone's audio
+  // session while a listen is paused: let go of then, the session would end, the lock screen's card would go and another app's sound
+  // could start. Under the voice the playlist holds the session, so there it goes at once.
+  bedSound = wanted === "off" && !bedOn ? bedSound : wanted;
+  setAmbientBed("reading", { sound: bedSound, volume: prayer !== null ? ambientVolume : READING_MUSIC_VOLUME, on: bedOn });
+}
+useReadingPlayerStore.subscribe(tuneBed);
+// A sound chosen in the reader's settings is the bed's at once.
+useReaderStore.subscribe((now, before) => {
+  if (now.music !== before.music) tuneBed(useReadingPlayerStore.getState());
 });
-// A stop or a start that reached the bed instead of the voice (a call, and its end) is the prayer's.
-setAmbientRemoteHandler("prayer", (command) => {
+// A stop or a start that reached the bed instead of the voice (a call, and its end) is the listen's, and so is a preview of a sound that
+// wants the bed's player while the voice is heard: the voice pauses for it.
+setAmbientRemoteHandler("reading", (command) => {
   if (command === "pause") pauseReadings();
   else playReadings();
 });
+
+// ---- the reader's settings (2026-12-29): a sound chosen there while nothing is read aloud is heard for a few seconds, as Profile's
+// preview is, so nobody chooses among sounds they cannot hear. While a listen is loaded there is none: the bed itself follows the choice,
+// under the voice at once, or when the voice is next heard.
+
+// Bumped by every ask and by the settings' closing: a preview whose turn came after a later one is dropped.
+let previewAsk = 0;
+
+export function previewReadingMusic(sound: AmbientSound): void {
+  previewAsk += 1;
+  const ask = previewAsk;
+  const { status } = useReadingPlayerStore.getState();
+  if (status !== "idle" && status !== "done") return;
+  if (sound === "off") {
+    stopPreview();
+    return;
+  }
+  // The playback mode first, as for every sound of the app's own, so the silent switch does not mute it.
+  void setSessionMode("playback").then(() => {
+    if (ask === previewAsk) previewAmbient(sound, READING_MUSIC_VOLUME);
+  });
+}
+
+// The settings closed: what was heard of a preview ends.
+export function stopReadingMusicPreview(): void {
+  previewAsk += 1;
+  stopPreview();
+}
