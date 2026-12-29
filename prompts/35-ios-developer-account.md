@@ -364,7 +364,7 @@ Then read `ios/Gracehush/Info.plist`, `ios/Gracehush/Gracehush.entitlements`, `i
 
 | Where | Key | Value |
 | --- | --- | --- |
-| Info.plist | `CFBundleDisplayName` | `Gracehush` |
+| Info.plist | `CFBundleDisplayName` | `Bible` since 2026-12-30 (`GraceHush` before) |
 | | `ITSAppUsesNonExemptEncryption` | `false` |
 | | `NSFaceIDUsageDescription` | absent |
 | | `NSLocalNetworkUsageDescription` | present |
@@ -514,7 +514,7 @@ Before B0:
 Number by number. A result only the eye or ear can judge asks for a screenshot or one word.
 
 - **B0, the first open.** Do: tap Gracehush, Allow Local Network, connect. Expect: the bundle loads and Welcome appears, in Fraunces and DM Sans. Read: the target's `appId` is `com.gracehush.app`; `Constants.executionEnvironment` is `bare`; `inExpoGo()` false; `ExpoFontLoader.getLoadedFonts()` holds the eight fonts (the SDK 58 regression; the `metro.config.js` bypass must survive the `expo-asset` bump); no `[fonts]` line in the console.
-- **B1, the name, the icon, the launch.** Do: a screenshot of the Home Screen, then force-quit and reopen. Expect: the label reads **Gracehush** with a capital; the icon is the lead's Bible on linen (`assets/expo.icon`; since 2026-12-29, the flame over open hands before), not blank; the launch screen is linen under a dark clock, with the Bible over "GraceHush" and "by" over the Nouvrix logo at its foot (`assets/images/splash-icon.png`; deep plum with the mark and "from" from 2026-11-03 to 2026-12-29; it needs a new build), and it fades into the first screen. Read: screenshot and one word. A blank icon takes section 7's fallback.
+- **B1, the name, the icon, the launch.** Do: a screenshot of the Home Screen, then force-quit and reopen. Expect: the label reads **Bible** (since 2026-12-30; **GraceHush** before); the icon is the lead's Bible on linen (`assets/expo.icon`; since 2026-12-29, the flame over open hands before), not blank; the launch screen is linen under a dark clock, with the Bible over "GraceHush" and "by" over the Nouvrix logo at its foot (`assets/images/splash-icon.png`; deep plum with the mark and "from" from 2026-11-03 to 2026-12-29; it needs a new build), and it fades into the first screen. Read: screenshot and one word. A blank icon takes section 7's fallback.
 - **B2, the OS prompts.** Do: go through Onboarding and press **Allow & Continue**, allowing both. Expect: iOS names **Gracehush**, and the microphone prompt shows the `app.json` text. Read: a screenshot; the recorder and notification statuses are `granted`. The cover's sample, the scenes and the pills are 34b's own checks, not this one's.
 - **B3, Apple, a new person.** Do: on the final Sign In tap **Continue with Apple** (the black button, first in the stack), choose **Hide My Email**, continue. Expect: Journal, with nothing in between. Read: signed in; `externalAccounts[0].provider` is `apple` (boolean only); the email is a relay address (boolean only); `selectProfileRow` finds the row; no Clerk error in the console. Keep the id hash for B4.
 - **B4, Apple, cancel and return.** Do: Profile, Sign Out. Tap Continue with Apple, press **Cancel**. Then tap it again and finish. Expect: the cancel shows nothing at all, and the second try lands on Journal with the same account. Read: no text under the buttons after the cancel; the same id hash; no second Clerk user.

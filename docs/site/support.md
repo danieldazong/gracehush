@@ -28,6 +28,6 @@ GraceHush is not a crisis service. If you are in danger, call 911. In the US, yo
 
 **How do I delete a conversation with Scholar?** Open the conversation, tap ⋯ at the top and choose Delete conversation. Deleting a reflection also deletes any conversation with Scholar about it.
 
-**How do I turn off reminders?** Open Profile and turn off Daily Affirmations, or change the notifications for GraceHush in your iPhone’s Settings.
+**How do I turn off reminders?** Open Profile and turn off Daily Affirmations, or open Notifications in your iPhone’s Settings and choose Bible, GraceHush’s name on your phone (GraceHush before version 1.6).
 
 **Who can see my prayers?** Your prayers are private to your account. Read how GraceHush handles your information in the [Privacy Policy](/privacy/).
