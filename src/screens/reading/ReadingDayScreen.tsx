@@ -1,10 +1,13 @@
+import { useIsFocused } from "@react-navigation/native";
+import { StatusBar } from "expo-status-bar";
 import type { SymbolViewProps } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BibleTools } from "@/components/bible/BibleTools";
 import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
+import { ReaderSettingsButton } from "@/components/bible/ReaderSettings";
 import { SelectionBar } from "@/components/bible/SelectionBar";
 import { TranslationChip } from "@/components/bible/TranslationChip";
 import { Icon } from "@/components/Icon";
@@ -15,10 +18,11 @@ import { ProgressBar } from "@/components/reading/ProgressBar";
 import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { layout } from "@/constants/theme";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
+import { type ReaderLook, useReaderLook } from "@/hooks/useReaderLook";
 import { useReadingDay, type ReadingView, useStartShortPlan } from "@/hooks/useReadingPlans";
 import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -109,6 +113,12 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   // The days read of those that have come round (2026-12-18), shown with the bar once a day is read.
   const readLine = view === null ? null : planReadLine(view);
 
+  // The person's look for the Bible's page (the reader's settings, behind the gear): the day is such a page.
+  const look = useReaderLook();
+  const focused = useIsFocused();
+  // Beside the gear the title has little room on a narrow phone, where it may take a second line.
+  const narrow = useWindowDimensions().width < layout.narrowBreakpoint;
+
   // A listen of this day goes on in the translation it began in, so it ends here: play begins it again in the new one.
   function changeTranslation(next: BibleTranslation) {
     setChosen(next);
@@ -120,15 +130,15 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   if (state.status === "offline" || state.status === "unavailable") {
     body = (
       <View className="screen__content flex-1 items-center justify-center gap-4 pb-24">
-        <Text className="text-center text-body text-mauve">
+        <Text className={`text-center text-body ${look.words}`}>
           {state.status === "offline" ? words.state.offlinePlan : words.state.unavailablePlan}
         </Text>
-        <PrimaryButton label={words.state.tryAgain} onPress={state.retry} />
+        <PrimaryButton label={words.state.tryAgain} dark={look.dark} onPress={state.retry} />
       </View>
     );
   } else if (state.status !== "ready") {
     body = (
-      <View accessible accessibilityLabel={copy.bible.a11y.loading} className="screen__content gap-3 pt-6">
+      <View accessible accessibilityLabel={copy.bible.a11y.loading} className={`screen__content gap-3 pt-6 ${look.loading}`}>
         <Skeleton height={12} width="45%" radius={6} />
         <Skeleton height={28} width="70%" radius={8} />
         {[100, 94, 98, 90, 96].map((width, index) => (
@@ -159,12 +169,12 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         contentContainerStyle={{ paddingBottom: insets.bottom + BOTTOM_AIR + Math.max(selection.footRoom, FLOATING_PLAYER_ROOM) }}
       >
         <View className="screen__content pt-5">
-          <Text className="mb-2 text-label-md text-mauve">{shown.name}</Text>
-          {eyebrow !== "" ? <Text className="eyebrow">{eyebrow}</Text> : null}
-          <Text accessibilityRole="header" className={eyebrow === "" ? "text-headline text-plum-deep" : "mt-2 text-headline text-plum-deep"}>
+          <Text className={`mb-2 text-label-md ${look.label}`}>{shown.name}</Text>
+          {eyebrow !== "" ? <Text className={look.eyebrow}>{eyebrow}</Text> : null}
+          <Text accessibilityRole="header" className={`${eyebrow === "" ? "" : "mt-2 "}text-headline ${look.title}`}>
             {shown.title}
           </Text>
-          <Text className="mb-2 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-mauve">
+          <Text className={`mb-2 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] ${look.label}`}>
             {copy.bible.translations.names[shown.translation]}
           </Text>
           <View className="mt-3" onLayout={({ nativeEvent }) => setCardEnd(nativeEvent.layout.y + nativeEvent.layout.height)}>
@@ -173,6 +183,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
           {shown.readings.map((reading) => (
             <Reading
               key={reading.position}
+              look={look}
               reading={reading}
               selection={selection}
               ticks={shown.journey !== null}
@@ -192,6 +203,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
                   label={words.find.start}
                   accessibilityHint={words.find.a11y.startHint}
                   loading={starting}
+                  dark={look.dark}
                   onPress={start}
                 />
               </View>
@@ -199,18 +211,18 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               <View
                 accessible
                 accessibilityLabel={words.day.complete}
-                className="min-h-12 flex-row items-center justify-center gap-2 rounded-full bg-blush px-6"
+                className={`min-h-12 flex-row items-center justify-center gap-2 rounded-full px-6 ${look.dark ? "bg-white/10" : "bg-blush"}`}
               >
-                <Icon name={icons.check} size={18} color={colors.plum} />
-                <Text className="text-label-lg text-plum">{words.day.complete}</Text>
+                <Icon name={icons.check} size={18} color={look.accent} />
+                <Text className={`text-label-lg ${look.dark ? "text-white" : "text-plum"}`}>{words.day.complete}</Text>
               </View>
             ) : !shown.finished ? (
               <View className="gap-3">
-                <PrimaryButton label={words.day.markComplete} onPress={completeDay} />
-                <Text className="text-center text-body-sm text-mauve">{words.listen.ticks}</Text>
+                <PrimaryButton label={words.day.markComplete} dark={look.dark} onPress={completeDay} />
+                <Text className={`text-center text-body-sm ${look.words}`}>{words.listen.ticks}</Text>
               </View>
             ) : null}
-            <PrimaryButton label={words.day.speakPrayer} iconLeft={icons.speak} tone="ghost" onPress={() => ownWords("speak")} />
+            <PrimaryButton label={words.day.speakPrayer} iconLeft={icons.speak} tone="ghost" dark={look.dark} onPress={() => ownWords("speak")} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={words.day.writeAbout}
@@ -218,7 +230,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               style={({ pressed }) => pressed && styles.pressed}
             >
               <View className="min-h-11 items-center justify-center">
-                <Text className="text-label-lg text-plum underline">{words.day.writeAbout}</Text>
+                <Text className={`text-label-lg underline ${look.link}`}>{words.day.writeAbout}</Text>
               </View>
             </Pressable>
           </View>
@@ -228,8 +240,10 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
-      <View className="border-b border-petal bg-linen">
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: look.screen }]}>
+      {/* On the black page the clock and the battery are white, while this screen is the one in front. */}
+      {look.dark && focused ? <StatusBar style="light" /> : null}
+      <View className={look.bar}>
         <View className="screen__content gap-2 pb-3">
           <View className="h-14 flex-row items-center">
             <Pressable
@@ -239,23 +253,24 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               style={({ pressed }) => pressed && styles.pressed}
             >
               <View className="-ml-3 size-11 items-center justify-center">
-                <Icon name={icons.back} size={22} color={colors.ink} />
+                <Icon name={icons.back} size={22} color={look.icon} />
               </View>
             </Pressable>
-            {/* Beside the controls it takes the room there is: smaller on a narrow phone or in large text, never cut. */}
+            {/* Beside the controls it takes the room there is: smaller in large text, on two lines on a narrow phone, never cut. */}
             <Text
               accessibilityRole="header"
-              numberOfLines={1}
+              numberOfLines={narrow ? 2 : 1}
               adjustsFontSizeToFit
               minimumFontScale={0.6}
-              className="mr-2 flex-1 text-section text-plum-deep"
+              className={`mr-2 flex-1 text-section ${look.title}`}
             >
               {total === null ? "" : words.numbers.dayOf(day, total)}
             </Text>
+            <ReaderSettingsButton translation={view?.translation ?? null} />
             {view !== null ? <TranslationChip shown={view.translation} chosen={chosen} onChosen={changeTranslation} /> : null}
             <BibleTools />
           </View>
-          {view !== null && readLine !== null ? <ProgressBar percent={view.percent} label={readLine} /> : null}
+          {view !== null && readLine !== null ? <ProgressBar percent={view.percent} label={readLine} tone={look.dark ? "dark" : "light"} /> : null}
         </View>
       </View>
       {body}
@@ -273,6 +288,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
 }
 
 type ReadingProps = {
+  look: ReaderLook;
   reading: ReadingView;
   selection: VerseSelection;
   // Whether the reading has a tick: not while its plan has not started.
@@ -284,7 +300,7 @@ type ReadingProps = {
 };
 
 // One reading of the day: its label as a heading with the tick beside it, then its passage.
-function Reading({ reading, selection, ticks, readOnly, onToggle, onWholeChapter, onRetry }: ReadingProps) {
+function Reading({ look, reading, selection, ticks, readOnly, onToggle, onWholeChapter, onRetry }: ReadingProps) {
   const { label, verses, book, chapter } = reading.reading;
   const { passage } = reading;
   const marks = useChapterMarks(book, chapter);
@@ -301,11 +317,11 @@ function Reading({ reading, selection, ticks, readOnly, onToggle, onWholeChapter
             style={({ pressed }) => pressed && styles.pressed}
           >
             <View className="-ml-2 size-11 items-center justify-center">
-              <Icon name={reading.read ? icons.read : icons.unread} size={26} color={reading.read ? colors.plum : colors.mauve} />
+              <Icon name={reading.read ? icons.read : icons.unread} size={26} color={reading.read ? look.accent : look.quiet} />
             </View>
           </Pressable>
         ) : null}
-        <Text accessibilityRole="header" className="shrink text-section text-plum-deep">
+        <Text accessibilityRole="header" className={`shrink text-section ${look.title}`}>
           {label}
         </Text>
       </View>
@@ -319,6 +335,7 @@ function Reading({ reading, selection, ticks, readOnly, onToggle, onWholeChapter
             onVerse={(verse, pageY) =>
               selection.tap({ book, chapter, blocks: passage.blocks, translation: passage.translation }, verse, pageY)
             }
+            place={{ translation: passage.translation, bookId: book, chapter }}
           />
           {verses !== null ? (
             <Pressable
@@ -328,24 +345,24 @@ function Reading({ reading, selection, ticks, readOnly, onToggle, onWholeChapter
               style={({ pressed }) => pressed && styles.pressed}
             >
               <View className="min-h-11 justify-center">
-                <Text className="text-label-lg text-plum underline">{words.day.wholeChapter}</Text>
+                <Text className={`text-label-lg underline ${look.link}`}>{words.day.wholeChapter}</Text>
               </View>
             </Pressable>
           ) : null}
         </View>
       ) : passage.status === "loading" ? (
-        <View accessible accessibilityLabel={copy.bible.a11y.loading} className="mt-3 gap-3">
+        <View accessible accessibilityLabel={copy.bible.a11y.loading} className={`mt-3 gap-3 ${look.loading}`}>
           {[100, 94, 98, 72].map((width, index) => (
             <Skeleton key={index} height={18} width={`${width}%`} radius={6} />
           ))}
         </View>
       ) : (
         <View className="mt-3 gap-3">
-          <Text className="text-body text-mauve">
+          <Text className={`text-body ${look.words}`}>
             {passage.status === "offline" ? words.state.offlinePassage : words.state.unavailablePassage}
           </Text>
           <View className="self-start">
-            <PrimaryButton label={words.state.tryAgain} tone="ghost" onPress={onRetry} />
+            <PrimaryButton label={words.state.tryAgain} tone="ghost" dark={look.dark} onPress={onRetry} />
           </View>
         </View>
       )}
@@ -354,6 +371,6 @@ function Reading({ reading, selection, ticks, readOnly, onToggle, onWholeChapter
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   pressed: { opacity: 0.6 },
 });

@@ -149,6 +149,7 @@ async function asNewPhone(w) {
   await marksOf(w).refreshMarks(true);
 }
 
+const flat = (style) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 // A verse as the page draws it: its background, its number's color, its bookmark, and its line: the kind under its words, and
 // the number's.
 function drawn(nodes, number) {
@@ -162,7 +163,8 @@ function drawn(nodes, number) {
     background: /\bbg-[a-z-]+/.exec(classes)?.[0] ?? null,
     number: /\btext-(rosewood|plum)\b/.exec(texts[1].props.className)[1],
     bookmark: held.some((node) => node.type === "Icon" && node.props.name.ios === "bookmark.fill"),
-    line: texts[0].props.style ? `${texts[0].props.style.textDecorationStyle ?? "plain"} ${texts[0].props.style.textDecorationLine}, number ${texts[1].props.style?.textDecorationLine}` : null,
+    // The words' style holds their size too (the reader's settings, 2026-12-28): the line is what a selected verse adds to it.
+    line: flat(texts[0].props.style).textDecorationLine ? `${flat(texts[0].props.style).textDecorationStyle ?? "plain"} ${flat(texts[0].props.style).textDecorationLine}, number ${flat(texts[1].props.style).textDecorationLine}` : null,
   };
 }
 const selectedOn = (nodes) => versesOf(nodes).filter((node) => node.props.accessibilityState.selected).map((node) => node.number);

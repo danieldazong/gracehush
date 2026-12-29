@@ -12,10 +12,13 @@ type BottomSheetProps = {
   // event). A choice made in a sheet that opens another Modal waits for it, because iOS cannot present one Modal while another is
   // still on its way out.
   onDismiss?: () => void;
+  // False leaves the screen behind the sheet as it is, with no veil over it: for a sheet whose choices show there at once (the
+  // Bible reader's settings). A tap beside the sheet closes it all the same.
+  scrim?: boolean;
   children: ReactNode;
 };
 
-export function BottomSheet({ visible, onClose, onDismiss, children }: BottomSheetProps) {
+export function BottomSheet({ visible, onClose, onDismiss, scrim = true, children }: BottomSheetProps) {
   const { top } = useSafeAreaInsets();
 
   return (
@@ -34,10 +37,10 @@ export function BottomSheet({ visible, onClose, onDismiss, children }: BottomShe
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={copy.common.close}
-            className="absolute inset-0 bg-ink/40"
+            className={scrim ? "absolute inset-0 bg-ink/40" : "absolute inset-0"}
             onPress={onClose}
           />
-          <SafeAreaView edges={["bottom"]} style={[styles.sheet, shadows.sheet]}>
+          <SafeAreaView edges={["bottom"]} style={[styles.sheet, shadows.sheet, !scrim && styles.lifted]}>
             <View style={styles.handle} />
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               {children}
@@ -61,6 +64,8 @@ const styles = StyleSheet.create({
     borderTopColor: colors.petal,
     padding: 24,
   },
+  // With no veil the sheet's own shadow is all that lifts it off the page behind.
+  lifted: { shadowOpacity: 0.16, shadowRadius: 24, elevation: 16 },
   handle: {
     alignSelf: "center",
     width: 48,

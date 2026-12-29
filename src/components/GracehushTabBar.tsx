@@ -93,6 +93,9 @@ const tabs: Record<keyof MainTabParamList, TabConfig> = {
   },
 };
 
+// A tab that is not the one in front, over a black page: white at 70%, as its word is.
+const NIGHT_QUIET = `${colors.card}B3`;
+
 // Where the lens sits over a tab: the capsule's padding and the lens's own inset, then one tab width for every tab
 // before it.
 function lensOffset(index: number, itemWidth: number): number {
@@ -103,6 +106,8 @@ type TabItemProps = TabConfig & {
   width: number;
   accessibilityLabel: string;
   focused: boolean;
+  // Over a black page: white in place of mauve and plum.
+  dark: boolean;
   onPress: () => void;
   onLongPress: () => void;
 };
@@ -118,6 +123,7 @@ function TabItem({
   width,
   accessibilityLabel,
   focused,
+  dark,
   onPress,
   onLongPress,
 }: TabItemProps) {
@@ -178,11 +184,11 @@ function TabItem({
       >
         <View style={styles.stack}>
           <Animated.View style={outlineIconStyle}>
-            <Icon name={icon} size={ICON_SIZE} color={colors.mauve} />
+            <Icon name={icon} size={ICON_SIZE} color={dark ? NIGHT_QUIET : colors.mauve} />
           </Animated.View>
           <Animated.View style={labelStyle}>
             <Text
-              className="font-dm-medium text-[11px] leading-[11px] text-mauve"
+              className={`font-dm-medium text-[11px] leading-[11px] ${dark ? "text-white/70" : "text-mauve"}`}
               maxFontSizeMultiplier={LABEL_MAX_FONT_SCALE}
             >
               {label}
@@ -190,7 +196,7 @@ function TabItem({
           </Animated.View>
         </View>
         <Animated.View style={[styles.filledIcon, filledIconStyle]}>
-          <Icon name={activeIcon} size={ACTIVE_ICON_SIZE} color={colors.plum} />
+          <Icon name={activeIcon} size={ACTIVE_ICON_SIZE} color={dark ? colors.card : colors.plum} />
         </Animated.View>
       </View>
     </Pressable>
@@ -266,7 +272,11 @@ export function GracehushTabBar({ state, descriptors, navigation, insets }: Bott
   }, [state.index, itemWidth, reduceMotion, lensX, lensStretch, lensSquash]);
 
   const focusedOptions = descriptors[state.routes[state.index].key]?.options;
-  if (StyleSheet.flatten(focusedOptions?.tabBarStyle as ViewStyle | undefined)?.display === "none") return null;
+  const asked = StyleSheet.flatten(focusedOptions?.tabBarStyle as ViewStyle | undefined);
+  if (asked?.display === "none") return null;
+  // The screen in front says when the page under the bar is black (the Bible reader's dark theme, 2026-12-28): the bar is then
+  // dark glass with white icons and words. On light glass over black it was a grey smear nobody could read.
+  const dark = asked?.backgroundColor === colors.night;
 
   // One absolute layer over the scenes, with the capsule centered in it and the dock beside the capsule. The layer
   // has no padding or border, so the dock's percentage offset resolves against the capsule's height (see the vendor
@@ -276,12 +286,12 @@ export function GracehushTabBar({ state, descriptors, navigation, insets }: Bott
       <View style={[styles.capsule, { width: capsuleWidth }]}>
         {/* The material, its rim, then the lens, then the tabs. The first three are decoration and take no touch;
             a touch on the capsule's padding ends at the capsule and never reaches the screen under it. */}
-        <GlassSurface material="bar" />
+        <GlassSurface material="bar" tone={dark ? "dark" : "light"} />
         <View
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          className="absolute inset-0 rounded-full border border-white/80"
+          className={dark ? "absolute inset-0 rounded-full border border-white/15" : "absolute inset-0 rounded-full border border-white/80"}
           style={shadows.glass}
         />
         <Animated.View
@@ -296,8 +306,11 @@ export function GracehushTabBar({ state, descriptors, navigation, insets }: Bott
             },
           ]}
         >
-          <GlassSurface material="lens" />
-          <View className="absolute inset-0 rounded-full border border-white/90" style={shadows.lens} />
+          <GlassSurface material="lens" tone={dark ? "dark" : "light"} />
+          <View
+            className={dark ? "absolute inset-0 rounded-full border border-white/25" : "absolute inset-0 rounded-full border border-white/90"}
+            style={shadows.lens}
+          />
         </Animated.View>
         {/* Each item is a whole tab wide and the capsule's whole height, so all of it is its touch area. */}
         <View accessibilityRole="tablist" className="flex-row" style={styles.row}>
@@ -334,6 +347,7 @@ export function GracehushTabBar({ state, descriptors, navigation, insets }: Bott
                     : tab.label
                 }
                 focused={focused}
+                dark={dark}
                 onPress={onPress}
                 onLongPress={onLongPress}
               />

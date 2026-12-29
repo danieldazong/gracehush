@@ -89,8 +89,10 @@ function makeRig() {
       deleteWordPictures: () => undefined,
     },
     // A sheet draws what it holds while it is open.
-    "@/components/BottomSheet": { BottomSheet: ({ visible, children, onClose }) => (visible ? jsx("BottomSheet", { children, onClose }) : null) },
+    "@/components/BottomSheet": { BottomSheet: ({ visible, children, onClose, scrim }) => (visible ? jsx("BottomSheet", { children, onClose, scrim }) : null) },
     "@/components/Icon": host("Icon"),
+    // The clock's colour over a page (the reader's dark theme): drawn as what it asks for.
+    "expo-status-bar": host("StatusBar"),
     "@/components/Skeleton": host("Skeleton"),
     "@/components/PrimaryButton": host("PrimaryButton"),
     // The plans' and the day's other parts: what they show is their own suites'.

@@ -56,6 +56,11 @@ function makeEnv({ stored = {}, fakes = {} } = {}) {
     if (cache.has(file)) return cache.get(file).exports;
     const module = { exports: {} };
     cache.set(file, module);
+    // A file of data (the index of Jesus' words) is what it holds.
+    if (file.endsWith(".json")) {
+      module.exports = JSON.parse(fs.readFileSync(file, "utf8"));
+      return module.exports;
+    }
     const dir = path.dirname(file);
     const localRequire = (spec) => {
       if (overrides.has(spec)) return overrides.get(spec);

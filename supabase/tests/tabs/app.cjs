@@ -241,7 +241,7 @@ async function bibleChecks() {
     bible(w).getState().setLast({ bookId: "1TH", chapter: 5 });
     const tab = openTab(w);
     let nodes = await tab.shown(reads("1TH 5"), "1 Thessalonians 5");
-    assert.deepEqual(labelsOf(nodes, "Pressable").slice(0, 4), [titled("1TH 5"), "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    assert.deepEqual(labelsOf(nodes, "Pressable").slice(0, 5), [titled("1TH 5"), "Reading settings", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
     const [name, number] = inside(nodes, only(nodes, titled("1TH 5"))).filter((node) => node.type === "Text");
     assert.deepEqual([name.props.children, name.props.numberOfLines, /\bshrink\b/.test(name.props.className)], ["Book 1TH", 1, true]);
     assert.deepEqual([number.props.children, number.props.numberOfLines, /\bshrink\b/.test(number.props.className)], [5, undefined, false]);
@@ -468,6 +468,26 @@ async function barChecks() {
     const { bar: back } = drawBar(w, 1, { Bible: { tabBarStyle: undefined } });
     assert.equal(labelsOf(await back.still(), "Pressable").length, 5);
     back.close();
+  });
+
+  // 2026-12-28, the owner: over the reader's black page the light glass was a grey smear with words nobody could read.
+  await test("over a black page the bar is dark glass with white icons and words, while that tab is in front; over any other it is as it was", async (w) => {
+    const night = { Bible: { tabBarStyle: { backgroundColor: "#000000" } } };
+    const seen = (nodes) => ({
+      glass: nodes.filter((node) => node.type === "GlassSurface").map((node) => `${node.props.material} ${node.props.tone}`),
+      icons: [...new Set(nodes.filter((node) => node.type === "Icon").map((node) => node.props.color))],
+      words: [...new Set(nodes.filter((node) => node.type === "Text").map((node) => /\btext-(?:white\/\d+|[a-z]+)(?= |$)/.exec(node.props.className)[0]))],
+      rims: nodes.filter((node) => node.type === "View" && /\bborder-white\/\d+/.test(node.props.className ?? "")).map((node) => /border-white\/\d+/.exec(node.props.className)[0]),
+    });
+    const { bar: dark } = drawBar(w, 1, night);
+    assert.deepEqual(seen(await dark.still()), { glass: ["bar dark", "lens dark"], icons: ["#FFFFFFB3", "#FFFFFF"], words: ["text-white/70"], rims: ["border-white/15", "border-white/25"] });
+    dark.close();
+    const { bar: light } = drawBar(w, 0, night);
+    assert.deepEqual(seen(await light.still()), { glass: ["bar light", "lens light"], icons: ["#6E636D", "#5B3A5E"], words: ["text-mauve"], rims: ["border-white/80", "border-white/90"] });
+    light.close();
+    // The material itself: a dark blur, a dark tint where nothing blurs, dark glass where the system has it.
+    const glass = fs.readFileSync(path.join(REPO, "src", "components", "GlassSurface.tsx"), "utf8");
+    for (const needle of ['tint={dark ? "dark" : "light"}', 'colorScheme={dark ? "dark" : "light"}', "bg-night-raised/90"]) assert.ok(glass.includes(needle), needle);
   });
 }
 
@@ -756,8 +776,225 @@ async function todayChecks() {
   });
 }
 
+// ================================================================== the reader's settings (2026-12-28, the lead)
+const reader = (w) => w.use("@/store/readerStore").useReaderStore;
+const flat = (style) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+// A verse's words: the text that holds its number and its parts.
+const wordsOfVerse = (nodes, number) => inside(nodes, versesOf(nodes).find((verse) => verse.number === number)).find((node) => node.type === "Text");
+const barOf = (nodes) => nodes.find((node) => node.type === "View" && /^border-b /.test(node.props.className ?? ""))?.props.className;
+const clockOf = (nodes) => nodes.filter((node) => node.type === "StatusBar").map((node) => node.props.style);
+const JESUS = (code) => JSON.parse(fs.readFileSync(path.join(REPO, "src", "constants", "wordsOfJesus", `${code}.json`), "utf8")).books;
+
+async function readerChecks() {
+  await test("a gear before the translation opens the reader's settings; the page follows each at once and keeps it: dark is a black page with white words from the header down, a size and a spacing are the words' own, and the books to choose from stay light", async (w) => {
+    bible(w).getState().setLast({ bookId: "JHN", chapter: 3 });
+    const tab = openTab(w);
+    let nodes = await tab.shown(reads("JHN 3"), "John 3");
+    assert.deepEqual(labelsOf(nodes, "Pressable").slice(0, 5), [titled("JHN 3"), "Reading settings", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    // As the page was before there were settings.
+    assert.deepEqual([flat(wordsOfVerse(nodes, 1).props.style), barOf(nodes), clockOf(nodes)], [{ fontSize: 17, lineHeight: 26 }, "border-b border-petal bg-linen", []]);
+    assert.equal(inside(nodes, only(nodes, "Next chapter, John 4")).find((node) => node.type === "View").props.className, "min-h-14 justify-center px-4 py-3 rounded-card border border-petal bg-card");
+    assert.match(wordsOfVerse(nodes, 1).props.className, /\btext-ink\b/);
+    nodes = await tab.press("Reading settings");
+    const sheet = () => inside(tab.draw(), tab.draw().find((node) => node.type === "BottomSheet"));
+    // The page stays in view behind the sheet, undimmed: it is the preview of what is chosen.
+    assert.equal(nodes.find((node) => node.type === "BottomSheet").props.scrim, false);
+    for (const line of ["Reading settings", "Light", "Dark", "Compact", "Normal", "Relaxed", "Jesus’ words in red"]) assert.ok(textOf(sheet()).includes(line), line);
+    // Two pages to choose between, and three spacings: each one choice among its own.
+    const groups = () => sheet().filter((node) => node.props?.accessibilityRole === "radiogroup").map((group) => [group.props.accessibilityLabel, inside(tab.draw(), group).filter((node) => node.props?.accessibilityRole === "radio").map((node) => `${node.props.accessibilityLabel}${node.props.accessibilityState.checked ? " ✓" : ""}`)]);
+    assert.deepEqual(groups(), [["Theme", ["Light ✓", "Dark"]], ["Line spacing", ["Compact", "Normal ✓", "Relaxed"]]]);
+    const size = () => [only(tab.draw(), "Smaller text"), only(tab.draw(), "Larger text")].map((node) => node.props.accessibilityValue.text);
+    assert.deepEqual(size(), ["17 pt", "17 pt"]);
+    // The steps of the size, drawn: seven, the third reached.
+    const steps = () => sheet().filter((node) => node.type === "View" && /\bsize-(1\.5|2\.5) rounded-full\b/.test(node.props.className ?? "")).map((node) => (/\bsize-2\.5\b/.test(node.props.className) ? "●" : /\bbg-plum\b/.test(node.props.className) ? "•" : "·")).join("");
+    assert.equal(steps(), "••●····");
+    // Dark.
+    nodes = await tab.press("Dark");
+    assert.equal(reader(w).getState().theme, "dark");
+    assert.deepEqual([barOf(nodes), clockOf(nodes)], ["border-b border-white/15 bg-night", ["light"]]);
+    assert.match(wordsOfVerse(nodes, 1).props.className, /\btext-white\b/);
+    assert.deepEqual(groups()[0], ["Theme", ["Light", "Dark ✓"]]);
+    // What stands on the black page is of it: the tab bar is told, the translation's chip is glass, the play button rose.
+    const nightBar = () => w.rig.options.at(-1)?.tabBarStyle?.backgroundColor === "#000000";
+    assert.equal(nightBar(), true, "the tab bar is told the page is black");
+    assert.match(inside(nodes, only(nodes, "Bible translation, Berean Standard Bible")).find((node) => node.type === "View").props.className, /border-white\/25 bg-white\/10/);
+    assert.match(inside(nodes, only(nodes, "Listen to this chapter")).find((node) => node.type === "View").props.className, /\bbg-rose\b/);
+    // And what is set in it: the chapters before and after are dark panes, never white cards.
+    const move = (all, label) => inside(all, only(all, label));
+    assert.deepEqual(
+      ["Previous chapter, John 2", "Next chapter, John 4"].map((label) => [move(nodes, label).find((node) => node.type === "View").props.className, ...move(nodes, label).filter((node) => node.type === "Text").map((node) => /\btext-(?:white\/70|rose|mauve|plum)\b/.exec(node.props.className)[0])]),
+      [0, 1].map(() => ["min-h-14 justify-center px-4 py-3 rounded-card border border-white/15 bg-night-raised", "text-white/70", "text-rose"]),
+    );
+    const screen = nodes.find((node) => node.type === "SafeAreaView");
+    assert.equal(flat(screen.props.style).backgroundColor, "#000000", "a black page");
+    const tools = nodes.filter((node) => node.type === "Icon" && ["gearshape", "magnifyingglass", "bookmark"].includes(node.props.name.ios)).map((node) => node.props.color);
+    assert.deepEqual(tools, ["#D4A5A5", "#D4A5A5", "#D4A5A5"], "the header's tools are seen on black");
+    // The size: one step at a time, to the largest and no further.
+    nodes = await tab.press("Larger text");
+    assert.deepEqual([reader(w).getState().textSize, flat(wordsOfVerse(nodes, 1).props.style), size(), steps()], [19, { fontSize: 19, lineHeight: 29 }, ["19 pt", "19 pt"], "•••●···"]);
+    for (let n = 0; n < 6; n += 1) only(tab.draw(), "Larger text").props.onPress();
+    nodes = await tab.still();
+    assert.deepEqual([reader(w).getState().textSize, only(nodes, "Larger text").props.disabled, only(nodes, "Smaller text").props.disabled], [27, true, false]);
+    for (let n = 0; n < 9; n += 1) only(tab.draw(), "Smaller text").props.onPress();
+    nodes = await tab.still();
+    assert.deepEqual([reader(w).getState().textSize, only(nodes, "Smaller text").props.disabled, size()[0], steps()], [13, true, "13 pt", "●······"]);
+    // The spacing.
+    nodes = await tab.press("Relaxed");
+    assert.deepEqual([reader(w).getState().spacing, flat(wordsOfVerse(nodes, 1).props.style), groups()[1][1]], ["relaxed", { fontSize: 13, lineHeight: 23 }, ["Compact", "Normal", "Relaxed ✓"]]);
+    nodes = await tab.press("Compact");
+    assert.deepEqual(flat(wordsOfVerse(nodes, 1).props.style), { fontSize: 13, lineHeight: 18 });
+    // Jesus' words.
+    const toggle = () => sheet().find((node) => node.props?.accessibilityRole === "switch");
+    assert.deepEqual([toggle().props.accessibilityLabel, toggle().props.accessibilityState.checked], ["Jesus’ words in red", false]);
+    toggle().props.onPress();
+    await tab.still();
+    assert.deepEqual([reader(w).getState().wordsOfJesus, toggle().props.accessibilityState.checked], [true, true]);
+    tab.draw().find((node) => node.type === "BottomSheet").props.onClose();
+    nodes = await tab.still();
+    assert.equal(nodes.some((node) => node.type === "BottomSheet"), false);
+    // The books are no page of the Bible: light, with a dark clock, under a light tab bar.
+    nodes = await tab.press(titled("JHN 3"));
+    assert.deepEqual([barOf(nodes), clockOf(nodes), nightBar()], ["border-b border-petal bg-linen", [], false]);
+    tab.close();
+    // Kept: another screen of the reader opens as it was left.
+    const over = await openOver(w, { bookId: "JHN", chapter: 4 });
+    nodes = await over.still();
+    assert.deepEqual([barOf(nodes), clockOf(nodes), flat(wordsOfVerse(nodes, 1).props.style)], ["border-b border-white/15 bg-night", ["light"], { fontSize: 13, lineHeight: 18 }]);
+    over.close();
+  });
+
+  // 2026-12-28, the owner: what floats on the black page is of it. A white capsule there was a lamp in a dark room.
+  await test("while the voice reads on a black page its capsule is dark with white words and rose buttons; on the light page it is as it was", async (w) => {
+    const tab = openTab(w);
+    await tab.shown(reads("JHN 1"), "John 1");
+    hears(w, 1);
+    const seen = (nodes) => {
+      const mine = floating(nodes);
+      return {
+        capsule: mine.find((node) => node.type === "View" && /\boverflow-hidden rounded-full\b/.test(node.props.className ?? "")).props.className.replace("overflow-hidden rounded-full ", ""),
+        words: [...new Set(mine.filter((node) => node.type === "Text").map((node) => /\btext-(?:white(?:\/\d+)?|plum-deep|plum|mauve)(?= |$)/.exec(node.props.className)[0]))],
+        icons: [...new Set(mine.filter((node) => node.type === "Icon").map((node) => node.props.color))],
+        discs: mine.filter((node) => node.type === "View" && /\bbg-(?:plum|rose|blush|white\/10)\b/.test(node.props.className ?? "")).map((node) => /\bbg-(?:plum|rose|blush|white\/10)\b/.exec(node.props.className)[0]),
+      };
+    };
+    assert.deepEqual(seen(await tab.still()), { capsule: "border border-petal bg-card", words: ["text-plum-deep", "text-mauve", "text-plum"], icons: ["white", "#5B3A5E"], discs: ["bg-plum", "bg-blush", "bg-plum"] });
+    reader(w).getState().setTheme("dark");
+    assert.deepEqual(seen(await tab.still()), { capsule: "border border-white/15 bg-night-raised", words: ["text-white", "text-white/70"], icons: ["#3E2741", "#FFFFFF"], discs: ["bg-rose", "bg-white/10", "bg-rose"] });
+    tab.close();
+  });
+
+  await test("Jesus' words are red where the index has them and the words are the ones it was made from: plain when the setting is off, when a verse's text is another, and in a translation whose publisher marks none, which the sheet says; on a pale colour the words stay ink and the red is the light page's", async (w) => {
+    const index = JESUS("BSB").JHN["3"];
+    // John 3 with words of the index's own lengths, but for verse 5, whose text is not the one the index knows.
+    w.server.state.bibleBlocks = (chapter, translation, book) =>
+      Array.from({ length: 12 }, (_, at) => {
+        const places = book === "JHN" && chapter === 3 && at + 1 !== 5 ? index[at + 1] : undefined;
+        const text = `Words of ${book} ${chapter}:${at + 1}.`;
+        return { type: "verse", number: at + 1, text: places === undefined ? text : text.padEnd(places[0], "x"), poetic: false };
+      });
+    assert.ok(index["3"] !== undefined && index["5"] !== undefined && index["1"] === undefined, "the index has verses 3 and 5 and not verse 1");
+    bible(w).getState().setLast({ bookId: "JHN", chapter: 3 });
+    const tab = openTab(w);
+    let nodes = await tab.shown(reads("JHN 3"), "John 3");
+    // What is red in a verse: the words and their colour.
+    const redIn = (all, number) => inside(all, wordsOfVerse(all, number)).filter((node) => node.type === "Text" && node.props.style?.color !== undefined).map((node) => [textOf(inside(all, node)).join(""), node.props.style.color]);
+    assert.deepEqual([redIn(nodes, 1), redIn(nodes, 3), redIn(nodes, 5)], [[], [], []], "off until a person chooses it");
+    reader(w).getState().setWordsOfJesus(true);
+    nodes = await tab.still();
+    const [length, start, end] = index["3"];
+    const whole = "Words of JHN 3:3.".padEnd(length, "x");
+    assert.deepEqual(redIn(nodes, 3), [[whole.slice(start, end), "#A8281F"]]);
+    assert.deepEqual([redIn(nodes, 1), redIn(nodes, 5)], [[], []], "a verse with none, and a verse whose words are not the index's");
+    // A verse that is Jesus' words from its first letter to its last.
+    const [all] = Object.entries(index).find(([number, places]) => Number(number) <= 12 && number !== "5" && places.length === 3 && places[1] === 0 && places[2] === places[0]);
+    assert.deepEqual(redIn(nodes, Number(all)), [[`Words of JHN 3:${all}.`.padEnd(index[all][0], "x"), "#A8281F"]]);
+    assert.equal(textOf(inside(nodes, wordsOfVerse(nodes, 3))).join(""), `3 ${whole}`, "every word of the verse is there, once");
+    assert.equal(versesOf(nodes).find((verse) => verse.number === 3).props.accessibilityLabel, `Verse 3. ${whole}`, "a screen reader hears the verse as before");
+    reader(w).getState().setTheme("dark");
+    nodes = await tab.still();
+    assert.deepEqual(redIn(nodes, 3), [[whole.slice(start, end), "#FF8A7A"]], "a lighter red on the black page");
+    // The ASV: no marks, and the sheet says so.
+    await tab.press("Bible translation, Berean Standard Bible");
+    tab.draw().find((node) => node.type === "Pressable" && node.props.accessibilityRole === "radio" && node.props.accessibilityLabel.startsWith("American Standard Version")).props.onPress();
+    nodes = await tab.shown((all) => labelsOf(all, "Pressable").includes("Bible translation, American Standard Version"), "the ASV");
+    assert.deepEqual(redIn(nodes, 3), []);
+    nodes = await tab.press("Reading settings");
+    assert.ok(textOf(nodes).includes("The American Standard Version doesn’t mark Jesus’ words."));
+    tab.close();
+    // A reflection's passage stands on blush in both themes: its words are ink.
+    const over = await openOver(w, { reference: "Philippians 4:6-7" });
+    nodes = await over.still();
+    assert.match(wordsOfVerse(nodes, 6).props.className, /\btext-ink\b/);
+    assert.match(wordsOfVerse(nodes, 5).props.className, /\btext-white\b/);
+    over.close();
+  });
+
+  await test("the reader's settings on the phone: what is kept is read back, and a damaged save changes nothing it cannot read", async (w) => {
+    const store = reader(w);
+    const { READER_TEXT_SIZES } = w.use("@/constants/app");
+    assert.deepEqual([store.getState().theme, store.getState().textSize, store.getState().spacing, store.getState().wordsOfJesus], ["light", 17, "normal", false]);
+    assert.ok(READER_TEXT_SIZES.includes(17) && [...READER_TEXT_SIZES].every((size, at, all) => at === 0 || size > all[at - 1]));
+    const { merge } = store.persist.getOptions();
+    const kept = (saved) => { const { theme, textSize, spacing, wordsOfJesus } = merge(saved, store.getState()); return [theme, textSize, spacing, wordsOfJesus]; };
+    assert.deepEqual(kept({ theme: "dark", textSize: 21, spacing: "relaxed", wordsOfJesus: true }), ["dark", 21, "relaxed", true]);
+    assert.deepEqual(kept({ theme: "sepia", textSize: 18, spacing: "wide", wordsOfJesus: "yes" }), ["light", 17, "normal", false]);
+    assert.deepEqual(kept(null), ["light", 17, "normal", false]);
+    assert.deepEqual(Object.keys(store.persist.getOptions().partialize(store.getState())).sort(), ["spacing", "textSize", "theme", "wordsOfJesus"]);
+    // It is how a phone shows a page, nothing of a person: a sign-out leaves it.
+    assert.ok(!fs.readFileSync(path.join(REPO, "src", "services", "account.ts"), "utf8").includes("readerStore"));
+  });
+
+  await test("the index of Jesus' words holds places and never a word; every place lies inside its verse, in order; where the Bible's own files are on this machine every verse is of the length the index says and no place begins or ends on a space; the two reds can be read on every colour they stand on", async (w) => {
+    const NEW_TESTAMENT = ["MAT", "MRK", "LUK", "JHN", "ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD", "REV"];
+    const text = path.join(REPO, "bible-text");
+    let verses = 0;
+    for (const code of ["BSB", "KJV", "WEB"]) {
+      const raw = fs.readFileSync(path.join(REPO, "src", "constants", "wordsOfJesus", `${code}.json`), "utf8");
+      assert.ok(!/[a-z]{4}/.test(raw.replace(/"translation"|"books"/g, "")), `${code}: no word in the index`);
+      const books = JESUS(code);
+      for (const [book, chapters] of Object.entries(books)) {
+        assert.ok(NEW_TESTAMENT.includes(book), `${code} ${book}`);
+        const kept = fs.existsSync(text) ? JSON.parse(fs.readFileSync(path.join(text, `${code}-${book}.json`), "utf8")).chapters : null;
+        for (const [chapter, list] of Object.entries(chapters)) {
+          for (const [verse, places] of Object.entries(list)) {
+            verses += 1;
+            const where = `${code} ${book} ${chapter}:${verse}`;
+            assert.ok(places.length >= 3 && places.length % 2 === 1 && places.every(Number.isInteger), where);
+            let last = 0;
+            for (let at = 1; at < places.length; at += 2) {
+              assert.ok(places[at] >= last && places[at + 1] > places[at] && places[at + 1] <= places[0], where);
+              last = places[at + 1];
+            }
+            if (kept === null) continue;
+            const words = kept[chapter - 1].blocks.find((block) => block.type === "verse" && block.number === Number(verse)).text;
+            assert.equal(words.length, places[0], where);
+            for (let at = 1; at < places.length; at += 2) assert.ok(!/\s/.test(words[places[at]]) && !/\s/.test(words[places[at + 1] - 1]), where);
+          }
+        }
+      }
+    }
+    assert.ok(verses > 6000, `${verses} verses`);
+    const { marksWordsOfJesus, verseParts, wordsOfJesusIn } = w.use("@/utils/wordsOfJesus");
+    assert.deepEqual(["BSB", "KJV", "WEB", "ASV"].map(marksWordsOfJesus), [true, true, true, false]);
+    assert.deepEqual([wordsOfJesusIn("ASV", "JHN", 3), wordsOfJesusIn("BSB", "GEN", 1), wordsOfJesusIn("BSB", "JHN", 99)], [null, null, null]);
+    assert.deepEqual(verseParts("He said, Come. And they came.", [29, 9, 14]), [{ text: "He said, ", ofJesus: false }, { text: "Come.", ofJesus: true }, { text: " And they came.", ofJesus: false }]);
+    assert.deepEqual(verseParts("Come.", [5, 0, 5]), [{ text: "Come.", ofJesus: true }], "a whole verse");
+    for (const places of [undefined, [30, 9, 14], [29, 9, 40], [29, 14, 9], [29, 9, 14, 12, 20]]) assert.deepEqual(verseParts("He said, Come. And they came.", places), [{ text: "He said, Come. And they came.", ofJesus: false }]);
+    // The colours.
+    const { colors } = w.use("@/constants/theme");
+    const css = fs.readFileSync(path.join(REPO, "global.css"), "utf8");
+    const token = (name) => new RegExp(`--color-${name}: (#[0-9A-Fa-f]{6});`).exec(css)[1];
+    const light = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, at) => sum + c * [0.2126, 0.7152, 0.0722][at], 0);
+    const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+    assert.deepEqual([token("words-of-jesus"), token("words-of-jesus-night"), token("night")], [colors.wordsOfJesus, colors.wordsOfJesusNight, colors.night]);
+    for (const under of ["linen", "blush", "mark-rose", "mark-gold", "mark-sage", "mark-lavender"]) assert.ok(contrast(colors.wordsOfJesus, token(under)) >= 4.5, under);
+    assert.ok(contrast(colors.wordsOfJesusNight, colors.night) >= 7 && contrast(colors.rose, colors.night) >= 7);
+  });
+}
+
 (async () => {
   await bibleChecks();
+  await readerChecks();
   await listenChecks();
   await barChecks();
   await iconChecks();

@@ -12,6 +12,21 @@ const tones = {
   critical: { button: "btn-critical gap-2", label: "btn-critical__label", icon: "white" },
   ghost: { button: "btn-ghost gap-2", label: "btn-ghost__label", icon: colors.ink },
 } as const;
+// The same on the Bible reader's black page (2026-12-28): rose where the light page's is plum, and the quiet one a glass pill
+// where it was a white one. The crisis view is never on that page.
+const nightTones = {
+  default: {
+    button: "min-h-12 flex-row items-center justify-center rounded-full bg-rose px-6 gap-2",
+    label: "text-label-lg text-plum-deep",
+    icon: colors.plumDeep,
+  },
+  critical: tones.critical,
+  ghost: {
+    button: "min-h-12 flex-row items-center justify-center rounded-full border border-white/25 bg-white/10 px-6 gap-2",
+    label: "text-label-lg text-white",
+    icon: colors.card,
+  },
+} as const;
 
 type PrimaryButtonProps = {
   label: string;
@@ -21,6 +36,8 @@ type PrimaryButtonProps = {
   disabled?: boolean;
   loading?: boolean;
   tone?: keyof typeof tones;
+  // The button stands on the Bible reader's black page.
+  dark?: boolean;
   // "large" is 56 tall instead of 48: the crisis view's one call to action.
   size?: "default" | "large";
   accessibilityHint?: string;
@@ -34,11 +51,12 @@ export function PrimaryButton({
   disabled = false,
   loading = false,
   tone = "default",
+  dark = false,
   size = "default",
   accessibilityHint,
 }: PrimaryButtonProps) {
   const isInactive = disabled || loading;
-  const styleOfTone = tones[tone];
+  const styleOfTone = (dark ? nightTones : tones)[tone];
 
   // The Pressable carries only the style function: NativeWind cannot merge a className with one.
   return (

@@ -9,6 +9,8 @@ type ProgressScrubberProps = {
   // What a screen reader's increment and decrement move.
   step: number;
   color: string;
+  // The part not yet reached: petal, unless the scrubber stands on a dark card.
+  trackColor?: string;
   trackHeight: number;
   disabled?: boolean;
   accessibilityLabel: string;
@@ -37,6 +39,7 @@ export function ProgressScrubber({
   max,
   step,
   color,
+  trackColor = colors.petal,
   trackHeight,
   disabled = false,
   accessibilityLabel,
@@ -110,7 +113,7 @@ export function ProgressScrubber({
       <View
         pointerEvents="none"
         className="overflow-hidden rounded-full"
-        style={{ height: trackHeight, backgroundColor: colors.petal }}
+        style={{ height: trackHeight, backgroundColor: trackColor }}
       >
         <View style={{ height: "100%", width: `${ratio * 100}%`, backgroundColor: color }} />
       </View>

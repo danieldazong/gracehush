@@ -5,7 +5,8 @@ import { FadeIn } from "@/components/FadeIn";
 import { Icon } from "@/components/Icon";
 import { RoundButton, StepButton } from "@/components/reading/PlayerButtons";
 import { copy } from "@/constants/copy";
-import { shadows } from "@/constants/theme";
+import { colors, shadows } from "@/constants/theme";
+import { useReaderLook } from "@/hooks/useReaderLook";
 import { nextReading, retryReadings, setReadingRate, toggleReadings } from "@/services/readingPlayer";
 import { useReadingPlayerStore } from "@/store/readingPlayerStore";
 import { formatDuration, formatDurationSpoken } from "@/utils/format";
@@ -41,6 +42,9 @@ type FloatingPlayerProps = {
 export function FloatingPlayer({ mine, onStart, startLabel, bottom }: FloatingPlayerProps) {
   const state = useReadingPlayerStore();
   const status = mine ? state.status : "idle";
+  // It floats over the reader's page, and is of it: on the black one the button is rose, as the plan card's play button on plum,
+  // and the capsule is a dark pane with white words, where a white one was a lamp in a dark room.
+  const { dark } = useReaderLook();
 
   if (status === "idle" || status === "done") {
     return (
@@ -52,8 +56,8 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom }: FloatingPl
             onPress={onStart}
             style={({ pressed }) => pressed && styles.pressed}
           >
-            <View className="size-14 items-center justify-center rounded-full bg-plum" style={shadows.orb}>
-              <Icon name={icons.play} size={28} color="white" />
+            <View className={`size-14 items-center justify-center rounded-full ${dark ? "bg-rose" : "bg-plum"}`} style={shadows.orb}>
+              <Icon name={icons.play} size={28} color={dark ? colors.plumDeep : colors.card} />
             </View>
           </Pressable>
         </FadeIn>
@@ -63,6 +67,7 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom }: FloatingPl
 
   const isPlaying = status === "playing";
   const stopped = status === "offline" || status === "failed" || status === "unavailable";
+  const quiet = dark ? "text-white/70" : "text-mauve";
   const durationMs = state.durationMs ?? 0;
   const heardMs = Math.min(state.positionMs, durationMs > 0 ? durationMs : state.positionMs);
   const line =
@@ -79,27 +84,28 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom }: FloatingPl
   return (
     <View pointerEvents="box-none" className="screen__content" style={[styles.layer, { bottom: bottom + GAP }]}>
       <FadeIn key="player" rise={8}>
-        <View className="overflow-hidden rounded-full border border-petal bg-card" style={shadows.glass}>
+        <View className={`overflow-hidden rounded-full border ${dark ? "border-white/15 bg-night-raised" : "border-petal bg-card"}`} style={shadows.glass}>
           <View className="h-16 flex-row items-center gap-2 pl-2 pr-1">
             <RoundButton
               label={isPlaying ? words.a11y.pause : startLabel}
               icon={isPlaying ? icons.pause : icons.play}
               busy={status === "loading" || (isPlaying && state.isBuffering)}
+              dark={dark}
               onPress={stopped ? retryReadings : toggleReadings}
             />
             <View className="flex-1">
-              <Text numberOfLines={1} className="text-label-lg text-plum-deep">
+              <Text numberOfLines={1} className={`text-label-lg ${dark ? "text-white" : "text-plum-deep"}`}>
                 {state.label}
               </Text>
               {line !== null ? (
-                <Text accessibilityLiveRegion="polite" numberOfLines={1} className="text-body-sm text-mauve">
+                <Text accessibilityLiveRegion="polite" numberOfLines={1} className={`text-body-sm ${quiet}`}>
                   {line}
                 </Text>
               ) : (
                 <Text
                   accessible
                   accessibilityLabel={words.a11y.heard(formatDurationSpoken(heardMs), formatDurationSpoken(durationMs))}
-                  className="text-label-md text-mauve"
+                  className={`text-label-md ${quiet}`}
                   style={styles.tabular}
                 >
                   {formatDuration(heardMs)} / {formatDuration(durationMs)}
@@ -112,21 +118,22 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom }: FloatingPl
               onPress={() => setReadingRate(nextRate(state.rate))}
               style={({ pressed }) => pressed && styles.pressed}
             >
-              <View className="min-h-11 min-w-12 items-center justify-center rounded-full bg-blush px-3">
-                <Text className="text-label-md text-plum">{words.listen.speed(state.rate)}</Text>
+              <View className={`min-h-11 min-w-12 items-center justify-center rounded-full px-3 ${dark ? "bg-white/10" : "bg-blush"}`}>
+                <Text className={`text-label-md ${dark ? "text-white" : "text-plum"}`}>{words.listen.speed(state.rate)}</Text>
               </View>
             </Pressable>
             <StepButton
               label={words.a11y.next}
               icon={icons.next}
               disabled={state.readingIndex >= state.readingCount - 1}
+              dark={dark}
               onPress={nextReading}
             />
           </View>
           <View
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
-            className="bg-plum"
+            className={dark ? "bg-rose" : "bg-plum"}
             style={[styles.heard, { width: `${durationMs > 0 ? Math.min(100, (heardMs / durationMs) * 100) : 0}%` }]}
           />
         </View>

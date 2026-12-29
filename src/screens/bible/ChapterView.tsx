@@ -1,8 +1,10 @@
-import { useScrollToTop } from "@react-navigation/native";
+import { useIsFocused, useScrollToTop } from "@react-navigation/native";
+import { StatusBar } from "expo-status-bar";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { ReaderSettingsButton } from "@/components/bible/ReaderSettings";
 import { SelectionBar } from "@/components/bible/SelectionBar";
 import { TranslationChip } from "@/components/bible/TranslationChip";
 import { Icon } from "@/components/Icon";
@@ -10,13 +12,13 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { FLOATING_PLAYER_ROOM, FloatingPlayer } from "@/components/reading/FloatingPlayer";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
 import { useBibleChapter } from "@/hooks/useBibleChapter";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterListen } from "@/hooks/useChapterListen";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
+import { useReaderLook } from "@/hooks/useReaderLook";
 import { useVerseSelection } from "@/hooks/useVerseSelection";
 import type { RootStackParamList } from "@/navigation/types";
 import { useBibleStore } from "@/store/bibleStore";
@@ -60,6 +62,8 @@ type ChapterViewProps = {
   actions?: ReactNode;
   // Whether verses are selected, whose actions then stand at the foot of the screen.
   onSelecting?: (selecting: boolean) => void;
+  // Whether the page is black now (the reader's dark theme, while a chapter is open), for what floats over the screen.
+  onDark?: (dark: boolean) => void;
 };
 
 // The Bible, chapter by chapter (prompt 43): the Bible tab, and since prompt 45 the screen pushed over the tabs too (BibleChapter, with a
@@ -72,8 +76,10 @@ type ChapterViewProps = {
 // alone. Since prompt 43b a chip in the header, shown while the server offers a choice, names the translation and opens the sheet that
 // chooses another: the open chapter is read again in it. A minute with the words on the screen makes a day with the Bible (prompt 59):
 // the date alone, never which chapter. Since 2026-12-28 the chapter can be heard: a play button floats at its foot (FloatingPlayer), and
-// while the voice reads it the page and the voice stay together (useChapterListen).
-export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelecting }: ChapterViewProps) {
+// while the voice reads it the page and the voice stay together (useChapterListen). The same day a gear came before the translation's
+// chip: the reader's settings (ReaderSettings), which the page follows (useReaderLook): in the dark theme the page is black and its
+// words white, from the header down, while the books to choose from stay light.
+export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelecting, onDark }: ChapterViewProps) {
   const offered = useBibleStore((state) => state.offered);
   const reference = params.reference ?? null;
   const onlyBook = bookAlone(params);
@@ -100,6 +106,10 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
   // The books show with nothing to open, for a chapter the Bible does not have, and while the picker is open.
   const nothingOpen = state.phase === "idle" || state.phase === "notFound";
   const step: PickerStep | null = picker ?? (nothingOpen ? { step: "books" } : null);
+  // The person's look for the page; the books are no page of the Bible, and light.
+  const look = useReaderLook(step === null);
+  const focused = useIsFocused();
+  useEffect(() => onDark?.(look.dark), [onDark, look.dark]);
   // The next chapter on its way is still reading: the minute goes on.
   useBibleMinute(step === null && (state.phase === "ready" || state.phase === "loading"));
   const marks = useChapterMarks(ready?.bookId ?? null, ready?.chapter ?? null);
@@ -180,19 +190,21 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
   } else if (state.phase === "offline" || state.phase === "unavailable") {
     body = (
       <View className="screen__content flex-1 items-center justify-center gap-4 pb-24">
-        <Text className="text-center text-body text-mauve">
+        <Text className={`text-center text-body ${look.words}`}>
           {state.phase === "offline" ? words.offline : words.unavailable}
         </Text>
-        <PrimaryButton label={words.tryAgain} onPress={retry} />
+        <PrimaryButton label={words.tryAgain} dark={look.dark} onPress={retry} />
       </View>
     );
   } else {
-    body = <ChapterLoading />;
+    body = <ChapterLoading dim={look.loading} />;
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
-      <View className="border-b border-petal bg-linen">
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: look.screen }]}>
+      {/* On the black page the clock and the battery are white, while this screen is the one in front. */}
+      {look.dark && focused ? <StatusBar style="light" /> : null}
+      <View className={look.bar}>
         <View className="screen__content h-16 flex-row items-center gap-1">
           {onClose !== null || inBooks || backToChapter ? (
             <Pressable
@@ -202,12 +214,12 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
               style={({ pressed }) => pressed && styles.pressed}
             >
               <View className="-ml-3 size-11 items-center justify-center">
-                <Icon name={icons.back} size={22} color={colors.ink} />
+                <Icon name={icons.back} size={22} color={look.icon} />
               </View>
             </Pressable>
           ) : null}
           {title !== null ? (
-            <Text accessibilityRole="header" numberOfLines={1} className="shrink text-section text-plum-deep">
+            <Text accessibilityRole="header" numberOfLines={1} className={`shrink text-section ${look.title}`}>
               {title}
             </Text>
           ) : (
@@ -219,18 +231,19 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
               style={({ pressed }) => [styles.leading, pressed && styles.pressed]}
             >
               <View className="min-h-11 flex-row items-center gap-1">
-                <Text numberOfLines={1} className="shrink text-section text-plum-deep">
+                <Text numberOfLines={1} className={`shrink text-section ${look.title}`}>
                   {bookName ?? copy.tabs.bible}
                 </Text>
                 {/* By itself: on a narrow screen, or in large text, a long name gives way and the chapter still shows. */}
-                {placeName !== null ? <Text className="text-section text-plum-deep">{current?.chapter}</Text> : null}
-                <Icon name={icons.down} size={18} color={colors.plum} />
+                {placeName !== null ? <Text className={`text-section ${look.title}`}>{current?.chapter}</Text> : null}
+                <Icon name={icons.down} size={18} color={look.accent} />
               </View>
             </Pressable>
           )}
           {title === null ? (
             // At the header's right end, whatever the place button's width.
             <View className="ml-auto flex-row items-center">
+              <ReaderSettingsButton translation={shownIn} />
               <TranslationChip shown={shownIn} chosen={chosen} onChosen={setChosen} />
               {actions}
             </View>
@@ -247,9 +260,9 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
 }
 
 // A skeleton of lines while a chapter opens: its title, then the lines of a paragraph.
-function ChapterLoading() {
+function ChapterLoading({ dim }: { dim: string }) {
   return (
-    <View accessible accessibilityLabel={words.a11y.loading} className="screen__content gap-3 pt-6">
+    <View accessible accessibilityLabel={words.a11y.loading} className={`screen__content gap-3 pt-6 ${dim}`}>
       <Skeleton height={30} width="45%" radius={8} />
       <Skeleton height={12} width="35%" radius={6} />
       {[100, 94, 98, 90, 96, 72, 100, 88, 93].map((width, index) => (
@@ -260,7 +273,7 @@ function ChapterLoading() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   leading: { flexShrink: 1 },
   pressed: { opacity: 0.6 },
 });

@@ -6,10 +6,12 @@ import { colors } from "@/constants/theme";
 
 // The two buttons of the readings' players (the card on a day's screen, prompt 46, and the floating player, 2026-12-28).
 
-type RoundButtonProps = { label: string; icon: SymbolViewProps["name"]; busy: boolean; onPress: () => void };
+// `dark`: the button stands on the reader's black page (the floating player there).
+type RoundButtonProps = { label: string; icon: SymbolViewProps["name"]; busy: boolean; dark?: boolean; onPress: () => void };
 
-// The play or pause button: a plum disc, a spinner while a part is on its way.
-export function RoundButton({ label, icon, busy, onPress }: RoundButtonProps) {
+// The play or pause button: a plum disc, rose on the black page, a spinner while a part is on its way.
+export function RoundButton({ label, icon, busy, dark = false, onPress }: RoundButtonProps) {
+  const mark = dark ? colors.plumDeep : "white";
   return (
     <Pressable
       accessibilityRole="button"
@@ -18,17 +20,17 @@ export function RoundButton({ label, icon, busy, onPress }: RoundButtonProps) {
       onPress={onPress}
       style={({ pressed }) => pressed && styles.pressed}
     >
-      <View className="size-12 items-center justify-center rounded-full bg-plum">
-        {busy ? <ActivityIndicator size="small" color="white" /> : <Icon name={icon} size={26} color="white" />}
+      <View className={`size-12 items-center justify-center rounded-full ${dark ? "bg-rose" : "bg-plum"}`}>
+        {busy ? <ActivityIndicator size="small" color={mark} /> : <Icon name={icon} size={26} color={mark} />}
       </View>
     </Pressable>
   );
 }
 
-type StepButtonProps = { label: string; icon: SymbolViewProps["name"]; disabled: boolean; onPress: () => void };
+type StepButtonProps = { label: string; icon: SymbolViewProps["name"]; disabled: boolean; dark?: boolean; onPress: () => void };
 
 // Previous or next reading: a 44-point target, dimmed at the day's ends.
-export function StepButton({ label, icon, disabled, onPress }: StepButtonProps) {
+export function StepButton({ label, icon, disabled, dark = false, onPress }: StepButtonProps) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -39,7 +41,7 @@ export function StepButton({ label, icon, disabled, onPress }: StepButtonProps) 
       style={({ pressed }) => [pressed && styles.pressed, disabled && styles.disabled]}
     >
       <View className="size-11 items-center justify-center">
-        <Icon name={icon} size={22} color={colors.plum} />
+        <Icon name={icon} size={22} color={dark ? colors.card : colors.plum} />
       </View>
     </Pressable>
   );

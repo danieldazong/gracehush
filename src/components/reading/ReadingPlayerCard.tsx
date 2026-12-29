@@ -9,6 +9,7 @@ import { SKIP_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useReaderLook } from "@/hooks/useReaderLook";
 import {
   nextReading,
   previousReading,
@@ -48,17 +49,23 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
   const status = isThisDay ? state.status : "idle";
   // The reading heard, said when it changes (Android reads the label's own live region).
   useAnnounce(status === "playing" || status === "paused" ? state.label : null);
+  // The card is set in the reader's page: on the black one it is a dark pane with white words, and rose where this is plum.
+  const { dark, card: paneOfPage } = useReaderLook();
+  const pane = dark ? paneOfPage : "card";
+  const title = dark ? "text-white" : "text-plum-deep";
+  const quiet = dark ? "text-white/70" : "text-mauve";
 
   if (status === "idle" || status === "done") {
     return (
-      <View className="card flex-row items-center gap-3.5 p-4">
+      <View className={`${pane} flex-row items-center gap-3.5 p-4`}>
         <RoundButton
           label={words.a11y.play}
           icon={icons.play}
           busy={false}
+          dark={dark}
           onPress={() => void startReadings(day)}
         />
-        <Text className="flex-1 text-section text-plum-deep">{words.listen.title}</Text>
+        <Text className={`flex-1 text-section ${title}`}>{words.listen.title}</Text>
       </View>
     );
   }
@@ -78,41 +85,44 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
           : null;
 
   return (
-    <View className="card gap-3 p-4">
+    <View className={`${pane} gap-3 p-4`}>
       <View className="flex-row items-center gap-3">
         <View className="flex-row items-center">
           <StepButton
             label={words.a11y.previous}
             icon={icons.previous}
             disabled={state.readingIndex <= 0}
+            dark={dark}
             onPress={previousReading}
           />
           <RoundButton
             label={isPlaying ? words.a11y.pause : words.a11y.play}
             icon={isPlaying ? icons.pause : icons.play}
             busy={isBuffering}
+            dark={dark}
             onPress={toggleReadings}
           />
           <StepButton
             label={words.a11y.next}
             icon={icons.next}
             disabled={state.readingIndex >= state.readingCount - 1}
+            dark={dark}
             onPress={nextReading}
           />
         </View>
         <View className="flex-1">
-          <Text accessibilityLiveRegion="polite" className="text-section text-plum-deep" numberOfLines={2}>
+          <Text accessibilityLiveRegion="polite" className={`text-section ${title}`} numberOfLines={2}>
             {state.label}
           </Text>
           {line !== null ? (
-            <Text accessibilityLiveRegion="polite" className="text-body-sm text-mauve">
+            <Text accessibilityLiveRegion="polite" className={`text-body-sm ${quiet}`}>
               {line}
             </Text>
           ) : (
             <Text
               accessible
               accessibilityLabel={words.a11y.heard(formatDurationSpoken(shownMs), formatDurationSpoken(durationMs))}
-              className="text-label-md text-mauve"
+              className={`text-label-md ${quiet}`}
               style={styles.tabular}
             >
               {formatDuration(shownMs)} / {formatDuration(durationMs)}
@@ -122,14 +132,15 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
       </View>
       {status === "offline" || status === "failed" ? (
         <View className="self-start">
-          <PrimaryButton label={words.state.tryAgain} tone="ghost" onPress={retryReadings} />
+          <PrimaryButton label={words.state.tryAgain} tone="ghost" dark={dark} onPress={retryReadings} />
         </View>
       ) : null}
       <ProgressScrubber
         value={shownMs}
         max={durationMs}
         step={SKIP_MS}
-        color={colors.plum}
+        color={dark ? colors.rose : colors.plum}
+        trackColor={dark ? `${colors.card}3D` : undefined}
         trackHeight={6}
         disabled={durationMs <= 0}
         accessibilityLabel={words.a11y.scrubber}
@@ -149,8 +160,8 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
           onPress={() => setReadingRate(nextRate(state.rate))}
           style={({ pressed }) => pressed && styles.pressed}
         >
-          <View className="min-h-11 min-w-16 items-center justify-center rounded-full bg-blush px-4">
-            <Text className="text-label-lg text-plum">{words.listen.speed(state.rate)}</Text>
+          <View className={`min-h-11 min-w-16 items-center justify-center rounded-full px-4 ${dark ? "bg-white/10" : "bg-blush"}`}>
+            <Text className={`text-label-lg ${dark ? "text-white" : "text-plum"}`}>{words.listen.speed(state.rate)}</Text>
           </View>
         </Pressable>
       </View>

@@ -263,6 +263,12 @@ export const READING_PLAN_REFRESH_MS = 60_000;
 export const READING_PLAN_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const READING_PLANS_MAX_OPEN = 3;
 export const READING_START_DAYS_AHEAD = 365;
+// The Bible reader's own settings (2026-12-28, the lead): the sizes its text can have, the one it has until a person chooses, and
+// how much room a line takes for each spacing, as a share of the text's size. The default size at the normal spacing is the page
+// as it was before.
+export const READER_TEXT_SIZES = [13, 15, 17, 19, 21, 24, 27] as const;
+export const READER_TEXT_SIZE_DEFAULT = 17;
+export const READER_LINE_SPACINGS = { compact: 1.35, normal: 1.53, relaxed: 1.8 } as const;
 // Whether the short plans (prompt 54) are offered. The lead, 2026-12-28: this version has the plans through the whole Bible alone, and
 // the rest waits for a later one. While it is false no short plan can be found (Find plans, the Bible's search); one an account
 // already follows goes on under My plans.

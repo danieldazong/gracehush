@@ -425,6 +425,16 @@ async function dayChecks() {
     assert.equal(await says({ planId: "short-02", journeyId: null, day: 3, status: "playing", label: "Psalm 56:8–13" }), first);
     assert.equal(await says({ planId: "short-30", journeyId: "a journey", label }), first);
     assert.equal(await says({ journeyId: null }), label);
+    // On the reader's black page the card is a dark pane: white words, rose where the light one is plum.
+    const seen = (nodes) => ({
+      card: nodes.find((node) => node.type === "View").props.className,
+      words: [...new Set(nodes.filter((node) => node.type === "Text").map((node) => /\btext-(?:white(?:\/\d+)?|plum-deep|plum|mauve)(?= |$)/.exec(node.props.className)[0]))],
+      icons: [...new Set(nodes.filter((node) => node.type === "Icon").map((node) => node.props.color))],
+      line: nodes.filter((node) => node.type === "ProgressScrubber").map((node) => [node.props.color, node.props.trackColor]),
+    });
+    assert.deepEqual(seen(await card.still()), { card: "card gap-3 p-4", words: ["text-plum-deep", "text-mauve", "text-plum"], icons: ["#5B3A5E", "white"], line: [["#5B3A5E", undefined]] });
+    w.use("@/store/readerStore").useReaderStore.getState().setTheme("dark");
+    assert.deepEqual(seen(await card.still()), { card: "rounded-card border border-white/15 bg-night-raised gap-3 p-4", words: ["text-white", "text-white/70"], icons: ["#FFFFFF", "#3E2741"], line: [["#D4A5A5", "#FFFFFF3D"]] });
     card.close();
   }, { real: ["@/components/reading/ReadingPlayerCard"] });
 
@@ -437,8 +447,45 @@ async function dayChecks() {
     const day = stack.show();
     const inside1 = (code) => (nodes) => versesOf(nodes).length > 0 && versesOf(nodes).every((node) => node.props.accessibilityLabel.includes(`${code} GEN`));
     let nodes = await day.shown(inside1("BSB"), "the day");
-    const header = labelsOf(nodes, "Pressable").slice(0, 4);
-    assert.deepEqual(header, ["Back", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    const header = labelsOf(nodes, "Pressable").slice(0, 5);
+    assert.deepEqual(header, ["Back", "Reading settings", "Bible translation, Berean Standard Bible", "Search the Bible", "Highlights and saved verses"]);
+    // The day is a page of the Bible: it follows the reader's settings (2026-12-28), from its header to its last link.
+    const reader = w.use("@/store/readerStore").useReaderStore;
+    const classOf = (all, line) => all.find((node) => node.type === "Text" && inside(all, node).some((inner) => inner.type === "text" && inner.text === line))?.props.className ?? "";
+    const pageOf = (all) => [all.find((node) => node.type === "View" && /^border-b /.test(node.props.className ?? "")).props.className, all.filter((node) => node.type === "StatusBar").length, /\btext-(white|plum-deep)\b/.exec(classOf(all, "Day 1 of 365"))[1], /\btext-(white|ink)\b/.exec(inside(all, versesOf(all)[0]).find((node) => node.type === "Text").props.className)[1]];
+    assert.deepEqual(pageOf(nodes), ["border-b border-petal bg-linen", 0, "plum-deep", "ink"]);
+    const buttonsOf = (all) => all.filter((node) => node.type === "PrimaryButton").map((node) => [node.props.label, node.props.dark]);
+    assert.deepEqual(buttonsOf(nodes), [["Mark as complete", false], ["Speak your prayer", false]]);
+    reader.getState().setTheme("dark");
+    reader.getState().stepTextSize(1);
+    nodes = await day.still();
+    assert.deepEqual(pageOf(nodes), ["border-b border-white/15 bg-night", 1, "white", "white"]);
+    assert.equal(inside(nodes, versesOf(nodes)[0]).find((node) => node.type === "Text").props.style.flat(Infinity).find(Boolean).fontSize, 19);
+    // Its buttons are the black page's: none stays a white or a plum pill there.
+    assert.deepEqual(buttonsOf(nodes), [["Mark as complete", true], ["Speak your prayer", true]]);
+    for (const line of ["Traditional order · 1 year", "Read the whole chapter", "Write about this instead"]) {
+      const cls = classOf(nodes, line);
+      if (cls !== "") assert.ok(/text-(white|rose)\b/.test(cls), `${line}: ${cls}`);
+    }
+    reader.getState().setTheme("light");
+    reader.getState().stepTextSize(-1);
+    nodes = await day.still();
+    // With the gear the title has less room: on a narrow phone it may take a second line, so it is never cut.
+    const titleOf = (all) => all.find((node) => node.type === "Text" && node.props.accessibilityRole === "header" && node.props.adjustsFontSizeToFit === true).props.numberOfLines;
+    assert.equal(titleOf(nodes), 1);
+    const wide = w.rig.window;
+    // The screen is drawn again when something of its own changes: the theme, there and back.
+    const redrawn = async () => {
+      reader.getState().setTheme("dark");
+      await day.still();
+      reader.getState().setTheme("light");
+      return day.still();
+    };
+    w.rig.window = { ...wide, width: 320 };
+    assert.equal(titleOf(await redrawn()), 2, "two lines at 320");
+    w.rig.window = wide;
+    nodes = await redrawn();
+    assert.equal(titleOf(nodes), 1);
     assert.ok(textOf(nodes).includes("Traditional order · 1 year") && textOf(nodes).includes("Day 1 of 365"));
     await day.press("Search the Bible");
     await day.press("Highlights and saved verses");

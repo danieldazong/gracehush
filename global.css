@@ -30,6 +30,12 @@
   --color-crisis: #B4443A;
   /* The floating tab bar's glass tint (step 08b follow-up): the Hopeful badge's background under the name of its role. */
   --color-glass: #F7E9DF;
+  /* The Bible reader's own look (2026-12-28): its dark theme's page and a pane on it, and the red of Jesus' words on a light page
+     and on the black one. */
+  --color-night: #000000;
+  --color-night-raised: #1C1C1E;
+  --color-words-of-jesus: #A8281F;
+  --color-words-of-jesus-night: #FF8A7A;
   /* The Bible's highlights (prompt 52). Ink on them is 9.4:1 or better and the plum verse number 6.4:1; they stay apart from each
      other, from blush and from the page in every kind of color vision. */
   --color-mark-rose: #F5CCDA;

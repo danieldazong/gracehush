@@ -39,9 +39,14 @@ const LIQUID_GLASS = detectLiquidGlass();
 
 type GlassSurfaceProps = {
   material: GlassMaterial;
+  // "dark" over a black page (the Bible reader's dark theme, 2026-12-28): dark glass, where the light one was a grey smear.
+  tone?: "light" | "dark";
 };
 
-export function GlassSurface({ material }: GlassSurfaceProps) {
+// The dark bar's fill over its blur, and the dark lens's: a little light in a dark pane.
+const DARK_LENS_TINT_ALPHA = 0.14;
+
+export function GlassSurface({ material, tone = "light" }: GlassSurfaceProps) {
   return (
     <View
       pointerEvents="none"
@@ -49,43 +54,43 @@ export function GlassSurface({ material }: GlassSurfaceProps) {
       importantForAccessibility="no-hide-descendants"
       style={StyleSheet.absoluteFill}
     >
-      <Material material={material} />
+      <Material material={material} dark={tone === "dark"} />
     </View>
   );
 }
 
-function Material({ material }: GlassSurfaceProps) {
+function Material({ material, dark }: { material: GlassMaterial; dark: boolean }) {
   if (LIQUID_GLASS) {
     return material === "bar" ? (
       <GlassView
         style={styles.glass}
         glassEffectStyle="regular"
-        tintColor={withAlpha(colors.glass, BAR_TINT_ALPHA)}
-        colorScheme="light"
+        tintColor={withAlpha(dark ? colors.nightRaised : colors.glass, BAR_TINT_ALPHA)}
+        colorScheme={dark ? "dark" : "light"}
       />
     ) : (
       // Clear glass over the bar's regular glass: the lens stays see-through and refracts the bar under it.
       <GlassView
         style={styles.glass}
         glassEffectStyle="clear"
-        tintColor={withAlpha(colors.plumDeep, LENS_TINT_ALPHA)}
-        colorScheme="light"
+        tintColor={dark ? withAlpha(colors.card, DARK_LENS_TINT_ALPHA) : withAlpha(colors.plumDeep, LENS_TINT_ALPHA)}
+        colorScheme={dark ? "dark" : "light"}
       />
     );
   }
   if (material === "lens") {
     // Over the bar's blur the lens needs no blur of its own: the tint is the lens.
-    return <View className="absolute inset-0 rounded-full bg-plum-deep/6" />;
+    return <View className={dark ? "absolute inset-0 rounded-full bg-white/14" : "absolute inset-0 rounded-full bg-plum-deep/6"} />;
   }
   if (Platform.OS === "ios") {
     // expo-blur applies a borderRadius only with overflow hidden on the BlurView itself.
     return (
-      <BlurView tint="light" intensity={BAR_BLUR_INTENSITY} style={styles.blur}>
-        <View className="absolute inset-0 rounded-full bg-glass/35" />
+      <BlurView tint={dark ? "dark" : "light"} intensity={BAR_BLUR_INTENSITY} style={styles.blur}>
+        <View className={dark ? "absolute inset-0 rounded-full bg-night-raised/60" : "absolute inset-0 rounded-full bg-glass/35"} />
       </BlurView>
     );
   }
-  return <View className="absolute inset-0 rounded-full bg-glass/85" />;
+  return <View className={dark ? "absolute inset-0 rounded-full bg-night-raised/90" : "absolute inset-0 rounded-full bg-glass/85"} />;
 }
 
 const fill = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;

@@ -5,6 +5,7 @@ import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
 import { copy } from "@/constants/copy";
 import type { BibleChapter } from "@/data/bibleRepository";
 import type { ChapterMarks } from "@/hooks/useChapterMarks";
+import { useReaderLook } from "@/hooks/useReaderLook";
 import type { VerseSelection } from "@/hooks/useVerseSelection";
 import { bibleBook, nextChapter, previousChapter, type ChapterPlace } from "@/utils/bible";
 
@@ -31,6 +32,7 @@ export function BibleReader(props: BibleReaderProps) {
   const previous = previousChapter(here);
   const next = nextChapter(here);
   const { bookId: book, chapter: number, blocks, translation } = chapter;
+  const look = useReaderLook();
 
   return (
     <ScrollView
@@ -42,11 +44,11 @@ export function BibleReader(props: BibleReaderProps) {
       contentContainerStyle={{ paddingBottom }}
     >
       <View className="screen__content pt-5">
-        <Text accessibilityRole="header" className="text-headline text-plum-deep">
+        <Text accessibilityRole="header" className={`text-headline ${look.title}`}>
           {words.place(chapter.bookName, chapter.chapter)}
         </Text>
         {/* The eyebrow's size and spacing in mauve: the rosewood eyebrow belongs to the headings below. */}
-        <Text className="mb-3 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-mauve">
+        <Text className={`mb-3 mt-1 font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] ${look.label}`}>
           {words.translations.names[chapter.translation]}
         </Text>
         <ChapterBlocks
@@ -56,6 +58,7 @@ export function BibleReader(props: BibleReaderProps) {
           selected={selection.rangeIn(book, number)}
           onVerse={(verse, pageY) => selection.tap({ book, chapter: number, blocks, translation }, verse, pageY)}
           scrollRef={scrollRef}
+          place={{ translation, bookId: book, chapter: number }}
         />
         <View className="mt-10 flex-row flex-wrap gap-3">
           {previous ? <MoveButton label={words.previous} place={previous} onPress={() => onMove(previous)} /> : null}
@@ -68,6 +71,7 @@ export function BibleReader(props: BibleReaderProps) {
 
 function MoveButton({ label, place, onPress }: { label: string; place: ChapterPlace; onPress: () => void }) {
   const name = words.place(bibleBook(place.bookId)?.name ?? place.bookId, place.chapter);
+  const look = useReaderLook();
   return (
     <Pressable
       accessibilityRole="button"
@@ -75,9 +79,9 @@ function MoveButton({ label, place, onPress }: { label: string; place: ChapterPl
       onPress={onPress}
       style={({ pressed }) => [styles.move, pressed && styles.pressed]}
     >
-      <View className="min-h-14 justify-center rounded-card border border-petal bg-card px-4 py-3">
-        <Text className="text-label-md text-mauve">{label}</Text>
-        <Text className="text-label-lg text-plum">{name}</Text>
+      <View className={`min-h-14 justify-center px-4 py-3 ${look.card}`}>
+        <Text className={`text-label-md ${look.label}`}>{label}</Text>
+        <Text className={`text-label-lg ${look.link}`}>{name}</Text>
       </View>
     </Pressable>
   );

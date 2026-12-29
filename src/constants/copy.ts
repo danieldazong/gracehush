@@ -1209,6 +1209,23 @@ export const copy = {
   // The Bible tab (prompt 43): the Bible, chapter by chapter, free on every plan, in four public-domain translations since
   // prompt 43b. Every word of scripture on it comes from the server; these are the screen's own words.
   bible: {
+    // The reader's settings (2026-12-28, the lead), behind the gear in the header of a chapter and of a reading plan's day.
+    settings: {
+      title: "Reading settings",
+      // The letters a theme's small page and the size's two ends are drawn with.
+      sample: "Aa",
+      letter: "A",
+      theme: "Theme",
+      themes: { light: "Light", dark: "Dark" },
+      smaller: "Smaller text",
+      larger: "Larger text",
+      sizeValue: (size: number) => `${size} pt`,
+      spacing: "Line spacing",
+      spacings: { compact: "Compact", normal: "Normal", relaxed: "Relaxed" },
+      wordsOfJesus: "Jesus’ words in red",
+      // Under the switch while the page is in a translation whose publisher marks none.
+      noMarks: (translation: string) => `The ${translation} doesn’t mark Jesus’ words.`,
+    },
     // The translations (prompt 43b): each one's name (the reader's eyebrow, the reading day's, a verse's spoken label, a row of
     // the sheet the chapter screen's chip opens, beside its code), the sheet's words, and the chip's own. The chip and the sheet's
     // rows show the code itself.

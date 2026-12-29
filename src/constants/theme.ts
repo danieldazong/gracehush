@@ -21,6 +21,13 @@ export const colors = {
   // The floating tab bar's glass tint (step 08b follow-up): the Hopeful badge's background, under the name of its
   // role, so the tab bar code does not read as an emotion.
   glass: "#F7E9DF",
+  // The Bible reader's own look (2026-12-28, the lead): the black page of its dark theme, and the red of Jesus' words on a light
+  // page (4.5:1 or better on linen, blush and every highlight) and on the black one (9:1).
+  night: "#000000",
+  // A pane on the black page: a card set in it, the floating player's capsule, and the tint of the tab bar's dark glass.
+  nightRaised: "#1C1C1E",
+  wordsOfJesus: "#A8281F",
+  wordsOfJesusNight: "#FF8A7A",
 } as const;
 
 export type EmotionColors = { bg: string; fg: string };
