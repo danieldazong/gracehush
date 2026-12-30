@@ -7,7 +7,7 @@
 ```txt
 RootNavigator
 ├── OnboardingStack        (shown until onboarding is completed)
-│   └── Onboarding         (4 steps since 2026-11-20: Welcome → Source → Rhythm → Permissions, the source step asking how the person heard about GraceHush; the analytics question is a card on the Journal's first visit since round 8 of 2026-11-01, a fourth step from step 34 until then)
+│   └── Onboarding         (4 steps since 2026-11-20: Welcome → Source → Rhythm → Permissions, the source step asking how the person heard about GraceHush; with the one switch for usage data over its Continue since 2026-12-30; before, that question was a fourth step from step 34 and a card on the first tab from round 8 of 2026-11-01)
 ├── AuthStack              (signed out)
 │   └── SignIn
 └── AppStack               (signed in)
