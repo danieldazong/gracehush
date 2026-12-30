@@ -180,7 +180,7 @@ Reading groups (prompt 47), before 1.5 is submitted. Apple's guideline 1.2 (user
 - while `APP_STORE_URL` in `src/constants/app.ts` is null;
 - when `docs/site/facts.json` has no `appleTeamId`, or it is not 10 capital letters and digits;
 - when git finds the Team ID in any tracked file, or in an untracked file it does not ignore (it names the files, never the ID);
-- when a built page has a `<script`;
+- when a built page has a `<script` that is not `INVITE_SCRIPT`, or an invitation page is without its button;
 - outside the repository.
 
 The Team ID lives only in the git-ignored `facts.json` and `site/`. It is copied there from `supabase/functions/.env.local` by a script outside the repository that prints nothing, and it is never pasted into a chat, a prompt or a committed file.
@@ -188,12 +188,14 @@ The Team ID lives only in the git-ignored `facts.json` and `site/`. It is copied
 After the owner uploads `site/`:
 - `curl -sI https://gracehush.com/.well-known/apple-app-site-association` answers 200 with `content-type: application/json`.
 - Its body parses as JSON naming `<Team ID>.com.gracehush.app` and `/join/*`. Read it with a script that prints only true or false, never the ID.
-- `curl -s https://gracehush.com/join/TEST2345` answers the join page, with no `<script`.
+- `curl -s https://gracehush.com/join/TEST2345` answers the join page. **The one script of the website (2026-12-30)** is on the two invitation pages: it reads the code from the page's own address, shows it and puts it into "Open the app". It sends nothing and keeps nothing, and the policy's words about the website (no cookies, no analytics) stay true. Every other page has none. The friends' app suite runs it.
 - Apple's copy, `https://app-site-association.cdn-apple.com/a/v1/gracehush.com`, has the app (usually within an hour, sometimes a day) before a universal link is tried on the iPhone.
 
 The `200` rewrites in `_redirects` are confirmed only on the live site. A rewrite names the folder (`/join/`), never its `index.html`: Cloudflare Pages sends `/x/index.html` on to `/x/` with a redirect, so a rewrite aimed at `/join/index.html` answered 404 (2026-12-19).
 
-**The friend page (prompt 55)** is built only while `FRIENDS_ON_SITE` at the top of `docs/site/build.cjs` is true: `site/friend/index.html`, the rule `/friend/* /friend/ 200` and `/friend/*` in the association file. It is false until prompt 57's part B, because an upload publishes every page; with it false the site is byte for byte what it was. An iPhone reads the association file when the app is installed or updated and about once a week after that, so a friend's link opens the app some days after the upload on a phone that has it already.
+**The friend page (prompt 55)** is built only while `FRIENDS_ON_SITE` at the top of `docs/site/build.cjs` is true: `site/friend/index.html`, the rule `/friend/* /friend/ 200` and `/friend/*` in the association file. It is true since 2026-12-30, because Friends is on in production for the people on TestFlight; it goes back to false, and the site up again, if a version reaches the App Store with Friends off (an upload publishes every page). An iPhone reads the association file when the app is installed or updated and about once a week after that, so a friend's link opens the app some days after the upload on a phone that has it already; until then it shows the page. So both invitation pages begin with "Open the app", then say what to tap in an app that does not read the button's code (build 17 and earlier), and name nothing to open (the phone calls it Bible).
+
+**One page changed while the Terms and the policy wait (2026-12-30).** An upload replaces the whole site, and `site/` holds the repository's Terms and policy, which may be ahead of the approved ones. While they wait for the lawyer, the folder to upload is made of the live pages as they are, with only the changed page and the invitation links' four files from the build; it is compared with the live site before the upload and after it (`verify-live.cjs` in the owner's production tools).
 
 
 A build that anyone besides the developer can install (a Play Console upload on any track, TestFlight, the App Store) waits until this prints nothing (Git Bash on this machine):
