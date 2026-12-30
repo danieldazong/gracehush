@@ -380,7 +380,7 @@ Then read `ios/Gracehush/Info.plist`, `ios/Gracehush/Gracehush.entitlements`, `i
 | entitlements | | only `com.apple.developer.applesignin`, no `aps-environment` |
 | project.pbxproj | `PRODUCT_NAME` | `"Gracehush"` |
 | | `PRODUCT_BUNDLE_IDENTIFIER` | `"com.gracehush.app"` |
-| | `ASSETCATALOG_COMPILER_APPICON_NAME` | `expo`, with `Gracehush/expo.icon` holding `icon.json` and `Assets/logo-mark.png` |
+| | `ASSETCATALOG_COMPILER_APPICON_NAME` | `expo`, with `GraceHush/expo.icon` holding `icon.json` and `Assets/bible.png` (`logo-mark.png` until 2026-12-29) |
 | | `TARGETED_DEVICE_FAMILY` | `"1"` |
 | | `IPHONEOS_DEPLOYMENT_TARGET` | `16.4` |
 | | a script phase | `[Expo Dev Launcher] Strip Local Network Keys for Release` |
@@ -465,8 +465,8 @@ When the user says the `.p8` is in Downloads, a Node script reads it and appends
 
 | What the phone shows | File |
 | --- | --- |
-| Home Screen icon | `assets/expo.icon` (`icon.json`, `Assets/bible.png`, 1024 by 1024: the lead's Bible since 2026-12-29, the mark `Assets/logo-mark.png` before) |
-| Fallback icon | `assets/images/icon.png` (1024 by 1024, on linen: the Bible since 2026-12-29, the mark before) |
+| Home Screen icon | `assets/expo.icon` (`icon.json`, `Assets/bible.png`, 1024 by 1024: since 2026-12-30 the lead's Bible that fills the icon; alone on linen on 2026-12-29, the mark `Assets/logo-mark.png` before) |
+| Fallback icon | `assets/images/icon.png` (1024 by 1024: the same picture) |
 | Launch screen | `assets/images/splash-icon.png` on `#FBF7F2`, `imageWidth` 200 (linen with the Bible over the name since 2026-12-29; `#3E2741` with the mark from 2026-11-03 until then: see the log entries of the two days) |
 | Lock-screen and Control Center picture | `assets/images/player-scene-1-square.jpg` to `player-scene-4-square.jpg`, by the hour |
 | Now Playing card | `assets/images/player-scene-1.jpg` to `player-scene-4.jpg` |
@@ -514,7 +514,7 @@ Before B0:
 Number by number. A result only the eye or ear can judge asks for a screenshot or one word.
 
 - **B0, the first open.** Do: tap Gracehush, Allow Local Network, connect. Expect: the bundle loads and Welcome appears, in Fraunces and DM Sans. Read: the target's `appId` is `com.gracehush.app`; `Constants.executionEnvironment` is `bare`; `inExpoGo()` false; `ExpoFontLoader.getLoadedFonts()` holds the eight fonts (the SDK 58 regression; the `metro.config.js` bypass must survive the `expo-asset` bump); no `[fonts]` line in the console.
-- **B1, the name, the icon, the launch.** Do: a screenshot of the Home Screen, then force-quit and reopen. Expect: the label reads **Bible** (since 2026-12-30; **GraceHush** before); the icon is the lead's Bible on linen (`assets/expo.icon`; since 2026-12-29, the flame over open hands before), not blank; the launch screen is linen under a dark clock, with the Bible over "GraceHush" and "by" over the GraceHush name at its foot (since 2026-12-30; the Nouvrix logo before) (`assets/images/splash-icon.png`; deep plum with the mark and "from" from 2026-11-03 to 2026-12-29; it needs a new build), and it fades into the first screen. Read: screenshot and one word. A blank icon takes section 7's fallback.
+- **B1, the name, the icon, the launch.** Do: a screenshot of the Home Screen, then force-quit and reopen. Expect: the label reads **Bible** (since 2026-12-30; **GraceHush** before); the icon is the lead's Bible filling its square, with no white round it, also with the phone's icons set to Dark (`assets/expo.icon`; since 2026-12-30; on linen on 2026-12-29, the flame over open hands before), not blank; the launch screen is linen under a dark clock, with the Bible over "GraceHush" and "by" over the GraceHush name at its foot (since 2026-12-30; the Nouvrix logo before) (`assets/images/splash-icon.png`; deep plum with the mark and "from" from 2026-11-03 to 2026-12-29; it needs a new build), and it fades into the first screen. Read: screenshot and one word. A blank icon takes section 7's fallback.
 - **B2, the OS prompts.** Do: go through Onboarding and press **Allow & Continue**, allowing both. Expect: iOS names **Gracehush**, and the microphone prompt shows the `app.json` text. Read: a screenshot; the recorder and notification statuses are `granted`. The cover's sample, the scenes and the pills are 34b's own checks, not this one's.
 - **B3, Apple, a new person.** Do: on the final Sign In tap **Continue with Apple** (the black button, first in the stack), choose **Hide My Email**, continue. Expect: Journal, with nothing in between. Read: signed in; `externalAccounts[0].provider` is `apple` (boolean only); the email is a relay address (boolean only); `selectProfileRow` finds the row; no Clerk error in the console. Keep the id hash for B4.
 - **B4, Apple, cancel and return.** Do: Profile, Sign Out. Tap Continue with Apple, press **Cancel**. Then tap it again and finish. Expect: the cancel shows nothing at all, and the second try lands on Journal with the same account. Read: no text under the buttons after the cancel; the same id hash; no second Clerk user.
