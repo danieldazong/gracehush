@@ -1368,6 +1368,28 @@ async function playerChecks() {
     await until(() => kept(w).length >= 2 && kept(w).every((name) => name.startsWith("BSB-bible-19001-")), "only the psalms' parts are kept");
   }, IN_2027);
 
+  await test("the Bible itself: a listen says where it begins at once, before anything is awaited, playing or in silence, so a page that goes with it never thinks the person left it (2026-12-30); one begun in silence at a chapter's start quiets nothing and plays from its first word", async (w) => {
+    const { chapterHeard } = w.use("@/utils/bibleListen");
+    const said = () => [chapterHeard(state(w)), state(w).label, state(w).status];
+    const first = svc(w).startReadings(john(w, 21));
+    assert.deepEqual(said(), [{ bookId: "JHN", chapter: 21 }, "John 21", "loading"]);
+    await first;
+    await playing(w);
+    const back = svc(w).startReadings(john(w, 20));
+    assert.deepEqual(said(), [{ bookId: "JHN", chapter: 20 }, "John 20", "loading"], "over one that is heard");
+    await back;
+    await playing(w);
+    svc(w).pauseReadings();
+    const quiet = svc(w).startReadings(john(w, 19), { position: 19, part: 1, at: 0, before: 0, translation: "BSB", paused: true });
+    assert.deepEqual(said(), [{ bookId: "JHN", chapter: 19 }, "John 19", "paused"], "in silence");
+    await quiet;
+    await until(() => state(w).durationMs !== null && live(w)?.sources.length > 0, "its sound is loaded");
+    assert.deepEqual([state(w).status, state(w).positionMs, state(w).readingIndex, state(w).readingCount], ["paused", 0, 0, 3]);
+    svc(w).playReadings();
+    await playing(w);
+    assert.deepEqual(chapterHeard(state(w)), { bookId: "JHN", chapter: 19 });
+  }, IN_2027);
+
   await test("the Bible itself: the listen holds the open chapter and the ones after it, ten at most and never past its book; a chapter the book does not have is no listen; what a plan's day or a prayer plays is not the Bible's, and no plan is named as it is", async (w) => {
     const { BIBLE_LISTEN, chapterHeard, chapterListen, listenBook } = w.use("@/utils/bibleListen");
     const { BIBLE_LISTEN_CHAPTERS } = w.use("@/constants/app");

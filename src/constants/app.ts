@@ -297,7 +297,7 @@ export const READER_MUSIC_DEFAULT: AmbientSound = "gentle-piano";
 // already follows goes on under My plans.
 export const SHORT_PLANS_OFFERED: boolean = false;
 // The Bible tab's Listen (2026-12-28) reads the open chapter and the ones after it in its book, this many at most: about what a long
-// day of a plan holds on the phone (a part is 6 MB of sound). Pressing play on the next chapter goes on from there.
+// day of a plan holds on the phone (a part is 6 MB of sound). Play on the next chapter, or the player's arrow, goes on from there.
 export const BIBLE_LISTEN_CHAPTERS = 10;
 // Where the Bible tab opens for someone who has read nothing in it yet.
 export const BIBLE_FIRST_CHAPTER = { bookId: "JHN", chapter: 1 };

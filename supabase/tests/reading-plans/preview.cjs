@@ -656,14 +656,23 @@ async function dayChecks() {
     const player = w.use("@/store/readingPlayerStore").useReadingPlayerStore;
     const hears = { planId: "traditional-order", journeyId: id, day: 1, position: 0, label: "Genesis 1", readingIndex: 0, readingCount: 1, status: "playing", positionMs: 5_000, durationMs: 60_000 };
     player.setState(hears);
-    assert.deepEqual(controls(await day.still()), ["Pause", "Speed, 1×", "Next reading"]);
+    assert.deepEqual(controls(await day.still()), ["Previous reading", "Pause", "Speed, 1×", "Next reading"]);
+    // The day's own ends stop its two arrows (2026-12-30: the one back): a plan's day leads nowhere else.
+    const dimmed = (nodes) => ["Previous reading", "Next reading"].map((label) => nodes.find((node) => node.at.includes("/FloatingPlayer/") && node.type === "Pressable" && node.props.accessibilityLabel === label).props.disabled);
+    assert.deepEqual(dimmed(day.draw()), [true, true], "a day of one reading");
+    player.setState({ ...hears, readingIndex: 1, readingCount: 3 });
+    assert.deepEqual(dimmed(await day.still()), [false, false]);
+    for (const label of ["Previous reading", "Next reading"]) day.draw().find((node) => node.at.includes("/FloatingPlayer/") && node.type === "Pressable" && node.props.accessibilityLabel === label).props.onPress();
+    assert.deepEqual(w.readingAudio.pressed.splice(0).map(([name]) => name), ["previousReading", "nextReading"]);
+    player.setState(hears);
+    await day.still();
     for (const other of [{ day: 2 }, { journeyId: "another" }, { planId: "bible" }]) {
       player.setState({ ...hears, ...other });
       assert.deepEqual(controls(await day.still()), ["Play the day’s readings"], JSON.stringify(other));
     }
     player.setState(hears);
     assert.deepEqual(controls(await day.tap(1)), [], "the selection's bar has the foot");
-    assert.deepEqual(controls(await day.press("Clear selection")), ["Pause", "Speed, 1×", "Next reading"]);
+    assert.deepEqual(controls(await day.press("Clear selection")), ["Previous reading", "Pause", "Speed, 1×", "Next reading"]);
     assert.deepEqual(controls(await scrolledTo(0)), [], "back at the card");
     day.close();
   });

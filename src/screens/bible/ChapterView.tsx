@@ -276,8 +276,15 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
         </View>
       </View>
       {body}
-      {step === null && state.phase === "ready" && !selecting ? (
-        <FloatingPlayer mine={listening.mine} onStart={listening.start} startLabel={words.listen} bottom={bottom} />
+      {/* While the voice is on its way to another chapter the player stays, so its arrow can be pressed again. */}
+      {step === null && !selecting && (state.phase === "ready" || (state.phase === "loading" && listening.mine)) ? (
+        <FloatingPlayer
+          mine={listening.mine}
+          onStart={listening.start}
+          startLabel={words.listen}
+          bottom={bottom}
+          chapters={{ before: listening.before, after: listening.after }}
+        />
       ) : null}
       <SelectionBar selection={selection} />
     </SafeAreaView>

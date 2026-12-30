@@ -340,23 +340,25 @@ async function listenChecks() {
     assert.deepEqual(w.analyticsCalls, []);
   });
 
-  await test("while the voice reads the open chapter the button is a capsule: pause or play, the chapter with its time, the speed and the next; a part that could not be had says why and the same button tries again; what another page, a plan's day or a prayer plays is not this page's", async (w) => {
+  await test("while the voice reads the open chapter the button is a capsule: the chapter before, pause or play, the chapter with its time, the speed and the next; a part that could not be had says why and the same button tries again; what another page, a plan's day or a prayer plays is not this page's", async (w) => {
     const tab = openTab(w);
     await tab.shown(reads("JHN 1"), "John 1");
     hears(w, 1);
     let nodes = await tab.still();
-    assert.deepEqual(controls(nodes), ["Pause", "Speed, 1×", "Next reading"]);
+    assert.deepEqual(controls(nodes), ["Previous chapter", "Pause", "Speed, 1×", "Next chapter"]);
     assert.deepEqual(textOf(floating(nodes)), ["John 1", "0:30", " / ", "1:00", "1×"]);
     assert.equal(floating(nodes).find((node) => node.props?.accessibilityLabel === "30 seconds of 1 minute") !== undefined, true, "the time is said in words");
     const heard = floating(nodes).find((node) => node.type === "View" && node.props.accessibilityElementsHidden === true);
     assert.equal(Object.assign({}, ...heard.props.style).width, "50%", "the line fills as the chapter goes");
-    for (const label of ["Pause", "Speed, 1×", "Next reading"]) await tab.press(label);
+    for (const label of ["Pause", "Speed, 1×", "Next chapter"]) await tab.press(label);
     assert.deepEqual(pressedOf(w), ["toggleReadings", "setReadingRate", "nextReading"]);
     hears(w, 1, { status: "paused" });
-    assert.deepEqual(controls(await tab.still()), ["Listen to this chapter", "Speed, 1×", "Next reading"], "paused: its play says what it plays");
+    assert.deepEqual(controls(await tab.still()), ["Previous chapter", "Listen to this chapter", "Speed, 1×", "Next chapter"], "paused: its play says what it plays");
     hears(w, 10, { readingIndex: 9 });
     await tab.shown(reads("JHN 10"), "the tenth chapter");
-    assert.equal(only(tab.draw(), "Next reading").props.disabled, true, "the last of the listen");
+    assert.deepEqual(["Previous chapter", "Next chapter"].map((label) => only(tab.draw(), label).props.disabled), [false, false], "the last of the listen is not the last of the Bible");
+    await tab.press("Previous chapter");
+    assert.deepEqual([pressedOf(w), w.readingAudio.starts], [["previousReading"], []], "back among the chapters loaded: the player's own step");
     for (const [status, line] of [["loading", "Preparing the audio…"], ["offline", "Connect to the internet to listen."], ["failed", "We couldn’t play this reading."], ["unavailable", "Listening isn’t available right now."]]) {
       hears(w, 10, { status });
       nodes = await tab.still();
@@ -374,6 +376,76 @@ async function listenChecks() {
     tab.close();
   });
 
+  await test("the two arrows go chapter by chapter through the Bible (2026-12-30, the lead): past the chapters loaded a new listen begins at the one before or after, in the next book too, and the page goes with it; a voice that speaks speaks on, a paused one is loaded there in silence and is never let go; only the Bible's own ends stop them", async (w) => {
+    // The player says at once, before anything is awaited, what a listen that begins says (listen.cjs holds the real one to it).
+    const player = w.use("@/services/readingPlayer");
+    const begins = player.startReadings;
+    player.startReadings = (listen, from) => {
+      const first = listen.readings[0];
+      heardBy(w).setState({ prayer: null, planId: listen.planId, journeyId: null, day: listen.day, position: first.position, label: first.label, readingIndex: 0, readingCount: listen.readings.length, status: from?.paused ? "paused" : "loading", isBuffering: false, positionMs: 0, durationMs: null });
+      return begins(listen, from);
+    };
+    const started = () => w.readingAudio.starts.splice(0).map((listen) => [listen.day, listen.readings[0].label, listen.readings.length, listen.from ?? null]);
+    const dimmed = (nodes) => ["Previous chapter", "Next chapter"].map((label) => only(nodes, label).props.disabled);
+    w.use("@/store/bibleStore").useBibleStore.getState().setLast({ bookId: "JHN", chapter: 21 });
+    const tab = openTab(w);
+    await tab.shown(reads("JHN 21"), "John 21");
+    // The lead's own case: the last chapter of a book, begun there. Back to the one before it.
+    hears(w, 21, { from: 21, readingCount: 1 });
+    assert.deepEqual(dimmed(await tab.still()), [false, false]);
+    await tab.press("Previous chapter");
+    let nodes = await tab.shown(reads("JHN 20"), "the page goes with it");
+    assert.deepEqual([started(), pressedOf(w), w.readingAudio.stops], [[[43020, "Book JHN 20", 2, null]], [], 0], "once, and the voice speaks on");
+    assert.deepEqual([place(w), controls(nodes)[1]], ["JHN 20", "Listen to this chapter"], "loading: still this page's");
+    // A chapter on its way that is not heard has no button yet, as before.
+    // On from the last chapter of a book: the first of the next, by its own name.
+    hears(w, 21, { from: 20, readingIndex: 1, readingCount: 2 });
+    await tab.shown(reads("JHN 21"), "the voice went on");
+    await tab.press("Next chapter");
+    await tab.shown(reads("ACT 1"), "Acts 1");
+    assert.deepEqual([started(), pressedOf(w), w.readingAudio.stops], [[[44001, "Acts 1", 10, null]], [], 0]);
+    // Paused, back over the same edge: loaded there in silence, in the translation of the page, and kept.
+    hears(w, 1, { day: 44001, label: "Acts 1", status: "paused" });
+    await tab.still();
+    await tab.press("Previous chapter");
+    nodes = await tab.shown(reads("JHN 21"), "John 21 again");
+    assert.deepEqual(started(), [[43021, "John 21", 1, { position: 21, part: 1, at: 0, before: 0, translation: "BSB", paused: true }]]);
+    assert.deepEqual([w.readingAudio.stops, controls(nodes)], [0, ["Previous chapter", "Listen to this chapter", "Speed, 1×", "Next chapter"]], "not let go");
+    // A part that could not be had is no pause: the step asks again, there.
+    hears(w, 21, { from: 21, readingCount: 1, status: "offline" });
+    await tab.still();
+    await tab.press("Previous chapter");
+    await tab.shown(reads("JHN 20"), "John 20");
+    // The chapter came from the phone this time, where its book has its own name.
+    assert.deepEqual(started(), [[43020, "John 20", 2, null]]);
+    // While a chapter's words are on their way the player stays under the finger, for one more step back; words that cannot be had have
+    // none, as before.
+    let come;
+    const words = new Promise((done) => (come = done));
+    w.server.state.functions["read-bible"].push(() => words.then(() => W.fnError(503, "BIBLE_UNAVAILABLE")));
+    nodes = await tab.press("Previous chapter");
+    assert.deepEqual([chapterOn(nodes), controls(nodes)], [null, ["Previous chapter", "Listen to this chapter", "Speed, 1×", "Next chapter"]]);
+    assert.deepEqual([started(), w.readingAudio.stops], [[[43019, "John 19", 3, null]], 0]);
+    come();
+    nodes = await tab.shown((all) => textOf(all).includes("We couldn’t open this chapter. Try again."), "it could not be had");
+    assert.deepEqual(controls(nodes), []);
+    tab.close();
+    // The Bible's ends, on a chapter over the tabs: nothing before Genesis 1 and nothing after Revelation 22.
+    for (const [params, day, chapter, ends] of [[{ bookId: "GEN", chapter: 1 }, 1001, 1, [true, false]], [{ bookId: "REV", chapter: 22 }, 66022, 22, [false, true]]]) {
+      const over = await openOver(w, params);
+      hears(w, chapter, { day, readingCount: 1, readingIndex: 0 });
+      assert.deepEqual(dimmed(await over.still()), ends, params.bookId);
+      over.close();
+    }
+    const over = await openOver(w, { bookId: "3JN", chapter: 1 });
+    hears(w, 1, { day: 64001, readingCount: 1, readingIndex: 0 });
+    await over.still();
+    await over.press("Previous chapter");
+    await over.shown(reads("2JN 1"), "a book of one chapter to another");
+    assert.deepEqual([started(), w.readingAudio.stops, w.rig.params.at(-1)], [[[63001, "2 John 1", 1, null]], 0, { bookId: "2JN", chapter: 1, reference: undefined }]);
+    over.close();
+  });
+
   await test("the page and the voice stay together: the page follows the voice to the next chapter, starting nothing; a page the person turns takes the voice along while it speaks, and lets a paused one go; another translation is the voice's too, from the place its clock says; a page that was never heard does none of it", async (w) => {
     const tab = openTab(w);
     await tab.shown(reads("JHN 1"), "John 1");
@@ -381,7 +453,7 @@ async function listenChecks() {
     await tab.still();
     hears(w, 2);
     let nodes = await tab.shown(reads("JHN 2"), "the page follows the voice");
-    assert.deepEqual([place(w), controls(nodes)[0], w.readingAudio.starts.length, w.readingAudio.stops], ["JHN 2", "Pause", 0, 0]);
+    assert.deepEqual([place(w), controls(nodes)[1], w.readingAudio.starts.length, w.readingAudio.stops], ["JHN 2", "Pause", 0, 0]);
     // The person turns the page while it speaks: the voice begins there.
     await tab.press("Next chapter, John 3");
     await tab.shown(reads("JHN 3"), "John 3");
@@ -1543,9 +1615,9 @@ async function readerChecks() {
         discs: mine.filter((node) => node.type === "View" && /\bbg-(?:plum|rose|blush|white\/10)\b/.test(node.props.className ?? "")).map((node) => /\bbg-(?:plum|rose|blush|white\/10)\b/.exec(node.props.className)[0]),
       };
     };
-    assert.deepEqual(seen(await tab.still()), { capsule: "border border-petal bg-card", words: ["text-plum-deep", "text-mauve", "text-plum"], icons: ["white", "#5B3A5E"], discs: ["bg-plum", "bg-blush", "bg-plum"] });
+    assert.deepEqual(seen(await tab.still()), { capsule: "border border-petal bg-card", words: ["text-plum-deep", "text-mauve", "text-plum"], icons: ["#5B3A5E", "white"], discs: ["bg-plum", "bg-blush", "bg-plum"] });
     reader(w).getState().setTheme("dark");
-    assert.deepEqual(seen(await tab.still()), { capsule: "border border-white/15 bg-night-raised", words: ["text-white", "text-white/70"], icons: ["#3E2741", "#FFFFFF"], discs: ["bg-rose", "bg-white/10", "bg-rose"] });
+    assert.deepEqual(seen(await tab.still()), { capsule: "border border-white/15 bg-night-raised", words: ["text-white", "text-white/70"], icons: ["#FFFFFF", "#3E2741"], discs: ["bg-rose", "bg-white/10", "bg-rose"] });
     tab.close();
   });
 
