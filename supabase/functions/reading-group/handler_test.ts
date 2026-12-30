@@ -158,10 +158,11 @@ Deno.test(
       [ME, "Dana R.", "https://img.clerk.com/abc123"],
     ]);
     assertEquals(journey.planId, "chronological-1-year");
-    assertEquals([journey.startsOn, journey.groupId, journey.yearOne, journey.finishedAt], [
+    assertEquals([journey.startsOn, journey.groupId, journey.yearOne, journey.dayOne, journey.finishedAt], [
       TODAY,
       group.id,
       THIS_YEAR,
+      TODAY,
       null,
     ]);
     assertEquals(world.journeys.map((row) => row.id), [journey.id]);
@@ -182,8 +183,35 @@ Deno.test(
     const group = world.groups[0];
     assertEquals([group.plan_id, group.starts_on], ["traditional-order", `${THIS_YEAR}-02-10`]);
     assertEquals((body.journey as GroupJourney).id, own.id);
-    assertEquals([own.group_id, own.year_one], [group.id, THIS_YEAR]);
+    assertEquals(
+      (body.journey as GroupJourney).dayOne,
+      `${THIS_YEAR}-02-10`,
+      "the journey's own start is the group's day 1",
+    );
+    assertEquals([own.group_id, own.year_one, own.day_one, own.starts_on], [
+      group.id,
+      THIS_YEAR,
+      `${THIS_YEAR}-02-10`,
+      `${THIS_YEAR}-02-10`,
+    ]);
     assertEquals(world.journeys.length, 1, "no new journey");
+  }),
+);
+
+Deno.test(
+  "create, a plan that kept the day one of a group it left: the new group begins on that day, so the person's day does not move",
+  flow(async (world) => {
+    const own = seedJourney(world, ME, {
+      starts_on: `${THIS_YEAR}-02-10`,
+      year_one: THIS_YEAR,
+      day_one: `${THIS_YEAR}-01-20`,
+    });
+    const body = await json(
+      await send(world, { action: "create", name: "Walkthrough group", displayName: "Dana R.", journeyId: own.id }),
+    );
+    assertEquals(world.groups[0].starts_on, `${THIS_YEAR}-01-20`);
+    const journey = body.journey as GroupJourney;
+    assertEquals([journey.dayOne, journey.startsOn], [`${THIS_YEAR}-01-20`, `${THIS_YEAR}-02-10`]);
   }),
 );
 
@@ -361,35 +389,76 @@ Deno.test(
 );
 
 Deno.test(
-  "join: the person's own journey on the plan is linked, with the group's year one",
+  "join: the person's own journey on the plan is linked whatever its day: it takes the group's day one, and its own start is the day of joining",
   flow(async (world) => {
-    const group = seedGroup(world, OTHER, { starts_on: `${THIS_YEAR}-01-01` });
-    const own = seedJourney(world, ME, { starts_on: `${THIS_YEAR}-03-01` });
+    const group = seedGroup(world, OTHER, { starts_on: `${THIS_YEAR - 1}-12-20` });
+    const own = seedJourney(world, ME, { starts_on: `${THIS_YEAR - 1}-12-25` });
     const body = await json(
       await send(world, { action: "join", code: group.invite_code, displayName: "Dana R.", today: TODAY }),
     );
     assertEquals(body.groupId, group.id);
-    assertEquals((body.journey as GroupJourney).id, own.id);
-    assertEquals([own.group_id, own.year_one], [group.id, THIS_YEAR]);
+    const journey = body.journey as GroupJourney;
+    assertEquals([journey.id, journey.dayOne, journey.startsOn], [own.id, `${THIS_YEAR - 1}-12-20`, TODAY]);
+    assertEquals([own.group_id, own.year_one, own.day_one, own.starts_on], [
+      group.id,
+      THIS_YEAR - 1,
+      `${THIS_YEAR - 1}-12-20`,
+      TODAY,
+    ]);
+    assertEquals(world.journeys.length, 1, "no second journey");
     assertEquals(world.groupMembers.filter((row) => row.group_id === group.id).length, 2);
     assertEquals(world.callOrder, ["screening", "kindness"]);
   }),
 );
 
 Deno.test(
-  "join: in a later calendar year a new journey takes the group's year one; before the group begins it starts on its start",
+  "join: a plan of several years read alone from another year is linked too (no year is asked any more), and one that waits for a group's later start begins with it",
+  flow(async (world) => {
+    const twoYear = seedGroup(world, OTHER, { plan_id: "traditional-order-2-year", starts_on: `${THIS_YEAR}-01-01` });
+    const own = seedJourney(world, ME, { plan_id: "traditional-order-2-year", starts_on: `${THIS_YEAR - 1}-01-01` });
+    const response = await send(world, {
+      action: "join",
+      code: twoYear.invite_code,
+      displayName: "Dana R.",
+      today: TODAY,
+    });
+    assertEquals(response.status, 200);
+    assertEquals([own.group_id, own.day_one, own.starts_on], [twoYear.id, `${THIS_YEAR}-01-01`, TODAY]);
+
+    const soon = seedGroup(world, OTHER, { plan_id: "balanced-1-year", starts_on: `${THIS_YEAR + 1}-01-01` });
+    const running = seedJourney(world, ME, { plan_id: "balanced-1-year", starts_on: `${THIS_YEAR}-01-01` });
+    await send(world, { action: "join", code: soon.invite_code, displayName: "Dana R.", today: TODAY });
+    assertEquals([running.group_id, running.day_one, running.starts_on], [
+      soon.id,
+      `${THIS_YEAR + 1}-01-01`,
+      `${THIS_YEAR + 1}-01-01`,
+    ]);
+  }),
+);
+
+Deno.test(
+  "join: a new journey takes the group's day one, in a later calendar year too; before the group begins it starts on its start",
   flow(async (world) => {
     const old = seedGroup(world, OTHER, { plan_id: "chronological-2-year", starts_on: `${THIS_YEAR - 1}-01-01` });
     const later =
       (await json(await send(world, { action: "join", code: old.invite_code, displayName: "Dana R.", today: TODAY })))
         .journey as GroupJourney;
-    assertEquals([later.startsOn, later.yearOne, later.groupId], [TODAY, THIS_YEAR - 1, old.id]);
+    assertEquals([later.startsOn, later.yearOne, later.dayOne, later.groupId], [
+      TODAY,
+      THIS_YEAR - 1,
+      `${THIS_YEAR - 1}-01-01`,
+      old.id,
+    ]);
 
     const soon = seedGroup(world, OTHER, { plan_id: "balanced-1-year", starts_on: `${THIS_YEAR + 1}-01-01` });
     const early =
       (await json(await send(world, { action: "join", code: soon.invite_code, displayName: "Dana R.", today: TODAY })))
         .journey as GroupJourney;
-    assertEquals([early.startsOn, early.yearOne], [`${THIS_YEAR + 1}-01-01`, THIS_YEAR + 1]);
+    assertEquals([early.startsOn, early.yearOne, early.dayOne], [
+      `${THIS_YEAR + 1}-01-01`,
+      THIS_YEAR + 1,
+      `${THIS_YEAR + 1}-01-01`,
+    ]);
   }),
 );
 
@@ -415,7 +484,7 @@ Deno.test(
 );
 
 Deno.test(
-  "join: the 51st member, another group's journey, another year and a fourth plan are each refused after the screening",
+  "join: the 51st member, another group's journey and a fourth plan are each refused after the screening",
   flow(async (world) => {
     const full = seedGroup(world, OTHER);
     for (let n = 0; n < 49; n += 1) seedMember(world, String(full.id), `user_member_${n}`);
@@ -437,15 +506,7 @@ Deno.test(
       "JOURNEY_IN_GROUP",
     );
 
-    const twoYear = seedGroup(world, OTHER, { plan_id: "traditional-order-2-year", starts_on: `${THIS_YEAR}-01-01` });
-    seedJourney(world, ME, { plan_id: "traditional-order-2-year", starts_on: `${THIS_YEAR - 1}-01-01` });
-    assertEquals(
-      await failure(
-        await send(world, { action: "join", code: twoYear.invite_code, displayName: "Dana R.", today: TODAY }),
-      ),
-      "JOURNEY_OTHER_YEAR",
-    );
-
+    seedJourney(world, ME, { plan_id: "traditional-order-2-year" });
     seedJourney(world, ME, { plan_id: "chronological-6-month" });
     const fourth = seedGroup(world, OTHER, { plan_id: "balanced-4-year" });
     assertEquals(
@@ -454,7 +515,7 @@ Deno.test(
       ),
       "PLAN_LIMIT",
     );
-    assertEquals(world.screenCalls.length, 4, "each was screened first");
+    assertEquals(world.screenCalls.length, 3, "each was screened first");
     assertEquals(world.kindnessCalls.length, 0, "and refused before the kindness check");
   }),
 );

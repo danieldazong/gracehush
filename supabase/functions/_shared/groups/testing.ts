@@ -117,6 +117,8 @@ export function seedJourney(world: World, userId: string, fields: Row = {}): Row
     finished_at: null,
     group_id: null,
     year_one: null,
+    // As the database's trigger gives it: the start of the group the journey is seeded with.
+    day_one: world.groups.find((group) => group.id === fields.group_id)?.starts_on ?? null,
     ...fields,
   };
   world.journeys.push(journey);

@@ -25,7 +25,7 @@ export { ok, pictureOrNone, rpcWord, todayField, word };
 // A field the request gave (null counts as not given).
 export const given = (value: unknown) => value !== undefined && value !== null;
 
-export const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one";
+export const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one, day_one";
 
 export type JourneyRow = {
   id: string;
@@ -35,6 +35,7 @@ export type JourneyRow = {
   finished_at: string | null;
   group_id: string | null;
   year_one: number | null;
+  day_one: string | null;
 };
 
 export function toGroupJourney(row: JourneyRow): GroupJourney {
@@ -46,6 +47,7 @@ export function toGroupJourney(row: JourneyRow): GroupJourney {
     finishedAt: row.finished_at ?? null,
     groupId: row.group_id ?? null,
     yearOne: row.year_one ?? null,
+    dayOne: row.day_one ?? null,
   };
 }
 
@@ -135,24 +137,16 @@ export async function refuseJoinedToday(admin: SupabaseClient, context: GroupCon
 }
 
 // ---- Decision 4: a journey and a group ----------------------------------------------------------------------------------
-// A plan's calendar years, as the migration and src/utils/planCalendar.ts count them: 1 for the six-month and one-year plans.
-function planYears(planId: string): number {
-  return Math.max(1, Math.round((planInfo(planId)?.totalDays ?? 365) / 365));
-}
-
-const yearOf = (isoDate: string) => Number(String(isoDate).slice(0, 4));
-
 // Whether a person's unfinished plans leave no room for one more through the whole Bible: a short plan never counts.
 export const noPlanLeft = (open: JourneyRow[]): boolean =>
   open.filter((row) => planInfo(row.plan_id)?.kind !== "short").length >= PLANS_AT_ONCE;
 
-// join_reading_group's own rules for the person's unfinished journeys, as its words.
-export function joinRule(group: GroupRow, open: JourneyRow[]): "other_group" | "other_year" | "plan_limit" | null {
+// join_reading_group's own rules for the person's unfinished journeys, as its words. A journey of the group's plan read alone is
+// linked whatever its day (since 2026-12-30 a group counts from its own start, and the journey takes the group's day one).
+export function joinRule(group: GroupRow, open: JourneyRow[]): "other_group" | "plan_limit" | null {
   const journey = open.find((row) => row.plan_id === group.plan_id);
   if (journey === undefined) return noPlanLeft(open) ? "plan_limit" : null;
-  if ((journey.group_id ?? null) !== null) return "other_group";
-  const own = journey.year_one ?? yearOf(journey.starts_on);
-  return (own - yearOf(group.starts_on)) % planYears(group.plan_id) === 0 ? null : "other_year";
+  return (journey.group_id ?? null) !== null ? "other_group" : null;
 }
 
 // ---- a join -------------------------------------------------------------------------------------------------------------

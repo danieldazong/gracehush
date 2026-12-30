@@ -60,7 +60,6 @@ Deno.test("reading groups (prompt 47): each code has its status and a calm messa
     ["LINK", 422],
     ["INVITE_INVALID", 404],
     ["GROUP_FULL", 409],
-    ["JOURNEY_OTHER_YEAR", 409],
     ["JOURNEY_IN_GROUP", 409],
     ["PLAN_LIMIT", 409],
     ["NOT_MEMBER", 403],

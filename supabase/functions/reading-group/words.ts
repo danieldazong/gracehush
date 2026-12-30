@@ -17,7 +17,6 @@ const JOIN: Record<string, ErrorCode> = {
   removed: "INVITE_INVALID",
   full: "GROUP_FULL",
   other_group: "JOURNEY_IN_GROUP",
-  other_year: "JOURNEY_OTHER_YEAR",
   plan_limit: "PLAN_LIMIT",
 };
 

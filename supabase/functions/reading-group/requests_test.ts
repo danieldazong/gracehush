@@ -185,14 +185,11 @@ Deno.test(
     seedJourney(world, ME, { plan_id: "balanced-1-year", group_id: elsewhere.id, year_one: THIS_YEAR });
     assertEquals(await failure(await send(world, ask(grouped))), "JOURNEY_IN_GROUP");
 
-    const twoYear = seedDiscoverable(world, LEADER, { plan_id: "traditional-order-2-year" });
-    seedJourney(world, ME, { plan_id: "traditional-order-2-year", starts_on: `${THIS_YEAR - 1}-01-01` });
-    assertEquals(await failure(await send(world, ask(twoYear))), "JOURNEY_OTHER_YEAR");
-
+    seedJourney(world, ME, { plan_id: "traditional-order-2-year" });
     seedJourney(world, ME, { plan_id: "chronological-6-month" });
     const fourth = seedDiscoverable(world, LEADER, { plan_id: "balanced-4-year" });
     assertEquals(await failure(await send(world, ask(fourth))), "PLAN_LIMIT");
-    assertEquals([world.screenCalls.length, world.kindnessCalls.length, world.groupRequests.length], [4, 0, 0]);
+    assertEquals([world.screenCalls.length, world.kindnessCalls.length, world.groupRequests.length], [3, 0, 0]);
   }),
 );
 

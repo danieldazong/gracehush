@@ -258,7 +258,18 @@ const COLUMNS: Record<string, string[]> = {
   ],
   deleted_devotionals: ["entry_id", "user_id", "made_at", "deleted_at"],
   // Prompt 45 (supabase/migrations/20261217130000_reading_plans.sql): a person's reading plans and their ticks.
-  reading_journeys: ["id", "user_id", "plan_id", "starts_on", "created_at", "finished_at", "group_id", "year_one"],
+  // 2026-12-30 (20261230120000_group_days.sql): day_one, the start of the group a journey reads with, or read with.
+  reading_journeys: [
+    "id",
+    "user_id",
+    "plan_id",
+    "starts_on",
+    "created_at",
+    "finished_at",
+    "group_id",
+    "year_one",
+    "day_one",
+  ],
   reading_progress: ["journey_id", "user_id", "day", "position", "read_at"],
   // Prompt 54 (supabase/migrations/20261223180000_short_plans.sql): the plans saved for later.
   plan_bookmarks: ["user_id", "plan_id", "created_at"],
@@ -1697,13 +1708,6 @@ function dropGroups(world: World, groups: Row[]): void {
   for (const journey of world.journeys) if (gone.has(journey.group_id)) journey.group_id = null;
 }
 
-// A plan's calendar years, as the migration and src/utils/planCalendar.ts count them: 1 for the six-month and one-year plans, and
-// for a short plan, which has no year of its own.
-function planYears(planId: unknown): number {
-  const plan = PLAN_CATALOG.find((candidate) => candidate.id === planId);
-  return Math.max(1, Math.round((plan?.totalDays ?? 365) / 365));
-}
-
 const yearOf = (isoDate: unknown) => Number(String(isoDate).slice(0, 4));
 const openJourneys = (world: World, userId: unknown) =>
   world.journeys.filter((row) => row.user_id === userId && (row.finished_at ?? null) === null);
@@ -1851,8 +1855,8 @@ function groupRpc(world: World, name: string, request: Recorded): Response {
       if (!linked) return word("journey_missing");
       if ((linked.group_id ?? null) !== null) return word("journey_grouped");
       planId = linked.plan_id;
-      const yearOne = linked.year_one ?? null;
-      startsOn = yearOne === null || yearOne === yearOf(linked.starts_on) ? linked.starts_on : `${yearOne}-01-01`;
+      // The journey's day 1: the day one it kept from a group it left, else its own start.
+      startsOn = linked.day_one ?? linked.starts_on;
     } else {
       if (openJourneys(world, user).some((row) => row.plan_id === args.p_plan)) return word("plan_running");
       if (noPlanLeft(world, user)) return word("plan_limit");
@@ -1886,7 +1890,7 @@ function groupRpc(world: World, name: string, request: Recorded): Response {
     check("reading_group_members", member, world);
     world.groupMembers.push(member);
     if (linked) {
-      Object.assign(linked, { group_id: args.p_group, year_one: yearOf(startsOn) });
+      Object.assign(linked, { group_id: args.p_group, year_one: yearOf(startsOn), day_one: startsOn });
     } else {
       world.journeys.push({
         id: args.p_journey,
@@ -1897,6 +1901,7 @@ function groupRpc(world: World, name: string, request: Recorded): Response {
         finished_at: null,
         group_id: args.p_group,
         year_one: yearOf(startsOn),
+        day_one: startsOn,
       });
     }
     return word("ok");
@@ -1953,25 +1958,31 @@ function joinGroup(world: World, user: unknown, args: Row): string {
   const current = world.groupMembers.filter((row) => row.group_id === args.p_group && (row.left_at ?? null) === null);
   if (current.length >= memberCap(group)) return "full";
   const groupYear = yearOf(group.starts_on);
-  const years = planYears(group.plan_id);
+  // The person's own start in the group: the day of joining, or the group's start when that is later.
+  const today = String(args.p_today);
+  const startsOn = today > String(group.starts_on) ? today : group.starts_on;
   const journey = openJourneys(world, user).find((row) => row.plan_id === group.plan_id);
   if (journey) {
     if ((journey.group_id ?? null) !== null) return "other_group";
-    const ownYear = (journey.year_one ?? null) === null ? yearOf(journey.starts_on) : Number(journey.year_one);
-    if ((ownYear - groupYear) % years !== 0) return "other_year";
-    Object.assign(journey, { group_id: args.p_group, year_one: groupYear });
+    // 2026-12-30: linked whatever its day. It takes the group's day one, and nothing before the joining counts as missed.
+    Object.assign(journey, {
+      group_id: args.p_group,
+      year_one: groupYear,
+      day_one: group.starts_on,
+      starts_on: startsOn,
+    });
   } else {
     if (noPlanLeft(world, user)) return "plan_limit";
-    const today = String(args.p_today);
     world.journeys.push({
       id: args.p_journey,
       user_id: user,
       plan_id: group.plan_id,
-      starts_on: today > String(group.starts_on) ? today : group.starts_on,
+      starts_on: startsOn,
       created_at: world.now(),
       finished_at: null,
       group_id: args.p_group,
       year_one: groupYear,
+      day_one: group.starts_on,
     });
   }
   const now = world.now();
@@ -2798,7 +2809,11 @@ function rest(world: World, table: string, request: Recorded): Response {
       } else if (table === "scholar_conversations") {
         row = { entry_id: null, title: null, is_heavy: false, last_message_at: now, created_at: now, ...record };
       } else if (table === "reading_journeys") {
-        row = { created_at: now, finished_at: null, group_id: null, year_one: null, ...record };
+        row = { created_at: now, finished_at: null, group_id: null, year_one: null, ...record, day_one: null };
+        // The trigger of 20261230120000: a journey inserted with a group takes that group's start.
+        if (row.group_id !== null) {
+          row.day_one = world.groups.find((group) => group.id === row.group_id)?.starts_on ?? null;
+        }
       } else if (table === "reading_groups") {
         row = { id: crypto.randomUUID(), created_at: now, ...GROUP_LISTING_DEFAULTS, ...record };
       } else if (table === "reading_group_requests") {
