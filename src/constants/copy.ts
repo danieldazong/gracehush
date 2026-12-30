@@ -164,7 +164,7 @@ export const copy = {
         other: "Something else",
       },
       share: {
-        title: "Share my answer and anonymous usage data",
+        title: "Share my answer and usage data",
         body: "Never your words, prayers or recordings.",
       },
       primary: "Continue",
@@ -2340,7 +2340,7 @@ export const copy = {
     },
     analytics: {
       title: "Share Usage Data",
-      subtitle: "Anonymous. Never your words, prayers or recordings.",
+      subtitle: "Not linked to your account. Never your words, prayers or recordings.",
     },
     privacy: {
       exportTitle: "Export Journal",

@@ -6,7 +6,7 @@ import type { AcquisitionSource, TimeSlot } from "@/types";
 
 import { safeStorage } from "./safeStorage";
 
-// Whether the person chose to share anonymous usage data (step 34). It belongs to the device, like the reminder times, so
+// Whether the person chose to share usage data (step 34). It belongs to the device, like the reminder times, so
 // sign-out keeps it. "unset" counts as no.
 export type AnalyticsConsent = "unset" | "granted" | "declined";
 

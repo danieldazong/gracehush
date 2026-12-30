@@ -99,7 +99,7 @@ const sent = (w) => w.analyticsCalls.map(([name, props]) => [name, props]);
     const nodes = await next(screen);
     assert.ok(textOf(nodes).includes(words.source.title));
     assert.equal(isOn(nodes), false, "off until the person turns it on");
-    assert.deepEqual([words.source.share.title, words.source.share.body], ["Share my answer and anonymous usage data", "Never your words, prayers or recordings."]);
+    assert.deepEqual([words.source.share.title, words.source.share.body], ["Share my answer and usage data", "Never your words, prayers or recordings."]);
     for (const line of [words.source.share.title, words.source.share.body]) assert.ok(textOf(nodes).includes(line), line);
     assert.deepEqual([switches(nodes)[0].props.accessibilityLabel, switches(nodes)[0].props.accessibilityHint], [words.source.share.title, words.source.share.body]);
     const at = (type) => nodes.findIndex((node) => node.type === type);

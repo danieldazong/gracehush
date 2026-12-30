@@ -928,7 +928,7 @@ async function sourceChecks() {
     }
     has(read("src/components/reading/FinishCard.tsx"), "const groupId = groupsOpen && onOpenGroup !== undefined ? view.journey.groupId : null;", "the group's look only for a journey read with a group, while groups are open");
     const privacy = read("docs/privacy-policy.md");
-    has(privacy, "that you started a reading plan (its order, its pace and whether you began today, on a day you picked or at the plan’s beginning, never the day), that you completed a day of one (nothing more: not which plan, not which day) and that you finished one (its order and its pace, nothing more)", "the finish among the events");
+    has(privacy, "that you started a reading plan (its order, its pace and whether you began today or on a day you picked, never the day), that you completed a day of one (nothing more: not which plan, not which day) and that you finished one (its order and its pace, nothing more)", "the finish among the events");
     // Prompt 54: short plans, and the plans saved for later.
     has(privacy, "and when it is a short plan, only that it is a short one, never which one or what it is about", "a short plan among the events");
     has(privacy, "the six reading plan screens,", "the screens counted, the Plans tab with them");

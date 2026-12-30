@@ -567,6 +567,24 @@ async function policyChecks() {
     for (const key of ["day", "planId", "journeyId"]) assert.equal(key in completed.properties, false, key);
   });
 
+  // 2026-12-30: what a person reads about usage data says exactly what is true. Each event carries a random id made on the phone.
+  await test("policy: the words about usage data say that it is off until turned on and not linked to a name, an email or an account, and never call it anonymous: the two switches, and the Privacy Policy wherever it names the events", async () => {
+    const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8").replace(/\r\n/g, "\n");
+    const words = read("src/constants/copy.ts");
+    const policy = read("docs/privacy-policy.md");
+    assert.ok(words.includes('title: "Share my answer and usage data",'), "the switch in the setup");
+    assert.ok(words.includes('subtitle: "Not linked to your account. Never your words, prayers or recordings.",'), "the switch in Profile");
+    for (const [name, text] of [["the app", words], ["the policy", policy]]) assert.equal(/anonym/i.test(text), false, `${name} calls something anonymous`);
+    for (const line of [
+      "Sharing usage data is your choice, and it is off until you turn it on. You can turn it on with a switch when you set up the app, and you can turn it on or off at any time with the Share Usage Data switch in Profile. (Versions before 1.6 ask on your first visit to the Journal.) When sharing is on, the app sends PostHog, our analytics provider, events from a fixed list, which are not linked to your name, email or account: which of these screens you open (",
+      "whether you began today or on a day you picked, never the day)",
+      "- To improve GraceHush, from the usage events in section 1.4, only if you opted in.",
+      "| Usage analytics, stored in the United States | The events in section 1.4 |",
+      "Usage events are kept for 12 months.",
+      "| Internet or app activity | Usage events, only if you opt in | Improving GraceHush |",
+    ]) assert.ok(policy.includes(line), line.slice(0, 80));
+  });
+
   await test("policy: $screen keeps only a tracked name, and is dropped for Reflection, a Scholar conversation, Support Resources, Onboarding, Sign In, the tabs and no name", async () => {
     const { sanitizeEvent, TRACKED_SCREENS } = world().policy();
     // Prompt 45: the chapter screen and the reading plans’ three screens are named, never which plan or day. Prompt 47: a
