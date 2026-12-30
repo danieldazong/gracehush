@@ -5393,3 +5393,20 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
   - Found on reading the change again, and put right the same evening: the group's page took refused words back while it still lay under another page, so the day's page lost its line at once. It takes them only when it is in front. Checked on the phone with the day's page opened over the group, and the two checks before it again: PASS.
   - Nothing is left behind: no comment, nothing waiting to be sent, the plans on the days they were on.
   - On the same screenshot the sheet says "You don’t have to carry this alone." twice, as its second line and as the first words of the help line. Known since the readers' page was written, and one of its four questions: it waits for their answer.
+
+**The live database and server, ready for the next build (2026-12-30, 20:54 to 20:56 UTC).** The owner: "yes, prepare the live database and server update now", then ran the three steps. A build made from the change above can open no plan on a database without a journey's day one, so the live project got it first.
+
+- Steps: the migration `20261230120000_group_days.sql` ("Success"); the self-test on the live project, 249 of 249, nothing left behind and nothing other than planned; then `reading-group` alone, sent from the pushed commit and read back the same.
+- Why one function: the others differ from the live ones in one error word that nothing uses, and the App Store's version calls none of what changes. They go along with the next whole update, before the release.
+- The update tool learned to send a named function alone. It sends nothing while the database lacks what that function needs, or while something other than the release before is live; and it can put that one function back as it was.
+- Rehearsed first, on copies: the database as the live project had it, with made-up people in every situation. The migration goes in once and twice; no row, column or permission that was there changes; the server code from before and build 17's own reads and writes go on working; it refuses an empty project, one with the first version alone and the development project; and a run that fails near its end leaves nothing. The tool: 13 cases for the new command, and its older rehearsals again. Two of those had been out of date since the guided prayer left the testers' switch on December 28, and were put right.
+- Not verified: a tester's phone on build 17 since the update.
+- The website, the same night: the owner uploaded the folder with the "Open the app" button on the two invitation pages. All 28 addresses on both host names are the folder's, byte for byte, and Apple's own copy of the association file names both links. The Terms and the Privacy Policy did not change.
+
+**The words about usage data say exactly what is true (2026-12-30).** While the Privacy Policy's section 1.4 was read again for the switch that moved into the setup, the owner took the agent's recommendation for its words: "Implement your recommendation".
+
+- The policy's section 1.4 opens with what matters most: sharing is the person's choice, off until they turn it on, with a switch in the setup and the one in Profile at any time. The events are described by what they are not linked to (a name, an email, an account) and not as "anonymous", here and in the four other places that name them. A plan's start is "today or on a day you picked", since no plan starts at a calendar's beginning any more.
+- The two switches say the same. In the setup: "Share my answer and usage data", over "Never your words, prayers or recordings." In Profile: "Not linked to your account. Never your words, prayers or recordings."
+- What is sent did not change, nor when, nor to whom.
+- The policy on the website is the one before until these words are approved.
+- Changed: `docs/privacy-policy.md`, `copy.ts`, a comment in `onboardingStore.ts`, the rules in `privacy-and-analytics.md` and `screens.md`, and three suites: a new check reads the two switches and the policy wherever it names the events. The three checks failed before the words were changed.
