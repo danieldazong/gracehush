@@ -5410,3 +5410,18 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
 - What is sent did not change, nor when, nor to whom.
 - The policy on the website is the one before until these words are approved.
 - Changed: `docs/privacy-policy.md`, `copy.ts`, a comment in `onboardingStore.ts`, the rules in `privacy-and-analytics.md` and `screens.md`, and three suites: a new check reads the two switches and the policy wherever it names the events. The three checks failed before the words were changed.
+
+**An invitation's page puts the App Store first (2026-12-30).**
+
+- What happened: the lead asked whether an invitation's link opens the app, and whether someone without the app comes to a page whose "open" leads to the App Store. The first is so. On the page the big first button was "Open the app", and without the app Safari only says that the address is invalid; the App Store was a line of text under it. The agent recommended to turn the two round, and the owner: "Implement your recommendation".
+- Decisions:
+  1. The App Store's button comes first, filled and as wide as a phone's text. "Open the app" is second, smaller and outlined, under "If you already have the app". From version 1.6 a link opens the app and passes the page by, so most who read it have no app yet, or an old one, which the same button updates.
+  2. The words are the ones the owner had approved, moved. One heading is new, and the line under the App Store's button begins with what to do: "Once it is on your iPhone, tap your friend’s link again."
+  3. The build stops when an invitation page is without the App Store's button, or has it after the other one.
+- Changed: `docs/site/build.cjs`, one check in the friends' app suite, the rule in `testing-and-release.md`. No file of the app, package, server or migration.
+- Measured (no phone):
+  - The new check failed first and passes now (friends 48 checks, reading groups 38). `npm run lint` and `npm run typecheck` exit 0. The app's bundle was not made again, since none of its files changed. Six planted faults in a copy were each caught, the clean copy passing before and after.
+  - In Chrome, on a server that reads the folder's own `_redirects`, at 390, 375 and 320 points wide: the App Store's button first and 58 points tall, "Open the app" 45 points tall with the page's own code in its address, and nothing scrolls sideways. An address without a code shows none.
+  - The folder to upload is the live site, byte for byte, with only these two pages changed.
+- On the live site: the owner uploaded the folder the same evening. Read at 21:33 UTC, all 28 addresses on both host names are the folder's, byte for byte, and in Chrome both pages show the App Store's button first and the code of their own address behind "Open the app". The lead was shown the live friend page and agrees.
+- Not verified: a tap on the page on an iPhone without the app. The App Store still has 1.0.0, so someone new can take an invitation only once 1.6 is released.

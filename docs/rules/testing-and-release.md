@@ -180,7 +180,7 @@ Reading groups (prompt 47), before 1.5 is submitted. Apple's guideline 1.2 (user
 - while `APP_STORE_URL` in `src/constants/app.ts` is null;
 - when `docs/site/facts.json` has no `appleTeamId`, or it is not 10 capital letters and digits;
 - when git finds the Team ID in any tracked file, or in an untracked file it does not ignore (it names the files, never the ID);
-- when a built page has a `<script` that is not `INVITE_SCRIPT`, or an invitation page is without its button;
+- when a built page has a `<script` that is not `INVITE_SCRIPT`, or an invitation page is without its two buttons, the App Store's first;
 - outside the repository.
 
 The Team ID lives only in the git-ignored `facts.json` and `site/`. It is copied there from `supabase/functions/.env.local` by a script outside the repository that prints nothing, and it is never pasted into a chat, a prompt or a committed file.
@@ -193,7 +193,9 @@ After the owner uploads `site/`:
 
 The `200` rewrites in `_redirects` are confirmed only on the live site. A rewrite names the folder (`/join/`), never its `index.html`: Cloudflare Pages sends `/x/index.html` on to `/x/` with a redirect, so a rewrite aimed at `/join/index.html` answered 404 (2026-12-19).
 
-**The friend page (prompt 55)** is built only while `FRIENDS_ON_SITE` at the top of `docs/site/build.cjs` is true: `site/friend/index.html`, the rule `/friend/* /friend/ 200` and `/friend/*` in the association file. It is true since 2026-12-30, because Friends is on in production for the people on TestFlight; it goes back to false, and the site up again, if a version reaches the App Store with Friends off (an upload publishes every page). An iPhone reads the association file when the app is installed or updated and about once a week after that, so a friend's link opens the app some days after the upload on a phone that has it already; until then it shows the page. So both invitation pages begin with "Open the app", then say what to tap in an app that does not read the button's code (build 17 and earlier), and name nothing to open (the phone calls it Bible).
+**The friend page (prompt 55)** is built only while `FRIENDS_ON_SITE` at the top of `docs/site/build.cjs` is true: `site/friend/index.html`, the rule `/friend/* /friend/ 200` and `/friend/*` in the association file. It is true since 2026-12-30, because Friends is on in production for the people on TestFlight; it goes back to false, and the site up again, if a version reaches the App Store with Friends off (an upload publishes every page). An iPhone reads the association file when the app is installed or updated and about once a week after that, so a friend's link opens the app some days after the upload on a phone that has it already; until then it shows the page.
+
+**The App Store's button comes first on both invitation pages (2026-12-30).** From version 1.6 a link opens the app and passes the page by, so most who read it have no app yet, or an old one, which the same button updates. "Open the app" is the quiet second button, under "If you already have the app": without the app Safari only says that the address is invalid. After it stands what to tap in an app that does not read the button's code (build 17 and earlier). Neither page names what to open (the phone calls it Bible).
 
 **One page changed while the Terms and the policy wait (2026-12-30).** An upload replaces the whole site, and `site/` holds the repository's Terms and policy, which may be ahead of the approved ones. While they wait for the lawyer, the folder to upload is made of the live pages as they are, with only the changed page and the invitation links' four files from the build; it is compared with the live site before the upload and after it (`verify-live.cjs` in the owner's production tools).
 
