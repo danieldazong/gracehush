@@ -18,6 +18,39 @@ type BottomSheetProps = {
   children: ReactNode;
 };
 
+type SheetFrameProps = {
+  // The room left free above the sheet: the status bar's inset.
+  top: number;
+  onClose: () => void;
+  scrim?: boolean;
+  // Held under what scrolls, so it stays on screen however tall the rest is.
+  footer?: ReactNode;
+  children: ReactNode;
+};
+
+// A sheet as it is drawn: the veil that closes it, the blush surface with its handle, and what it holds, which scrolls when it is taller
+// than the room above the keyboard. BottomSheet presents it in a Modal; an invitation's card (InvitationCard, 2026-12-30) draws it in
+// a screen that the navigator presents over the app.
+export function SheetFrame({ top, onClose, scrim = true, footer, children }: SheetFrameProps) {
+  return (
+    <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingTop: top }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copy.common.close}
+        className={scrim ? "absolute inset-0 bg-ink/40" : "absolute inset-0"}
+        onPress={onClose}
+      />
+      <SafeAreaView edges={["bottom"]} style={[styles.sheet, shadows.sheet, !scrim && styles.lifted]}>
+        <View style={styles.handle} />
+        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          {children}
+        </ScrollView>
+        {footer}
+      </SafeAreaView>
+    </KeyboardAvoidingView>
+  );
+}
+
 export function BottomSheet({ visible, onClose, onDismiss, scrim = true, children }: BottomSheetProps) {
   const { top } = useSafeAreaInsets();
 
@@ -33,20 +66,9 @@ export function BottomSheet({ visible, onClose, onDismiss, scrim = true, childre
     >
       {/* A Modal is presented outside the app's root view on iOS, so a SafeAreaView in it needs a provider of its own. */}
       <SafeAreaProvider>
-        <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingTop: top }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={copy.common.close}
-            className={scrim ? "absolute inset-0 bg-ink/40" : "absolute inset-0"}
-            onPress={onClose}
-          />
-          <SafeAreaView edges={["bottom"]} style={[styles.sheet, shadows.sheet, !scrim && styles.lifted]}>
-            <View style={styles.handle} />
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              {children}
-            </ScrollView>
-          </SafeAreaView>
-        </KeyboardAvoidingView>
+        <SheetFrame top={top} onClose={onClose} scrim={scrim}>
+          {children}
+        </SheetFrame>
       </SafeAreaProvider>
     </Modal>
   );

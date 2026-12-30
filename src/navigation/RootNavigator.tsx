@@ -73,6 +73,21 @@ function loadTalkScreen() {
 // status bar (seen on the iPhone, 2026-10-27). A provider of its own follows the modal's real insets.
 const modalLayout = ({ children }: { children: ReactElement }) => <SafeAreaProvider>{children}</SafeAreaProvider>;
 
+// An invitation that a link opened (2026-12-30) comes up as a card over the screen the person was on: the route is presented over
+// the app with nothing of its own behind the card (the linen of screenOptions would hide the screen under it), and the screen
+// draws the card itself (InvitationCard). Presented so, it needs a SafeAreaProvider of its own, as modalLayout says. Opened
+// without a code ("Have a code?", "Join a group", a found group's page) the route is the pushed screen it always was.
+type InvitationRoute = { route: { params?: { code?: string } } };
+const cardOptions: NativeStackNavigationOptions = {
+  presentation: "transparentModal",
+  animation: "slide_from_bottom",
+  contentStyle: { backgroundColor: "transparent" },
+};
+const invitationOptions = ({ route }: InvitationRoute): NativeStackNavigationOptions =>
+  route.params?.code === undefined ? {} : cardOptions;
+const invitationLayout = ({ children, route }: InvitationRoute & { children: ReactElement }) =>
+  route.params?.code === undefined ? children : <SafeAreaProvider>{children}</SafeAreaProvider>;
+
 export function RootNavigator() {
   const { isLoaded, isSignedIn } = useAuth();
   const hasCompletedOnboarding = useOnboardingStore((state) => state.hasCompletedOnboarding);
@@ -138,13 +153,21 @@ export function RootNavigator() {
             name="ReadingGroupJoin"
             component={ReadingGroupJoinScreen}
             getId={({ params }) => params?.code ?? params?.groupId}
+            options={invitationOptions}
+            layout={invitationLayout}
           />
           <Stack.Screen name="ReadingGroupFind" component={ReadingGroupFindScreen} />
           <Stack.Screen name="ReadingGroup" component={ReadingGroupScreen} getId={({ params }) => params.groupId} />
           <Stack.Screen name="GroupSharing" component={GroupSharingScreen} />
           {/* Friends (prompt 55): the name friends will see, and adding someone; an invitation link opens it as a group's opens Join. */}
           <Stack.Screen name="FriendSetup" component={FriendSetupScreen} />
-          <Stack.Screen name="FriendInvite" component={FriendInviteScreen} getId={({ params }) => params?.code} />
+          <Stack.Screen
+            name="FriendInvite"
+            component={FriendInviteScreen}
+            getId={({ params }) => params?.code}
+            options={invitationOptions}
+            layout={invitationLayout}
+          />
           <Stack.Screen name="AskPrayer" component={AskPrayerScreen} />
           <Stack.Screen name="FriendInbox" component={FriendInboxScreen} />
           <Stack.Screen name="ScholarTalk" getComponent={loadTalkScreen} options={talkOptions} layout={modalLayout} />

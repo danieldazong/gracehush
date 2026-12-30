@@ -231,6 +231,8 @@ export const copy = {
   },
   common: {
     close: "Close",
+    // The quiet way out of an invitation's card while it can still be taken (InvitationCard).
+    notNow: "Not now",
     dismiss: "Dismiss",
     today: "Today",
     yesterday: "Yesterday",

@@ -378,7 +378,7 @@ async function test(name, run, { real = [] } = {}) {
       "@clerk/expo": { __esModule: true, useAuth: () => ({ userId: "user_a" }), useUser: () => ({ user: account.user }) },
       "@/components/HelpLine": host("HelpLine"),
       "@/components/groups/MemberAvatar": host("MemberAvatar"),
-      "@/components/reading/ReadingPicture": { __esModule: true, orderBanner: () => "hero", planBanner: () => "hero", ReadingPicture: "ReadingPicture" },
+      "@/components/reading/ReadingPicture": { __esModule: true, orderBanner: () => "hero", orderPicture: () => "hero", planBanner: () => "hero", ReadingPicture: "ReadingPicture" },
       // A plan's own page (prompt 57): its reminder is the reading plans' suites'.
       "@/components/reading/ReminderRow": host("ReminderRow"),
       "@/components/ReminderTimePicker": { ...host("ReminderTimePicker"), openAndroidTimeDialog: () => undefined },

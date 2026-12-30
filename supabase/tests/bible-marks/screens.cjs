@@ -89,7 +89,11 @@ function makeRig() {
       deleteWordPictures: () => undefined,
     },
     // A sheet draws what it holds while it is open.
-    "@/components/BottomSheet": { BottomSheet: ({ visible, children, onClose, scrim }) => (visible ? jsx("BottomSheet", { children, onClose, scrim }) : null) },
+    "@/components/BottomSheet": {
+      BottomSheet: ({ visible, children, onClose, scrim }) => (visible ? jsx("BottomSheet", { children, onClose, scrim }) : null),
+      // The sheet's frame, where a screen draws it itself (an invitation's card): what it holds, then its footer.
+      SheetFrame: ({ children, footer, onClose }) => jsx("SheetFrame", { children: [children, footer], onClose }),
+    },
     "@/components/Icon": host("Icon"),
     // The clock's colour over a page (the reader's dark theme): drawn as what it asks for.
     "expo-status-bar": host("StatusBar"),

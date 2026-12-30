@@ -8,8 +8,10 @@ import { GroupReportSheet, type ReportTarget } from "@/components/groups/GroupRe
 import { GroupRules } from "@/components/groups/GroupRules";
 import { GroupTextField } from "@/components/groups/GroupTextField";
 import { Icon } from "@/components/Icon";
+import { InvitationCard } from "@/components/InvitationCard";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
+import { orderPicture, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { Skeleton } from "@/components/Skeleton";
 import { GROUP_DISPLAY_NAME_MAX_LENGTH, PRIVACY_POLICY_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
@@ -57,6 +59,8 @@ type Door = "member" | "sent" | "notTaking" | "anyone" | "request" | "invitation
 // {name}" and the description, and a found group's page (`groupId`, from Find): to a member "Open the group"; else "Join the
 // group" (anyone can join) or "Ask to join" (request to join), each the AI permission first, or the line that says a request
 // was sent or that the group is not taking new members; and "Report this group" under the rules. The page is kept nowhere.
+// A link's invitation is a card over the screen the person was on (2026-12-30, InvitationCard), with the group shown as Find a
+// group shows one, by its plan's picture; a typed code and a found group's page stay this screen.
 export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenProps<"ReadingGroupJoin">) {
   const { setLead } = useReadingPlans();
   const { allowed, setAllowed } = useAiPermission();
@@ -64,6 +68,8 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
   const discoverableOpen = useDiscoverableOpen();
   const insets = useSafeAreaInsets();
   const linked = route.params?.code ?? null;
+  const carded = linked !== null;
+  const centered = carded ? " text-center" : "";
   // A found group's page: by its id, never its code. Each page has its own screen (getId), so the id never changes under it.
   const pageId = linked === null ? (route.params?.groupId ?? null) : null;
   const linkedCode = linked === null ? null : readInviteCode(linked);
@@ -258,18 +264,23 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     const door = doorOf(group, pageId !== null, answered);
     body = (
       <View className="gap-5">
-        <View className="card gap-1">
-          <Text accessibilityRole="header" className="text-headline text-plum-deep">
+        <View className={carded ? "card items-center gap-1" : "card gap-1"}>
+          {carded ? (
+            <View className="pb-2">
+              <ReadingPicture picture={plan === null ? "hero" : orderPicture(plan.arrangement)} height={64} shape="square" />
+            </View>
+          ) : null}
+          <Text accessibilityRole="header" className={`text-headline text-plum-deep${centered}`}>
             {group.name}
           </Text>
-          <Text className="text-body-sm text-mauve">
+          <Text className={`text-body-sm text-mauve${centered}`}>
             {copy.groups.group.heading(copy.groups.group.memberCount(group.members), plan === null ? "" : planName(plan))}
           </Text>
           {withListing && group.leaderName !== null ? (
-            <Text className="text-body-sm text-mauve">{found.ledBy(group.leaderName)}</Text>
+            <Text className={`text-body-sm text-mauve${centered}`}>{found.ledBy(group.leaderName)}</Text>
           ) : null}
           {withListing && group.description !== null ? (
-            <Text className="pt-2 text-body text-ink">{group.description}</Text>
+            <Text className={`pt-2 text-body text-ink${centered}`}>{group.description}</Text>
           ) : null}
         </View>
         {door === "sent" || door === "notTaking" ? (
@@ -355,6 +366,36 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     }
   }
 
+  const noticed = notice !== null ? <NoticeBanner message={notice} onDismiss={() => setNotice(null)} /> : null;
+  // What the screen opens over itself: the private sheet after a heavy name, a report, and the AI permission before a name is sent.
+  const over = (
+    <>
+      <GroupHeavySheet helpKind={heavy} onKeep={keep} onClose={() => setHeavy(null)} />
+      <GroupReportSheet
+        visible={reportOpen}
+        target={reportTarget}
+        onReported={() => undefined}
+        onClose={() => setReportOpen(false)}
+      />
+      {asking !== null ? (
+        <AiPermissionSheet
+          onAllow={allow}
+          onNotNow={() => setAsking(null)}
+          onOpenPrivacy={() => void openLegalPage(PRIVACY_POLICY_URL)}
+        />
+      ) : null}
+    </>
+  );
+
+  if (carded) {
+    return (
+      <InvitationCard title={words.title} onClose={() => navigation.goBack()} footer={footer} over={over}>
+        {noticed}
+        {body}
+      </InvitationCard>
+    );
+  }
+
   return (
     <SafeAreaView edges={["top"]} style={styles.screen}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
@@ -374,7 +415,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View className="screen__content gap-5 pt-5">
-          {notice !== null ? <NoticeBanner message={notice} onDismiss={() => setNotice(null)} /> : null}
+          {noticed}
           {body}
         </View>
       </ScrollView>
@@ -386,20 +427,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
           {footer}
         </View>
       ) : null}
-      <GroupHeavySheet helpKind={heavy} onKeep={keep} onClose={() => setHeavy(null)} />
-      <GroupReportSheet
-        visible={reportOpen}
-        target={reportTarget}
-        onReported={() => undefined}
-        onClose={() => setReportOpen(false)}
-      />
-      {asking !== null ? (
-        <AiPermissionSheet
-          onAllow={allow}
-          onNotNow={() => setAsking(null)}
-          onOpenPrivacy={() => void openLegalPage(PRIVACY_POLICY_URL)}
-        />
-      ) : null}
+      {over}
     </SafeAreaView>
   );
 }

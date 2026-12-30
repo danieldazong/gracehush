@@ -33,6 +33,8 @@ const {
   deferred,
   fieldOf,
   friendAdded,
+  GROUP,
+  GROUP_NAME,
   has,
   hasPrimary,
   HEAVY,
@@ -72,6 +74,10 @@ const {
   words,
   runSuite,
 } = require("./world.cjs");
+
+// A screen's PrimaryButtons in their order, each with its tone, and the sheet's frame where a screen draws its card itself.
+const primaries = (nodes) => nodes.filter((node) => node.type === "PrimaryButton").map((node) => [node.props.label, node.props.tone ?? "default"]);
+const frames = (nodes) => nodes.filter((node) => node.type === "SheetFrame");
 
 // ================================================================== the chips
 // What stands over the Plans tab while Friends is closed.
@@ -375,7 +381,7 @@ async function linkChecks() {
     for (const url of [`gracehush://friend/${PEOPLE.user_b.code}`, "gracehush://join/K7M2P9QX"]) listeners[0]({ url });
     assert.deepEqual(routes.went, [["FriendInvite", { code: PEOPLE.user_b.code }], ["ReadingGroupJoin", { code: "K7M2P9QX" }]]);
     const navigator = read("src/navigation/RootNavigator.tsx");
-    assert.match(navigator, /name="FriendInvite" component=\{FriendInviteScreen\} getId=\{\(\{ params \}\) => params\?\.code\}/);
+    assert.match(navigator, /name="FriendInvite"\s+component=\{FriendInviteScreen\}\s+getId=\{\(\{ params \}\) => params\?\.code\}/);
   });
 
   await test("the website's page for a link: its button opens the app with the page's own code, in an address the app reads, and the code is shown; an address without one leaves the button opening the app alone", async (w) => {
@@ -486,11 +492,137 @@ async function linkChecks() {
     assert.deepEqual([notices(nodes), hasPrimary(nodes, add.add(PEOPLE.user_b.friend))], [[], true]);
     screen.close();
     const own = await openInvite(w, PEOPLE.user_a.code);
-    assert.deepEqual([has(own.draw(), add.own), own.draw().some((node) => node.type === "PrimaryButton")], [true, false]);
+    assert.deepEqual([has(own.draw(), add.own), primaries(own.draw())], [true, [[words(w).common.close, "ghost"]]], "nothing to take: only the way out");
     own.close();
   });
 
-  await test("a link that brings nobody: a code nobody has, a block either way and a barred person say the same words and offer nothing; Friends closed and the person barred have their own; offline and a failure can be tried again", async (w) => {
+  // ---- an invitation's card (2026-12-30)
+  await test("a link's invitation is a card over the screen the person was on: whose it is, its one button and Not now; the veil and Not now close it; once asked, Close stands alone; a code typed in is the screen it was, with its back button", async (w) => {
+    const c = words(w);
+    const ben = PEOPLE.user_b.friend;
+    seedPerson(w, "user_a");
+    seedPerson(w, "user_b", { picture: PICTURE });
+    const screen = await openInvite(w, PEOPLE.user_b.code);
+    let nodes = screen.draw();
+    assert.equal(frames(nodes).length, 1, "the card");
+    assert.ok(!buttons(nodes).includes(c.reading.a11y.back), "no back button on a card");
+    assert.deepEqual([has(nodes, c.friends.add.title), has(nodes, ben)], [true, true]);
+    assert.equal(nodes.find((node) => node.type === "MemberAvatar").props.pictureUrl, PICTURE);
+    assert.deepEqual(primaries(nodes), [[c.friends.add.add(ben), "default"], [c.common.notNow, "ghost"]]);
+    assert.equal(nodes.find((node) => node.props?.accessibilityViewIsModal === true)?.type, "View", "a screen reader stays on the card");
+    await tapPrimary(screen, c.common.notNow);
+    frames(screen.draw())[0].props.onClose();
+    nodes.find((node) => node.props?.accessibilityViewIsModal === true).props.onAccessibilityEscape();
+    assert.deepEqual(w.rig.navigated, [["back"], ["back"], ["back"]], "the quiet button, the veil and the two-finger scrub");
+    assert.deepEqual(w.f.sent("ask"), [], "closing asks nobody");
+    nodes = await tapPrimary(screen, c.friends.add.add(ben));
+    assert.deepEqual([has(nodes, c.friends.add.asked(ben)), primaries(nodes)], [true, [[c.common.close, "ghost"]]]);
+    screen.close();
+    const typed = await openInvite(w);
+    nodes = typed.draw();
+    assert.deepEqual([frames(nodes).length, buttons(nodes).includes(c.reading.a11y.back)], [0, true], "a typed code keeps its screen");
+    await type(typed, PEOPLE.user_b.code);
+    nodes = await tapPrimary(typed, c.friends.add.find);
+    assert.deepEqual([frames(nodes).length, has(nodes, c.friends.add.asked(ben))], [0, true]);
+    typed.close();
+  });
+
+  await test("a card, for someone who is not in Friends yet: the name and the rules are on it; with the AI permission not given, the question comes over the card and nothing is sent before Allow; an invitation nobody has offers only Close", async (w) => {
+    const c = words(w);
+    seedPerson(w, "user_b");
+    allowAi(w, false);
+    const screen = await openInvite(w, PEOPLE.user_b.code);
+    let nodes = screen.draw();
+    assert.deepEqual([frames(nodes).length, fieldOf(nodes).props.value, has(nodes, c.friends.setup.rules)], [1, "Ada L.", true]);
+    nodes = await tapPrimary(screen, c.friends.add.add(PEOPLE.user_b.friend));
+    assert.deepEqual([sheets(nodes).map((node) => node.type), w.f.sent("set-profile"), w.f.sent("ask")], [["AiPermissionSheet"], [], []]);
+    const question = nodes.find((node) => node.type === "AiPermissionSheet");
+    const card = nodes.find((node) => node.props?.accessibilityViewIsModal === true);
+    assert.ok(inside(nodes, card).includes(question), "the question is drawn inside the card's screen, over it");
+    question.props.onAllow();
+    nodes = await settled(screen);
+    assert.deepEqual([w.f.sent("set-profile").length, w.f.sent("ask").length, has(nodes, c.friends.add.asked(PEOPLE.user_b.friend))], [1, 1, true]);
+    screen.close();
+    const nobody = await openInvite(w, "ZZZZZZZ2");
+    nodes = nobody.draw();
+    assert.deepEqual([has(nodes, c.friends.add.invalid), primaries(nodes)], [true, [[c.common.close, "ghost"]]]);
+    nobody.close();
+  });
+
+  await test("a group's invitation, opened by a link, is a card too: the group by its plan's picture, its name and its members, what joining shares, the name, the rules, Join the group and Not now; a refusal says its line on the card; an invitation no longer valid offers only Close; a typed code keeps its screen", async (w) => {
+    const c = words(w);
+    const CODE = "K7M2P9QX";
+    w.use("@/store/groupStore").useGroupStore.getState().setStatus(true, W.clock.now, false);
+    const asked = [];
+    const group = { name: GROUP_NAME, planId: "traditional-order-6-month", members: 3, groupId: null, leaderName: null, description: null, joinRule: "invite", request: null };
+    let preview = () => W.json(200, group);
+    w.server.state.functions["reading-group"] = {
+      shift: () => async (call) => {
+        asked.push(call.body);
+        if (call.body.action === "preview") return preview();
+        return call.body.action === "join" ? W.fnError(409, "GROUP_FULL") : W.json(200, { enabled: true, discoverable: false });
+      },
+    };
+    const { ReadingGroupJoinScreen } = w.use("@/screens/reading/ReadingGroupJoinScreen");
+    const open = async (params) => {
+      const screen = openScreen(w, ReadingGroupJoinScreen, { route: { params } });
+      await settled(screen);
+      return screen;
+    };
+    const screen = await open({ code: CODE });
+    let nodes = screen.draw();
+    assert.deepEqual([frames(nodes).length, buttons(nodes).includes(c.reading.a11y.back)], [1, false], "the card, with no back button");
+    assert.deepEqual(asked.filter(({ action }) => action === "preview"), [{ action: "preview", code: CODE }]);
+    assert.equal(nodes.filter((node) => node.type === "ReadingPicture").length, 1, "the plan's picture");
+    assert.deepEqual([has(nodes, c.groups.join.title), has(nodes, GROUP_NAME), textOf(nodes).some((line) => line.startsWith("3 members"))], [true, true, true]);
+    assert.deepEqual([has(nodes, c.groups.join.sharing), fieldOf(nodes).props.value, has(nodes, c.groups.rules.line)], [true, "Ada L.", true]);
+    assert.deepEqual(primaries(nodes), [[c.groups.join.joinGroup, "default"], [c.common.notNow, "ghost"]]);
+    nodes = await tapPrimary(screen, c.groups.join.joinGroup);
+    assert.deepEqual(asked.at(-1), { action: "join", code: CODE, displayName: "Ada L.", today: "2026-12-24" });
+    assert.deepEqual([notices(nodes), frames(nodes).length, hasPrimary(nodes, c.groups.join.joinGroup)], [[c.groups.join.full], 1, true], "the line is on the card, and the button stays");
+    await tapPrimary(screen, c.common.notNow);
+    frames(screen.draw())[0].props.onClose();
+    assert.deepEqual(w.rig.navigated, [["back"], ["back"]]);
+    screen.close();
+    preview = () => W.fnError(404, "INVITE_INVALID");
+    const gone = await open({ code: CODE });
+    nodes = gone.draw();
+    assert.deepEqual([has(nodes, c.groups.join.invalid), primaries(nodes)], [true, [[c.common.close, "ghost"]]]);
+    gone.close();
+    const malformed = await open({ code: "nope" });
+    assert.deepEqual([has(malformed.draw(), c.groups.join.invalid), primaries(malformed.draw())], [true, [[c.common.close, "ghost"]]], "a link's code that cannot be one");
+    malformed.close();
+    preview = () => W.json(200, group);
+    const typed = await open(undefined);
+    nodes = typed.draw();
+    assert.deepEqual([frames(nodes).length, buttons(nodes).includes(c.reading.a11y.back)], [0, true]);
+    await type(typed, CODE);
+    nodes = await tapPrimary(typed, c.groups.join.find);
+    assert.deepEqual([frames(nodes).length, has(nodes, GROUP_NAME), nodes.some((node) => node.type === "ReadingPicture")], [0, true, false], "a typed code's preview is the screen it was");
+    typed.close();
+  });
+
+  await test("landing in a group: only from the screen in front; an answer that comes once the person has left the invitation takes no screen away and opens nothing; the navigator shows an invitation with a code as a card and leaves the others pushed", async (w) => {
+    w.use("@react-navigation/native").CommonActions = { reset: (state) => ({ type: "RESET", payload: state }) };
+    const { replaceWithGroup } = w.use("@/screens/reading/ReadingGroupCreateScreen");
+    const state = { index: 1, routes: [{ key: "tabs", name: "MainTabs" }, { key: "card", name: "ReadingGroupJoin", params: { code: "K7M2P9QX" } }] };
+    const actions = [];
+    const navigation = (focused) => ({ isFocused: () => focused, dispatch: (thunk) => void actions.push(thunk(state)) });
+    replaceWithGroup(navigation(false), GROUP);
+    assert.deepEqual(actions, [], "the person left: nothing moves");
+    replaceWithGroup(navigation(true), GROUP);
+    assert.deepEqual(actions.map(({ type, payload }) => [type, payload.index, payload.routes.map((route) => [route.name, route.params?.groupId])]), [["RESET", 1, [["MainTabs", undefined], ["ReadingGroup", GROUP]]]]);
+    const navigator = read("src/navigation/RootNavigator.tsx");
+    assert.match(navigator, /const cardOptions: NativeStackNavigationOptions = \{\s+presentation: "transparentModal",\s+animation: "slide_from_bottom",\s+contentStyle: \{ backgroundColor: "transparent" \},\s+\};/);
+    assert.match(navigator, /route\.params\?\.code === undefined \? \{\} : cardOptions;/);
+    assert.match(navigator, /route\.params\?\.code === undefined \? children : <SafeAreaProvider>\{children\}<\/SafeAreaProvider>;/);
+    for (const name of ["FriendInvite", "ReadingGroupJoin"]) {
+      assert.match(navigator, new RegExp(`name="${name}"\\s+component=\\{\\w+\\}\\s+getId=\\{[^\\n]+\\}\\s+options=\\{invitationOptions\\}\\s+layout=\\{invitationLayout\\}`), name);
+    }
+    assert.equal(navigator.split("invitationOptions}").length - 1, 2, "no other route is a card");
+  });
+
+  await test("a link that brings nobody: a code nobody has, a block either way and a barred person say the same words and offer nothing but the way out; Friends closed and the person barred have their own; offline and a failure can be tried again", async (w) => {
     const { add, errors } = words(w).friends;
     seedPerson(w, "user_a");
     for (const id of ["user_b", "user_c", "user_d"]) seedPerson(w, id);
@@ -504,15 +636,17 @@ async function linkChecks() {
       screen.close();
       return said;
     };
+    // A link's invitation is a card (2026-12-30): its one way out stands under whatever it says.
+    const { close } = words(w).common;
     for (const code of ["ZZZZZZZ2", PEOPLE.user_b.code, PEOPLE.user_c.code, PEOPLE.user_d.code]) {
-      assert.deepEqual(await drawn(code), [[add.invalid], []], code);
+      assert.deepEqual(await drawn(code), [[add.invalid], [close]], code);
     }
     w.f.barred.add("user_a");
-    assert.deepEqual(await drawn(PEOPLE.user_b.code), [[errors.barred("support@nouvrix.com")], []]);
+    assert.deepEqual(await drawn(PEOPLE.user_b.code), [[errors.barred("support@nouvrix.com")], [close]]);
     w.f.enabled = false;
-    assert.deepEqual(await drawn(PEOPLE.user_b.code), [[errors.closed], []]);
+    assert.deepEqual(await drawn(PEOPLE.user_b.code), [[errors.closed], [close]]);
     setOnline(w, false);
-    assert.deepEqual(await drawn(PEOPLE.user_b.code), [[words(w).groups.post.actionOffline], ["Try again"]]);
+    assert.deepEqual(await drawn(PEOPLE.user_b.code), [[words(w).groups.post.actionOffline], ["Try again", close]]);
     setOnline(w, true);
     Object.assign(w.f, { enabled: true });
     w.f.barred.clear();

@@ -32,11 +32,14 @@ const back = { android: "chevron_left", ios: "chevron.left" } satisfies SymbolVi
 const BOTTOM_AIR = 16;
 
 // Lands in the group's space: the wizard under this screen goes too, so back from the group returns to where the plan was
-// begun (the Plans tab, or the plan's page).
+// begun (the Plans tab, or the plan's page). Only from the screen in front: an answer that comes once the person has left it
+// (back, or a tap beside an invitation's card) would take the screen they went to in its place, the tabs themselves when
+// nothing else is open. The group is then under Plans, where every group is.
 export function replaceWithGroup(
   navigation: RootStackScreenProps<"ReadingGroupCreate" | "ReadingGroupJoin">["navigation"],
   groupId: string,
 ): void {
+  if (!navigation.isFocused()) return;
   navigation.dispatch((state) => {
     const kept = state.routes.slice(0, -1).filter((route) => route.name !== "ReadingPlanStart");
     const group = { key: `ReadingGroup-${groupId}-${Date.now()}`, name: "ReadingGroup" as const, params: { groupId } };
