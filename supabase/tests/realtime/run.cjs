@@ -954,32 +954,6 @@ async function screenChecks() {
     handle.unmount();
   });
 
-  await test("journal: the chip shows the server's run when it answers, and the phone's count with the mock data or before any answer", async (w) => {
-    // Seven days in a row; the Journal holds only five of them (a page of 5).
-    dev(w).setPageSize(5);
-    seedServer(w, 7, (n) => ({ created_at: stamp(BASE - (n - 1) * DAY), updated_at: stamp(BASE - (n - 1) * DAY) }));
-    w.server.state.streak.push(() => fnError(500, "INTERNAL"));
-    const { useJournalHome } = w.use("@/hooks/useJournalHome");
-    const handle = w.renderHook(useJournalHome);
-    let state = await untilState(handle, (s) => s.status === "ready" && s.entries.length === 5, "the first page");
-    await settle(10);
-    assert.equal(handle.result.current.reflectionDays, 5, "the phone's count while the server has not answered");
-    await handle.result.current.refresh();
-    state = await untilState(handle, (s) => s.reflectionDays === 7, "the server's run");
-    assert.equal(w.server.state.streakCalls.at(-1).body.tz, w.use("@/data/mappers").getDeviceTimezone(), "asked in the profile's zone");
-    w.server.state.streak.push(() => fnError(500, "INTERNAL"));
-    await handle.result.current.refresh();
-    await settle(10);
-    assert.equal(handle.result.current.reflectionDays, 7, "a failed call keeps the number from earlier the same day");
-    dev(w).setDataSource("mock");
-    // The mock data waits a moment before it answers (a virtual timer).
-    await advance(5_000);
-    state = await untilState(handle, (s) => s.status === "ready", "the mock data");
-    const { getReflectionDays } = w.use("@/data/selectors");
-    assert.equal(state.reflectionDays, getReflectionDays(state.entries, state.now), "the mock data has no server run");
-    handle.unmount();
-  });
-
   await test("prayers: an entry event reads the list again from the phone", async (w) => {
     await seedBoth(w, 2, (n) => (n === 2 ? { is_active_prayer: true, prayer_summary: "A short summary" } : {}));
     const rt = await fakeChannels(w);
@@ -1017,31 +991,6 @@ async function screenChecks() {
     journal.unmount();
     reflection.unmount();
     prayers.unmount();
-  });
-}
-
-// ================================================================== the run of reflection days
-async function streakChecks() {
-  await test("repository: the run is kept for the account and the day; a failed call answers the number kept earlier that day, else null; the mock data answers null", async (w) => {
-    seedServer(w, 3, (n) => ({ created_at: stamp(BASE - (n - 1) * DAY), updated_at: stamp(BASE - (n - 1) * DAY) }));
-    assert.equal(await repo(w).getReflectionStreak("UTC"), 3);
-    w.server.state.streak.push(() => fnError(500, "INTERNAL"));
-    assert.equal(await repo(w).getReflectionStreak("UTC"), 3, "kept from earlier the same day");
-    w.server.state.offline = true;
-    assert.equal(await repo(w).getReflectionStreak("UTC"), 3, "with no answer too");
-    clock.now = BASE + DAY;
-    assert.equal(await repo(w).getReflectionStreak("UTC"), null, "not on the next day");
-    w.server.state.offline = false;
-    clock.now = BASE;
-    assert.equal(await repo(w).getReflectionStreak("UTC"), 3);
-    w.use("@/services/supabaseClient").setSupabaseSession({ userId: "user_b", getToken: async () => "tokB" });
-    w.server.state.offline = true;
-    assert.equal(await repo(w).getReflectionStreak("UTC"), null, "never another account's number");
-    w.server.state.offline = false;
-    const calls = w.server.state.streakCalls.length;
-    dev(w).setDataSource("mock");
-    assert.equal(await repo(w).getReflectionStreak("UTC"), null);
-    assert.equal(w.server.state.streakCalls.length, calls, "the mock data asks nobody");
   });
 }
 
@@ -1127,7 +1076,6 @@ async function libraryChecks() {
   await connectionChecks();
   await handlerChecks();
   await screenChecks();
-  await streakChecks();
   await libraryChecks();
   const total = passed + failures.length;
   if (failures.length > 0) {

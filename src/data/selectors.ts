@@ -16,7 +16,6 @@ import type {
 import { byPosition } from "@/utils/affirmationOrder";
 import { calendarDaysBetween } from "@/utils/format";
 import { rankScenes } from "@/utils/sceneMatch";
-import { addDays, calendarDayIn, isTimeZone, type CalendarDay } from "@/utils/zonedTime";
 
 const SLOTS: readonly TimeSlot[] = ["morning", "afternoon", "evening"];
 
@@ -28,10 +27,6 @@ export type JournalFilter = "all" | EmotionKey | "prayers";
 function minutesOfDay(hhmm: string): number {
   const [hours = 0, minutes = 0] = hhmm.split(":").map(Number);
   return hours * 60 + minutes;
-}
-
-function dayKey(date: Date): string {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
 // The most recent slot whose time has passed. Before the first reminder of the day it is the
@@ -51,67 +46,6 @@ export function getAffirmationForSlot(
   return (
     affirmations.find((affirmation): affirmation is Affirmation & { slot: TimeSlot } => affirmation.slot === slot) ?? null
   );
-}
-
-// A day with something in it: a finished reflection (one that has its devotional, a heavy moment's included) or, since prompt
-// 44, an entry of the person's own saved as it is. Failed, processing and pending entries do not count, nor a heavy moment saved
-// before 2026-11-08 (the words only). The server's reflection_streak_days has the same rule.
-function marksDay(entry: JournalEntry): boolean {
-  return (entry.status === "ready" && entry.devotional !== null) || entry.status === "prayer";
-}
-
-// Consecutive local days with something in them (marksDay), ending today or yesterday. Nothing negative is surfaced.
-export function getReflectionDays(entries: JournalEntry[], now: Date): number {
-  const days = new Set(entries.filter(marksDay).map((entry) => dayKey(new Date(entry.createdAt))));
-  const dayAt = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
-  let offset = days.has(dayKey(now)) ? 0 : 1;
-  let count = 0;
-  while (days.has(dayKey(dayAt(offset)))) {
-    count += 1;
-    offset += 1;
-  }
-  return count;
-}
-
-// The Today tab's week strip (2026-11-16): the last seven calendar days in the profile's time zone, oldest first, today last.
-// A day is "reflected" when it holds a finished reflection or a saved entry (marksDay, the rule of getReflectionDays). Nothing
-// here counts what was missed: a day without one is just a day.
-export type WeekDot = {
-  // "2026-11-16", for a list key.
-  key: string;
-  // "M", the strip's letter.
-  letter: string;
-  // "Monday", for the spoken label.
-  name: string;
-  reflected: boolean;
-  today: boolean;
-};
-
-const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"] as const;
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
-
-export function getWeekDots(entries: readonly JournalEntry[], now: Date, timeZone: string): WeekDot[] {
-  // A time zone Intl does not know falls back to the phone's own, so the strip never throws.
-  const zone = isTimeZone(timeZone) ? timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const key = (day: CalendarDay) =>
-    `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
-  const reflectedDays = new Set(
-    entries.filter(marksDay).map((entry) => key(calendarDayIn(new Date(entry.createdAt), zone))),
-  );
-  const today = calendarDayIn(now, zone);
-  const dots: WeekDot[] = [];
-  for (let back = 6; back >= 0; back -= 1) {
-    const day = addDays(today, -back);
-    const weekday = new Date(Date.UTC(day.year, day.month - 1, day.day)).getUTCDay();
-    dots.push({
-      key: key(day),
-      letter: WEEKDAY_LETTERS[weekday],
-      name: WEEKDAY_NAMES[weekday],
-      reflected: reflectedDays.has(key(day)),
-      today: back === 0,
-    });
-  }
-  return dots;
 }
 
 export function getPrayerCounts(prayers: readonly Prayer[]): {

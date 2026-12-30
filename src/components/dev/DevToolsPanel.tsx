@@ -40,7 +40,6 @@ import {
   getAffirmationForSlot,
   getCurrentSlot,
   getPrayerCounts,
-  getReflectionDays,
   selectActivePrayers,
 } from "@/data/selectors";
 import { isDatabaseOpen } from "@/db/database";
@@ -194,7 +193,6 @@ async function loadDataCheck(
   const lines = [
     `scenario: ${scenario}`,
     `entries: ${entries.length} (ready ${ready.length}, processing ${countStatus("processing")}, pending ${countStatus("pending")}, failed ${countStatus("failed")}, heavy ${entries.filter((entry) => entry.isCrisis).length})`,
-    `reflection days: ${getReflectionDays(entries, now)}`,
     `prayers: active ${prayerCounts.active} · answered ${prayerCounts.answered} · total ${prayerCounts.total}`,
     `current slot: ${slot} → ${affirmation ? `"${affirmation.headline}"` : "none"}`,
     `plan: ${usage.used} of ${usage.limit ?? "unlimited"} (${usage.tier})`,

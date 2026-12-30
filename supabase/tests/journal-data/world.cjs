@@ -628,29 +628,7 @@ function makeServer() {
     makeEntry: readyResult,
     // The prayer updates the server took (step 29): the body and the rows it changed.
     prayerUpdates: [],
-    // Step 33: answers for /rest/v1/rpc/reflection_streak_days (a Response, or a function of the call). An empty queue counts the
-    // caller's run of days in the zone as the real function does (supabase/migrations/20261031120000_realtime_broadcast.sql).
-    streak: [],
-    streakCalls: [],
   };
-
-  // The run of consecutive local days in `tz`, ending today or yesterday, with a ready entry that has its devotional (a heavy
-  // moment's included since 2026-11-08: supabase/migrations/20261108120000_heavy_moments.sql).
-  function streakOf(sub, tz) {
-    const day = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new RealDate(ms));
-    const days = new Set(
-      state.entries
-        .filter((row) => row.user_id === sub && row.processing_status === "ready" && row.devotional_script !== null)
-        .map((row) => day(Date.parse(row.created_at))),
-    );
-    let offset = days.has(day(clock.now)) ? 0 : 1;
-    let count = 0;
-    while (days.has(day(clock.now - offset * 86_400_000))) {
-      count += 1;
-      offset += 1;
-    }
-    return count;
-  }
 
   function ilikeRegExp(pattern) {
     let source = "";
@@ -1693,14 +1671,8 @@ function makeServer() {
       return json(200, { scripture: null });
     }
     if (!sub) return json(401, { code: "PGRST301", message: "JWT invalid", details: null, hint: null });
-    if (url.pathname === "/rest/v1/rpc/reflection_streak_days") {
-      const call = { method, body, sub };
-      state.streakCalls.push(call);
-      const scripted = state.streak.shift();
-      if (scripted !== undefined) return withAbort(init.signal, Promise.resolve(typeof scripted === "function" ? scripted(call) : scripted));
-      if (typeof body?.tz !== "string") return json(400, { code: "PGRST202", message: "no such function", details: null, hint: null });
-      return json(200, streakOf(sub, body.tz));
-    }
+    // The database keeps reflection_streak_days for the version in the App Store; the app has not asked for it since 2026-12-30.
+    if (url.pathname === "/rest/v1/rpc/reflection_streak_days") state.violations.push("the run of days was asked for");
     const tables = [
       "journal_entries",
       "daily_affirmations",

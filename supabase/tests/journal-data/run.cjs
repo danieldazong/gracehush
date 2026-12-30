@@ -3357,16 +3357,8 @@ async function todayChecks() {
     assert.equal(today.listenAgain.meta("Psalm 4:8", "1:30"), "Psalm 4:8 · 1:30");
     const label = today.listenAgain.label("Rest in Him", "1 minute 30 seconds");
     assert.ok(label.includes("Rest in Him") && label.includes("1 minute 30 seconds") && label.startsWith("Listen again"));
-    // the week strip's sentence: the count of days stays in it, a quiet week is just "This week.", and nothing counts what was missed
-    assert.equal(today.week.label([], 0), "This week.");
-    // Prompt 44: a day is lit by any saved entry or finished reflection, so the sentence says the person was here.
-    assert.equal(today.week.label(["Monday", "Thursday"], 1), "This week. You were here on Monday, Thursday. 1 day in a row.");
-    assert.equal(today.week.label(["Sunday"], 5), "This week. You were here on Sunday. 5 days in a row.");
-    assert.equal(today.week.label([], 3), "This week. 3 days in a row.");
-    assert.equal(copy.journal.reflectionDays(2), "2 days in a row");
-    for (const spoken of [today.week.label([], 0), today.week.label(["Monday"], 2)]) {
-      assert.ok(!/miss|break|lost|behind|streak|don.t|keep it up|only/i.test(spoken), "no guilt in the strip: " + spoken);
-    }
+    // Nothing on Today counts a person's days since 2026-12-30 (the lead): no week, and no days in a row.
+    assert.deepEqual(["week" in today, "reflectionDays" in copy.journal], [false, false]);
     // the word card: its one button reads the headline and then the verse, and the two actions are named
     assert.equal(today.word.openLabel("Peace surrounds your sleep", "“I will lie down.”"), "Peace surrounds your sleep. “I will lie down.”");
     for (const value of [today.word.openHint, today.word.share, today.word.shareHint]) {
@@ -3432,54 +3424,21 @@ async function todayChecks() {
     assert.equal(JSON.stringify({ entries, words }), before, "nothing it was given is changed");
   }, { signIn: false });
 
-  await test("today: the week strip is the last seven days in the profile's time zone, oldest first, today last, and a finished reflection or a saved entry marks a day", async (w) => {
-    const selectors = w.use("@/data/selectors");
-    const at = (n, iso, extra = {}) => modelOf(w, n, { created_at: iso, updated_at: iso, ...extra });
-    const now = new Date("2026-11-16T12:00:00.000Z"); // a Monday in UTC
-    const dots = selectors.getWeekDots([], now, "UTC");
-    assert.equal(dots.length, 7);
-    assert.deepEqual(dots.map((dot) => dot.key), ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16"]);
-    assert.deepEqual(dots.map((dot) => dot.letter), ["T", "W", "T", "F", "S", "S", "M"]);
-    assert.deepEqual(dots.map((dot) => dot.name), ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Monday"]);
-    assert.deepEqual(dots.map((dot) => dot.today), [false, false, false, false, false, false, true]);
-    assert.ok(dots.every((dot) => dot.reflected === false), "an empty week marks nothing");
+  await test("today: nothing counts a person's days (2026-12-30, the lead): the screen's data has no run of days, the phone works out none and the server is asked for none", async (w) => {
+    seedServer(w, 3);
+    const handle = await w.renderHook(w.use("@/hooks/useJournalHome").useJournalHome);
+    const state = await until(handle, (s) => s.status === "ready" && s.entries.length === 3, "the page");
+    await settle(30);
+    assert.equal("reflectionDays" in state, false);
+    assert.deepEqual(w.server.state.requests.filter((request) => request.path.includes("/rpc/")), []);
+    for (const [name, gone] of [["@/data/selectors", ["getWeekDots", "getReflectionDays"]], ["@/data/journalRepository", ["getReflectionStreak"]], ["@/data/entriesRemote", ["selectReflectionStreak"]]]) {
+      for (const each of gone) assert.equal(each in w.use(name), false, each);
+    }
+    assert.equal(fs.existsSync(path.join(REPO, "src/components/today/WeekStrip.tsx")), false);
+    handle.unmount();
+  });
 
-    // a finished reflection marks its day, and so does a saved entry of the person's own (prompt 44, on Prayers or not);
-    // unfinished ones, a reflection with no devotional (a heavy moment's words only) and other days do not
-    const entries = [
-      at(1, "2026-11-16T08:00:00.000Z"),
-      at(2, "2026-11-14T08:00:00.000Z"),
-      at(3, "2026-11-13T08:00:00.000Z", { processing_status: "processing" }),
-      at(4, "2026-11-12T08:00:00.000Z", { devotional_script: null }),
-      at(5, "2026-11-01T08:00:00.000Z"),
-      at(7, "2026-11-11T08:00:00.000Z", { processing_status: "prayer", prayed_at: "2026-11-11T08:00:00.000Z", devotional_script: null, is_active_prayer: false }),
-      at(8, "2026-11-10T08:00:00.000Z", { processing_status: "processing", prayed_at: "2026-11-10T08:00:00.000Z", devotional_script: null }),
-    ];
-    const marked = selectors.getWeekDots(entries, now, "UTC").filter((dot) => dot.reflected).map((dot) => dot.key);
-    assert.deepEqual(marked, ["2026-11-11", "2026-11-14", "2026-11-16"]);
-    assert.equal(selectors.getReflectionDays(entries, now), 1, "the run of days counts a saved entry too");
-    assert.equal(selectors.getWeekDots(entries, now, "UTC").at(-1).reflected && selectors.getWeekDots(entries, now, "UTC").at(-1).today, true, "today can be both");
-
-    // the day is the day on the profile's clock: 23:30 UTC on Sunday is already Monday in Auckland and still Sunday in Pago Pago
-    const late = [at(6, "2026-11-15T23:30:00.000Z")];
-    assert.deepEqual(selectors.getWeekDots(late, now, "Pacific/Auckland").filter((dot) => dot.reflected).map((dot) => dot.key), ["2026-11-16"]);
-    assert.deepEqual(selectors.getWeekDots(late, now, "Pacific/Pago_Pago").filter((dot) => dot.reflected).map((dot) => dot.key), ["2026-11-15"]);
-    // and "today" follows that clock too
-    assert.equal(selectors.getWeekDots([], new Date("2026-11-16T23:30:00.000Z"), "Pacific/Auckland").at(-1).key, "2026-11-17");
-    assert.equal(selectors.getWeekDots([], new Date("2026-11-16T00:30:00.000Z"), "Pacific/Pago_Pago").at(-1).key, "2026-11-15");
-
-    // a month and a year boundary
-    const edge = selectors.getWeekDots([], new Date("2027-01-02T12:00:00.000Z"), "UTC");
-    assert.deepEqual(edge.map((dot) => dot.key), ["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
-    // a zone Intl does not know never throws: the phone's own is used
-    assert.equal(selectors.getWeekDots([], now, "Not/AZone").length, 7);
-    // the list is not changed
-    const copyOf = JSON.stringify(entries);
-    selectors.getWeekDots(entries, now, "UTC");
-    assert.equal(JSON.stringify(entries), copyOf);
-  }, { signIn: false });
-
-  await test("today: the screens' source: a new person gets the hero, everyone else the deck of words and the capture bar, the week replaces the tag, no dock, a heavy moment never on the first screen", async () => {
+  await test("today: the screens' source: a new person gets the hero, everyone else the deck of words and the capture bar, nothing under the greeting, no dock, a heavy moment never on the first screen", async () => {
     const read = (file) => fs.readFileSync(path.join(REPO, file), "utf8").replace(/\r\n/g, "\n");
     const has = (haystack, needle, message) => assert.ok(haystack.includes(needle), message + ": " + needle);
     const lacks = (haystack, needle, message) => assert.ok(!haystack.includes(needle), message + ": " + needle);
@@ -3504,18 +3463,9 @@ async function todayChecks() {
     has(feed, "<ScreenHeader title={copy.tabs.today} />", "the header names the tab Today");
     lacks(feed, "copy.journal.empty.action", "the empty list has no button of its own");
     lacks(feed, "images.logoMark", "and no logo circle");
-    // the week strip replaced the tag in the greeting
-    has(feed, "getWeekDots(ready.entries, ready.now, ready.profile.timezone)", "the strip reads the profile's clock");
-    has(feed, "streakDays={ready.reflectionDays}", "the run of days stays, in the spoken sentence");
-    has(feed, "const weekDots = getWeekDots(ready.entries, ready.now, ready.profile.timezone);", "the week is worked out once");
-    has(feed, "{weekDots.some((dot) => dot.reflected) ? (", "the strip is drawn only once one of its seven days is filled: a blank week is not shown");
-    lacks(feed, "{hasNoEntries ? null : (", "it no longer shows seven blank rings to a person who has not reflected this week");
-    lacks(feed, "<WeekStrip dots={getWeekDots(", "the strip takes the week already worked out and does not work it out a second time");
-    // one rhythm: 24 between the sections, 16 between the greeting and the strip
+    // the greeting stands alone: the tag went to the week strip in November, and the strip left on 2026-12-30
+    for (const gone of ["WeekStrip", "getWeekDots", "reflectionDays"]) lacks(feed, gone, "no count of days under the greeting");
     has(feed, '<View className="gap-6 pb-6">', "24 between the header's sections");
-    has(feed, '<View className="gap-4">\n        <GreetingBlock', "16 between the greeting and the strip");
-    lacks(feed, "copy.journal.reflectionDays(", "the tag is gone");
-    lacks(feed, "reflectionDays={ready.reflectionDays}", "the greeting no longer takes the count");
     lacks(feed, "chip--terracotta", "and no chip");
     // the deck of words (2026-11-20): today's word on top, one card for each earlier reflection behind it
     lacks(feed, "<AffirmationCard", "the word is a card on the hour's scene now");
@@ -3576,18 +3526,6 @@ async function todayChecks() {
     has(bar, "orbArea: { width: ORB, height: ORB }", "that style is the orb's size");
     has(bar, "const GLYPH = 26;", "one glyph size");
     assert.equal(bar.split("size={GLYPH}").length - 1, 2, "the microphone and the pen are drawn at that size");
-
-    const strip = read("src/components/today/WeekStrip.tsx");
-    has(strip, "accessible accessibilityLabel={copy.today.week.label(reflected, streakDays)}", "one sentence for a screen reader");
-    has(strip, 'importantForAccessibility="no-hide-descendants"', "the circles are skipped");
-    lacks(strip, "<Pressable", "nothing to press");
-    has(strip, "size-[28px]", "28 circles");
-    lacks(strip, "size-[30px]", "not the 30 of the first pass");
-    has(strip, 'name={icons.sun} size={14} color="white"', "a small white sun on a reflection day");
-    has(strip, "border-rose bg-rose/20", "today's empty ring is rose over a faint rose fill");
-    has(strip, 'border-plum/40"', "other empty days are a clear ring: plum at 40%, not the petal that vanished on the linen");
-    lacks(strip, "border-petal", "no near-invisible ring");
-    for (const gone of ["crisis", "text-rosewood", "bg-terracotta", "missed", "console.", "haptics"]) lacks(strip, gone, "no red, no word for a day without a reflection");
 
     const word = read("src/components/today/WordCard.tsx");
     // The card's measures live in utils/wordCardLayout.ts since 2026-11-20, where the picture of the card reads them too.
@@ -3701,7 +3639,7 @@ async function todayChecks() {
     for (const gone of ["react-native-gesture-handler", "react-native-reanimated", "PanResponder", "listener:", "useNativeDriver: false"]) {
       lacks(stack, gone, "the deck is the scroll view and the native driver, with no gesture library and no JavaScript in each frame");
     }
-    for (const [name, source] of [["TodayHero", hero], ["CaptureBar", bar], ["WeekStrip", strip], ["WordCard", word], ["WordStack", stack]]) {
+    for (const [name, source] of [["TodayHero", hero], ["CaptureBar", bar], ["WordCard", word], ["WordStack", stack]]) {
       for (const gone of ["haptics", "console.", "track(", "from \"@/services/analytics\""]) lacks(source, gone, name + " makes no haptic, event or log line");
     }
     const theme = read("src/constants/theme.ts");
@@ -4180,18 +4118,16 @@ async function entriesChecks() {
     assert.equal(state.hasMore, false, "the last page has been read");
     await settle(30);
     assert.equal(affirmationReads(w).length, 0, "no affirmations: the deck is Today's");
-    assert.equal(w.server.state.streakCalls.length, 0, "no run of days: the week strip is Today's");
     handle.unmount();
   });
 
-  await test("entries: Today's list still asks for the deck's words and the run of days", async (w) => {
+  await test("entries: Today's list still asks for the deck's words", async (w) => {
     seedServer(w, 3);
     const { useJournalHome } = w.use("@/hooks/useJournalHome");
     const handle = await w.renderHook(useJournalHome);
     await until(handle, (s) => s.status === "ready" && s.entries.length === 3, "the page");
     await settle(30);
     assert.ok(affirmationReads(w).length > 0, "the affirmations are read");
-    assert.ok(w.server.state.streakCalls.length > 0, "and the run of days");
     handle.unmount();
   });
 

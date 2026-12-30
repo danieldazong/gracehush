@@ -169,23 +169,6 @@ export async function selectAffirmationsForEntries(entryIds: readonly string[]):
   return { ok: true, data };
 }
 
-// The run of reflection days for Journal Home's chip (step 33): reflection_streak_days counts the user's own entries in the
-// database (consecutive days in the zone `tz`, ending today or yesterday, each with a finished reflection, a heavy moment's included),
-// so the number does not depend on how many entries the phone holds. A zone the database does not know is refused (22023).
-export async function selectReflectionStreak(tz: string): Promise<RepoResult<number>> {
-  const message = copy.journal.error.message;
-  const supabase = getSupabase();
-  if (supabase === null || getSupabaseUserId() === null) return unauthorized(message);
-  const { data, error, status } = await supabase.rpc("reflection_streak_days", { tz });
-  if (error !== null) return fail("reflection_streak_days", status, error, message);
-  if (typeof data !== "number" || !Number.isInteger(data) || data < 0) {
-    lastError = "reflection_streak_days: an answer that is not a count";
-    return { ok: false, code: "UNKNOWN", message };
-  }
-  lastError = null;
-  return { ok: true, data };
-}
-
 // The entries that are prayers, tracked or answered, newest first, at most PRAYERS_LIMIT (step 29): reflections, and (prompt 42)
 // saved prayers and prayers being saved or reflected. Any other unfinished entry never is. A heavy moment is when its person
 // marked it (since 2026-11-08: the server never makes one a prayer by itself), or when it was written from a prayer.

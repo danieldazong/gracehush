@@ -15,7 +15,6 @@ import {
 import { copy } from "@/constants/copy";
 import type { PrayerPatch } from "@/data/columns";
 import * as live from "@/data/entriesLive";
-import { selectReflectionStreak } from "@/data/entriesRemote";
 import { getDeviceTimezone, toAffirmation, toJournalEntry, toUserProfile } from "@/data/mappers";
 import { addMockAffirmation, addMockEntry, addMockPrayer, getMockDb, removeMockEntry } from "@/data/mock/db";
 import {
@@ -64,7 +63,6 @@ import { byPosition } from "@/utils/affirmationOrder";
 import { answeredDateToTimestamp, isValidAnsweredDate } from "@/utils/prayerDates";
 import { weekWindow } from "@/utils/week";
 import { deckWordsOf, selectPoolEntries, type DeckHistoryRow } from "@/utils/wordDeck";
-import { calendarDayIn, isTimeZone } from "@/utils/zonedTime";
 
 // Where the real server answers: the free limit is checked before the devotional is written, so a "limit" outcome stops
 // earlier. A heavy moment ("crisis") is a whole reflection since 2026-11-08, so it goes through every stage.
@@ -196,26 +194,6 @@ export async function getUsage(): Promise<PlanUsage> {
   // A person who was paying earlier in the week and lapsed can have made more than the limit: the card shows the limit.
   const made = await live.countDevotionalsSince(week.start);
   return { tier, used: Math.min(made, FREE_DEVOTIONALS_PER_WEEK), limit: FREE_DEVOTIONALS_PER_WEEK, resetsAt };
-}
-
-// The run of reflection days for Journal Home's chip (step 33), counted by the server from every entry the account has, in the
-// time zone `tz` (the profile's). The last answer is kept in memory for the account and the day it was counted, so a failed call
-// later that day answers it. null for the mock data, and when the server has not answered today: Journal then counts what the
-// phone holds (getReflectionDays).
-let keptStreak: { key: string; days: number } | null = null;
-
-export async function getReflectionStreak(tz: string): Promise<number | null> {
-  if (getDataSource() === "mock") return null;
-  const userId = getSupabaseUserId();
-  if (userId === null) return null;
-  const day = calendarDayIn(new Date(), isTimeZone(tz) ? tz : "UTC");
-  const key = `${userId}|${tz}|${day.year}-${day.month}-${day.day}`;
-  const result = await selectReflectionStreak(tz);
-  if (result.ok) {
-    keptStreak = { key, days: result.data };
-    return result.data;
-  }
-  return keptStreak?.key === key ? keptStreak.days : null;
 }
 
 // What this phone has, newest first: Profile counts it and the developer panel reads it. The mock data: every entry, every

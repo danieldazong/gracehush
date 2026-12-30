@@ -9,10 +9,6 @@ const daysLabel = (days: number) => (days === 1 ? "1 day" : `${days} days`);
 // "Good evening," before a name, "Good evening" alone (the Journal greeting draws the name in its own colour).
 const greetingPrefix = (period: TimeSlot, withName: boolean) => (withName ? `Good ${period},` : `Good ${period}`);
 
-// "1 day of reflection", "5 days of reflection": the Today tab's week strip says it in its spoken label.
-// Prompt 44: a day with any saved entry or finished reflection counts.
-const reflectionDaysText = (count: number) => (count === 1 ? "1 day in a row" : `${count} days in a row`);
-
 // "Anna, Ben and Carol", and after the ones named, "and 4 more": the friends who prayed (prompt 56) or put a heart (prompt 57).
 const namesAnd = (names: string[], more: number) => {
   const last = more > 0 ? `${more} more` : names.at(-1);
@@ -401,17 +397,6 @@ export const copy = {
       next: "Next reflection",
       previous: "Previous reflection",
     },
-    // The week strip under the greeting: seven days, oldest first, today last. A screen reader hears one sentence; the count
-    // of days in a row stays here and is no longer drawn. A day is lit by any saved entry or finished reflection (prompt 44), so
-    // the sentence says the person was here, not that they reflected. Nothing counts what was missed.
-    week: {
-      label: (reflectedDays: readonly string[], streakDays: number) => {
-        const parts = ["This week."];
-        if (reflectedDays.length > 0) parts.push(`You were here on ${reflectedDays.join(", ")}.`);
-        if (streakDays > 0) parts.push(`${reflectionDaysText(streakDays)}.`);
-        return parts.join(" ");
-      },
-    },
   },
   journal: {
     // The greeting is drawn in two spans, the name in rosewood (2026-11-01, the Daily Calm cue); `greeting` is the
@@ -419,7 +404,6 @@ export const copy = {
     greetingPrefix,
     greeting: (period: TimeSlot, name: string | null) =>
       name ? `${greetingPrefix(period, true)} ${name}` : greetingPrefix(period, false),
-    reflectionDays: reflectionDaysText,
     // The analytics question (step 34), asked on the Journal's first visit after sign-in since round 8 of 2026-11-01
     // (until then onboarding's fourth step, before the person had received anything): the card's words and its two choices.
     // Unanswered is no.

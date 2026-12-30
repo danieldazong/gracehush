@@ -1,7 +1,7 @@
 import type { HomeEntry, JournalEntry, OutboxItem } from "@/types";
 
-// How an outbox item shows on Journal Home (step 24): as an entry-shaped card, so the offline banner's count, the filters
-// and the streak keep working as they are. A reflection's card carries no words (a pending card never shows what was written or
+// How an outbox item shows on Journal Home (step 24): as an entry-shaped card, so the offline banner's count and the filters
+// keep working as they are. A reflection's card carries no words (a pending card never shows what was written or
 // said: the screen can be seen by someone else) and no scripture, devotional or prayer. An entry of the person's own (prompt
 // 44) carries its words and its name, as Prayers' waiting card does, and its day is when it was saved here. `id` is the client
 // entry id: the entry has no server id yet, and a card that opens nothing needs only a stable key.

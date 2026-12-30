@@ -120,7 +120,7 @@ function makeRig() {
     "@/components/AnalyticsConsentCard": host("AnalyticsConsentCard"),
     "@/components/OfflineBanner": host("OfflineBanner"),
     ...Object.fromEntries(
-      ["CaptureBar", "EntryCard", "EntrySheets", "ListenAgainCard", "ReadingCard", "TodayHero", "WeekStrip", "WordStack"].map((name) => [
+      ["CaptureBar", "EntryCard", "EntrySheets", "ListenAgainCard", "ReadingCard", "TodayHero", "WordStack"].map((name) => [
         `@/components/today/${name}`,
         host(name),
       ]),

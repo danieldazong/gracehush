@@ -5,7 +5,6 @@ import { AppState } from "react-native";
 import {
   getLatestAffirmations,
   getProfile,
-  getReflectionStreak,
   hydrateWordPool,
   hydrateWords,
   listPendingItems,
@@ -22,7 +21,7 @@ import {
   type ReflectOutcome,
 } from "@/data/journalRepository";
 import { mergePending, toPendingEntry } from "@/data/pendingEntries";
-import { getCurrentSlot, getReflectionDays, isListedEntry, isOnlyOnPhone, mergeEntries } from "@/data/selectors";
+import { getCurrentSlot, isListedEntry, isOnlyOnPhone, mergeEntries } from "@/data/selectors";
 import { requestAffirmationReschedule, subscribeWordCalendar } from "@/services/affirmationScheduler";
 import { track } from "@/services/analytics";
 import { deleteReflection } from "@/services/entryDeletion";
@@ -65,7 +64,6 @@ export type HomeState =
       // in position order. They come a moment after the entries, the phone's own first and then the ones fetched for a page, so
       // a reflection that is not in here yet has no card. It may also hold reflections that are no longer listed.
       words: Record<string, Affirmation[]>;
-      reflectionDays: number;
       currentSlot: TimeSlot;
       isOffline: boolean;
       // false while NetInfo has not answered yet (no banner), true or false after.
@@ -182,12 +180,10 @@ function sameWord(a: CurrentWord | null, b: CurrentWord | null): boolean {
 // covers it: a reflection deleted leaves the list, and the scheduler's calendar moves the card's word; and the word is read again
 // from the calendar as the screen is shown, because a reminder fires with nothing announced (2026-11-18). While the screen is in
 // front it follows Realtime too (step 33): a change made elsewhere is read from the phone (the handler has written it there) and
-// merged into the list, and after a dropped channel came back the list loads again. The "days of reflection" chip is the server's
-// run of days (reflection_streak_days), asked for after the first page and when a reflection finishes; until it answers,
-// offline, with the mock data and on any error, the chip counts what the phone holds. The deck of words (2026-11-20) needs the
+// merged into the list, and after a dropped channel came back the list loads again. The deck of words (2026-11-20) needs the
 // affirmations of every reflection on screen: they are read behind the list, never before it (the phone's own once the cached
 // entries show, then one request for those a page's reflections lack), so the list never waits for them. With `listOnly` (Your
-// Entries, 2026-12-18) it is the list alone: the deck's words, the reminders' words and the run of days are not asked for.
+// Entries, 2026-12-18) it is the list alone: the deck's words and the reminders' words are not asked for.
 export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState {
   const listOnly = options.listOnly === true;
   const scenario = useDevStore((state) => state.scenario);
@@ -211,27 +207,11 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
   const pagesLoaded = useRef(0);
   const loadingMoreNow = useRef(false);
   const savingFavorite = useRef(false);
-  // The server's run of reflection days for the key it was asked for: null days when it gave no number.
-  const [streak, setStreak] = useState<{
-    key: string;
-    days: number | null;
-  } | null>(null);
-  const latestStreak = useRef(0);
   // What is on screen, for the Realtime callbacks (they compare with it and need the profile's time zone). Set in an effect.
   const shown = useRef<LoadResult | null>(null);
   useEffect(() => {
     shown.current = result;
   }, [result]);
-
-  const askStreak = useCallback(
-    async (timezone: string) => {
-      latestStreak.current += 1;
-      const request = latestStreak.current;
-      const days = await getReflectionStreak(timezone);
-      if (request === latestStreak.current) setStreak({ key, days });
-    },
-    [key],
-  );
 
   const refreshPending = useCallback(async () => {
     latestPending.current += 1;
@@ -311,10 +291,9 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
         const page = await loadEntriesPage(null);
         if (request !== latestRequest.current) return;
         if (!page.ok) throw new Error(page.code);
-        // Today's deck, word and run of days. The list alone keeps the affirmations the phone has, and asks for none of them.
+        // Today's deck and word. The list alone keeps the affirmations the phone has, and asks for none of them.
         let affirmations = cachedAffirmations;
         if (!listOnly) {
-          void askStreak(profile.timezone);
           affirmations = await getLatestAffirmations();
           // The reflections of the week may be new to this phone (made on another phone, say), or their affirmations never
           // read here: the ones the phone has none for are fetched (one request), and the reminders' words are dealt again from
@@ -352,11 +331,11 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
         );
       }
     },
-    [key, dbReady, askStreak, addWords, listOnly],
+    [key, dbReady, addWords, listOnly],
   );
 
   // A Realtime message about one entry (step 33). The newest reflection's affirmations are read again with it, and the entry's
-  // own for the deck, and the run of days is asked for again when a reflection has just finished.
+  // own for the deck.
   const mergeFromPhone = useCallback(
     async (entryId: string) => {
       const [entry, affirmations, word, words] = await Promise.all([
@@ -365,9 +344,7 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
         readCurrentWord(Date.now()),
         readCachedWords([entryId]),
       ]);
-      const before = shown.current?.status === "ready" && shown.current.key === key ? shown.current : null;
-      if (before === null) return;
-      const wasReady = before.entries.some((item) => item.id === entryId && item.status === "ready");
+      if (shown.current?.status !== "ready" || shown.current.key !== key) return;
       const nowMs = Date.now();
       // The cards read the clock from here (a finished reflection's audio window among other things), so it moves with them.
       setNow(new Date(nowMs));
@@ -382,11 +359,8 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
             }
           : previous,
       );
-      if (!listOnly && entry !== null && entry.status === "ready" && entry.devotional !== null && !wasReady) {
-        void askStreak(before.profile.timezone);
-      }
     },
-    [key, askStreak, listOnly],
+    [key],
   );
 
   // A Realtime message about an entry's affirmations: the card shows the newest reflection's, and the deck that entry's, as the
@@ -621,7 +595,6 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
   const entries = mergePending(current.entries, pending.map(toPendingEntry));
   // The entries the server has that are not on screen yet, on top of the ones that are.
   const notLoaded = Math.max(0, (current.total ?? current.entries.length) - current.entries.length);
-  const serverDays = streak?.key === key ? streak.days : null;
   return {
     status: "ready",
     now,
@@ -631,7 +604,6 @@ export function useJournalHome(options: { listOnly?: boolean } = {}): HomeState 
     affirmations: current.affirmations,
     word: current.word,
     words: current.words,
-    reflectionDays: serverDays ?? getReflectionDays(entries, now),
     currentSlot: getCurrentSlot(now, current.profile.reminders),
     // The dev scenario still forces the offline look in development.
     isOffline: scenario === "offline" || online === false,

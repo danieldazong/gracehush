@@ -32,7 +32,6 @@ import { EntrySheets } from "@/components/today/EntrySheets";
 import { ListenAgainCard } from "@/components/today/ListenAgainCard";
 import { ReadingCard } from "@/components/today/ReadingCard";
 import { TodayHero } from "@/components/today/TodayHero";
-import { WeekStrip } from "@/components/today/WeekStrip";
 import { WordStack } from "@/components/today/WordStack";
 import { TODAY_RECENT_ENTRIES } from "@/constants/app";
 import { copy } from "@/constants/copy";
@@ -45,7 +44,6 @@ import {
   getPlaybackTrack,
   getPlayerSceneForHour,
   getUnsentCount,
-  getWeekDots,
   getWordStack,
   type WordStackCard,
 } from "@/data/selectors";
@@ -168,8 +166,8 @@ function GreetingBlock({ now, name }: GreetingBlockProps) {
         {formatLongDate(now)}
       </Text>
       {/* A welcome, not the screen's headline: it takes the content's heading size ("Your Reflections", the
-          word card's section heading), under the 22-px wordmark. The days of reflection are the week strip's now
-          (2026-11-16), which replaced the tag that sat at this row's right edge. */}
+          word card's section heading), under the 22-px wordmark. Nothing under it counts a person's days: the week's seven
+          circles went on 2026-12-30 (the lead). */}
       <Text
         accessibilityRole="header"
         accessibilityLabel={copy.journal.greeting(getGreeting(now), name)}
@@ -386,21 +384,14 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
 
   let greeting: ReactElement | null = null;
   if (ready) {
-    const weekDots = getWeekDots(ready.entries, ready.now, ready.profile.timezone);
     greeting = (
-      <View className="gap-4">
-        <GreetingBlock
-          now={ready.now}
-          name={getDisplayName({
-            firstName: user?.firstName,
-            email: user?.primaryEmailAddress?.emailAddress,
-          })}
-        />
-        {/* The week appears once one of its days is filled: a week with nothing in it is not drawn, so it never reads as a blank. */}
-        {weekDots.some((dot) => dot.reflected) ? (
-          <WeekStrip dots={weekDots} streakDays={ready.reflectionDays} />
-        ) : null}
-      </View>
+      <GreetingBlock
+        now={ready.now}
+        name={getDisplayName({
+          firstName: user?.firstName,
+          email: user?.primaryEmailAddress?.emailAddress,
+        })}
+      />
     );
   } else if (state.status === "loading") {
     greeting = <GreetingSkeleton />;
