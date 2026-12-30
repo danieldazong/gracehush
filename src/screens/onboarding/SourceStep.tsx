@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
 import type { SymbolViewProps } from "expo-symbols";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
@@ -150,6 +150,44 @@ export function SourceStep({ selected, onSelect }: SourceStepProps) {
         </View>
       </View>
     </>
+  );
+}
+
+type ShareAnswerProps = {
+  on: boolean;
+  onChange: (on: boolean) => void;
+};
+
+// The one time the app asks for usage data (2026-12-30, the lead took the question off the Home tab): over the step's Continue, where
+// it makes sense, because the answer above reaches the team only with a yes. Off until the person turns it on, and nothing is taken
+// before Continue (OnboardingScreen); Profile's switch changes it later. The whole row is the switch, which ticks as Profile's does.
+export function ShareAnswer({ on, onChange }: ShareAnswerProps) {
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={source.share.title}
+      accessibilityHint={source.share.body}
+      accessibilityState={{ checked: on }}
+      onPress={() => {
+        haptics.selection();
+        onChange(!on);
+      }}
+    >
+      <View className="min-h-11 flex-row items-center gap-3">
+        <View className="flex-1">
+          <Text className="text-label-md text-ink">{source.share.title}</Text>
+          <Text className="text-body-sm text-mauve">{source.share.body}</Text>
+        </View>
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Switch
+            value={on}
+            trackColor={{ false: colors.petal, true: colors.plum }}
+            thumbColor={colors.card}
+            ios_backgroundColor={colors.petal}
+          />
+        </View>
+      </View>
+    </Pressable>
   );
 }
 

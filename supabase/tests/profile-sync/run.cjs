@@ -274,11 +274,13 @@ const row = ({
     const footers = screen.slice(screen.indexOf("const footers: Footer[] = ["), screen.indexOf("const footer = footers["));
     assert.ok(footers.includes("label: source.primary"));
     const sourceFooter = footers.slice(footers.indexOf("label: source.primary"), footers.indexOf("label: rhythm.primary"));
-    assert.ok(sourceFooter.includes("onPress: () => goToStep(2)"));
+    // Continue takes the switch for usage data with the answer (2026-12-30; ../onboarding/app.cjs presses them), then goes on.
+    assert.ok(sourceFooter.includes("onPress: takeAnswer,"));
+    assert.match(screen, /function takeAnswer\(\) \{\s*if \(share !== sharing\) setAnalyticsConsent\(share \? "granted" : "declined"\);\s*goToStep\(2\);\s*\}/);
     assert.ok(sourceFooter.includes("disabled: !sourceAnswered"), "Continue waits for an answer");
     assert.ok(sourceFooter.includes("hint: sourceAnswered ? undefined : source.primaryHint"));
     assert.ok(sourceFooter.includes('setAcquisitionSource("skipped");'), "Skip saves skipped");
-    assert.ok(/label: source\.skip,[\s\S]*setAcquisitionSource\("skipped"\);\s*goToStep\(2\);/.test(sourceFooter), "then moves on");
+    assert.ok(/label: source\.skip,[\s\S]*setAcquisitionSource\("skipped"\);\s*setShare\(sharing\);\s*goToStep\(2\);/.test(sourceFooter), "shares nothing, and moves on");
     const rhythmFooter = footers.slice(footers.indexOf("label: rhythm.primary"), footers.indexOf("label: permissions.primary"));
     assert.ok(rhythmFooter.includes("onPress: () => goToStep(3)") && rhythmFooter.includes("onPress: () => goToStep(1)"));
     assert.ok(screen.includes('const sourceAnswered = acquisitionSource !== null && acquisitionSource !== "skipped";'));
@@ -290,7 +292,7 @@ const row = ({
     const root = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
     const step = fs.readFileSync(path.join(root, "src", "screens", "onboarding", "SourceStep.tsx"), "utf8");
     assert.ok(/function choose\(answer: Answer\) \{\s*if \(answer === selected\) return;\s*haptics\.selection\(\);\s*onSelect\(answer\);/.test(step));
-    assert.equal((step.match(/haptics\./g) ?? []).length, 1, "one haptic, in choose");
+    assert.equal((step.match(/haptics\./g) ?? []).length, 2, "one haptic in choose, and one for the switch");
     assert.ok(step.includes('accessibilityRole="radiogroup"') && step.includes('accessibilityRole="radio"'));
     assert.ok(step.includes("accessibilityState={{ checked: selected }}"));
     // The order is drawn once, outside render, and "other" is never in it.
@@ -313,7 +315,7 @@ const row = ({
     assert.equal(source.primary, "Continue");
     assert.equal(source.skip, "Skip");
     assert.deepEqual(Object.keys(source.options), ACQUISITION_SOURCES.filter((answer) => answer !== "skipped"));
-    const words = [source.eyebrow, source.title, source.subtitle, source.groupLabel, source.primaryHint, ...Object.values(source.options)];
+    const words = [source.eyebrow, source.title, source.subtitle, source.groupLabel, source.primaryHint, source.share.title, source.share.body, ...Object.values(source.options)];
     for (const text of words) assert.ok(!text.includes(String.fromCharCode(39)), `curly punctuation only: ${text}`);
     assert.ok(!/will |guarantee|free|private|safe/i.test(source.subtitle), "the subtitle promises nothing");
   });

@@ -117,7 +117,6 @@ function makeRig() {
       useAuth: () => ({ userId: "user_a" }),
       useUser: () => ({ user: { firstName: "Ada", primaryEmailAddress: null } }),
     },
-    "@/components/AnalyticsConsentCard": host("AnalyticsConsentCard"),
     "@/components/OfflineBanner": host("OfflineBanner"),
     ...Object.fromEntries(
       ["CaptureBar", "EntryCard", "EntrySheets", "ListenAgainCard", "ReadingCard", "TodayHero", "WordStack"].map((name) => [

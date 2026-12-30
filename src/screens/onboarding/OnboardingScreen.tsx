@@ -24,22 +24,24 @@ import { WelcomeScenes } from "@/components/WelcomeScenes";
 import { Wordmark } from "@/components/Wordmark";
 import { DEFAULT_BIBLE_TRANSLATION } from "@/constants/app";
 import { copy } from "@/constants/copy";
+import { analyticsEnv } from "@/constants/env";
 import { images, onboardingScenes } from "@/constants/images";
 import { colors, shadows } from "@/constants/theme";
 import type { RootStackParamList } from "@/navigation/types";
+import { track } from "@/services/analytics";
 import { getNotificationPermission, requestNotificationPermission } from "@/services/notifications";
 import { getMicPermission, requestMicPermission } from "@/services/recorder";
 import { isSamplePlaying, playSample, stopSample, subscribeSample } from "@/services/samplePlayer";
 import { useOnboardingStore } from "@/store/onboardingStore";
 import { flowVerse, formatTime12, quoteVerse } from "@/utils/format";
 
-import { SourceStep } from "./SourceStep";
+import { ShareAnswer, SourceStep } from "./SourceStep";
 
 const { stepCounter, stepLabel, welcome, source, rhythm, permissions } = copy.onboarding;
 
 // The steps: Welcome (0), "How did you hear about GraceHush?" (1, since 2026-11-20), Rhythm (2) and Permissions (3). The
 // counter and the pills also count the Sign In that follows (TOTAL_STEPS, step 34b). The analytics choice was a step of its
-// own from step 34 until round 8 of 2026-11-01, when it moved to the Journal's first visit.
+// own from step 34 until round 8 of 2026-11-01, then a card on the Home tab; since 2026-12-30 it is a switch on step 1.
 // Fade out, swap the step, fade in: about 200ms in total.
 const FADE_MS = 100;
 // The Welcome scene takes whatever the cover's text and footer leave (2026-11-01: about 400 dp on an 812-tall phone,
@@ -147,6 +149,10 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
   const completeOnboarding = useOnboardingStore((state) => state.completeOnboarding);
   const acquisitionSource = useOnboardingStore((state) => state.acquisitionSource);
   const setAcquisitionSource = useOnboardingStore((state) => state.setAcquisitionSource);
+  // The source step's switch (2026-12-30): what it shows, and the choice as it stands. Continue takes it; Skip leaves it as it was.
+  const sharing = useOnboardingStore((state) => state.analyticsConsent === "granted");
+  const setAnalyticsConsent = useOnboardingStore((state) => state.setAnalyticsConsent);
+  const [share, setShare] = useState(sharing);
   // The ref ignores a second tap before the re-render that disables the buttons.
   const [isRequesting, setIsRequesting] = useState(false);
   const isRequestingRef = useRef(false);
@@ -228,11 +234,20 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
     afterPermissions();
   }
 
-  // Permissions is the last step (the analytics choice is asked on the Journal's first visit since round 8 of 2026-11-01).
-  // The navigator removes this screen as soon as onboarding is complete, so nothing touches state after
-  // completeOnboarding().
+  // Permissions is the last step. Its event goes nowhere without a yes on the source step. The navigator removes this screen as
+  // soon as onboarding is complete, so nothing touches state after completeOnboarding().
   function afterPermissions() {
+    track("onboarding_completed", {
+      permissions_prompted: useOnboardingStore.getState().permissionsPromptedAt !== null,
+    });
     completeOnboarding();
+  }
+
+  // Continue takes the switch with the answer, so the answer sent is the one the person ended on. Untouched, the choice stays
+  // unanswered, which is no.
+  function takeAnswer() {
+    if (share !== sharing) setAnalyticsConsent(share ? "granted" : "declined");
+    goToStep(2);
   }
 
   // Continue on the source step waits for a tile; "skipped" (an earlier Skip, then Back) counts as no answer yet.
@@ -251,13 +266,14 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
     {
       label: source.primary,
       icon: icons.arrow,
-      onPress: () => goToStep(2),
+      onPress: takeAnswer,
       disabled: !sourceAnswered,
       hint: sourceAnswered ? undefined : source.primaryHint,
       link: {
         label: source.skip,
         onPress: () => {
           setAcquisitionSource("skipped");
+          setShare(sharing);
           goToStep(2);
         },
         className: "btn-text__label text-mauve",
@@ -285,6 +301,8 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
     },
   ];
   const footer = footers[Math.min(step, ONBOARDING_STEPS - 1)];
+  // The source step's switch stands over Continue, which takes it, so it is in view on every phone however far the tiles scroll.
+  const asksToShare = step === 1 && analyticsEnv.status === "ok";
   const times = {
     morning: formatTime12(reminders.morning),
     afternoon: formatTime12(reminders.afternoon),
@@ -457,7 +475,12 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
 
           {/* The cover's content has no side padding of its own (the scene is full width), so its footer takes it here. */}
           <View className={cover ? "screen__content" : undefined}>
-            <View className={step === 0 ? "pb-2 pt-4" : "pb-2 pt-6"}>
+            <View className={step === 0 || asksToShare ? "pb-2 pt-4" : "pb-2 pt-6"}>
+              {asksToShare ? (
+                <View className="pb-3">
+                  <ShareAnswer on={share} onChange={setShare} />
+                </View>
+              ) : null}
               <PrimaryButton
                 label={footer.label}
                 iconRight={footer.icon}

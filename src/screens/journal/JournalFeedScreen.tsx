@@ -15,7 +15,6 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { AnalyticsConsentCard } from "@/components/AnalyticsConsentCard";
 import { GuidedPrayerRow } from "@/components/bible/GuidedPrayerRow";
 import { VerseOfDayCard } from "@/components/bible/VerseOfDayCard";
 import { VerseSheet } from "@/components/bible/VerseSheet";
@@ -35,7 +34,6 @@ import { TodayHero } from "@/components/today/TodayHero";
 import { WordStack } from "@/components/today/WordStack";
 import { TODAY_RECENT_ENTRIES } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { analyticsEnv } from "@/constants/env";
 import { colors, layout } from "@/constants/theme";
 import {
   getAffirmationForSlot,
@@ -56,9 +54,7 @@ import { useShareSheet } from "@/hooks/useShareSheet";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
 import { useWordShare } from "@/hooks/useWordShare";
 import type { MainTabScreenProps } from "@/navigation/types";
-import { track } from "@/services/analytics";
 import { useNoticeStore } from "@/store/noticeStore";
-import { useOnboardingStore } from "@/store/onboardingStore";
 import type { HomeEntry } from "@/types";
 import {
   flowVerse,
@@ -222,21 +218,6 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
   // Screen state, reset when the screen unmounts.
   // The card of the deck whose picture is being made for sharing: its Share button shows the spinner.
   const [sharingId, setSharingId] = useState<string | null>(null);
-
-  // The analytics question, once, on the first visit after sign-in (2026-11-01, round 8; until then onboarding's fourth
-  // step): shown while the device has not answered and a PostHog token is set. Sharing also sends the first event, as the
-  // step did; an unanswered card means no, as before.
-  const analyticsConsent = useOnboardingStore((state) => state.analyticsConsent);
-  const setAnalyticsConsent = useOnboardingStore((state) => state.setAnalyticsConsent);
-  const askConsent = analyticsEnv.status === "ok" && analyticsConsent === "unset";
-  function chooseAnalytics(choice: "granted" | "declined") {
-    setAnalyticsConsent(choice);
-    if (choice === "granted") {
-      track("onboarding_completed", {
-        permissions_prompted: useOnboardingStore.getState().permissionsPromptedAt !== null,
-      });
-    }
-  }
 
   // The synced toast shows when the device goes from offline to online and nothing is left to send. The previous
   // value is kept in state and compared during render, and only while the data is ready: a scenario switch shows the
@@ -417,9 +398,6 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
       {noticeMessage !== null ? <NoticeBanner message={noticeMessage} onDismiss={clearTodayNotice} /> : null}
       {wordStack}
       {wayIn}
-      {ready && askConsent ? (
-        <AnalyticsConsentCard onShare={() => chooseAnalytics("granted")} onNotNow={() => chooseAnalytics("declined")} />
-      ) : null}
       {/* The verse of the day (prompt 51), here alone since 2026-12-28 (the lead), and its guided prayer (prompt 58) on the days that have one. */}
       <VerseOfDayCard {...day.card} />
       <GuidedPrayerRow verse={day.verse} onOpen={(date) => navigation.navigate("GuidedPrayer", { date })} />

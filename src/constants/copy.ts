@@ -145,7 +145,8 @@ export const copy = {
     },
     // The second step (2026-11-20): "How did you hear about GraceHush?", so the team can see which places bring people who
     // stay. One tap, no typing; Skip is always there. The answer stays on the phone and reaches analytics only once the
-    // person has said yes to sharing usage data.
+    // person has said yes to sharing usage data: the switch over Continue (`share`, 2026-12-30, when the question left the Home
+    // tab), off until they turn it on, or Profile's.
     source: {
       eyebrow: "One quick question",
       title: "How did you hear about GraceHush?",
@@ -161,6 +162,10 @@ export const copy = {
         friend_family: "Friend or family",
         church: "My church",
         other: "Something else",
+      },
+      share: {
+        title: "Share my answer and anonymous usage data",
+        body: "Never your words, prayers or recordings.",
       },
       primary: "Continue",
       primaryHint: "Choose an answer first, or skip",
@@ -404,15 +409,6 @@ export const copy = {
     greetingPrefix,
     greeting: (period: TimeSlot, name: string | null) =>
       name ? `${greetingPrefix(period, true)} ${name}` : greetingPrefix(period, false),
-    // The analytics question (step 34), asked on the Journal's first visit after sign-in since round 8 of 2026-11-01
-    // (until then onboarding's fourth step, before the person had received anything): the card's words and its two choices.
-    // Unanswered is no.
-    consent: {
-      title: "Help improve GraceHush?",
-      body: "Share anonymous usage data, like which features you use. Never your words, prayers or recordings.",
-      share: "Share usage data",
-      notNow: "Not now",
-    },
     affirmation: {
       eyebrow: (slotName: string) => `${slotName} affirmation`,
       save: "Save affirmation",

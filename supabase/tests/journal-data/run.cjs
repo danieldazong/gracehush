@@ -3489,12 +3489,12 @@ async function todayChecks() {
     has(feed, "sharing={wordShare.preparing ? sharingId : null}", "only while a picture is being made");
     has(feed, "saveFailed={ready.favoriteFailed}", "a heart that could not be saved says so");
     has(feed, "if (ready && !hasNoEntries) {", "and only a person with a reflection has one");
-    const order = ["{greeting}", "<OfflineBanner", "<NoticeBanner", "{wordStack}", "{wayIn}", "<AnalyticsConsentCard", "<VerseOfDayCard", "<GuidedPrayerRow", "<ReadingCard />", "<ListenAgainCard", "{copy.journal.section.title}"].map((marker) => {
+    const order = ["{greeting}", "<OfflineBanner", "<NoticeBanner", "{wordStack}", "{wayIn}", "<VerseOfDayCard", "<GuidedPrayerRow", "<ReadingCard />", "<ListenAgainCard", "{copy.journal.section.title}"].map((marker) => {
       const at = feed.indexOf("      " + marker) >= 0 ? feed.indexOf("      " + marker) : feed.indexOf(marker);
       assert.ok(at >= 0, "the header holds " + marker);
       return at;
     });
-    assert.deepEqual([...order].sort((a, b) => a - b), order, "greeting and week, status, the word, the way in, consent, the verse of the day and its prayer, the plan, listen again, the history");
+    assert.deepEqual([...order].sort((a, b) => a - b), order, "greeting, status, the word, the way in, the verse of the day and its prayer, the plan, listen again, the history");
 
     const hero = read("src/components/today/TodayHero.tsx");
     has(hero, "const ORB = 104;", "a large target");

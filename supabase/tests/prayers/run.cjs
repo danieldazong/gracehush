@@ -862,7 +862,7 @@ async function otherChecks() {
     );
     assert.equal(actions.split("track(").length - 1, 2, "the two above, each guarded");
     const today = flat(fs.readFileSync(path.join(root, "src/screens/journal/JournalFeedScreen.tsx"), "utf8"));
-    assert.equal(today.split("track(").length - 1, 1, "Today: the consent card's onboarding_completed");
+    assert.equal(today.split("track(").length - 1, 0, "Today sends no event of its own (onboarding_completed is onboarding's, since 2026-12-30)");
     const entries = flat(fs.readFileSync(path.join(root, "src/screens/journal/EntriesScreen.tsx"), "utf8"));
     assert.equal(entries.split("track(").length - 1, 0, "Your Entries sends no event of its own");
     const reflection = flat(fs.readFileSync(path.join(root, "src/screens/journal/ReflectionScreen.tsx"), "utf8"));

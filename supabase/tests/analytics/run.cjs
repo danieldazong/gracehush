@@ -1047,6 +1047,8 @@ async function sourceChecks() {
   await test("source: an answer that waited is sent once when the person says yes, with the super property on it", async () => {
     const w = world({ consent: "unset" });
     await w.start();
+    // Onboarding's switch is taken with Continue (2026-12-30), so a tile tapped on the way to the last one is never sent.
+    w.onboarding().getState().setAcquisitionSource("tiktok");
     w.onboarding().getState().setAcquisitionSource("friend_family");
     await settle();
     w.onboarding().getState().setAnalyticsConsent("granted");

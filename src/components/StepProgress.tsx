@@ -6,8 +6,8 @@ import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 // The steps a new person walks through: Welcome, "How did you hear about GraceHush?" (2026-11-20), Rhythm, Permissions, and
 // then Sign In, counted as the last step so the progress never resets between the two screens (step 34b). The analytics
-// choice was a step of its own, when a PostHog token was set, from step 34 until round 8 of 2026-11-01, when it moved to the
-// Journal's first visit.
+// choice was a step of its own, when a PostHog token was set, from step 34 until round 8 of 2026-11-01; since 2026-12-30 it is a
+// switch on the second one.
 export const ONBOARDING_STEPS = 4;
 export const TOTAL_STEPS = ONBOARDING_STEPS + 1;
 
