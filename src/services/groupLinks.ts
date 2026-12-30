@@ -9,7 +9,8 @@ import { friendCodeFromUrl, inviteCodeFromUrl } from "@/utils/groupCode";
 // that opened the app is read at launch, and later ones while it is open. Its code waits in memory (the group store, never
 // written to the phone) until the person is signed in and the signed-in screens are up, then the join screen opens with it; a
 // link for anything else is left alone. Nothing is logged or tracked about a link. A friend's link (prompt 55),
-// https://gracehush.com/friend/{code}, does the same: its code waits in the friend store and opens the invitation.
+// https://gracehush.com/friend/{code}, does the same: its code waits in the friend store and opens the invitation. On an iPhone that
+// opened the website's page for the link in place of the app, the page's "Open the app" brings the same code (utils/groupCode.ts).
 
 // Once, when the app starts (App.tsx).
 export function startGroupLinks(): () => void {

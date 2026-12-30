@@ -339,13 +339,17 @@ async function loaderChecks() {
     assert.equal(inviteCodeFromUrl(`https://gracehush.com/join/${CODE}/`), CODE);
     assert.equal(inviteCodeFromUrl("https://gracehush.com/join/k7m2p9qx?from=message"), CODE);
     assert.equal(inviteCodeFromUrl(`https://gracehush.com/join/${CODE}#top`), CODE);
+    assert.equal(inviteCodeFromUrl(`gracehush://join/${CODE}`), CODE, "the website's page, by its button");
     for (const other of [
       "https://gracehush.com/join/",
       `https://gracehush.com/join/${CODE}/more`,
       "https://gracehush.com/privacy",
       `http://gracehush.com/join/${CODE}`,
       `https://gracehush.com.example.org/join/${CODE}`,
-      `gracehush://join/${CODE}`,
+      "gracehush://join/",
+      `gracehush://friend/${CODE}`,
+      `gracehush://${CODE}`,
+      `other://join/${CODE}`,
       "https://gracehush.com/join/NOTACODE0",
     ]) {
       assert.equal(inviteCodeFromUrl(other), null, other);

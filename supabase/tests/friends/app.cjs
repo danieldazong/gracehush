@@ -17,6 +17,7 @@ process.env.TZ = "UTC";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const W = require("../journal-data/world.cjs");
 const {
   allowAi,
@@ -341,7 +342,7 @@ async function nameChecks() {
 
 // ================================================================== links and codes
 async function linkChecks() {
-  await test("a link: its code waits in memory until the signed-in screens are up, then opens the invitation once; a second code opens another screen; a group's link still opens Join, and any other address does nothing", async (w) => {
+  await test("a link: its code waits in memory until the signed-in screens are up, then opens the invitation once; a second code opens another screen; the website's button brings a code too; a group's link still opens Join, and any other address does nothing", async (w) => {
     const listeners = [];
     const native = w.use("react-native");
     let opening = "https://gracehush.com/friend/benbbbb2/";
@@ -364,13 +365,44 @@ async function linkChecks() {
       "https://gracehush.com/friend/SHORT",
       `https://gracehush.com/friend/${PEOPLE.user_c.code}/more`,
       `https://example.com/friend/${PEOPLE.user_c.code}`,
-      `gracehush://friend/${PEOPLE.user_c.code}`,
+      `other://friend/${PEOPLE.user_c.code}`,
+      "gracehush://friend/",
+      "gracehush://",
     ]) {
       listeners[0]({ url });
     }
-    assert.deepEqual(routes.went, [["FriendInvite", { code: PEOPLE.user_c.code }], ["ReadingGroupJoin", { code: "K7M2P9QX" }]]);
+    assert.deepEqual(routes.went.splice(0), [["FriendInvite", { code: PEOPLE.user_c.code }], ["ReadingGroupJoin", { code: "K7M2P9QX" }]]);
+    for (const url of [`gracehush://friend/${PEOPLE.user_b.code}`, "gracehush://join/K7M2P9QX"]) listeners[0]({ url });
+    assert.deepEqual(routes.went, [["FriendInvite", { code: PEOPLE.user_b.code }], ["ReadingGroupJoin", { code: "K7M2P9QX" }]]);
     const navigator = read("src/navigation/RootNavigator.tsx");
     assert.match(navigator, /name="FriendInvite" component=\{FriendInviteScreen\} getId=\{\(\{ params \}\) => params\?\.code\}/);
+  });
+
+  await test("the website's page for a link: its button opens the app with the page's own code, in an address the app reads, and the code is shown; an address without one leaves the button opening the app alone", async (w) => {
+    const { friendCodeFromUrl, inviteCodeFromUrl } = w.use("@/utils/groupCode");
+    const { FRIEND_INVITE_APP_URL, GROUP_INVITE_APP_URL } = w.use("@/constants/app");
+    const scheme = `${JSON.parse(read("app.json")).expo.scheme}://`;
+    assert.deepEqual([GROUP_INVITE_APP_URL, FRIEND_INVITE_APP_URL], [`${scheme}join/`, `${scheme}friend/`]);
+    const script = vm.runInNewContext(/const INVITE_SCRIPT = (`[^`]+`);/.exec(read("docs/site/build.cjs"))[1]);
+    const open = (pathname) => {
+      const page = { href: scheme, code: { textContent: "" }, shown: { hidden: true } };
+      const button = { getAttribute: () => page.href, setAttribute: (_, href) => (page.href = href) };
+      const getElementById = (id) => ({ open: button, code: page.code, shown: page.shown })[id];
+      vm.runInNewContext(script, { document: { getElementById }, location: { pathname } });
+      return page;
+    };
+    const code = PEOPLE.user_c.code;
+    for (const pathname of [`/friend/${code}`, `/friend/${code.toLowerCase()}/`]) {
+      const page = open(pathname);
+      assert.deepEqual([friendCodeFromUrl(page.href), inviteCodeFromUrl(page.href)], [code, null], pathname);
+      assert.deepEqual([page.code.textContent, page.shown.hidden], [code, false], pathname);
+    }
+    const group = open("/join/K7M2P9QX");
+    assert.deepEqual([inviteCodeFromUrl(group.href), friendCodeFromUrl(group.href)], ["K7M2P9QX", null]);
+    for (const pathname of ["/friend/", "/friend/SHORT", "/friend/K7M2P9Q0", `/friend/${code}/more`, `/friend/${code}%22`, `/other/${code}`]) {
+      const page = open(pathname);
+      assert.deepEqual([page.href, page.code.textContent, page.shown.hidden], [scheme, "", true], pathname);
+    }
   });
 
   await test("a link, for someone in Friends: whose it is, and one button; opening it asks nobody; the button asks, and the line says what happened; opened again it says the same with no button", async (w) => {

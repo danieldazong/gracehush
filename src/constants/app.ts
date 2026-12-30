@@ -351,6 +351,9 @@ export const GROUP_ENCOURAGEMENT_SHOWN_MS = 24 * 60 * 60 * 1000;
 // The invitation link (a universal link: apple-app-site-association on gracehush.com) and the group rules (the Terms of Use’s
 // "7. Reading groups"; the id is the one docs/site/build.cjs makes from the heading).
 export const GROUP_INVITE_URL = "https://gracehush.com/join/";
+// The same invitation as the website's page hands it over ("Open the app", docs/site/build.cjs), on an iPhone that opened the page
+// in place of the app: app.json's own scheme. A friend's page does the same.
+export const GROUP_INVITE_APP_URL = "gracehush://join/";
 export const GROUP_RULES_URL = "https://gracehush.com/terms/#7-reading-groups";
 // Friends (prompt 55). A name for friends is screened and checked as a name in groups is, so the call waits as theirs do. A list of
 // the Friends view shows FRIENDS_SHOWN rows before "Show all", and at most FRIEND_PEOPLE_MAX member rows of the person's groups are
@@ -360,6 +363,7 @@ export const FRIENDS_TIMEOUT_MS = 90_000;
 export const FRIENDS_SHOWN = 5;
 export const FRIEND_PEOPLE_MAX = 200;
 export const FRIEND_INVITE_URL = "https://gracehush.com/friend/";
+export const FRIEND_INVITE_APP_URL = "gracehush://friend/";
 // What a person asks friends to pray for, and the line of its answer (prompt 56), as the server counts them. The shortest request is
 // MIN_TEXT_LENGTH, so the copy kept in Prayers is never too short. FRIEND_NAMES_SHOWN: how many of the friends who prayed, or (prompt 57)
 // who put a heart on what the person shared, are named before "and 4 more". TAKE_BACK_DELAYS_MS: when a request whose copy turned out heavy is taken back from friends, and tried again.

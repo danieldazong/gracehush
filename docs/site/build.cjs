@@ -11,8 +11,8 @@
 // - The Apple Team ID (appleTeamId in facts.json) goes only into the two association files below. The build stops when it is missing or is
 //   not 10 capital letters and digits, and when git finds it in any file git tracks or would track (it names the files, never the ID).
 // - Output: site/index.html, site/{privacy,terms,support,delete-account,scholar-safety,join}/index.html, site/404.html and site/logo-mark.png.
-//   Every page is plain HTML with its style inline: no script (the build stops if a page has one), no cookie, no analytics and no request to
-//   another site. For the reading groups' invitation links (prompt 47), which open GraceHush on an iPhone that has it (a universal link):
+//   Every page is plain HTML with its style inline: no script but the few lines of the two invitation pages (INVITE_SCRIPT; the build stops
+//   at any other), no cookie, no analytics and no request to another site. For the reading groups' invitation links (prompt 47), which open GraceHush on an iPhone that has it (a universal link):
 //   site/_redirects (every /join/{code} shows the join page, and Apple's address of the association file serves its second copy),
 //   site/.well-known/apple-app-site-association and the same JSON as site/apple-app-site-association.json (in case an upload leaves out the
 //   dot folder), naming the app (the Team ID and app.json's bundle id) and the paths it opens (/join/*), and site/_headers (both copies served
@@ -29,28 +29,48 @@ const { spawnSync } = require("node:child_process");
 const ROOT = path.resolve(__dirname, "..", "..");
 const OUT = path.join(ROOT, "site");
 const SITE = "https://gracehush.com";
-// An upload publishes every page, so nothing of Friends is built until it opens in production (prompt 57, part B, turns this on), in case
-// the site goes up for an earlier release first.
-const FRIENDS_ON_SITE = false;
+// True since 2026-12-30: Friends is on in production for the people on TestFlight, and a friend's link of theirs met "Page not found".
+// Off again if a version reaches the App Store with Friends off: an upload publishes every page.
+const FRIENDS_ON_SITE = true;
 
-// Where a reading group's invitation link (https://gracehush.com/join/{code}) lands when GraceHush is not on the phone. No page
-// has a script, so this one cannot read the code from its address: the invitation message carries the code.
+// Where a reading group's invitation link (https://gracehush.com/join/{code}) lands when GraceHush is not on the phone, or when the
+// iPhone has not yet read that the link belongs to it: the way in for someone who has the app comes first, a button that opens it with the
+// invitation's code (OPEN_THE_APP, see openTheApp below), then the way by hand, for an app older than the button. The phone calls the app
+// Bible and the store calls it by its full name, so neither page names what to open.
 const JOIN_PAGE = `# You’re invited to read the Bible together
 
 Someone invited you to a private reading group on GraceHush.
 
+OPEN_THE_APP
+
+If the group doesn’t show in the app, tap **Plans**. Under My plans, tap **Join a group** and type the code from your invitation.
+
+## If you don’t have the app yet
+
 **[Get GraceHush on the App Store]({{APP_STORE_URL}})**
 
-Once GraceHush is on your iPhone, tap your invitation link again, or open GraceHush, tap Join a group on the Plans tab and enter the invitation code from your message.
+Reading groups need version 1.6 or later. Once it is on your iPhone, tap your invitation link again.
 `;
 
 // Where a friend's link (https://gracehush.com/friend/{code}) lands, in the same way: its message carries the code too.
 const FRIEND_PAGE = `# A friend invited you to GraceHush
 
+They would like to pray and read the Bible with you.
+
+OPEN_THE_APP
+
+If your friend’s name doesn’t show in the app, tap **Plans**, then **Friends**. The first time, tap **Get started** and choose the name friends will see. Then tap **Have a code?** and type the code from your friend’s message.
+
+## If you don’t have the app yet
+
 **[Get GraceHush on the App Store]({{APP_STORE_URL}})**
 
-Once the newest GraceHush is on your iPhone, tap the invitation link again, or open GraceHush, choose Friends on the Plans tab, then Have a code?, and enter the code from the message.
+Adding friends needs version 1.6 or later. Once it is on your iPhone, tap your friend’s link again.
 `;
+
+// The one script of the website, on the two invitation pages alone: the code is only in the page's address, so it reads it there, shows it and
+// puts it into the button. It sends nothing and keeps nothing. With no code, or with no script, the button still opens the app.
+const INVITE_SCRIPT = `var found=/^\\/(join|friend)\\/([A-HJKMNP-Z2-9]{8})\\/?$/i.exec(location.pathname);if(found){var code=found[2].toUpperCase(),open=document.getElementById("open");open.setAttribute("href",open.getAttribute("href")+found[1].toLowerCase()+"/"+code);document.getElementById("code").textContent=code;document.getElementById("shown").hidden=false}`;
 
 const PAGES = [
   { src: "docs/site/home.md", out: "index.html", title: "GraceHush", description: "A private audio prayer journal: speak or write what you are carrying and get a Bible passage, a short spoken devotional and three gentle affirmations.", home: true },
@@ -59,8 +79,8 @@ const PAGES = [
   { src: "docs/site/support.md", out: "support/index.html", title: "Support", description: "Help with GraceHush: deleting your account, exporting your journal, subscriptions and more." },
   { src: "docs/site/delete-account.md", out: "delete-account/index.html", title: "Delete your account", description: "How to delete your GraceHush account, in the app or by email." },
   { src: "docs/site/scholar-safety.md", out: "scholar-safety/index.html", title: "Scholar and hard moments", description: "What Scholar, GraceHush’s AI Bible companion, does when a message shows you may be in danger, and what it does not do." },
-  { source: JOIN_PAGE, name: "JOIN_PAGE (docs/site/build.cjs)", out: "join/index.html", title: "Join a reading group", description: "You’re invited to a private Bible reading group on GraceHush.", hidden: true },
-  ...(FRIENDS_ON_SITE ? [{ source: FRIEND_PAGE, name: "FRIEND_PAGE (docs/site/build.cjs)", out: "friend/index.html", title: "A friend invited you", description: "A friend would like to pray and read the Bible with you on GraceHush.", hidden: true }] : []),
+  { source: JOIN_PAGE, name: "JOIN_PAGE (docs/site/build.cjs)", out: "join/index.html", title: "Join a reading group", description: "You’re invited to a private Bible reading group on GraceHush.", hidden: true, codeLabel: "Invitation code:" },
+  ...(FRIENDS_ON_SITE ? [{ source: FRIEND_PAGE, name: "FRIEND_PAGE (docs/site/build.cjs)", out: "friend/index.html", title: "A friend invited you", description: "A friend would like to pray and read the Bible with you on GraceHush.", hidden: true, codeLabel: "Your friend’s code:" }] : []),
   { src: "docs/site/not-found.md", out: "404.html", title: "Page not found", description: "This page does not exist.", hidden: true },
 ];
 
@@ -91,8 +111,10 @@ if (appStore[1] === "null") fail("APP_STORE_URL in src/constants/app.ts is still
 const appStoreUrl = appStore[2];
 if (!/^https:\/\/apps\.apple\.com\/[^\s"<>()]+$/.test(appStoreUrl)) fail("APP_STORE_URL in src/constants/app.ts is not an https://apps.apple.com/ address");
 
-const bundleId = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8").replace(/^\uFEFF/, ""))?.expo?.ios?.bundleIdentifier;
+const expo = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8").replace(/^\uFEFF/, ""))?.expo;
+const bundleId = expo?.ios?.bundleIdentifier;
 if (typeof bundleId !== "string" || !/^[A-Za-z0-9.-]+$/.test(bundleId)) fail("expo.ios.bundleIdentifier was not found in app.json");
+if (typeof expo.scheme !== "string" || !/^[a-z][a-z0-9.-]*$/.test(expo.scheme)) fail("expo.scheme was not found in app.json");
 
 // The Team ID lives in facts.json and site/ alone, both git-ignored. It must never reach the public repository: the build stops when git
 // finds it in a file it tracks, or in an untracked file it does not ignore (one that could be committed next).
@@ -235,13 +257,23 @@ ${body}
 `;
 }
 
+// What an invitation page has at OPEN_THE_APP. The app's own scheme opens it on every iPhone that has it, also on one that has not yet read
+// that the link belongs to the app; the app reads the code from it as from the link (src/utils/groupCode.ts).
+const openTheApp = (codeLabel) => `<p style="margin:1.4em 0 1em"><a id="open" href="${expo.scheme}://" style="display:inline-block;background:#5B3A5E;color:#fff;font-weight:600;text-decoration:none;border-radius:999px;padding:12px 28px">Open the app</a></p>
+<p id="shown" hidden>${codeLabel} <strong id="code"></strong></p>
+<script>${INVITE_SCRIPT}</script>`;
+
 // Everything is checked before anything is written.
 const built = PAGES.map((entry) => {
   const source = entry.src ? fs.readFileSync(path.join(ROOT, entry.src), "utf8") : entry.source;
-  return { entry, html: page(entry, markdown(fill(source, entry.src ?? entry.name))) };
+  let body = markdown(fill(source, entry.src ?? entry.name));
+  if (entry.codeLabel) body = body.replace("<p>OPEN_THE_APP</p>", () => openTheApp(entry.codeLabel));
+  return { entry, html: page(entry, body) };
 });
 for (const { entry, html } of built) {
-  if (/<script/i.test(html)) fail(`${entry.out}: a page has a script, and no page may have one`);
+  const own = entry.codeLabel ? `<script>${INVITE_SCRIPT}</script>` : null;
+  if (own !== null && html.split(own).length !== 2) fail(`${entry.out}: the button that opens the app is missing`);
+  if (/<script|OPEN_THE_APP/i.test(own === null ? html : html.replace(own, () => ""))) fail(`${entry.out}: a script that is not the invitation pages' own, or a button left out`);
 }
 
 // The invitation links (prompt 47). Apple reads the association file at /.well-known/apple-app-site-association (its own copy, from its
