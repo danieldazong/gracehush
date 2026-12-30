@@ -5257,3 +5257,29 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
   - Seen on the way, not changed: a join holds its button for as long as the name's screening takes, 11 to 17 seconds on development that day, on the card as on the screen it replaced.
 - Not verified: the card with the phone's text made larger; a link tapped in another app with GraceHush closed (the next store build, whose install also reads the website's new paths); the private sheet over the card, which a heavy name alone opens. Android was not run (it waits).
 - Left on development: the test account keeps the six-month plan it began with the test group, read alone; the owner's account on this phone has now allowed Google's AI, by their own tap.
+
+**The floating player goes a chapter back too (2026-12-30).** The lead's first change for the next build, passed on by the owner with a picture of the player on John 21: "you can go just right, you cannot go left ... maybe somebody wants to go back to a previous chapter ... let's also add a button towards the left".
+
+- What was there: one arrow, forward, among the chapters loaded: the open one and the ones after it in its book, ten at most. So on John 21, begun there, nothing was before it, and forward was dead too, at the end of the book.
+- Decisions:
+  1. The back arrow stands at the capsule's left end, as the forward one stands at its right. Nothing that was there moved but by the arrow's own room. Around the speed, the two would have read as slower and faster.
+  2. On a chapter both arrows go through the whole Bible, a chapter a tap and into the next book, as the page's own links do. The lead asked for the way back; the forward arrow follows, so that the two mean one thing and neither is dead where the Bible goes on. Only Genesis 1 and Revelation 22 dim one.
+  3. Among the chapters loaded the player's own steps are kept: the next one is already on the phone, so there is no wait. Past them a new listen begins, and the page goes with it.
+  4. A paused voice stays paused: the chapter is loaded there in silence. Turning the page by the page's own link still lets a paused voice go.
+  5. The capsule stays while the next chapter's words come. Until now it left with the old chapter and came back with the new one, also when the voice went on by itself, and a second tap on the arrow would have met nothing.
+  6. On a plan's day the arrows are the day's readings', as on its card, and stop at the day's ends.
+  7. With the arrow's 44 points gone the names have less room (140 points on a 390-point phone, 125 on 375, 78 on 320; the longest, "Song of Solomon 8", takes 134). A line is drawn smaller, down to three quarters, before it is cut, and then in its middle, so the chapter's number stays.
+- Changed: `FloatingPlayer.tsx` (the arrow, `chapters`), `useChapterListen.ts` (`before`, `after`), `ChapterView.tsx`; a comment in `constants/app.ts`; the suites `tabs/app.cjs`, `reading-plans/preview.cjs` and `reading-plans/listen.cjs`; the rules in `audio.md` and `screens.md`. No word was added (the Bible's own "Previous chapter" and "Next chapter", and the plans' "Previous reading"), and no package, server or migration changed.
+- Measured (no phone):
+  - The new checks failed first. They draw the real page: the lead's own case (John 21 back to John 20, once, the voice speaking on); on from the last chapter of a book to the first of the next, by its own name; paused, back over the same edge, loaded in silence and kept; a part that could not be had, asked for again there; words on their way, the capsule staying; the Bible's two ends; a book of one chapter to another; a step among the chapters loaded, which is the player's own; and a plan's day, whose arrows stop at its ends. The real player is held to what the page counts on: it says where a new listen begins at once, before anything is awaited, playing or in silence.
+  - Ten planted faults in a copy were each caught, the clean copy passing before and after.
+  - The 45 app suites pass (the five tabs 49 checks). `npm run typecheck` and `npm run lint` exit 0. The bundle for both phones, each alone: 3,296 modules on iOS and 3,275 on Android, as before.
+- **On the iPhone (the walk-through, B0 to B4, the same day, all PASS).** The development build, after a fresh start of the app; the agent pressed the player's own buttons through the dev server's inspector and the owner listened. In the King James Version, the owner's.
+  - B0 the new code, 13 seconds after the start.
+  - B1 the lead's own case: John 21, begun there, 4 minutes 29; both arrows lit. By a picture the phone drew: the back arrow at the capsule's left end, 44 points wide, the pause button beside it, the name and the time, the speed, and the forward arrow at the right end.
+  - B2 back while it played: the page turned at once and John 20 was heard 4.8 seconds later (its first recording).
+  - B3 paused, and back: John 19 was loaded at its start, with its length, and stayed silent; play began it.
+  - Among the chapters loaded, forward was heard after 2.7 seconds and back after 0.45. Two quick taps while paused went back two chapters. In 138 looks while the pages turned, the player was never gone.
+  - B4 from John 21 on to Acts 1 (the page at once, the voice after 9.8 seconds, its first recording) and, paused, back to John 21, silent.
+  - Genesis 1 dims the back arrow and Revelation 22 the forward one. The owner's place was put back.
+- Not verified: a long name on a narrow phone, and the arrow on a plan's day by hand (the suites draw both). Android was not run (it waits).
