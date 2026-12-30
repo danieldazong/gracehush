@@ -444,6 +444,15 @@ async function linkChecks() {
     assert.match(navigator, /name="FriendInvite"\s+component=\{FriendInviteScreen\}\s+getId=\{\(\{ params \}\) => params\?\.code\}/);
   });
 
+  await test("the website's two pages for a link: the App Store's button first, and the one that opens the app after it, for someone who has it", async () => {
+    const site = read("docs/site/build.cjs");
+    for (const name of ["JOIN_PAGE", "FRIEND_PAGE"]) {
+      const page = vm.runInNewContext(new RegExp(`const ${name} = (\`[^\`]+\`);`).exec(site)[1]);
+      const parts = page.split("\n").filter((line) => /^(## |[A-Z_]+$)/.test(line));
+      assert.deepEqual(parts, ["GET_THE_APP", "## If you already have the app", "OPEN_THE_APP"], name);
+    }
+  });
+
   await test("the website's page for a link: its button opens the app with the page's own code, in an address the app reads, and the code is shown; an address without one leaves the button opening the app alone", async (w) => {
     const { friendCodeFromUrl, inviteCodeFromUrl } = w.use("@/utils/groupCode");
     const { FRIEND_INVITE_APP_URL, GROUP_INVITE_APP_URL } = w.use("@/constants/app");

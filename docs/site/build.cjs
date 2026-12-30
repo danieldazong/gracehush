@@ -6,8 +6,8 @@
 //   reading groups' join page and the friends' page, whose few lines are JOIN_PAGE and FRIEND_PAGE below.
 // - {{COMPANY_NAME}} and {{COMPANY_ADDRESS}} come from docs/site/facts.json, which is git-ignored: the company's details are on the published
 //   pages and stay out of the public repository, and out of the site/ folder too, so uploading site/ publishes nothing but the pages.
-//   {{SUPPORT_EMAIL}} and {{APP_STORE_URL}} come from src/constants/app.ts, so the app and the pages never disagree; the build stops while
-//   APP_STORE_URL is null (it waits for the App Store number, prompt 47). {{SITE}}, {{DATE}} and {{YEAR}} are set here.
+//   {{SUPPORT_EMAIL}} and the App Store's address (APP_STORE_URL, for the invitation pages' button) come from src/constants/app.ts, so the
+//   app and the pages never disagree; the build stops while that address is null. {{SITE}}, {{DATE}} and {{YEAR}} are set here.
 // - The Apple Team ID (appleTeamId in facts.json) goes only into the two association files below. The build stops when it is missing or is
 //   not 10 capital letters and digits, and when git finds it in any file git tracks or would track (it names the files, never the ID).
 // - Output: site/index.html, site/{privacy,terms,support,delete-account,scholar-safety,join}/index.html, site/404.html and site/logo-mark.png.
@@ -33,23 +33,24 @@ const SITE = "https://gracehush.com";
 // Off again if a version reaches the App Store with Friends off: an upload publishes every page.
 const FRIENDS_ON_SITE = true;
 
-// Where a reading group's invitation link (https://gracehush.com/join/{code}) lands when GraceHush is not on the phone, or when the
-// iPhone has not yet read that the link belongs to it: the way in for someone who has the app comes first, a button that opens it with the
-// invitation's code (OPEN_THE_APP, see openTheApp below), then the way by hand, for an app older than the button. The phone calls the app
-// Bible and the store calls it by its full name, so neither page names what to open.
+// Where a reading group's invitation link (https://gracehush.com/join/{code}) lands when GraceHush is not on the phone, when it is older
+// than 1.6, or when the iPhone has not yet read that the link belongs to it. Everyone else's link opens the app and passes the page by, so
+// the App Store's button comes first (GET_THE_APP: the app for someone new, the update for an old one). Then the way in for someone who has
+// the app: a button that opens it with the invitation's code (OPEN_THE_APP), and the way by hand, for an app older than that button. The
+// phone calls the app Bible and the store calls it by its full name, so neither page names what to open.
 const JOIN_PAGE = `# You’re invited to read the Bible together
 
 Someone invited you to a private reading group on GraceHush.
 
+GET_THE_APP
+
+Once it is on your iPhone, tap your invitation link again. Reading groups need version 1.6 or later.
+
+## If you already have the app
+
 OPEN_THE_APP
 
 If the group doesn’t show in the app, tap **Plans**. Under My plans, tap **Join a group** and type the code from your invitation.
-
-## If you don’t have the app yet
-
-**[Get GraceHush on the App Store]({{APP_STORE_URL}})**
-
-Reading groups need version 1.6 or later. Once it is on your iPhone, tap your invitation link again.
 `;
 
 // Where a friend's link (https://gracehush.com/friend/{code}) lands, in the same way: its message carries the code too.
@@ -57,15 +58,15 @@ const FRIEND_PAGE = `# A friend invited you to GraceHush
 
 They would like to pray and read the Bible with you.
 
+GET_THE_APP
+
+Once it is on your iPhone, tap your friend’s link again. Adding friends needs version 1.6 or later.
+
+## If you already have the app
+
 OPEN_THE_APP
 
 If your friend’s name doesn’t show in the app, tap **Plans**, then **Friends**. The first time, tap **Get started** and choose the name friends will see. Then tap **Have a code?** and type the code from your friend’s message.
-
-## If you don’t have the app yet
-
-**[Get GraceHush on the App Store]({{APP_STORE_URL}})**
-
-Adding friends needs version 1.6 or later. Once it is on your iPhone, tap your friend’s link again.
 `;
 
 // The one script of the website, on the two invitation pages alone: the code is only in the page's address, so it reads it there, shows it and
@@ -128,7 +129,6 @@ const tokens = {
   COMPANY_NAME: facts.companyName.trim(),
   COMPANY_ADDRESS: facts.companyAddress.trim(),
   SUPPORT_EMAIL: email,
-  APP_STORE_URL: appStoreUrl,
   SITE,
   DATE: date,
   YEAR: year,
@@ -257,9 +257,13 @@ ${body}
 `;
 }
 
-// What an invitation page has at OPEN_THE_APP. The app's own scheme opens it on every iPhone that has it, also on one that has not yet read
-// that the link belongs to the app; the app reads the code from it as from the link (src/utils/groupCode.ts).
-const openTheApp = (codeLabel) => `<p style="margin:1.4em 0 1em"><a id="open" href="${expo.scheme}://" style="display:inline-block;background:#5B3A5E;color:#fff;font-weight:600;text-decoration:none;border-radius:999px;padding:12px 28px">Open the app</a></p>
+// What an invitation page has at GET_THE_APP: its one filled button, as wide as a phone's text.
+const GET_THE_APP = `<p style="margin:1.4em 0 .8em"><a href="${appStoreUrl}" style="display:block;max-width:360px;background:#5B3A5E;color:#fff;font-size:1.06rem;font-weight:600;text-align:center;text-wrap:balance;text-decoration:none;border-radius:999px;padding:15px 12px">Get GraceHush on the App Store</a></p>`;
+
+// What it has at OPEN_THE_APP, a quiet button. The app's own scheme opens it on every iPhone that has it, also on one that has not yet read
+// that the link belongs to the app; the app reads the code from it as from the link (src/utils/groupCode.ts). Without the app Safari only
+// says that the address is invalid, so it is never the first button.
+const openTheApp = (codeLabel) => `<p style="margin:.9em 0 1em"><a id="open" href="${expo.scheme}://" style="display:inline-block;background:#fff;border:1px solid #5B3A5E;color:#5B3A5E;font-size:.94rem;font-weight:600;text-decoration:none;border-radius:999px;padding:9px 22px">Open the app</a></p>
 <p id="shown" hidden>${codeLabel} <strong id="code"></strong></p>
 <script>${INVITE_SCRIPT}</script>`;
 
@@ -267,13 +271,14 @@ const openTheApp = (codeLabel) => `<p style="margin:1.4em 0 1em"><a id="open" hr
 const built = PAGES.map((entry) => {
   const source = entry.src ? fs.readFileSync(path.join(ROOT, entry.src), "utf8") : entry.source;
   let body = markdown(fill(source, entry.src ?? entry.name));
-  if (entry.codeLabel) body = body.replace("<p>OPEN_THE_APP</p>", () => openTheApp(entry.codeLabel));
+  if (entry.codeLabel) body = body.replace("<p>GET_THE_APP</p>", () => GET_THE_APP).replace("<p>OPEN_THE_APP</p>", () => openTheApp(entry.codeLabel));
   return { entry, html: page(entry, body) };
 });
 for (const { entry, html } of built) {
   const own = entry.codeLabel ? `<script>${INVITE_SCRIPT}</script>` : null;
   if (own !== null && html.split(own).length !== 2) fail(`${entry.out}: the button that opens the app is missing`);
-  if (/<script|OPEN_THE_APP/i.test(own === null ? html : html.replace(own, () => ""))) fail(`${entry.out}: a script that is not the invitation pages' own, or a button left out`);
+  if (own !== null && !html.split(own)[0].includes(GET_THE_APP)) fail(`${entry.out}: the App Store's button is missing, or does not come first`);
+  if (/<script|(GET|OPEN)_THE_APP/i.test(own === null ? html : html.replace(own, () => ""))) fail(`${entry.out}: a script that is not the invitation pages' own, or a button left out`);
 }
 
 // The invitation links (prompt 47). Apple reads the association file at /.well-known/apple-app-site-association (its own copy, from its
