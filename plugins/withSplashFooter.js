@@ -1,9 +1,10 @@
-// The launch screen's "by Nouvrix" footer, as WhatsApp shows "from Meta": the parent company's logo under the
-// word "by" (the lead's word since 2026-12-29, "from" before), centred near the bottom of the iOS launch screen. The
-// art is assets/images/splash-footer.png with its @2x and @3x (95 x 45 points: "by" in DM Sans Regular 15 in mauve
-// over the logo in its own dark colour, 18 points tall, with 2 points of transparent margin: drawn for the linen
-// launch screen). The same storyboard is the view expo-splash-screen holds while the app loads, so the footer
-// stays until the launch screen fades into the first screen.
+// The launch screen's "by GraceHush" footer, as WhatsApp shows "from Meta": the brand's name under the word "by"
+// (the lead, 2026-12-30; until then the parent company's logo stood there, under "from" until 2026-12-29), centred
+// near the bottom of the iOS launch screen. The art is assets/images/splash-footer.png with its @2x and @3x (95 x 45
+// points: "by" in DM Sans Regular 15 in mauve over the name in the header's plum-deep and rosewood, 91 points wide
+// and 13.5 tall, with 2 points of transparent margin: drawn for the linen launch screen). The same storyboard is the
+// view expo-splash-screen holds while the app loads, so the footer stays until the launch screen fades into the
+// first screen.
 //
 // List this plugin BEFORE "expo-splash-screen" in app.json. Mods on the launch storyboard run in the reverse of the
 // order they are added, and the splash plugin's own mod clears every constraint and every image of the storyboard
