@@ -153,6 +153,13 @@
 -- among the three plans at a time: it starts beside three whole-Bible plans and beside any number of short ones, takes nobody's place
 -- in a group, and leaves the three as they were for the plans through the whole Bible. Check 179 also holds that a short plan is known
 -- by its id. Run it after that migration.
+--
+-- 2026-12-30 (supabase/migrations/20261230120000_group_days.sql): a plan read with a group counts from the group's start. Check 249
+-- proves a journey's day one: taken from the group by whoever inserts a journey with one, never there on a journey read alone,
+-- and written by the server alone. Checks 125, 131, 132 and 133 changed with it: a group made from a journey begins on that
+-- journey's day one, a journey read alone is linked whatever its day and takes the group's day one with the day of joining as
+-- its own start, and a journey that leaves keeps its day one. That the journeys already read with a group get their group's
+-- start is proven by run-in-pglite.mjs (journeys made before the migration). Run it after that migration.
 
 drop table if exists pg_temp.rls_results;
 create temp table rls_results (position integer, check_name text, passed boolean);
@@ -2558,11 +2565,14 @@ begin
     and pg_temp.try_as('service_role', no_claims, null,
       $q$update public.users_profile set group_name = 'Ann B', groups_barred_at = now() where id = 'selftest_a'$q$) = 'ok:1');
 
-  insert into rls_results values (125, 'the app cannot move a journey into or out of a group or change its year one, and still finishes it',
+  insert into rls_results values (125, 'the app cannot move a journey into or out of a group or change its year one or its day one, and still finishes it',
     pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || journey_b_g1,
       $q$update public.reading_journeys set group_id = null where id = 'e2000000-0000-4000-8000-000000000002'$q$) = '42501'
     and pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || journey_b_g1,
       $q$update public.reading_journeys set year_one = 2001 where id = 'e2000000-0000-4000-8000-000000000002'$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || journey_b_g1,
+      $q$update public.reading_journeys set day_one = current_date - 1
+         where id = 'e2000000-0000-4000-8000-000000000002'$q$) = '42501'
     and pg_temp.try_as('authenticated', claims_b, groups_setup || ';' || journey_b_g1,
       $q$update public.reading_journeys set finished_at = now() where id = 'e2000000-0000-4000-8000-000000000002'$q$) = 'ok:1');
 
@@ -2712,8 +2722,9 @@ begin
              and (select count(*) = 1 from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'
                    and user_id = 'selftest_b' and plan_id = 'chronological-1-year' and starts_on = current_date + 3
                    and group_id = '9a000000-0000-4000-8000-000000000009'
-                   and year_one = extract(year from current_date + 3)::integer))::text$q$) = 'ok|true'
-    -- b's own two-year journey, started last March: the group starts then, and the journey keeps its year one.
+                   and year_one = extract(year from current_date + 3)::integer
+                   and day_one = current_date + 3))::text$q$) = 'ok|true'
+    -- b's own two-year journey, started last March: the group starts then, and the journey keeps its day.
     and pg_temp.call_then(array[groups_setup,
       $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values ('e2000000-0000-4000-8000-000000000009',
            'selftest_b', 'balanced-2-year', make_date(extract(year from current_date)::integer - 1, 3, 1))$q$],
@@ -2723,18 +2734,21 @@ begin
                    from public.reading_groups where id = '9a000000-0000-4000-8000-000000000009')
              and (select group_id = '9a000000-0000-4000-8000-000000000009'
                          and year_one = extract(year from current_date)::integer - 1
+                         and day_one = make_date(extract(year from current_date)::integer - 1, 3, 1)
+                         and starts_on = make_date(extract(year from current_date)::integer - 1, 3, 1)
                    from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'))::text$q$) = 'ok|true'
-    -- A journey that kept the year one of a group it left (two years before its start's): the group begins on January 1 of
-    -- that year, so the journey's day does not move.
+    -- A journey that kept the day one of a group it left (forty days before its own start): the group begins on that day, so
+    -- the journey's day does not move.
     and pg_temp.call_then(array[groups_setup,
-      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, year_one) values
-           ('e2000000-0000-4000-8000-000000000009', 'selftest_b', 'balanced-2-year',
-            make_date(extract(year from current_date)::integer - 1, 3, 1), extract(year from current_date)::integer - 3)$q$],
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, year_one, day_one) values
+           ('e2000000-0000-4000-8000-000000000009', 'selftest_b', 'balanced-2-year', current_date - 10,
+            extract(year from current_date - 50)::integer, current_date - 50)$q$],
       $q$select public.create_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000009', 'New group', 'Bee', null,
            'TESTCCC4', 'e2000000-0000-4000-8000-000000000009', null, null)$q$,
-      $q$select ((select starts_on = make_date(extract(year from current_date)::integer - 3, 1, 1)
+      $q$select ((select starts_on = current_date - 50
                    from public.reading_groups where id = '9a000000-0000-4000-8000-000000000009')
-             and (select year_one = extract(year from current_date)::integer - 3
+             and (select day_one = current_date - 50 and starts_on = current_date - 10
+                         and year_one = extract(year from current_date - 50)::integer
                    from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'))::text$q$) = 'ok|true'
     and pg_temp.call_then(array[groups_setup,
       $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
@@ -2773,14 +2787,15 @@ begin
              || ',' || (select count(*) from public.reading_journeys where user_id = 'selftest_b')$q$) = 'code_taken|2,0');
 
   -- join_reading_group (Decision 4). d is in group two only and follows nothing unless the setup says so.
-  insert into rls_results values (132, 'join_reading_group links or starts the journey on the group''s calendar, and turns away the 51st, the removed and the mismatched',
-    -- A two-year group that began last year, joined today: the journey starts today with the group's year one.
+  insert into rls_results values (132, 'join_reading_group links or starts the journey on the group''s days, and turns away the 51st, the removed and a plan read with another group',
+    -- A two-year group that began last year, joined today: the journey starts today, on the group's days.
     pg_temp.call_then(array[groups_setup, more_groups],
       $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000003', 'Dee', null, current_date,
            'e2000000-0000-4000-8000-000000000009')$q$,
       $q$select ((select starts_on = current_date and plan_id = 'traditional-order-2-year'
                          and group_id = '9a000000-0000-4000-8000-000000000003'
                          and year_one = extract(year from current_date)::integer - 1
+                         and day_one = make_date(extract(year from current_date)::integer - 1, 1, 1)
                    from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009')
              and (select left_at is null and display_name = 'Dee' from public.reading_group_members
                    where group_id = '9a000000-0000-4000-8000-000000000003' and user_id = 'selftest_d'))::text$q$) = 'ok|true'
@@ -2789,33 +2804,41 @@ begin
       $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000004', 'Dee', null, current_date,
            'e2000000-0000-4000-8000-000000000009')$q$,
       $q$select (starts_on = make_date(extract(year from current_date)::integer + 1, 1, 1)
-                 and year_one = extract(year from current_date)::integer + 1)::text
+                 and year_one = extract(year from current_date)::integer + 1 and day_one = starts_on)::text
          from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000009'$q$) = 'ok|true'
-    -- d's own two-year journey from this year is on another day than the group: refused, nothing written.
+    -- d's own journey of the plan, read alone since ten days ago, is linked whatever its day: it takes the group's day one, its
+    -- own start becomes the day of joining, and no second journey is made.
     and pg_temp.call_then(array[groups_setup, more_groups,
       $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
-         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'traditional-order-2-year', current_date)$q$],
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'traditional-order-2-year', current_date - 10)$q$],
       $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000003', 'Dee', null, current_date,
            'e2000000-0000-4000-8000-000000000009')$q$,
-      $q$select (select count(*) from public.reading_group_members where group_id = '9a000000-0000-4000-8000-000000000003')
-             || ',' || (select count(*) from public.reading_journeys where user_id = 'selftest_d')$q$) = 'other_year|1,1'
-    -- One started three years ago is on the same day: linked, with the group's year one.
-    and pg_temp.call_then(array[groups_setup, more_groups,
-      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on) values ('e2000000-0000-4000-8000-000000000008',
-           'selftest_d', 'traditional-order-2-year', make_date(extract(year from current_date)::integer - 3, 6, 1))$q$],
-      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000003', 'Dee', null, current_date,
-           'e2000000-0000-4000-8000-000000000009')$q$,
-      $q$select (group_id = '9a000000-0000-4000-8000-000000000003'
-                 and year_one = extract(year from current_date)::integer - 1)::text
-         from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000008'$q$) = 'ok|true'
-    -- A one-year plan agrees whatever the year.
+      $q$select ((select group_id = '9a000000-0000-4000-8000-000000000003'
+                         and year_one = extract(year from current_date)::integer - 1
+                         and day_one = make_date(extract(year from current_date)::integer - 1, 1, 1)
+                         and starts_on = current_date
+                   from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000008')
+             and (select count(*) = 1 from public.reading_journeys where user_id = 'selftest_d')
+             and (select count(*) = 2 from public.reading_group_members
+                   where group_id = '9a000000-0000-4000-8000-000000000003' and left_at is null))::text$q$) = 'ok|true'
+    -- One that kept the day one of a group it left takes the new group's.
     and pg_temp.call_then(array[groups_setup,
-      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
-         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'traditional-order', current_date - 400)$q$],
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, year_one, day_one)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'traditional-order', current_date - 400,
+                 extract(year from current_date - 500)::integer, current_date - 500)$q$],
       $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
            'e2000000-0000-4000-8000-000000000009')$q$,
       $q$select (group_id = '9a000000-0000-4000-8000-000000000001' and year_one = extract(year from current_date)::integer
-                 and starts_on = current_date - 400)::text
+                 and day_one = current_date and starts_on = current_date)::text
+         from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000008'$q$) = 'ok|true'
+    -- A group that begins next year, joined with a plan that runs: the plan waits for the group's start.
+    and pg_temp.call_then(array[groups_setup, more_groups,
+      $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on)
+         values ('e2000000-0000-4000-8000-000000000008', 'selftest_d', 'chronological-1-year', current_date - 10)$q$],
+      $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000004', 'Dee', null, current_date,
+           'e2000000-0000-4000-8000-000000000009')$q$,
+      $q$select (starts_on = make_date(extract(year from current_date)::integer + 1, 1, 1) and day_one = starts_on
+                 and group_id = '9a000000-0000-4000-8000-000000000004')::text
          from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000008'$q$) = 'ok|true'
     and pg_temp.call_then(array[groups_setup,
       $q$insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one)
@@ -2873,12 +2896,12 @@ begin
       g1_members) = 'invalid|3');
 
   -- leave_reading_group: b's journey (and a's leadership) in group one. c joined before b, so c is next after a.
-  insert into rls_results values (133, 'leaving keeps the member''s row and posts, unlinks their journey with its year one, and hands the group on or deletes it',
+  insert into rls_results values (133, 'leaving keeps the member''s row and posts, unlinks their journey with its day one, and hands the group on or deletes it',
     pg_temp.call_then(array[groups_setup, journey_b_g1],
       $q$select public.leave_reading_group('selftest_b', '9a000000-0000-4000-8000-000000000001', false, false)$q$,
       $q$select ((select left_at is not null and removed_at is null from public.reading_group_members
                    where group_id = '9a000000-0000-4000-8000-000000000001' and user_id = 'selftest_b')
-             and (select group_id is null and year_one = extract(year from current_date)::integer
+             and (select group_id is null and year_one = extract(year from current_date)::integer and day_one = current_date
                    from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000002')
              and (select count(*) = 1 from public.reading_group_posts where id = '9b000000-0000-4000-8000-000000000002')
              and (select leader_id = 'selftest_a' from public.reading_groups
@@ -5462,6 +5485,46 @@ begin
       $q$select public.join_reading_group('selftest_d', '9a000000-0000-4000-8000-000000000001', 'Dee', null, current_date,
            'e2000000-0000-4000-8000-000000000009')$q$,
       g1_members) = 'plan_limit|3');
+
+  -- 2026-12-30: a journey's day one. The app inserts one group journey itself (the next after a finish, check 126): it gets its
+  -- group's start from the trigger, as a journey the server inserts does. b is in group one, which here began thirty days ago.
+  insert into rls_results values (249, 'a journey inserted with a group takes the group''s start as its day one, one read alone has none, and the app never writes it',
+    pg_temp.value_as('authenticated', claims_b, array[groups_setup,
+      $q$update public.reading_groups set starts_on = current_date - 30 where id = '9a000000-0000-4000-8000-000000000001'$q$,
+      format(in_app, claims_b),
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id, year_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000001', extract(year from current_date - 30)::integer)$q$],
+      $q$select (day_one = current_date - 30 and starts_on = current_date)::text
+         from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000003'$q$) = 'ok:true'
+    and pg_temp.value_as('authenticated', claims_b, array[groups_setup, format(in_app, claims_b),
+      $q$insert into public.reading_journeys (id, plan_id, starts_on)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date)$q$],
+      $q$select (day_one is null)::text from public.reading_journeys where id = 'e2000000-0000-4000-8000-000000000003'$q$)
+      = 'ok:true'
+    -- The app may not name it: not with a group, not alone.
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, group_id, year_one, day_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date,
+                 '9a000000-0000-4000-8000-000000000001', extract(year from current_date)::integer, current_date - 5)$q$) = '42501'
+    and pg_temp.try_as('authenticated', claims_b, groups_setup,
+      $q$insert into public.reading_journeys (id, plan_id, starts_on, day_one)
+         values ('e2000000-0000-4000-8000-000000000003', 'traditional-order', current_date, current_date - 5)$q$) = '42501'
+    -- The server's own insert takes the group's start too, whatever it names.
+    and pg_temp.call_then(array[groups_setup,
+      $q$update public.reading_groups set starts_on = current_date - 30 where id = '9a000000-0000-4000-8000-000000000001'$q$],
+      $q$with made as (insert into public.reading_journeys (id, user_id, plan_id, starts_on, group_id, year_one, day_one)
+           values ('e2000000-0000-4000-8000-000000000003', 'selftest_b', 'traditional-order', current_date,
+                   '9a000000-0000-4000-8000-000000000001', extract(year from current_date - 30)::integer, current_date - 7)
+           returning 1) select 'made' from made$q$,
+      $q$select (day_one = current_date - 30)::text from public.reading_journeys
+         where id = 'e2000000-0000-4000-8000-000000000003'$q$) = 'made|true'
+    -- The trigger's function is nobody's to call, and runs as the inserter with an empty search path.
+    and not has_function_privilege('authenticated', 'public.reading_journeys_day_one()', 'execute')
+    and not has_function_privilege('anon', 'public.reading_journeys_day_one()', 'execute')
+    and (select count(*) = 1 from pg_proc p
+          where p.oid = 'public.reading_journeys_day_one()'::regprocedure
+            and not p.prosecdef and p.proconfig @> array['search_path=""']));
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.
