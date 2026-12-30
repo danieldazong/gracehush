@@ -2,7 +2,7 @@ import { READING_REMINDER_DAYS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import type { ReadingPlanInfo } from "@/constants/readingPlans";
 import type { ReadingJourney, ReadingTick, ReadPlanResponse } from "@/types";
-import { dayOn, dayPassages, dayTitle, parseIsoDate } from "@/utils/planCalendar";
+import { dayOn, dayOneOf, dayPassages, dayTitle, parseIsoDate } from "@/utils/planCalendar";
 import { completedDays, shortPlanDay } from "@/utils/planProgress";
 import { addDays, type CalendarDay, calendarDayIn, instantAt, isTimeZone } from "@/utils/zonedTime";
 
@@ -63,7 +63,7 @@ export async function planReadingReminders(input: ReadingReminderInput): Promise
   // The day a date's reminder is about, or null for none.
   const dayFor = (date: CalendarDay, ahead: number): number | null => {
     if (plan.kind === "short") return short === null || (ahead === 0 && short.done) ? null : short.next;
-    const state = dayOn(plan, parseIsoDate(journey.startsOn), date, journey.yearOne);
+    const state = dayOn(plan, parseIsoDate(journey.startsOn), date, dayOneOf(journey));
     return state.kind === "day" && !complete.has(state.day) ? state.day : null;
   };
   const items: ReadingReminderItem[] = [];

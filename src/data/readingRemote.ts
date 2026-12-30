@@ -45,6 +45,7 @@ const toJourney = (row: JourneyRow): ReadingJourney => ({
   finishedAt: row.finished_at === null ? null : normalizeTimestamp(row.finished_at),
   groupId: row.group_id,
   yearOne: row.year_one,
+  dayOne: row.day_one,
 });
 
 const toTick = (row: TickRow): ReadingTick => ({

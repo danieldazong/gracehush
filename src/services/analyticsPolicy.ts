@@ -101,7 +101,7 @@ export type AnalyticsEvent =
   // Prompt 54: a short plan is "short" and "days", and always starts today.
   | {
       name: "reading_plan_started";
-      props: PlanEventProps & { start: "today" | "date" | "beginning" };
+      props: PlanEventProps & { start: "today" | "date" };
     }
   | { name: "reading_day_completed"; props: Record<string, never> }
   // Prompt 46: a day's readings read aloud, once when the voice first starts (not on a resume), with the kind of voice alone:
@@ -268,7 +268,7 @@ const EVENT_PROPS: {
   reading_plan_started: {
     arrangement: planArrangement,
     span: planSpan,
-    start: oneOf(["today", "date", "beginning"]),
+    start: oneOf(["today", "date"]),
   },
   reading_day_completed: {},
   reading_listen_started: { voice: oneOf(["google"]) },

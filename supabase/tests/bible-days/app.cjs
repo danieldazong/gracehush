@@ -130,7 +130,7 @@ async function startPlan(w, planId = "traditional-order", startsOn = { year: 202
 const ID = (n) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
 // A plan and its ticks as a version of the app from before the count left them: on the server, and on this phone unless it is a new one.
 async function earlierTicks(w, times, { phone = true } = {}) {
-  const journey = { id: ID(1), planId: "traditional-order", startsOn: "2027-01-01", createdAt: "2027-01-01T08:00:00.000Z", finishedAt: null, groupId: null, yearOne: null };
+  const journey = { id: ID(1), planId: "traditional-order", startsOn: "2027-01-01", createdAt: "2027-01-01T08:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null };
   w.server.state.readingJourneys.push({ id: journey.id, user_id: "user_a", plan_id: journey.planId, starts_on: journey.startsOn, created_at: "2027-01-01T08:00:00+00:00", finished_at: null, group_id: null, year_one: null });
   const db = w.use("@/db/readingDb");
   if (phone) await db.putJourney(journey);
@@ -149,13 +149,13 @@ async function dataChecks() {
   await test("version 13: a phone with changes waiting and verses marked keeps them, and gains an empty list of days that holds a date and nothing else", async (w) => {
     const { MIGRATIONS } = w.use("@/db/schema");
     const { migrate } = w.use("@/db/database");
-    assert.equal(MIGRATIONS.length, 13);
+    assert.equal(MIGRATIONS.length, 14);
     const db = await w.sqlite.module.openDatabaseAsync("before.db");
     await migrate(db, MIGRATIONS.slice(0, 12));
     await db.runAsync("INSERT INTO bible_marks (book, chapter, verse, color, saved_at) VALUES ('PSA', 23, 1, 'gold', NULL)");
     await db.runAsync("INSERT INTO reading_changes (key, kind, value_json, next_attempt_at, updated_at) VALUES ('mark:PSA:23:1', 'mark', '{}', 0, 0)");
     await migrate(db);
-    assert.deepEqual(await db.getFirstAsync("PRAGMA user_version"), { user_version: 13 });
+    assert.deepEqual(await db.getFirstAsync("PRAGMA user_version"), { user_version: 14 });
     assert.deepEqual(await db.getAllAsync("SELECT (SELECT COUNT(*) FROM bible_marks) AS marks, (SELECT COUNT(*) FROM reading_changes) AS changes, (SELECT COUNT(*) FROM bible_days) AS days"), [{ marks: 1, changes: 1, days: 0 }]);
     assert.deepEqual((await db.getAllAsync("PRAGMA table_info(bible_days)")).map((column) => [column.name, column.type]), [["day", "TEXT"]]);
     await db.closeAsync();

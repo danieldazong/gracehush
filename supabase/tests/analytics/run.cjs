@@ -405,6 +405,8 @@ async function policyChecks() {
       ["reading_plan_started", { arrangement: "classic", span: "1_year", start: "today" }],
       ["reading_plan_started", { arrangement: "traditional", span: "5_years", start: "today" }],
       ["reading_plan_started", { arrangement: "traditional", span: "1_year", start: "tomorrow" }],
+      // 2026-12-30: a group begins like any plan, today or on a day picked; the calendar's "beginning" is said no more.
+      ["reading_plan_started", { arrangement: "traditional", span: "1_year", start: "beginning" }],
       ["reading_plan_started", { arrangement: "short-02", span: "days", start: "today" }],
       ["reading_plan_started", { arrangement: "short", span: "7", start: "today" }],
       ["reading_plan_finished", { arrangement: "grief", span: "days" }],
@@ -433,7 +435,6 @@ async function policyChecks() {
       ["data_export_requested", {}],
       ["scholar_talk_ended", { length: "under_1", ended_by: "goodbye" }],
       ["scholar_talk_ended", { length: "1_to_5", ended_by: "person" }],
-      ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "beginning" }],
       ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "today" }],
       ["reading_plan_started", { arrangement: "balanced", span: "6_months", start: "date" }],
       ["reading_plan_started", { arrangement: "short", span: "days", start: "today" }],
@@ -1422,6 +1423,32 @@ async function quietChecks() {
     go("NewEntry", WORDS);
     go("Plans", undefined, "Plans-a");
     assert.deepEqual(screens(w), ["Plans"]);
+  });
+
+  await test("quiet: a heavy moment's own page (2026-12-30) is never named, and from the moment it opens nothing is sent, through New Entry with its words too, until the person is back on the very screen they were on, which is not counted again", async () => {
+    for (const from of ["ReadingDay", "Journal", "BibleSearch"]) {
+      const w = world({ consent: "granted" });
+      await w.start();
+      const go = moves(w);
+      go("ReadingGroup", {}, "ReadingGroup-a");
+      go(from, {}, `${from}-a`);
+      const before = [w.queued().length, w.captures().length, screens(w)];
+      go("HeavyMoment", undefined, "HeavyMoment-a");
+      lifecycle(w);
+      w.analytics().track("affirmation_favorited", { favorited: true });
+      go("NewEntry", WORDS, "NewEntry-a");
+      go("Reflection", {}, "Reflection-a");
+      lifecycle(w);
+      go(from, {}, `${from}-a`);
+      assert.deepEqual([w.queued().length, w.captures().length, screens(w)], before, from);
+      // Closed at once, it leaves no more: the same screen is not counted twice.
+      go("HeavyMoment", undefined, "HeavyMoment-b");
+      go(from, {}, `${from}-a`);
+      assert.deepEqual([w.queued().length, screens(w)], [before[0], before[2]], from);
+      go("Prayers", undefined, "Prayers-a");
+      assert.deepEqual(screens(w), [...before[2], "Prayers"], "and counts as ever from there");
+      assert.ok(!JSON.stringify(w.client().queue).includes("HeavyMoment"));
+    }
   });
 
   await test("quiet: New Entry hands its id over before it saves, whenever it opened with words; the rule names no screen a person came from", async () => {

@@ -664,7 +664,7 @@ function isScreenedRefusal(value: Record<string, unknown>): boolean {
 
 function isGroupJourney(value: unknown): value is GroupJourney {
   if (!isRecord(value)) return false;
-  const { id, planId, startsOn, createdAt, finishedAt, groupId, yearOne } = value;
+  const { id, planId, startsOn, createdAt, finishedAt, groupId, yearOne, dayOne } = value;
   return (
     isString(id) &&
     isString(planId) &&
@@ -672,7 +672,8 @@ function isGroupJourney(value: unknown): value is GroupJourney {
     isString(createdAt) &&
     isNullableString(finishedAt) &&
     isNullableString(groupId) &&
-    (yearOne === null || (typeof yearOne === "number" && Number.isInteger(yearOne)))
+    (yearOne === null || (typeof yearOne === "number" && Number.isInteger(yearOne))) &&
+    isNullableString(dayOne)
   );
 }
 

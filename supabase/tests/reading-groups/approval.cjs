@@ -43,15 +43,17 @@ process.on("exit", () => {
 const wanted = (name) => process.env.ONLY === undefined || process.env.ONLY.split("|").some((part) => name.includes(part));
 
 // ------------------------------------------------------------------ test data
-// One group on the six-month plan, begun two days before the clock's day (25 October 2026, the plan's day 117: its days are the
-// calendar's). user_a is the person.
+// One group on the six-month plan, begun two days before the clock's day (25 October 2026): today is the group's day 3, counted
+// from its start. user_a is the person.
 const GROUP = "a1b2c3d4-0000-4000-8000-00000000050c";
 const GROUP_NAME = "Morning Readers";
 const NAMES = { user_a: "Ada L.", user_b: "Ben K.", user_c: "Cal M." };
-const TODAY_DAY = 117;
+const TODAY_DAY = 3;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const HEAVY = "Words the screening holds back";
+const REFUSED = "Words the rules turn away";
+const FAILS = "Words no check could answer";
 const FORBIDDEN_IN_LOGS = ["user_a", "user_b", "tokA", GROUP_NAME, ...Object.values(NAMES), HEAVY, "stayed with me", "Thank you", "thought number", "crisis"];
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
@@ -86,11 +88,13 @@ function groupServer(w) {
     if (group === undefined || !group.members.includes(sub)) return refuse(403, "NOT_MEMBER");
     // GraceHush's checks, before anything is decided about waiting.
     if (body === HEAVY) return W.json(200, { heavy: true, helpKind: "crisis" });
+    if (body === REFUSED) return W.json(200, { refused: true });
+    if (body === FAILS) return refuse(503, "AI_UNAVAILABLE");
     const row = { id: newId(), group_id: groupId, user_id: sub, day, parent_id: parentId ?? null, body, created_at: at(0) };
-    if (group.approve_posts === true && group.leader_id !== sub) {
+    // A server from before prompt 50c (w.olderServer) knows no waiting: it shares the post, and its answer has no word about it.
+    if (group.approve_posts === true && group.leader_id !== sub && !w.olderServer) {
       state.groupWaiting.push({ ...row, declined_at: null });
-      // An older server's answer has no word about waiting (w.olderServer).
-      return W.json(200, w.olderServer ? { post: postOf(row) } : { post: postOf(row), waiting: true });
+      return W.json(200, { post: postOf(row), waiting: true });
     }
     state.groupPosts.push({ ...row, hidden_at: null });
     return W.json(200, { post: postOf(row) });
@@ -165,6 +169,15 @@ async function test(name, run) {
       "@/components/groups/MemberAvatar": host("MemberAvatar"),
       "@/components/reading/ReadingPicture": { __esModule: true, orderBanner: () => "hero" },
       "@/screens/journal/AiPermissionSheet": host("AiPermissionSheet"),
+      // The navigator, for what opens over any screen: what was asked of it, with the signed-in screens there unless a check says so.
+      "@/navigation/navigationRef": {
+        __esModule: true,
+        navigationRef: {
+          isReady: () => true,
+          getRootState: () => ({ routeNames: rig.signedOut ? ["SignIn"] : ["MainTabs", "ReadingGroup", "HeavyMoment", "NewEntry"] }),
+          navigate: (...args) => void (rig.opened ??= []).push(args),
+        },
+      },
     },
   });
   w.rig = rig;
@@ -175,6 +188,7 @@ async function test(name, run) {
   });
   drawWith(w, rig);
   rig.navigation.addListener = () => () => undefined;
+  w.use("@react-navigation/native").useIsFocused = () => rig.navigation.isFocused();
   w.asked = groupServer(w);
   try {
     await w.signIn();
@@ -387,6 +401,239 @@ async function writerChecks() {
     await W.advance(30_000);
     assert.ok(has(await screen.still(), c.waiting));
     screen.close();
+  });
+
+  await test("the Discussion opens on the day it is asked for (a day's own Comment, 2026-12-30): an earlier day, and one read ahead of the group, whose comment goes to that day; never past the plan's last day", async (w) => {
+    seedGroup(w, { approve: false });
+    seedPost(w, "user_b", "A thought on day five", { day: 5 });
+    seedPost(w, "user_b", "A thought on today");
+    // Ahead of the group, whose day is 3: day 5's own thread, with what was written there and nothing of today's.
+    let screen = await openGroup(w, { section: "discussion", day: 5 });
+    let nodes = await screen.shown((all) => has(all, "A thought on day five"), "day 5's thread");
+    assert.ok(textOf(nodes).some((line) => /^Day 5: /.test(line)) && !has(nodes, "A thought on today"), "its own heading and its own posts");
+    assert.equal(only(nodes, "Later day").props.disabled, true, "no further ahead from here");
+    await write(screen, "Mine, on day five.");
+    assert.deepEqual(w.asked["group-post"], [{ action: "post", groupId: GROUP, day: 5, body: "Mine, on day five." }], "a comment stays with its reading");
+    // The way back from a day ahead is the group's own day.
+    await screen.press("Earlier day");
+    nodes = await screen.shown((all) => has(all, "A thought on today"), "the group's day");
+    assert.ok(textOf(nodes).some((line) => /^Today’s reading: /.test(line)));
+    screen.close();
+    // An earlier day, as before; and a day the plan does not have is its last.
+    screen = await openGroup(w, { section: "discussion", day: 2 });
+    assert.ok(textOf(await screen.still()).some((line) => /^Day 2: /.test(line)));
+    screen.close();
+    screen = await openGroup(w, { section: "discussion", day: 999 });
+    assert.ok(textOf(await screen.still()).some((line) => /^Day 181: /.test(line)));
+    screen.close();
+  });
+
+  // 2026-12-30: the check takes some seconds, and nobody is held on the page for it. What it answers after the person has gone back
+  // follows them. `leaves` writes and sends, goes back, and only then lets the server answer.
+  const left = (w) => w.use("@/store/leftAnswerStore").useLeftAnswerStore.getState();
+  async function leaves(w, screen, text, { closes = true } = {}) {
+    w.holdAnswers = deferred();
+    composerOf(screen.draw()).props.onChangeText(text);
+    await screen.still();
+    await screen.press("Send");
+    w.rig.navigation.isFocused = () => false;
+    if (closes) screen.close();
+    w.rig.opened = [];
+    w.holdAnswers.resolve();
+    delete w.holdAnswers;
+    await W.settle(60);
+  }
+  // Another page opens over the screen, or the person is back on it: React Navigation draws the screen again for either.
+  async function inFront(w, screen, on) {
+    w.rig.navigation.isFocused = () => on;
+    screen.set({});
+    return screen.still();
+  }
+  // The heavy moment's own page, over whatever is in front.
+  function openHeavy(w) {
+    const before = [];
+    const navigation = { ...w.rig.navigation, addListener: (name, run) => (before.push([name, run]), () => undefined), replace: (...args) => void w.rig.navigated.push(["replace", ...args]) };
+    const { HeavyMomentScreen } = w.use("@/screens/reading/HeavyMomentScreen");
+    const screen = openScreen(w, HeavyMomentScreen, { navigation, route: {} });
+    return { screen, removed: (type = "GO_BACK") => before.filter(([name]) => name === "beforeRemove").forEach(([, run]) => run({ data: { action: { type } } })) };
+  }
+
+  await test("left before the answer, a heavy comment: its private sheet opens over the screen the person is on, once, with the one help line and nothing else; “Close” leaves the words in that day's box", async (w) => {
+    const c = words(w).heavy;
+    seedGroup(w, { approve: false });
+    await leaves(w, await openGroup(w, { section: "discussion", day: 2 }), HEAVY);
+    assert.deepEqual(w.rig.opened, [["HeavyMoment"]], "over any screen, whichever it is");
+    assert.deepEqual([w.analyticsCalls, w.hapticsCalls, w.server.state.groupPosts], [[], [], []], "no event, no haptic, nothing shared");
+    const { screen, removed } = openHeavy(w);
+    const nodes = await screen.still();
+    assert.equal(nodes.filter((node) => node.type === "SheetFrame").length, 1);
+    assert.deepEqual(textOf(nodes), [c.line, c.second], "the readers' own words");
+    assert.deepEqual(nodes.filter((node) => node.type === "HelpLine").map((node) => node.props.kind), ["crisis"]);
+    assert.deepEqual(nodes.filter((node) => node.type === "PrimaryButton").map((node) => node.props.label), [c.keep, c.close]);
+    assert.ok(!JSON.stringify(textOf(nodes)).includes(HEAVY), "never what was written");
+    // Nothing is taken back into the box while the sheet is open.
+    w.rig.navigated.splice(0);
+    nodes.find((node) => node.type === "PrimaryButton" && node.props.label === c.close).props.onPress();
+    assert.deepEqual(w.rig.navigated, [["back"]]);
+    removed();
+    assert.deepEqual([left(w).heavy, left(w).posts.length], [null, 1]);
+    screen.close();
+    // Back in the group, on that day: the words are in the box, with no line about them.
+    w.rig.navigation.isFocused = () => true;
+    const again = await openGroup(w, { section: "discussion", day: 2 });
+    const box = await again.still();
+    assert.deepEqual([composerOf(box).props.value, box.filter((node) => node.type === "NoticeBanner").length, left(w).posts.length], [HEAVY, 0, 0]);
+    again.close();
+  });
+
+  await test("left before the answer, a heavy comment kept in the journal: the words go there and nowhere else; and the page is the only sheet when it is still in front", async (w) => {
+    const c = words(w).heavy;
+    seedGroup(w, { approve: false });
+    await leaves(w, await openGroup(w, { section: "discussion", day: 2 }), HEAVY);
+    const { screen, removed } = openHeavy(w);
+    w.rig.navigated.splice(0);
+    (await screen.still()).find((node) => node.type === "PrimaryButton" && node.props.label === c.keep).props.onPress();
+    assert.deepEqual(w.rig.navigated, [["replace", "NewEntry", { mode: "write", origin: "today", words: HEAVY, returnTo: "back" }]]);
+    removed();
+    assert.deepEqual([left(w).heavy, left(w).posts], [null, []], "nothing of it stays in the group's memory");
+    screen.close();
+    // Someone who waited on the page has its own sheet, and no second one.
+    w.rig.navigation.isFocused = () => true;
+    w.rig.opened = [];
+    const here = await openGroup(w, { section: "discussion", day: 2 });
+    assert.equal(composerOf(here.draw()).props.value, "");
+    const nodes = await write(here, HEAVY);
+    assert.equal(nodes.filter((node) => node.type === "HelpLine").length, 1);
+    assert.deepEqual([w.rig.opened, left(w).heavy, left(w).posts], [[], null, []]);
+    here.close();
+  });
+
+  await test("left before the answer, a heavy comment's sheet taken away by a page under it (an entry just saved goes back to its tab, a tapped notification opens its own) was not closed by the person and opens again; one they closed stays closed, and none opens after sign-out", async (w) => {
+    seedGroup(w, { approve: false });
+    await leaves(w, await openGroup(w, { section: "discussion", day: 2 }), HEAVY);
+    const { heavy } = left(w);
+    const gone = async (type, first = () => undefined) => {
+      left(w).setHeavy(heavy);
+      const { screen, removed } = openHeavy(w);
+      await screen.still();
+      w.rig.opened = [];
+      first();
+      removed(type);
+      screen.close();
+      await W.settle(5);
+      return [w.rig.opened, left(w).heavy === null];
+    };
+    for (const type of ["POP_TO", "NAVIGATE", "RESET"]) assert.deepEqual(await gone(type), [[["HeavyMoment"]], false], type);
+    for (const type of ["GO_BACK", "POP", "REPLACE"]) assert.deepEqual(await gone(type), [[], true], type);
+    assert.deepEqual(await gone("RESET", () => w.use("@/data/groupRepository").forgetGroupMemory()), [[], true], "signed out");
+  });
+
+  await test("left before the answer, a comment that was refused or did not go through: its words wait in that day's box with the line that says why, for that day alone, and it can be sent again", async (w) => {
+    const c = words(w);
+    seedGroup(w, { approve: false });
+    const first = seedPost(w, "user_b", "A thought on day two", { day: 2 });
+    const screen = await openGroup(w, { section: "discussion", day: 2 });
+    await screen.shown((nodes) => buttons(nodes).includes("Reply to Ben K."), "the post to answer");
+    await screen.press("Reply to Ben K.");
+    await leaves(w, screen, REFUSED);
+    assert.deepEqual([w.rig.opened, left(w).posts.map((post) => [post.groupId, post.day, post.line, post.replyTo?.id])], [[], [[GROUP, 2, c.post.refused, first.id]]], "no page opens for it");
+    w.rig.navigation.isFocused = () => true;
+    // Another day's box is empty, and leaves them where they are.
+    const other = await openGroup(w, { section: "discussion", day: 1 });
+    assert.deepEqual([composerOf(await other.still()).props.value, left(w).posts.length], ["", 1]);
+    other.close();
+    const again = await openGroup(w, { section: "discussion", day: 2 });
+    let nodes = await again.shown((all) => composerOf(all).props.value === REFUSED, "the words, back in the box");
+    assert.deepEqual([has(nodes, c.post.refused), composerOf(nodes).props.accessibilityLabel, left(w).posts], [true, "Reply to Ben K.…", []], "with the reason, and still an answer to the same post");
+    nodes = await write(again, "Something kinder.");
+    assert.deepEqual([composerOf(nodes).props.value, w.server.state.groupPosts.at(-1).parent_id, has(nodes, c.post.refused)], ["", first.id, false]);
+    again.close();
+    // One that did not go through.
+    await leaves(w, await openGroup(w, { section: "discussion", day: 2 }), FAILS);
+    assert.deepEqual(left(w).posts.map((post) => [post.words, post.line, post.replyTo]), [[FAILS, c.post.failed, null]]);
+  });
+
+  await test("left before the answer, each day's box holds its own comment, the last one left there; words being written are never written over; and a heavy one's words come back only once its sheet is closed", async (w) => {
+    seedGroup(w, { approve: false });
+    const { leaveComment } = w.use("@/services/leftAnswers");
+    const leave = (day, text, helpKind = null) => leaveComment("user_a", { groupId: GROUP, day, words: text, replyTo: null, line: helpKind === null ? "Why" : null }, helpKind);
+    leave(1, "First");
+    leave(2, "Second");
+    leave(2, "Third");
+    assert.deepEqual(left(w).posts.map((post) => [post.day, post.words]), [[1, "First"], [2, "Third"]]);
+    const page = await openGroup(w, { section: "discussion", day: 2 });
+    const box = async () => composerOf(await page.still()).props.value;
+    const put = async (text) => {
+      composerOf(page.draw()).props.onChangeText(text);
+      return box();
+    };
+    assert.equal(await box(), "Third");
+    await put("New words");
+    leave(2, "Fourth");
+    assert.deepEqual([await box(), left(w).posts.map((post) => post.words)], ["New words", ["First", "Fourth"]], "it waits until the box is empty");
+    assert.equal(await put(""), "Fourth");
+    assert.equal(await put(""), "", "and comes back once");
+    await inFront(w, page, false);
+    leave(2, HEAVY, "crisis");
+    assert.deepEqual([await box(), left(w).posts.length], ["", 2], "under the open sheet");
+    left(w).setHeavy(null);
+    await inFront(w, page, true);
+    assert.deepEqual([await box(), left(w).posts.map((post) => post.words)], [HEAVY, ["First"]], "closed: the words are the person's to send or to change");
+    page.close();
+  });
+
+  await test("left before the answer, under another page: the group's page takes the words back itself when the person returns to it; and an answer for an account that has signed out since is dropped, with nothing kept and nothing opened", async (w) => {
+    seedGroup(w, { approve: false });
+    const screen = await openGroup(w, { section: "discussion", day: 2 });
+    await leaves(w, screen, REFUSED, { closes: false });
+    let nodes = await inFront(w, screen, false);
+    assert.deepEqual([composerOf(nodes).props.value, left(w).posts.map((post) => post.line)], ["", [words(w).post.refused]], "while it is under another page they wait, and the day's page can say why");
+    nodes = await inFront(w, screen, true);
+    assert.deepEqual([composerOf(nodes).props.value, has(nodes, words(w).post.refused), left(w).posts], [REFUSED, true, []]);
+    screen.close();
+    assert.deepEqual(left(w).posts, []);
+    // Signed out while it was being checked.
+    const { useLeftAnswerStore } = w.use("@/store/leftAnswerStore");
+    const { leaveComment, showHeavyAway } = w.use("@/services/leftAnswers");
+    const post = { groupId: GROUP, day: 2, words: HEAVY, replyTo: null, line: null };
+    w.rig.opened = [];
+    leaveComment("user_z", post, "crisis");
+    showHeavyAway("user_z", { helpKind: "crisis", words: HEAVY, line: "x", post: null });
+    leaveComment(null, post, "crisis");
+    assert.deepEqual([useLeftAnswerStore.getState().posts, useLeftAnswerStore.getState().heavy, w.rig.opened], [[], null, []]);
+    // With no signed-in screens to open over, the sheet waits and nothing is asked of the navigator.
+    w.rig.signedOut = true;
+    leaveComment("user_a", post, "crisis");
+    assert.deepEqual([w.rig.opened, useLeftAnswerStore.getState().heavy?.helpKind], [[], "crisis"]);
+    // Sign-out forgets it all.
+    w.use("@/data/groupRepository").forgetGroupMemory();
+    assert.deepEqual([useLeftAnswerStore.getState().posts, useLeftAnswerStore.getState().heavy], [[], null]);
+  });
+
+  await test("left before the answer, a comment that is shared: it is told at once to whoever counts the day's comments, and shows in the group when the person is back before the next refresh; deleting one is told too", async (w) => {
+    seedGroup(w, { approve: false });
+    const { subscribeGroups, deletePost } = w.use("@/data/groupRepository");
+    let told = 0;
+    const stop = subscribeGroups(() => void (told += 1));
+    const gone = await openGroup(w, { section: "discussion", day: 2 });
+    // The person sends, goes back, and opens the group again while it is still being checked.
+    w.holdAnswers = deferred();
+    composerOf(gone.draw()).props.onChangeText("A thought from the way home");
+    await gone.still();
+    await gone.press("Send");
+    gone.close();
+    const back = await openGroup(w, { section: "discussion", day: 2 });
+    const before = told;
+    w.holdAnswers.resolve();
+    delete w.holdAnswers;
+    await back.shown((nodes) => has(nodes, "A thought from the way home"), "the comment, without waiting for the next refresh");
+    assert.ok(told > before, "told when it was shared");
+    const mine = w.server.state.groupPosts.at(-1);
+    const counted = told;
+    assert.equal((await deletePost(mine.id)).kind, "ok");
+    assert.ok(told > counted, "and when it was deleted");
+    stop();
+    back.close();
   });
 
   await test("a reply waits with whom it answers, and a day with nothing but one's own waiting post does not say no one has shared", async (w) => {

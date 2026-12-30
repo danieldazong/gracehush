@@ -548,7 +548,8 @@ function makeServer() {
     // Prompt 47 (supabase/migrations/20261218120000_reading_groups.sql): a journey also has group_id and year_one, which the app
     // may insert only together, for a group the caller is a current member of, on the journey's plan, with year_one the year of
     // the group's start (the insert policy); readingGroups holds the groups this check reads ({ id, plan_id, starts_on,
-    // members: [user ids] }).
+    // members: [user ids] }). Since 20261230120000_group_days.sql a journey inserted with a group takes that group's start as its
+    // day_one (the trigger), which the app may read and never name.
     readingJourneys: [],
     readingGroups: [],
     // Prompt 47: what the group tables hold, in database shape, for the app's reads under row level security (groupRest).
@@ -690,7 +691,10 @@ function makeServer() {
     if (columns.includes("*")) state.violations.push(`select * on ${table}`);
     if (table === "journal_entries" && columns.includes("audio_path")) state.violations.push("audio_path was selected");
     if (columns.includes("user_id")) state.violations.push(`user_id was selected on ${table}`);
-    return rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])));
+    // 20261230120000_group_days.sql: every journey has the column day_one, null unless it reads, or read, with a group; a row a
+    // check seeded without it has it too.
+    const cell = (row, c) => (table === "reading_journeys" && c === "day_one" ? (row.day_one ?? null) : row[c]);
+    return rows.map((row) => Object.fromEntries(columns.map((c) => [c, cell(row, c)])));
   }
 
   const TABLE_STATE = {
@@ -826,6 +830,7 @@ function makeServer() {
         finished_at: null,
         group_id: groupId,
         year_one: yearOne,
+        day_one: group?.starts_on ?? null,
       });
     } else {
       const day = row.day;

@@ -10,6 +10,7 @@ import { ChapterBlocks } from "@/components/bible/ChapterBlocks";
 import { ReaderSettingsButton } from "@/components/bible/ReaderSettings";
 import { SelectionBar } from "@/components/bible/SelectionBar";
 import { TranslationChip } from "@/components/bible/TranslationChip";
+import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
@@ -18,7 +19,7 @@ import { PlanProgress } from "@/components/reading/PlanProgress";
 import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { layout } from "@/constants/theme";
+import { colors, layout } from "@/constants/theme";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
@@ -26,11 +27,13 @@ import { useKeptPlace } from "@/hooks/useKeptPlace";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
 import { type ReadingOnPage, useListenCarry } from "@/hooks/useListenCarry";
 import { type ReaderLook, useReaderLook } from "@/hooks/useReaderLook";
+import { useDayComments, useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { useReadingDay, type ReadingView, useStartShortPlan } from "@/hooks/useReadingPlans";
 import { useVerseSelection, type VerseSelection } from "@/hooks/useVerseSelection";
 import { useVoiceFollow, type VoiceFollow } from "@/hooks/useVoiceFollow";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { hearAsJourney, startReadings } from "@/services/readingPlayer";
+import { useLeftAnswerStore } from "@/store/leftAnswerStore";
 import { useReadingPlayerStore } from "@/store/readingPlayerStore";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayLong } from "@/utils/format";
@@ -43,6 +46,8 @@ const icons = {
   read: { android: "check_circle", ios: "checkmark.circle.fill" },
   check: { android: "check", ios: "checkmark" },
   speak: { android: "mic", ios: "mic.fill" },
+  comment: { android: "chat_bubble", ios: "bubble.left" },
+  people: { android: "group", ios: "person.2" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 const BOTTOM_AIR = 36;
 
@@ -63,6 +68,11 @@ const BOTTOM_AIR = 36;
 // Since 2026-12-26 a day opens before its plan starts too, by the plan alone: all of it is there but the ticks, and "Start this plan"
 // stands where "Mark as complete" will. Once the plan runs, started here or on another phone, the page goes on as that journey's day,
 // and a listen with it.
+//
+// Since 2026-12-30 (the lead) a day ends in its group's discussion: while reading groups are open, on a day of a plan through the whole
+// Bible that runs, "Comment" stands where "Speak your prayer" stood. Read with a group it opens that day's thread, says how many
+// comments it has, and whom a comment is shared with. Read alone it opens a card that says the plan has no group yet, with the way to
+// start one and to join one. "Write about this reading" stays, and its page can speak. Everywhere else the day ends as before.
 export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"ReadingDay">) {
   const { params } = route;
   const { day } = params;
@@ -77,6 +87,9 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   // Where the player's card ends on the page, and whether the page has been scrolled past it.
   const [cardEnd, setCardEnd] = useState<number | null>(null);
   const [pastCard, setPastCard] = useState(false);
+  const [noGroupOpen, setNoGroupOpen] = useState(false);
+  const groupsOpen = useGroupsOpen();
+  const myGroups = useMyGroups();
 
   // The plan is gone from this phone, or the day is not one of its: back.
   useEffect(() => {
@@ -90,6 +103,16 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
     navigation.setParams({ journeyId: startedAs });
     hearAsJourney(planId, startedAs);
   }, [planId, startedAs, navigation]);
+  // The day's discussion: its group's, when the plan is read with one (see the note above).
+  const journey = view?.journey ?? null;
+  const commentsOn = groupsOpen && view !== null && journey !== null && !view.finished && view.plan.kind === "calendar";
+  const groupId = commentsOn ? journey.groupId : null;
+  const groupName = groupId === null ? null : (myGroups.get(groupId)?.name ?? null);
+  const comments = useDayComments(groupId, day);
+  // Why a comment of this day was not shared, for someone who came back here before the answer: its words wait where it was written.
+  const notShared = useLeftAnswerStore(
+    (state) => state.posts.find((post) => post.groupId === groupId && post.day === day)?.line ?? null,
+  );
   const toStart = view !== null && view.journey === null && view.plan.kind === "short" ? view.plan : null;
   const { start, starting, notice, closeNotice } = useStartShortPlan(toStart);
   // A running plan's day opened makes the plan the lead; a finished plan's never does (prompt 49, Decision 5).
@@ -259,7 +282,29 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
                 <Text className={`text-center text-body-sm ${look.words}`}>{words.listen.ticks}</Text>
               </View>
             ) : null}
-            <PrimaryButton label={words.day.speakPrayer} iconLeft={icons.speak} tone="ghost" dark={look.dark} onPress={() => ownWords("speak")} />
+            {commentsOn ? (
+              <View className="gap-2">
+                <PrimaryButton
+                  label={comments !== null && comments > 0 ? words.day.comments(comments) : words.day.comment}
+                  accessibilityHint={groupId === null ? undefined : words.day.commentHint}
+                  iconLeft={icons.comment}
+                  tone="ghost"
+                  dark={look.dark}
+                  onPress={() =>
+                    groupId === null
+                      ? setNoGroupOpen(true)
+                      : navigation.navigate("ReadingGroup", { groupId, section: "discussion", day })
+                  }
+                />
+                {notShared !== null || groupName !== null ? (
+                  <Text accessibilityLiveRegion="polite" className={`text-center text-body-sm ${look.words}`}>
+                    {notShared ?? words.day.sharedWith(groupName ?? "")}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <PrimaryButton label={words.day.speakPrayer} iconLeft={icons.speak} tone="ghost" dark={look.dark} onPress={() => ownWords("speak")} />
+            )}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={words.day.writeAbout}
@@ -322,6 +367,44 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         />
       ) : null}
       <SelectionBar selection={selection} />
+      <BottomSheet visible={noGroupOpen} onClose={() => setNoGroupOpen(false)}>
+        <View className="items-center gap-3">
+          <View className="size-14 items-center justify-center rounded-full bg-card">
+            <Icon name={icons.people} size={26} color={colors.plum} />
+          </View>
+          <Text accessibilityRole="header" className="text-center text-headline text-plum-deep">
+            {words.day.noGroup.title}
+          </Text>
+          <Text className="text-center text-body text-ink">{words.day.noGroup.body}</Text>
+        </View>
+        <View className="gap-3 pt-6">
+          <PrimaryButton
+            label={words.day.noGroup.start}
+            onPress={() => {
+              setNoGroupOpen(false);
+              if (journey !== null) navigation.navigate("ReadingGroupCreate", { journeyId: journey.id });
+            }}
+          />
+          <PrimaryButton
+            label={words.day.noGroup.join}
+            tone="ghost"
+            onPress={() => {
+              setNoGroupOpen(false);
+              navigation.navigate("ReadingGroupJoin");
+            }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={copy.common.notNow}
+            onPress={() => setNoGroupOpen(false)}
+            style={({ pressed }) => pressed && styles.pressed}
+          >
+            <View className="min-h-11 items-center justify-center">
+              <Text className="text-label-lg text-plum">{copy.common.notNow}</Text>
+            </View>
+          </Pressable>
+        </View>
+      </BottomSheet>
     </SafeAreaView>
   );
 }

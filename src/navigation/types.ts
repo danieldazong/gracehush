@@ -52,6 +52,9 @@ export type RootStackParamList = {
   ReadingGroupJoin: { code?: string; groupId?: string } | undefined;
   ReadingGroupFind: undefined;
   ReadingGroup: { groupId: string; section?: "today" | "discussion" | "members"; day?: number };
+  // A heavy moment's private sheet over any screen, for someone who left the page they wrote on before the answer came (2026-12-30;
+  // services/leftAnswers.ts). It takes nothing: what it shows is in memory, never in a route.
+  HeavyMoment: undefined;
   GroupSharing: { groupId: string };
   // Friends (prompt 55): the name friends will see, from the Friends view's "Get started"; and adding someone, from an invitation link
   // (its code, one screen a code: getId) or from "Have a code?" (no code: a field takes it). The Friends view itself is a chip of the

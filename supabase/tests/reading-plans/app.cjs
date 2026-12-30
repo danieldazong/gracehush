@@ -751,30 +751,32 @@ async function hookChecks() {
     h.unmount();
   }, { now: Date.UTC(2026, 11, 28, 12) });
 
-  await test("hooks: a plan read with a group keeps the calendar's rests: February 29, and a six-month plan's December 29 to 31 (the clock read again when the app returns)", async (w) => {
+  await test("hooks: a plan read with a group counts from the group's start (2026-12-30): a member who joined later is on the group's day, and no day rests, on February 29 or at the year's end (the clock read again when the app returns)", async (w) => {
     const r = repo(w);
     const hooks = hooksOf(w);
     await hydrated(w);
     for (const planId of ["traditional-order", "chronological-6-month"]) assert.equal((await r.loadPlanFile(planId)).ok, true);
     setOnline(w, false);
-    const inGroup = (id, planId, startsOn, yearOne) =>
-      r.keepServerJourney({ id, planId, startsOn, createdAt: new Date(W.clock.now).toISOString(), finishedAt: null, groupId: "g1", yearOne });
-    await inGroup("j-leap", "traditional-order", "2028-01-01", 2028);
+    const inGroup = (id, planId, startsOn, dayOne) =>
+      r.keepServerJourney({ id, planId, startsOn, createdAt: new Date(W.clock.now).toISOString(), finishedAt: null, groupId: "g1", yearOne: Number(dayOne.slice(0, 4)), dayOne });
+    // The group began on 19 February 2028 and the member joined on the 27th: on the 29th it is the group's day 11, a day like any other.
+    await inGroup("j-leap", "traditional-order", "2028-02-27", "2028-02-19");
     const h = w.renderHook(() => hooks.useReadingPlans());
     await until(() => h.result.current.lead?.fileStatus === "ready", "the group's plan");
-    assert.deepEqual(hooks.heroStateOf(h.result.current.lead), { kind: "rest" });
+    assert.deepEqual(h.result.current.lead.today, { kind: "day", day: 11 }, "the group's day, not the member's third");
+    assert.deepEqual(hooks.heroStateOf(h.result.current.lead), { kind: "reading", day: 11, title: h.result.current.lead.todayTitle });
     h.unmount();
-    // A six-month plan on 28 December 2026 (its day 181), then the app returns on 30 December: a rest.
+    // A six-month plan whose group began on 1 July 2026: 28 December is its day 181, and on the 30th it has come round to day 2.
     W.clock.now = Date.UTC(2026, 11, 28, 12);
-    await inGroup("j-six", "chronological-6-month", "2026-07-01", 2026);
+    await inGroup("j-six", "chronological-6-month", "2026-07-01", "2026-07-01");
     readingStore(w).getState().setLead("j-six");
     const h2 = w.renderHook(() => hooks.useReadingPlans());
     await until(() => h2.result.current.lead?.journey.id === "j-six" && h2.result.current.lead.fileStatus === "ready", "the six-month plan");
     assert.deepEqual(hooks.heroStateOf(h2.result.current.lead), { kind: "reading", day: 181, title: "Genesis 31" });
     W.clock.now = Date.UTC(2026, 11, 30, 12);
     w.appState.emit("active");
-    await until(() => h2.result.current.lead?.today.kind === "rest", "the clock read again on return");
-    assert.deepEqual(hooks.heroStateOf(h2.result.current.lead), { kind: "rest" });
+    await until(() => h2.result.current.lead?.today.day === 2, "the clock read again on return");
+    assert.equal(hooks.heroStateOf(h2.result.current.lead).kind, "reading", "a reading every day: nothing rests");
     h2.unmount();
   }, { now: Date.UTC(2028, 1, 29, 12) });
 
@@ -1283,7 +1285,7 @@ async function shortChecks() {
     const { planName } = w.use("@/utils/planName");
     const { READING_REMINDER_DAYS } = w.use("@/constants/app");
     const file = W.readPlanAnswer("short-01");
-    const journey = { id: "j1", planId: "short-01", startsOn: "2026-12-20", createdAt: "2026-12-20T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null };
+    const journey = { id: "j1", planId: "short-01", startsOn: "2026-12-20", createdAt: "2026-12-20T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null };
     const base = { journey, plan: planById("short-01"), file, ticks: [], accountId: "user_a", time: "07:00", timeZone: "UTC", hash: sha, nowMs: inZone("2026-12-23T06:00:00.000Z") };
     let items = await planReadingReminders(base);
     assert.equal(items.length, READING_REMINDER_DAYS, "one a date");
@@ -1497,17 +1499,18 @@ async function pureChecks() {
     assert.notEqual(shown(null), blocks, "a copy");
   }, { signIn: false });
 
-  await test("reminder plan: a week at the person's time, only days with a reading left: a group's February 29 and a six-month plan's rests skipped, a day read skipped, a time within a minute left out, none for a finished plan or a time that is not one; identifiers hide the account and the plan", async (w) => {
+  await test("reminder plan: a week at the person's time, only days with a reading left: a group's days are its own, with no rest on February 29 or at the year's end, a day read skipped, a time within a minute left out, none for a finished plan or a time that is not one; identifiers hide the account and the plan", async (w) => {
     const { planReadingReminders, isReadingReminderId, readReadingTap } = w.use("@/utils/readingReminder");
     const { planById } = w.use("@/constants/readingPlans");
-    const journey = { id: "j1", planId: "traditional-order", startsOn: "2028-01-01", createdAt: "2028-01-01T00:00:00.000Z", finishedAt: null };
+    const journey = { id: "j1", planId: "traditional-order", startsOn: "2028-01-01", createdAt: "2028-01-01T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null };
     const base = { journey, plan: planById("traditional-order"), file: W.readPlanAnswer("traditional-order"), ticks: [], accountId: "user_a", time: "07:00", timeZone: "UTC", hash: sha };
     const nowMs = Date.UTC(2028, 1, 27, 6, 0);
     const items = await planReadingReminders({ ...base, nowMs });
     assert.deepEqual(items.map((i) => i.data.day), [58, 59, 60, 61, 62, 63, 64], "27 February to 4 March, the 29th too");
-    const together = await planReadingReminders({ ...base, nowMs, journey: { ...journey, groupId: "g1", yearOne: 2028 } });
-    assert.deepEqual(together.map((i) => i.data.day), [58, 59, 60, 61, 62, 63], "with a group the 29th rests");
-    assert.deepEqual(together.map((i) => i.identifier.slice(0, 19)), ["read-20280227-0700-", "read-20280228-0700-", "read-20280301-0700-", "read-20280302-0700-", "read-20280303-0700-", "read-20280304-0700-"]);
+    // With a group that began on 19 February, joined on the 27th: the group's days, the 29th among them.
+    const together = await planReadingReminders({ ...base, nowMs, journey: { ...journey, startsOn: "2028-02-27", groupId: "g1", yearOne: 2028, dayOne: "2028-02-19" } });
+    assert.deepEqual(together.map((i) => i.data.day), [9, 10, 11, 12, 13, 14, 15], "with a group the days are counted from its start");
+    assert.deepEqual(together.map((i) => i.identifier.slice(0, 19)), ["read-20280227-0700-", "read-20280228-0700-", "read-20280229-0700-", "read-20280301-0700-", "read-20280302-0700-", "read-20280303-0700-", "read-20280304-0700-"]);
     assert.ok(items.every((i) => /^read-\d{8}-0700-[0-9a-f]{8}$/.test(i.identifier)));
     assert.equal(items[0].fireAt.getTime(), Date.UTC(2028, 1, 27, 7, 0));
     assert.equal(items[0].title, "Today’s reading");
@@ -1518,8 +1521,8 @@ async function pureChecks() {
     assert.deepEqual(read.map((i) => i.data.day), [59, 60, 61, 62, 63, 64], "a day read is not reminded");
     const late = await planReadingReminders({ ...base, nowMs: Date.UTC(2028, 1, 27, 6, 59, 30) });
     assert.deepEqual(late.map((i) => i.data.day), [59, 60, 61, 62, 63, 64], "a reminder due within a minute is left out");
-    const six = await planReadingReminders({ ...base, journey: { ...journey, planId: "balanced-6-month", startsOn: "2026-07-01", groupId: "g1", yearOne: 2026 }, plan: planById("balanced-6-month"), file: W.readPlanAnswer("balanced-6-month"), nowMs: Date.UTC(2026, 11, 27, 6) });
-    assert.deepEqual(six.map((i) => i.data.day), [180, 181, 1, 2], "29 to 31 December rest, and the plan comes round again");
+    const six = await planReadingReminders({ ...base, journey: { ...journey, planId: "balanced-6-month", startsOn: "2026-07-01", groupId: "g1", yearOne: 2026, dayOne: "2026-07-01" }, plan: planById("balanced-6-month"), file: W.readPlanAnswer("balanced-6-month"), nowMs: Date.UTC(2026, 11, 27, 6) });
+    assert.deepEqual(six.map((i) => i.data.day), [180, 181, 1, 2, 3, 4, 5], "nothing rests at the year's end: the plan comes round again the next day");
     assert.equal(six[0].body, "Genesis 30 · Matthew 12");
     const notYet = await planReadingReminders({ ...base, journey: { ...journey, startsOn: "2029-01-01" }, nowMs: Date.UTC(2028, 11, 28, 6) });
     assert.deepEqual(notYet.map((i) => i.data.day), [1, 2, 3], "nothing before the plan begins");
@@ -1547,7 +1550,7 @@ async function pureChecks() {
 }
 
 // ================================================================== the reminder service (the notifications world)
-const J1 = { id: "j1", planId: "traditional-order", startsOn: "2026-01-01", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null };
+const J1 = { id: "j1", planId: "traditional-order", startsOn: "2026-01-01", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null };
 const keptFile = (planId, now) => ({ file: W.readPlanAnswer(planId), fetchedAt: now });
 const MORNING = Date.UTC(2026, 9, 25, 6, 0); // Sunday 25 October 2026, 06:00 UTC: today's 07:00 is ahead
 const LATER = Date.UTC(2026, 9, 25, 10, 0); // 10:00: today's 07:00 has passed
@@ -1656,7 +1659,7 @@ async function serviceChecks() {
     assert.equal(w.readIds().length, 6, "today's reading is read: six at the new time");
     assert.ok(w.readIds().every((id) => id.includes("-2030-")));
     assert.equal(w.notifications.calls.schedule.at(-1).trigger.date.getUTCHours(), 20);
-    w.data.journeys.set("j2", { id: "j2", planId: "balanced-6-month", startsOn: "2026-07-01", createdAt: "2026-07-01T00:00:00.000Z", finishedAt: null });
+    w.data.journeys.set("j2", { id: "j2", planId: "balanced-6-month", startsOn: "2026-07-01", createdAt: "2026-07-01T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null });
     w.data.kept.set("balanced-6-month", keptFile("balanced-6-month", N.clock.now));
     w.store.getState().setLead("j2");
     await N.advance(1000);

@@ -36,7 +36,7 @@ import type {
   ReadingTick,
   ReadPlanResponse,
 } from "@/types";
-import { dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
+import { dateOfDay, dayOn, dayOneOf, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
 import { planName, planOnLockScreen } from "@/utils/planName";
 import { passageBlocks } from "@/utils/planPassage";
 import {
@@ -206,7 +206,7 @@ type Standing = {
   nextDay: number | null;
 };
 
-// Where a plan of the lead's stands today: its day by the calendar.
+// Where a plan of the lead's stands today: its day, counted from its day 1 (its own start, or its group's).
 function calendarStanding(
   plan: CalendarPlan,
   journey: ReadingJourney,
@@ -214,7 +214,7 @@ function calendarStanding(
   complete: ReadonlySet<number>,
 ): Standing {
   const startsOn = parseIsoDate(journey.startsOn);
-  const todayState = dayOn(plan, startsOn, today, journey.yearOne);
+  const todayState = dayOn(plan, startsOn, today, dayOneOf(journey));
   return { todayState, todayComplete: todayState.kind === "day" && complete.has(todayState.day), nextDay: null };
 }
 
@@ -230,7 +230,6 @@ export type HeroState =
   | { kind: "reading"; day: number; title: string }
   // `next`: a short plan's day that is ready next ("Day 2 is ready when you are.").
   | { kind: "done"; day: number; next: number | null }
-  | { kind: "rest" }
   | { kind: "notYet"; title: string }
   | { kind: "finished" }
   | { kind: "loading" }
@@ -239,14 +238,13 @@ export type HeroState =
 
 export function heroStateOf(view: JourneyView): HeroState {
   if (view.finished) return { kind: "finished" };
-  if (view.today.kind === "rest") return { kind: "rest" };
   if (view.file === null) {
     if (view.fileStatus === "offline") return { kind: "offline" };
     return view.fileStatus === "unavailable" ? { kind: "unavailable" } : { kind: "loading" };
   }
   if (view.today.kind === "notYet" && view.plan.kind === "calendar") {
     const startsOn = parseIsoDate(view.journey.startsOn);
-    const first = dayOn(view.plan, startsOn, startsOn, view.journey.yearOne);
+    const first = dayOn(view.plan, startsOn, startsOn, dayOneOf(view.journey));
     const day = view.file.days[(first.kind === "day" ? first.day : 1) - 1];
     return { kind: "notYet", title: day === undefined ? "" : dayTitle(day) };
   }
@@ -697,7 +695,7 @@ export function useReadingDay(
       date:
         view === null || view.plan.kind === "short"
           ? null
-          : dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day, view.journey.yearOne),
+          : dateOfDay(view.plan, parseIsoDate(view.journey.startsOn), plans.today, day, dayOneOf(view.journey)),
       readings,
       translation: shownIn?.status === "ready" ? shownIn.translation : bibleTranslationToRead(),
       complete: completeWith(isRead),

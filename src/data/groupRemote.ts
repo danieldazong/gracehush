@@ -302,6 +302,20 @@ export async function countMyPosts(groupId: string): Promise<RemoteResult<number
   return { ok: true, data: count ?? 0 };
 }
 
+// How many posts (replies included) a day of a group has that the person may see: row level security decides, and no post is
+// read. The day's own page says it on its button ("Comments · 3", 2026-12-30).
+export async function countDayPosts(groupId: string, day: number): Promise<RemoteResult<number>> {
+  const live = session();
+  if (live === null) return NO_SESSION;
+  const { count, error, status } = await live.supabase
+    .from("reading_group_posts")
+    .select("id", { count: "exact", head: true })
+    .eq("group_id", groupId)
+    .eq("day", day);
+  if (error !== null) return failed("reading_group_posts", status, error);
+  return { ok: true, data: count ?? 0 };
+}
+
 export async function insertHeart(postId: string): Promise<RemoteResult<null>> {
   const live = session();
   if (live === null) return NO_SESSION;

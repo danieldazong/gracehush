@@ -8,6 +8,7 @@ import {
 } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import {
+  countDayPosts,
   countMyPosts,
   deleteBlock,
   deleteHeart,
@@ -39,6 +40,7 @@ import { forgetSentFacts, shareGroupFacts } from "@/services/groupFacts";
 import { pushAfterJoin, pushGroupsRead } from "@/services/pushRegistration";
 import { syncNow } from "@/services/syncEngine";
 import { selectGroupsOpen, useGroupStore } from "@/store/groupStore";
+import { useLeftAnswerStore } from "@/store/leftAnswerStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type {
   DiscoverableJoinRule,
@@ -115,7 +117,8 @@ function emitGroups(): void {
   }
 }
 
-// Listens for a change to the person's groups on this phone, or to an open group held in memory.
+// Listens for a change to the person's groups on this phone, to an open group held in memory, or to a day's comments made from here
+// (one the server has shared or deleted: 2026-12-30, so it counts and shows also when its writer has left the group's page).
 export function subscribeGroups(listener: () => void): () => void {
   groupListeners.add(listener);
   return () => {
@@ -329,6 +332,14 @@ export async function countMyGroupPosts(groupId: string): Promise<number | null>
   return result.ok ? result.data : null;
 }
 
+// How many comments a group's day has, for the day's own page (2026-12-30), or null offline: the button then says "Comment"
+// alone. Asked each time, never kept.
+export async function countGroupDayPosts(groupId: string, day: number): Promise<number | null> {
+  if (!canAsk()) return null;
+  const result = await countDayPosts(groupId, day);
+  return result.ok ? result.data : null;
+}
+
 // Sign-out (signOutCleanup): what other members wrote, the switch's answer and a waiting invitation go. The kept groups went
 // with the database.
 export function forgetGroupMemory(): void {
@@ -337,6 +348,7 @@ export function forgetGroupMemory(): void {
   waiting.clear();
   groupsAskedAt = 0;
   useGroupStore.getState().forget();
+  useLeftAnswerStore.getState().forget();
 }
 
 // ---------------------------------------------------------------------------------------------------------------- outcomes
@@ -353,8 +365,6 @@ function messageFor(code: string, offline: string, failed: string): string {
       return copy.groups.join.invalid;
     case "GROUP_FULL":
       return copy.groups.join.full;
-    case "JOURNEY_OTHER_YEAR":
-      return copy.groups.join.otherYear;
     case "JOURNEY_IN_GROUP":
       return copy.groups.join.otherGroup;
     case "PLAN_LIMIT":
@@ -777,6 +787,7 @@ export async function sendPost(
   }
   const post: GroupThreadPost = { ...written, hearts: 0, hearted: false };
   threads.set(key, [...thread, post]);
+  emitGroups();
   return { kind: "ok", data: post };
 }
 
@@ -807,7 +818,9 @@ export async function deleteWaitingPost(groupId: string, postId: string): Promis
 // The person's own post, or (for the leader) any post of the group. Its replies go with it.
 export async function deletePost(postId: string): Promise<GroupOutcome<true>> {
   if (!canAsk()) return offlineOutcome(copy.groups.post.actionOffline);
-  return outcomeOf(await groupPost({ action: "delete", postId }), done, CHANGE_LINES);
+  const outcome = outcomeOf(await groupPost({ action: "delete", postId }), done, CHANGE_LINES);
+  if (outcome.kind === "ok") emitGroups();
+  return outcome;
 }
 
 // A heart given or taken back: the person's own row.

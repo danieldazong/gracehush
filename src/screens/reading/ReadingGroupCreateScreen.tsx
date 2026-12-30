@@ -22,8 +22,10 @@ import { todayCalendar, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
 import { openLegalPage } from "@/services/externalLinks";
+import { showHeavyAway } from "@/services/leftAnswers";
+import { getSupabaseUserId } from "@/services/supabaseClient";
 import type { HelpKind } from "@/types";
-import { nextStartDate, parseIsoDate, sameDay } from "@/utils/planCalendar";
+import { isoDate, parseIsoDate } from "@/utils/planCalendar";
 
 import { AiPermissionSheet } from "../journal/AiPermissionSheet";
 
@@ -91,13 +93,16 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
       displayName: shownName.trim(),
       listing: listed ? { joinRule: listing.joinRule, description: listing.description } : undefined,
     };
+    const account = getSupabaseUserId();
     const outcome =
       "journeyId" in params
         ? await createGroup({ ...input, journeyId: params.journeyId })
         : await createGroup({ ...input, planId: params.planId, startsOn: parseIsoDate(params.startsOn) });
     setCreating(false);
     if (outcome.kind === "heavy") {
-      setHeavy(outcome.helpKind);
+      const { helpKind } = outcome;
+      if (navigation.isFocused()) setHeavy(helpKind);
+      else showHeavyAway(account, { helpKind, line: copy.groups.heavy.line, words: typedWords(), post: null });
       return;
     }
     if (outcome.kind === "refused") {
@@ -117,13 +122,11 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
     // A plan begun in the wizard is a plan started, as every start is (Decision 19).
     if (!("journeyId" in params)) {
       const plan = calendarPlanById(params.planId);
-      const today = todayCalendar();
       if (plan !== null) {
-        const beginning = nextStartDate(plan, today);
         track("reading_plan_started", {
           arrangement: plan.arrangement,
           span: plan.span,
-          start: sameDay(parseIsoDate(params.startsOn), beginning) ? "beginning" : "today",
+          start: params.startsOn === isoDate(todayCalendar()) ? "today" : "date",
         });
       }
     }
@@ -136,14 +139,18 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
     void create(true);
   }
 
-  // "Keep it in my journal": what was typed moves into a private entry, whose own path screens it again.
-  function keep() {
+  // What was typed here, for "Keep it in my journal".
+  function typedWords(): string {
     const description = discoverableOpen && listing.visibility === "discoverable" ? listing.description.trim() : "";
-    const typed = [name.trim(), shownName.trim() !== defaultName.trim() ? shownName.trim() : "", description]
+    return [name.trim(), shownName.trim() !== defaultName.trim() ? shownName.trim() : "", description]
       .filter(Boolean)
       .join("\n");
+  }
+
+  // "Keep it in my journal": it moves into a private entry, whose own path screens it again.
+  function keep() {
     setHeavy(null);
-    navigation.navigate("NewEntry", { mode: "write", origin: "today", words: typed, returnTo: "back" });
+    navigation.navigate("NewEntry", { mode: "write", origin: "today", words: typedWords(), returnTo: "back" });
   }
 
   return (

@@ -267,8 +267,9 @@ async function groupJourney(w, id = "f0e1d2c3-0000-4000-8000-000000000047") {
     finished_at: null,
     group_id: GROUP,
     year_one: 2026,
+    day_one: "2026-01-01",
   });
-  const journey = { id, planId: SIX, startsOn: "2026-01-01", createdAt, finishedAt: null, groupId: GROUP, yearOne: 2026 };
+  const journey = { id, planId: SIX, startsOn: "2026-01-01", createdAt, finishedAt: null, groupId: GROUP, yearOne: 2026, dayOne: "2026-01-01" };
   await repo(w).keepServerJourney(journey);
   return journey;
 }
@@ -276,7 +277,7 @@ const journeyWrites = (w) =>
   w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_journeys" && request.method !== "GET");
 
 async function groupChecks() {
-  await test("group: finishing a journey read with a group starts the next one at once, offline: from today, with the group and its year one, with today's readings ticked; its start is queued once, and goes after the finish", async (w) => {
+  await test("group: finishing a journey read with a group starts the next one at once, offline: from today, with the group and its day one, with today's readings ticked; its start is queued once, and goes after the finish", async (w) => {
     const r = repo(w);
     await r.loadPlanFile(SIX);
     const j = await groupJourney(w);
@@ -290,17 +291,19 @@ async function groupChecks() {
     const next = open[0];
     assert.notEqual(next.id, j.id);
     assert.deepEqual(
-      { planId: next.planId, startsOn: next.startsOn, finishedAt: next.finishedAt, groupId: next.groupId, yearOne: next.yearOne },
-      { planId: SIX, startsOn: "2026-10-25", finishedAt: null, groupId: GROUP, yearOne: 2026 },
-      "from today, with the group and its year one",
+      { planId: next.planId, startsOn: next.startsOn, finishedAt: next.finishedAt, groupId: next.groupId, yearOne: next.yearOne, dayOne: next.dayOne },
+      { planId: SIX, startsOn: "2026-10-25", finishedAt: null, groupId: GROUP, yearOne: 2026, dayOne: "2026-01-01" },
+      "from today, with the group and its day one: the group's start",
     );
-    // October 25 is day 117 of the six-month plan's second run; it was read on the finished journey, so it is read here.
+    // October 25 is the group's day 117, the second time round its six-month plan; it was read on the finished journey, so it is
+    // read here.
     assert.deepEqual((await r.readTicks(next.id)).map((item) => [item.day, item.position]), [[117, 0]]);
     const changes = await w.use("@/db/readingChanges").listReadingChanges();
     const starts = changes.filter((change) => change.kind === "start");
     assert.equal(starts.length, 1, "its start queued once");
     assert.equal(starts[0].journeyId, next.id);
     assert.deepEqual([starts[0].value.groupId, starts[0].value.yearOne], [GROUP, 2026]);
+    assert.equal("dayOne" in starts[0].value, false, "the app sends no day one: the server takes it from the group");
     assert.equal(changes.filter((change) => change.kind === "finish" && change.journeyId === j.id).length, 1);
     assert.equal(journeyWrites(w).length, 0, "nothing sent offline");
     setOnline(w, true);
@@ -310,9 +313,10 @@ async function groupChecks() {
     assert.notEqual(rows.find((row) => row.id === j.id).finished_at, null, "the finish reached the server");
     const sent = rows.find((row) => row.id === next.id);
     assert.deepEqual(
-      { starts_on: sent.starts_on, group_id: sent.group_id, year_one: sent.year_one },
-      { starts_on: "2026-10-25", group_id: GROUP, year_one: 2026 },
+      { starts_on: sent.starts_on, group_id: sent.group_id, year_one: sent.year_one, day_one: sent.day_one },
+      { starts_on: "2026-10-25", group_id: GROUP, year_one: 2026, day_one: "2026-01-01" },
     );
+    assert.deepEqual(Object.keys(journeyWrites(w).find((request) => request.method === "POST").body).sort(), ["group_id", "id", "plan_id", "starts_on", "year_one"]);
     assert.ok(w.server.state.readingProgress.some((row) => row.journey_id === next.id && row.day === 117), "today's tick too");
     const writes = journeyWrites(w);
     const finishAt = writes.findIndex((request) => request.method === "PATCH");
@@ -353,7 +357,7 @@ async function groupChecks() {
     assert.equal(await r.setReadingRead(j.id, 181, 0, true), true);
     const journeys = await r.readJourneys();
     assert.deepEqual(journeys.map((item) => item.id), [j.id], "the finished journey alone");
-    assert.deepEqual([journeys[0].groupId, journeys[0].yearOne], [null, null]);
+    assert.deepEqual([journeys[0].groupId, journeys[0].yearOne, journeys[0].dayOne], [null, null, null]);
     const starts = (await w.use("@/db/readingChanges").listReadingChanges()).filter((change) => change.kind === "start");
     assert.deepEqual(starts.map((change) => change.journeyId), [j.id], "only its own start");
   });
@@ -627,9 +631,9 @@ async function loaderChecks() {
 }
 
 // ================================================================== the reminder (Verification 6)
-const J1 = { id: "j1", planId: "traditional-order", startsOn: "2026-01-01", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null };
-const J2 = { id: "j2", planId: "balanced-6-month", startsOn: "2026-07-01", createdAt: "2026-07-01T00:00:00.000Z", finishedAt: null };
-const J3 = { id: "j3", planId: "chronological-1-year", startsOn: "2026-01-01", createdAt: "2026-08-01T00:00:00.000Z", finishedAt: null };
+const J1 = { id: "j1", planId: "traditional-order", startsOn: "2026-01-01", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null };
+const J2 = { id: "j2", planId: "balanced-6-month", startsOn: "2026-07-01", createdAt: "2026-07-01T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null };
+const J3 = { id: "j3", planId: "chronological-1-year", startsOn: "2026-01-01", createdAt: "2026-08-01T00:00:00.000Z", finishedAt: null, groupId: null, yearOne: null, dayOne: null };
 const keptFile = (planId, now) => ({ file: W.readPlanAnswer(planId), fetchedAt: now });
 const MORNING = Date.UTC(2026, 9, 25, 6, 0); // Sunday 25 October 2026, 06:00 UTC: today's 07:00 is ahead
 const GRANTED = { granted: true, status: "granted", canAskAgain: true, ios: { status: 2 } };

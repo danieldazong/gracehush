@@ -1,5 +1,5 @@
 import { useAuth, useUser } from "@clerk/expo";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -69,13 +69,15 @@ import { listenToDay, usePlanFile, useReadingPlans } from "@/hooks/useReadingPla
 import type { RootStackScreenProps } from "@/navigation/types";
 import { AiPermissionSheet } from "@/screens/journal/AiPermissionSheet";
 import { openLegalPage, openSystemShare } from "@/services/externalLinks";
+import { leaveComment } from "@/services/leftAnswers";
 import { allowPushNotifications } from "@/services/pushRegistration";
 import { useGroupStore } from "@/store/groupStore";
+import { type LeftPost, useLeftAnswerStore } from "@/store/leftAnswerStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type { GroupJoinRequest, GroupMember, GroupThreadPost, GroupWaitingPost, HelpKind } from "@/types";
 import { formatCalendarDate } from "@/utils/format";
 import { inviteLink } from "@/utils/groupCode";
-import { cameRound, dayOn, dayTitle, isoDate, parseIsoDate } from "@/utils/planCalendar";
+import { dayOn, dayTitle, isoDate, parseIsoDate } from "@/utils/planCalendar";
 import { planName } from "@/utils/planName";
 import type { PrayerMenuItem } from "@/utils/prayerMenu";
 
@@ -372,20 +374,37 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     }, []),
   );
 
-  // The group's day, the same for every member: from the group's start, with its start's year as year one. Before the start the
-  // Discussion gathers on day 1's thread; on a rest day it shows the day that came round last.
+  // The group's day, the same for every member: counted from the group's start, its day 1 (2026-12-30). Before the start the
+  // Discussion gathers on day 1's thread.
   const groupStart = group?.startsOn ?? null;
   const calendar = useMemo(() => {
     if (groupStart === null || plan === null) return null;
-    const startsOn = parseIsoDate(groupStart);
-    const state = dayOn(plan, startsOn, today, startsOn.year);
-    if (state.kind === "notYet") return { begun: false, current: 1, readingToday: false };
-    if (state.kind === "day") return { begun: true, current: state.day, readingToday: true };
-    return { begun: true, current: cameRound(plan, startsOn, today, startsOn.year)[0]?.day ?? 1, readingToday: false };
+    const state = dayOn(plan, parseIsoDate(groupStart), today);
+    return state.kind === "day" ? { begun: true, current: state.day } : { begun: false, current: 1 };
   }, [groupStart, plan, today]);
   const currentDay = calendar?.current ?? null;
-  const shownDay = currentDay === null ? null : pickedDay === null ? currentDay : Math.min(pickedDay, currentDay);
+  // The Discussion's day: the group's, or the one asked for. A day's own page asks for its day ("Comment", 2026-12-30), also one
+  // read ahead of the group: a comment stays with its reading, and the others find it when they come to it.
+  const shownDay =
+    currentDay === null || plan === null ? null : pickedDay === null ? currentDay : Math.min(pickedDay, plan.totalDays);
   const thread = useGroupThread(groupId, shownDay, segment === "discussion" && ready !== null);
+  // A comment of this day that was not shared, whose answer came after its writer had left this page (services/leftAnswers.ts): once
+  // the page is in front, its words are back in the box with the line that says why. Until then the day's own page says it, and a
+  // heavy moment's sheet over this one may still take them to the journal.
+  const inFront = useIsFocused();
+  const left = useLeftAnswerStore(
+    (state) => state.posts.find((post) => post.groupId === groupId && post.day === shownDay) ?? null,
+  );
+  const [taken, setTaken] = useState<LeftPost | null>(null);
+  if (inFront && left !== null && left !== taken && draft === "" && !sending) {
+    setTaken(left);
+    setDraft(left.words);
+    setReplyTo(left.replyTo);
+    setNotice(left.line);
+  }
+  useEffect(() => {
+    if (taken !== null) useLeftAnswerStore.getState().dropPost(taken);
+  }, [taken]);
   // The posts that wait (prompt 50c): the leader's to answer, and one's own.
   const approving = group?.approvePosts ?? false;
   const waiting = useWaitingPosts(
@@ -543,6 +562,15 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     setNotice(null);
     const outcome = await sendPost(groupId, shownDay, body, replyTo?.id ?? null);
     setSending(false);
+    // The person went back while it was being checked (2026-12-30): a comment that was not shared follows them.
+    if (outcome.kind !== "ok" && outcome.kind !== "waiting" && !navigation.isFocused()) {
+      setDraft("");
+      setReplyTo(null);
+      const line = outcome.kind === "heavy" ? null : outcome.kind === "refused" ? words.post.refused : outcome.message;
+      const helpKind = outcome.kind === "heavy" ? outcome.helpKind : null;
+      leaveComment(me, { groupId, day: shownDay, words: body, replyTo, line }, helpKind);
+      return;
+    }
     if (outcome.kind === "ok") {
       const sent = outcome.data;
       thread.update((posts) => [...posts.filter((post) => post.id !== sent.id), sent]);
@@ -912,7 +940,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         </View>
       );
     } else if (segment === "discussion") {
-      const isToday = calendar.readingToday && shownDay === currentDay;
+      const isToday = calendar.begun && shownDay === currentDay;
       const title = titleOf(shownDay);
       const dayHeading = isToday ? words.group.todaysReading(title) : words.group.dayReading(shownDay, title);
       const opensDay = calendar.begun && groupJourney !== null;

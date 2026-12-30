@@ -6,6 +6,7 @@ import { AppState } from "react-native";
 import { GROUP_FIND_SEARCH_DELAY_MS, GROUP_REFRESH_MS, GROUP_SEARCH_MIN_LENGTH } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import {
+  countGroupDayPosts,
   countMyGroupPosts,
   findGroups,
   loadThread,
@@ -110,6 +111,30 @@ export function useGroupThoughts(groupId: string | null): number | null {
     };
   }, [open, groupId]);
   return count;
+}
+
+// How many comments a day of a group has, for the day's own page ("Comments · 3", 2026-12-30): asked each time the page comes to
+// the front, and again when a comment made from this phone has been shared or deleted while it is there (its check takes some seconds,
+// and its writer may be back in the reading by then). Null with no group, offline and until the server answers.
+export function useDayComments(groupId: string | null, day: number): number | null {
+  const [counted, setCounted] = useState<{ key: string; count: number } | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (groupId === null) return;
+      let live = true;
+      const ask = () =>
+        void countGroupDayPosts(groupId, day).then((count) => {
+          if (live && count !== null) setCounted({ key: `${groupId}:${day}`, count });
+        });
+      ask();
+      const stop = subscribeGroups(ask);
+      return () => {
+        live = false;
+        stop();
+      };
+    }, [groupId, day]),
+  );
+  return counted !== null && counted.key === `${groupId}:${day}` ? counted.count : null;
 }
 
 export type GroupSpaceState = { kind: "loading" } | GroupOpenState;
@@ -222,13 +247,18 @@ export function useGroupThread(groupId: string, day: number | null, shown: boole
     setThread((current) => (current.key === asked ? { key: asked, posts: answer, loading: false } : current));
   }, [groupId, day]);
 
-  // While the screen is focused: read now, then every 30 seconds while the app is active and the Discussion shown.
+  // While the screen is focused: read now, then every 30 seconds while the app is active and the Discussion shown, and at once when a
+  // comment made from this phone was shared or deleted (one still being checked when its writer came back to the page).
   useFocusEffect(
     useCallback(() => {
       if (!appActive || !shown || day === null) return;
       void refresh();
       const timer = setInterval(() => void refresh(), GROUP_REFRESH_MS);
-      return () => clearInterval(timer);
+      const stop = subscribeGroups(() => void refresh());
+      return () => {
+        clearInterval(timer);
+        stop();
+      };
     }, [appActive, shown, day, refresh]),
   );
 

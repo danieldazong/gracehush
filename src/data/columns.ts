@@ -72,8 +72,9 @@ export type FreeUseRow = Pick<ScholarFreeUseRow, "conversation_id" | "messages">
 
 // Reading plans (prompt 45): the person's journeys and the readings they marked as read, read with explicit lists (the filter
 // uses user_id, nothing selects it). The app writes a journey's id, plan and start (with its group and year one since prompt 47),
-// its finished_at, and a tick's four columns: what the migration grants, and nothing else (data/readingRemote.ts).
-export const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one" as const;
+// its finished_at, and a tick's four columns: what the migration grants, and nothing else (data/readingRemote.ts). It reads a
+// journey's day one (2026-12-30: its group's start) and never writes it.
+export const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one, day_one" as const;
 export const TICK_COLUMNS = "journey_id, day, position, read_at" as const;
 // The plans saved for later (prompt 54): the plan and when. The app inserts the plan alone, and deletes.
 export const BOOKMARK_COLUMNS = "plan_id, created_at" as const;

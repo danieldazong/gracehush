@@ -18,12 +18,13 @@ type JourneyRow = {
   finished_at: string | null;
   group_id: string | null;
   year_one: number | null;
+  day_one: string | null;
 };
 type TickRow = { journey_id: string; day: number; position: number; read_at: string };
 
 export type KeptPlan = { file: ReadPlanResponse; fetchedAt: number };
 
-const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one";
+const JOURNEY_COLUMNS = "id, plan_id, starts_on, created_at, finished_at, group_id, year_one, day_one";
 const TICK_COLUMNS = "journey_id, day, position, read_at";
 
 const toJourney = (row: JourneyRow): ReadingJourney => ({
@@ -34,6 +35,7 @@ const toJourney = (row: JourneyRow): ReadingJourney => ({
   finishedAt: row.finished_at,
   groupId: row.group_id,
   yearOne: row.year_one,
+  dayOne: row.day_one,
 });
 
 const toTick = (row: TickRow): ReadingTick => ({
@@ -91,8 +93,8 @@ export async function getJourney(id: string): Promise<ReadingJourney | null> {
 // Adds a journey, or replaces the kept one with the same id.
 export async function putJourney(journey: ReadingJourney): Promise<void> {
   await getDb().runAsync(
-    `INSERT OR REPLACE INTO reading_journeys (id, plan_id, starts_on, created_at, finished_at, group_id, year_one)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO reading_journeys (id, plan_id, starts_on, created_at, finished_at, group_id, year_one, day_one)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     journey.id,
     journey.planId,
     journey.startsOn,
@@ -100,6 +102,7 @@ export async function putJourney(journey: ReadingJourney): Promise<void> {
     journey.finishedAt,
     journey.groupId,
     journey.yearOne,
+    journey.dayOne,
   );
 }
 

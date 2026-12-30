@@ -28,9 +28,9 @@ import { haptics } from "@/services/haptics";
 import { enableReadingReminder } from "@/services/readingReminder";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDate } from "@/utils/format";
-import { dayTitle, firstReadingDayFrom, isoDate, isStartDate, nextStartDate, parseIsoDate } from "@/utils/planCalendar";
+import { dayTitle, isoDate, parseIsoDate } from "@/utils/planCalendar";
 import { startablePlan } from "@/utils/planProgress";
-import { addDays, type CalendarDay } from "@/utils/zonedTime";
+import { addDays } from "@/utils/zonedTime";
 
 const words = copy.reading.wizard;
 const icons = {
@@ -41,8 +41,8 @@ const icons = {
 // The air under the Continue button.
 const BOTTOM_AIR = 16;
 
-// "date" is a plan read alone, on the day the person picks; "beginning" is a group's, on the calendar's next start.
-type Start = "today" | "date" | "beginning";
+// "date" is the day the person picks.
+type Start = "today" | "date";
 type How = "alone" | "together";
 type StepKind = "pace" | "order" | "how" | "start";
 
@@ -53,7 +53,7 @@ function stepsOf(withPace: boolean, withGroups: boolean): readonly StepKind[] {
 }
 
 // Starts a reading plan (prompt 45): the pace, the order, and when to begin (since 2026-12-28 the plan's first day falls today or
-// on a date the person picks), with the daily reminder. One header, one Continue
+// on a date the person picks; since 2026-12-30 a group's plan too), with the daily reminder. One header, one Continue
 // at the bottom that becomes "Start my plan"; the chevron goes a step back and closes the screen on the first step. A plan the
 // person already follows cannot be chosen again: its order says so and opens that plan, over the wizard, where it can be stopped
 // (2026-12-28). The plan starts offline too: it is saved on the phone and sent later. When
@@ -138,26 +138,15 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
     else setStep(step - 1);
   }
 
-  // Read alone, a plan begins with day 1, today or on the date picked: tomorrow is the first one, because today is the card above
-  // (so a date the screen stood open past is tomorrow again).
+  // A plan begins with day 1, today or on the date picked, read alone or with a group: tomorrow is the first one, because today is
+  // the card above (so a date the screen stood open past is tomorrow again).
   const together = how === "together";
   const firstDate = isoDate(addDays(today, 1));
   const lastDate = isoDate(addDays(today, READING_START_DAYS_AHEAD));
   const chosenDate = pickedDate === null || pickedDate < firstDate ? firstDate : pickedDate;
-  // Read with a group, a plan follows the calendar: "Start today" begins with today's day (on a rest day, the next day with a
-  // reading), "Start at the beginning" with day 1 on the next start date. When today is that date the two are one.
-  const beginning: CalendarDay | null = plan === null ? null : nextStartDate(plan, today);
-  const todayIsStart = plan !== null && isStartDate(plan, today);
-  const firstFromToday = plan === null ? null : firstReadingDayFrom(plan, today);
-  const titleOf = (day: number | undefined) => {
-    if (file.status !== "ready" || day === undefined) return null;
-    const planDay = file.file.days[day - 1];
-    return planDay === undefined ? null : dayTitle(planDay);
-  };
-  const groupTodayTitle = titleOf(firstFromToday?.day);
-  const firstTitle = titleOf(1);
-  const groupTodayLine = groupTodayTitle === null ? null : words.groupStartTodayBody(groupTodayTitle);
-  const aloneTodayLine = firstTitle === null ? null : words.startTodayBody(firstTitle);
+  const firstDay = file.status === "ready" ? file.file.days[0] : undefined;
+  const firstTitle = firstDay === undefined ? null : dayTitle(firstDay);
+  const todayLine = firstTitle === null ? null : words.startTodayBody(firstTitle);
 
   // The switch ticks once for a changed value, like every toggle in the app (UI Quality Bar): off always changes it, and on only
   // when the reminder is really on (a denied permission leaves the switch off and makes no haptic).
@@ -196,17 +185,17 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   }
 
   async function startPlan() {
-    if (plan === null || beginning === null || asked.current) return;
+    if (plan === null || asked.current) return;
+    const begins = start === "date" ? parseIsoDate(chosenDate) : today;
     // Together: the group is made with the plan, on Create (which starts the plan and sends reading_plan_started).
     if (together) {
       leaving.current = true;
-      const groupStart = start === "today" || todayIsStart ? today : beginning;
-      navigation.navigate("ReadingGroupCreate", { planId: plan.id, startsOn: isoDate(groupStart) });
+      navigation.navigate("ReadingGroupCreate", { planId: plan.id, startsOn: isoDate(begins) });
       return;
     }
     asked.current = true;
     setStarting(true);
-    const result = await startReadingJourney(plan.id, start === "date" ? parseIsoDate(chosenDate) : today);
+    const result = await startReadingJourney(plan.id, begins);
     if (!result.ok) {
       asked.current = false;
       setStarting(false);
@@ -318,29 +307,18 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
             <ChoiceCard
               picture={null}
               title={words.startToday}
-              body={together ? groupTodayLine : aloneTodayLine}
-              chosen={start === "today" || (together && todayIsStart)}
+              body={todayLine}
+              chosen={start === "today"}
               onPress={() => setStart("today")}
             />
-            {!together ? (
-              <ChoiceCard
-                picture={null}
-                title={words.chooseDate}
-                body={start === "date" ? words.startOnBody(formatCalendarDate(chosenDate), firstTitle) : words.chooseDateBody}
-                chosen={start === "date"}
-                value={start === "date" ? formatCalendarDate(chosenDate) : undefined}
-                onPress={chooseDate}
-              />
-            ) : null}
-            {together && !todayIsStart && beginning !== null ? (
-              <ChoiceCard
-                picture={null}
-                title={words.startAtBeginning}
-                body={firstTitle === null ? null : words.startOnBody(formatCalendarDate(isoDate(beginning)), firstTitle)}
-                chosen={start === "beginning"}
-                onPress={() => setStart("beginning")}
-              />
-            ) : null}
+            <ChoiceCard
+              picture={null}
+              title={words.chooseDate}
+              body={start === "date" ? words.startOnBody(formatCalendarDate(chosenDate), firstTitle) : words.chooseDateBody}
+              chosen={start === "date"}
+              value={start === "date" ? formatCalendarDate(chosenDate) : undefined}
+              onPress={chooseDate}
+            />
           </>
         ) : null}
         <ReminderRow

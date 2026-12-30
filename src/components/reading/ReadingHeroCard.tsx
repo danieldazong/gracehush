@@ -50,8 +50,7 @@ type Face = {
 // The plan opened last, as the card of My plans, the card on Today and the first of a plan's readings (prompt 45; redrawn
 // 2026-12-18). One state at a time: today's reading with its title and "Read today’s Scripture"; "You’ve read today’s
 // passages." with "Open your plan" (and, for a short plan, "Day 2 is ready when you are.": the next day never opens by itself,
-// prompt 54); "No new reading today." (February 29, a six-month plan's last days of December); "Your plan
-// begins on {date} with {title}." before the start; and the plan's file offline or unavailable with "Try again". What has been
+// prompt 54); "Your plan begins on {date} with {title}." before the start (its own, or its group's); and the plan's file offline or unavailable with "Try again". What has been
 // read shows once a day is ("12 of 365 days read" with its share of the plan, over the bar: PlanProgress), never before. A
 // finished plan shows the finish card instead (prompt 49), so this card draws nothing for one.
 export function ReadingHeroCard({ view, variant, onOpenDay, onOpenPlan, onRetry, onListen }: ReadingHeroCardProps) {
@@ -340,8 +339,6 @@ function faceOf(
         meta: true,
         action: openPlan ?? { label: words.home.todaysReading, onPress: () => on.onOpenDay(state.day), hint: words.a11y.heroHint },
       };
-    case "rest":
-      return { eyebrow, title: words.state.rest, meta: true, action: openPlan };
     case "notYet":
       return {
         eyebrow,

@@ -33,7 +33,8 @@ let lastRoute: { name: string; key: string } | null = null;
 // person's own journal: New Entry opens with `words` then, so a group's screen followed by New Entry would say what happened. (A
 // post the group's leader did not share offers the same way, prompt 50c, and is as quiet.) From that moment nothing is sent, no
 // screen and no event, the SDK's own included, until the person is back on the screen they came from (whose key this holds; it is
-// not counted again) or on a tab (counted as usual). It hangs on `words` and never on a list of screens.
+// not counted again) or on a tab (counted as usual). It hangs on `words` and never on a list of screens. Since 2026-12-30 the private
+// sheet can also open as a page over any screen (HeavyMoment): the stretch begins with it, so not even a screen seen twice tells of it.
 let quietFrom: string | null = null;
 // The entries saved from there, by the id this phone gave them: whatever the server answers about one, and whenever, nothing is
 // sent. Held in memory, and forgotten at sign-out.
@@ -144,7 +145,10 @@ export function trackCurrentScreen(): void {
     }
     if (!isTab(route?.name)) return;
     quietFrom = null;
-  } else if (route?.name === "NewEntry" && (route.params as RootStackParamList["NewEntry"]).words !== undefined) {
+  } else if (
+    route?.name === "HeavyMoment" ||
+    (route?.name === "NewEntry" && (route.params as RootStackParamList["NewEntry"]).words !== undefined)
+  ) {
     quietFrom = lastRoute?.key ?? "";
     return;
   }

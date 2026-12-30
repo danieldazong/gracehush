@@ -232,4 +232,8 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
   // Version 13 (prompt 59, the count of the year). bible_days: the dates on which the person spent time with the Bible, "2027-03-14",
   // the server's and this phone's together (db/bibleDays.ts). A date and nothing else, only ever added: nothing sealed.
   ["CREATE TABLE bible_days (day TEXT PRIMARY KEY NOT NULL)"],
+  // Version 14 (2026-12-30, a group's days count from its start). A journey keeps its day one: the start of the group it reads
+  // with, or read with, "2026-12-19", as the server gives it. Null on a journey always read alone, and on every journey a phone
+  // already had, until the server's list is read again.
+  ["ALTER TABLE reading_journeys ADD COLUMN day_one TEXT"],
 ];

@@ -58,7 +58,7 @@ async function test(name, run, { groups = false, ios = "18.7" } = {}) {
     "@/components/ReminderTimePicker": { ...host("ReminderTimePicker"), openAndroidTimeDialog: () => undefined },
     "@/components/GlassSurface": host("GlassSurface"),
     "@/components/FloatingInputDock": host("FloatingInputDock"),
-    "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => groups, useMyGroups: () => new Map() },
+    "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => groups, useMyGroups: () => new Map(), useDayComments: () => null },
   });
   // Today's card of the plan is the real one here, and so are the icons, on an iPhone with this iOS.
   delete rig.fakes["@/components/today/ReadingCard"];

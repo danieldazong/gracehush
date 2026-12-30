@@ -1174,6 +1174,7 @@ export type Database = {
       reading_journeys: {
         Row: {
           created_at: string
+          day_one: string | null
           finished_at: string | null
           group_id: string | null
           id: string
@@ -1185,6 +1186,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           created_at?: string
+          day_one?: string | null
           finished_at?: string | null
           group_id?: string | null
           id: string
@@ -1195,6 +1197,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          day_one?: string | null
           finished_at?: string | null
           group_id?: string | null
           id?: string

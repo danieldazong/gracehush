@@ -124,7 +124,7 @@ function makeRig() {
         host(name),
       ]),
     ),
-    "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => false, useMyGroups: () => new Map() },
+    "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => false, useMyGroups: () => new Map(), useDayComments: () => null },
     "@/hooks/useVerseListen": {
       __esModule: true,
       useVerseListen: () => ({ listening: "idle", toggle: () => undefined, notice: { message: "", visible: false } }),
@@ -140,6 +140,7 @@ function drawWith(w, rig) {
     goBack: () => void rig.navigated.push(["back"]),
     setOptions: (options) => void rig.options.push(options),
     setParams: (params) => void rig.params.push(params),
+    isFocused: () => true,
   };
   Object.assign(w.use("@react-navigation/native"), {
     useNavigation: () => rig.navigation,

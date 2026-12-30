@@ -205,7 +205,6 @@ const STATUS = {
   LINK: 422,
   INVITE_INVALID: 404,
   GROUP_FULL: 409,
-  JOURNEY_OTHER_YEAR: 409,
   JOURNEY_IN_GROUP: 409,
   PLAN_LIMIT: 409,
   NOT_MEMBER: 403,
@@ -265,8 +264,9 @@ function serverLeaves(w, groupId, userId = "user_a") {
   group.members = group.members.filter((member) => member !== userId);
   w.server.state.groupMembers.find((row) => row.group_id === groupId && row.user_id === userId).left_at = "2026-10-25T11:00:00.000Z";
 }
-// A journey read with a group, as reading-group answers it.
-const groupJourney = ({ id = JOURNEY, groupId = GROUP, planId = SIX, startsOn = "2026-10-25", yearOne = 2026 } = {}) => ({
+// A journey read with a group, as reading-group answers it: the member's own start, and the group's start as its day one (a
+// seeded group begins on January 1 unless a check says otherwise). One read alone has no day one.
+const groupJourney = ({ id = JOURNEY, groupId = GROUP, planId = SIX, startsOn = "2026-10-25", yearOne = 2026, dayOne = groupId === null ? null : "2026-01-01" } = {}) => ({
   id,
   planId,
   startsOn,
@@ -274,6 +274,7 @@ const groupJourney = ({ id = JOURNEY, groupId = GROUP, planId = SIX, startsOn = 
   finishedAt: null,
   groupId,
   yearOne,
+  dayOne,
 });
 // What the server keeps of it.
 function serverJourney(w, journey) {
@@ -288,6 +289,7 @@ const serverRowOf = (journey) => ({
   finished_at: journey.finishedAt,
   group_id: journey.groupId,
   year_one: journey.yearOne,
+  day_one: journey.dayOne,
 });
 // The same journey already on the phone and on the server (a group the person was in before the check began).
 async function keptJourney(w, journey = groupJourney()) {
@@ -549,7 +551,7 @@ async function joinChecks() {
     refuse(w, "reading-group", "PLAN_LIMIT");
     assert.deepEqual(await g.createGroup(input), { kind: "error", code: "PLAN_LIMIT", message: c.groups.join.planLimit });
     assert.deepEqual(w.analyticsCalls, [], "no event for anything not made");
-    const journey = groupJourney();
+    const journey = groupJourney({ dayOne: "2026-10-25" });
     answer(w, "reading-group", { groupId: GROUP, journey }, () => {
       seedGroup(w, { members: ["user_a"], startsOn: "2026-10-25" });
       serverJourney(w, journey);
@@ -563,7 +565,7 @@ async function joinChecks() {
       startsOn: "2026-10-25",
     });
     const kept = await r.readJourney(JOURNEY);
-    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [GROUP, 2026, "2026-10-25"], "the journey with its group and year one");
+    assert.deepEqual([kept.groupId, kept.dayOne, kept.startsOn], [GROUP, "2026-10-25", "2026-10-25"], "the journey with its group and its day one: the group's start");
     assert.deepEqual(await g.readMyGroups(), [{ id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-10-25", isLeader: true }]);
     const rows = rawRows(w, "SELECT id, name FROM reading_groups");
     assert.equal(rows.length, 1);
@@ -571,25 +573,32 @@ async function joinChecks() {
     assert.deepEqual(w.analyticsCalls, [["reading_group_created", {}]], "one event, no properties");
   });
 
-  await test("create: from a plan already followed, the journey's id is sent and the same journey comes back read with the group, its year one its start's year", async (w) => {
+  await test("create: from a plan already followed, the journey's id is sent and the same journey comes back read with the group, its own start the group's day one, so its day does not move", async (w) => {
     const g = groupsOf(w);
     const r = readingOf(w);
     const alone = await keptJourney(w, groupJourney({ id: SECOND_JOURNEY, planId: OTHER_PLAN, startsOn: "2026-03-01", groupId: null, yearOne: null }));
-    const linked = { ...alone, groupId: OTHER_GROUP, yearOne: 2026 };
+    assert.equal(alone.dayOne, null, "read alone: no day one");
+    const linked = { ...alone, groupId: OTHER_GROUP, yearOne: 2026, dayOne: "2026-03-01" };
     answer(w, "reading-group", { groupId: OTHER_GROUP, journey: linked }, () => {
       seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_a"], startsOn: "2026-03-01", planId: OTHER_PLAN });
-      Object.assign(w.server.state.readingJourneys.find((row) => row.id === SECOND_JOURNEY), { group_id: OTHER_GROUP, year_one: 2026 });
+      Object.assign(w.server.state.readingJourneys.find((row) => row.id === SECOND_JOURNEY), { group_id: OTHER_GROUP, year_one: 2026, day_one: "2026-03-01" });
     });
     const made = await g.createGroup({ name: OTHER_NAME, displayName: NAMES.user_a, journeyId: SECOND_JOURNEY });
     assert.deepEqual(made, { kind: "ok", data: { groupId: OTHER_GROUP, journey: linked } });
     assert.deepEqual(lastBody(w, "reading-group"), { action: "create", name: OTHER_NAME, displayName: NAMES.user_a, journeyId: SECOND_JOURNEY });
     const kept = await r.readJourney(SECOND_JOURNEY);
-    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [OTHER_GROUP, 2026, "2026-03-01"]);
+    assert.deepEqual([kept.groupId, kept.dayOne, kept.startsOn], [OTHER_GROUP, "2026-03-01", "2026-03-01"]);
     assert.equal((await r.readJourneys()).length, 1, "the same journey, not a second one");
+    // Its day is what it was, with the group as without it: counted from 1 March, 25 October is day 58 of a six-month plan (its
+    // second time round), never the calendar's day 117.
+    const { dayOn, dayOneOf, parseIsoDate } = w.use("@/utils/planCalendar");
+    const plan = w.use("@/constants/readingPlans").planById(OTHER_PLAN);
+    const dayOf = (journey) => dayOn(plan, parseIsoDate(journey.startsOn), DAY(2026, 10, 25), dayOneOf(journey));
+    assert.deepEqual([dayOf(alone), dayOf(kept)], [{ kind: "day", day: 58 }, { kind: "day", day: 58 }]);
     assert.deepEqual(w.analyticsCalls, [["reading_group_created", {}]]);
   });
 
-  await test("join: a code's preview gives the group's name, plan and member count, and its id when the person is already in it; each refusal has its line (an invitation no longer valid, a full group, a plan from another year or with another group, three plans, a barred person with the support address, the day's limit) and sends no event; joined, the journey is kept with its group and year one, the group is kept and one event goes", async (w) => {
+  await test("join: a code's preview gives the group's name, plan and member count, and its id when the person is already in it; each refusal has its line (an invitation no longer valid, a full group, a plan read with another group, three plans, a barred person with the support address, the day's limit) and sends no event; joined, the journey is kept with its group and year one, the group is kept and one event goes", async (w) => {
     const g = groupsOf(w);
     const r = readingOf(w);
     const c = copyOf(w);
@@ -603,7 +612,6 @@ async function joinChecks() {
     const refusals = [
       ["INVITE_INVALID", c.groups.join.invalid],
       ["GROUP_FULL", c.groups.join.full],
-      ["JOURNEY_OTHER_YEAR", c.groups.join.otherYear],
       ["JOURNEY_IN_GROUP", c.groups.join.otherGroup],
       ["PLAN_LIMIT", c.groups.join.planLimit],
       ["BARRED", c.groups.join.barred(SUPPORT_EMAIL)],
@@ -625,7 +633,8 @@ async function joinChecks() {
     assert.deepEqual(await g.joinGroup(CODE, NAMES.user_a, DAY(2026, 10, 25)), { kind: "ok", data: { groupId: GROUP, journey } });
     assert.deepEqual(lastBody(w, "reading-group"), { action: "join", code: CODE, displayName: NAMES.user_a, today: "2026-10-25" });
     const kept = await r.readJourney(JOURNEY);
-    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [GROUP, 2026, "2026-10-25"]);
+    assert.deepEqual([kept.groupId, kept.dayOne, kept.startsOn], [GROUP, "2026-01-01", "2026-10-25"], "on the group's days, from the day of joining");
+    assert.equal(c.groups.join.otherYear, undefined, "no plan is turned away for its year any more");
     assert.deepEqual(await g.readMyGroups(), [{ id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", isLeader: false }]);
     assert.deepEqual(w.analyticsCalls, [["reading_group_joined", {}]], "one event, no properties");
     answer(w, "reading-group", { name: GROUP_NAME, planId: SIX, members: 2, groupId: GROUP });
@@ -643,7 +652,7 @@ async function groupChecks() {
     seedGroup(w, { members: ["user_a", "user_b"] });
     seedGroup(w, { id: OTHER_GROUP, name: OTHER_NAME, members: ["user_b", "user_a"], startsOn: "2025-06-01", planId: OTHER_PLAN });
     await keptJourney(w);
-    await keptJourney(w, groupJourney({ id: SECOND_JOURNEY, groupId: OTHER_GROUP, planId: OTHER_PLAN, startsOn: "2026-02-01", yearOne: 2025 }));
+    await keptJourney(w, groupJourney({ id: SECOND_JOURNEY, groupId: OTHER_GROUP, planId: OTHER_PLAN, startsOn: "2026-02-01", yearOne: 2025, dayOne: "2025-06-01" }));
     await g.refreshMyGroups(true);
     assert.equal((await g.readMyGroups()).length, 2);
     assert.equal(await r.setReadingRead(JOURNEY, 1, 0, true), false);
@@ -670,7 +679,7 @@ async function groupChecks() {
     assert.deepEqual(await g.leaveGroup(OTHER_GROUP, false), { kind: "ok", data: true });
     assert.deepEqual(lastBody(w, "reading-group"), { action: "leave", groupId: OTHER_GROUP });
     const alone = await r.readJourney(SECOND_JOURNEY);
-    assert.deepEqual([alone.groupId, alone.yearOne, alone.startsOn], [null, 2025, "2026-02-01"], "read alone, its day unchanged");
+    assert.deepEqual([alone.groupId, alone.dayOne, alone.startsOn], [null, "2025-06-01", "2026-02-01"], "read alone, with the group's day one: its day unchanged");
     assert.deepEqual(await g.readMyGroups(), []);
     await W.settle(20);
     assert.ok(await r.readJourney(SECOND_JOURNEY), "and the next refresh keeps it");
@@ -734,7 +743,7 @@ async function groupChecks() {
     serverLeaves(w, GROUP);
     assert.deepEqual(await g.openGroup(GROUP), { kind: "gone", message: c.groups.post.notMember });
     const journey = await r.readJourney(JOURNEY);
-    assert.deepEqual([journey.groupId, journey.yearOne], [null, 2026], "its journey reads on alone, its day unchanged");
+    assert.deepEqual([journey.groupId, journey.dayOne], [null, "2026-01-01"], "its journey reads on alone, its day unchanged");
     assert.deepEqual(await g.readMyGroups(), [], "its kept name goes");
     setOnline(w, false);
     assert.deepEqual(await g.openGroup(GROUP), { kind: "offline" }, "and this session's copy with it");
@@ -791,7 +800,7 @@ async function groupChecks() {
     assert.deepEqual(lastBody(w, "reading-group"), { action: "delete", groupId: GROUP });
     assert.deepEqual(await g.readMyGroups(), []);
     const journey = await r.readJourney(JOURNEY);
-    assert.deepEqual([journey.groupId, journey.yearOne], [null, 2026], "its journey reads on alone");
+    assert.deepEqual([journey.groupId, journey.dayOne], [null, "2026-01-01"], "its journey reads on alone");
     assert.deepEqual(w.analyticsCalls, []);
   });
 }
@@ -955,6 +964,25 @@ async function postChecks() {
     setOnline(w, false);
     assert.equal(await g.countMyGroupPosts(GROUP), null);
     setOnline(w, true);
+  });
+
+  await test("refresh: a journey kept on the phone from before a group's days counted from its start takes its day one from the server at the next read, and its day with it; nothing is sent for it", async (w) => {
+    const r = readingOf(w);
+    // As a phone that had the journey before the update holds it: with its group and no day one. The server has given it one.
+    const before = groupJourney({ dayOne: null });
+    serverJourney(w, { ...before, dayOne: "2026-10-23" });
+    await r.keepServerJourney(before);
+    const { dayOn, dayOneOf, parseIsoDate } = w.use("@/utils/planCalendar");
+    const plan = w.use("@/constants/readingPlans").planById(SIX);
+    const dayOf = (journey) => dayOn(plan, parseIsoDate(journey.startsOn), DAY(2026, 10, 25), dayOneOf(journey));
+    assert.deepEqual(dayOf(await r.readJourney(JOURNEY)), { kind: "day", day: 1 }, "until then it counts from its own start");
+    await r.refreshReading(true);
+    const kept = await r.readJourney(JOURNEY);
+    assert.deepEqual([kept.dayOne, kept.groupId, kept.startsOn], ["2026-10-23", GROUP, "2026-10-25"]);
+    assert.deepEqual(dayOf(kept), { kind: "day", day: 3 }, "the group's day");
+    const reads = w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_journeys");
+    assert.ok(reads.length > 0 && reads.every((request) => request.method === "GET" && new URLSearchParams(request.search).get("select").split(",").includes("day_one")), "read, never written");
+    assert.equal(await r.countPendingReadingChanges(), 0);
   });
 
   await test("refresh: a server answer read before a journey was written from a function's answer (a group created, joined or left) never undoes that write: the journey stays, its group stays as the answer said, and the server is read once more", async (w) => {
@@ -1217,10 +1245,11 @@ async function sharingChecks() {
     const facts = w.use("@/services/groupFacts");
     const stop = facts.startGroupFacts();
     try {
-      // A calendar plan's day is the date's: 25 October is day 117 of the six-month plan (the app's own calendar says so).
+      // The group began on January 1: 25 October is its day 117 of the six-month plan, the second time round (the app's own
+      // calendar says so), for the member who joined that day too.
       const { dayOn, parseIsoDate } = w.use("@/utils/planCalendar");
       const plan = w.use("@/constants/readingPlans").planById(SIX);
-      const state = dayOn(plan, parseIsoDate("2026-10-25"), w.use("@/hooks/useReadingPlans").todayCalendar(), 2026);
+      const state = dayOn(plan, parseIsoDate("2026-10-25"), w.use("@/hooks/useReadingPlans").todayCalendar(), parseIsoDate("2026-01-01"));
       assert.deepEqual(state, { kind: "day", day: 117 });
       const TODAY = state.day;
       seedGroup(w, { members: ["user_a", "user_b"] });
@@ -1282,7 +1311,7 @@ async function sharingChecks() {
     refuse(w, "reading-group", "INVITE_INVALID");
     await g.joinGroup(CODE, NAMES.user_a, DAY(2026, 10, 25));
     assert.deepEqual(w.pushCalls, [], "nothing for what did not happen");
-    const journey = groupJourney();
+    const journey = groupJourney({ dayOne: "2026-10-25" });
     answer(w, "reading-group", { groupId: GROUP, journey }, () => {
       seedGroup(w, { members: ["user_a"], startsOn: "2026-10-25" });
       serverJourney(w, journey);
@@ -1442,6 +1471,42 @@ async function sharingChecks() {
       ["ReadingGroup", "g1"],
       ["ReadingGroup", "g2"],
     ]);
+  });
+
+  await ntest("router: a day's Comment brings its group to the front with that day's thread and keeps the day's page under it, so Back returns to the reading: the group is pushed over the day when it was not open, and moved over it when it was (the real stack router)", async () => {
+    const day = read("src/screens/reading/ReadingDayScreen.tsx");
+    assert.ok(day.includes('navigation.navigate("ReadingGroup", { groupId, section: "discussion", day })'), "a plain navigate: with pop it would go back to the group and drop the day's page");
+    const { createRequire } = require("node:module");
+    const { pathToFileURL } = require("node:url");
+    const entry = createRequire(path.join(REPO, "package.json")).resolve("@react-navigation/routers");
+    const { StackRouter, CommonActions } = await import(pathToFileURL(entry).href);
+    const router = StackRouter({});
+    const options = { routeNames: ["MainTabs", "ReadingGroup", "ReadingDay"], routeParamList: {}, routeGetIdList: { ReadingGroup: ({ params }) => params.groupId } };
+    let state;
+    const names = () => state.routes.map((route) => route.name);
+    const go = (name, params) => {
+      state = router.getStateForAction(state, CommonActions.navigate(name, params), options);
+    };
+    const back = () => {
+      state = router.getStateForAction(state, CommonActions.goBack(), options);
+    };
+    const comment = { groupId: "g1", section: "discussion", day: 7 };
+    // From Home or the plan: the day, then Comment.
+    state = router.getInitialState(options);
+    go("ReadingDay", { journeyId: "j1", day: 7 });
+    go("ReadingGroup", comment);
+    assert.deepEqual([names(), state.routes.at(-1).params], [["MainTabs", "ReadingDay", "ReadingGroup"], comment]);
+    back();
+    assert.deepEqual(names(), ["MainTabs", "ReadingDay"], "back in the reading");
+    // From the group's own Today: the group, its day, then Comment. One group is one screen: the same one comes over the day.
+    state = router.getInitialState(options);
+    go("ReadingGroup", { groupId: "g1" });
+    const opened = state.routes.at(-1).key;
+    go("ReadingDay", { journeyId: "j1", day: 7 });
+    go("ReadingGroup", comment);
+    assert.deepEqual([names(), state.routes.at(-1).params, state.routes.at(-1).key], [["MainTabs", "ReadingDay", "ReadingGroup"], comment, opened]);
+    back();
+    assert.deepEqual(names(), ["MainTabs", "ReadingDay"], "back in the reading here too");
   });
 
   await ntest("files: register-push is one of the app's functions; encouragement's event is sent once, by the repository; the sharing screen and the two new sheets send no event and log nothing, and the notification question sheet makes no haptic; the push and facts services log nothing; Today's line, the facts and Encourage live on the group's screen", async () => {
@@ -1626,7 +1691,7 @@ async function discoverableChecks() {
     assert.deepEqual(await g.joinGroupById(GROUP, NAMES.user_a, today), { kind: "ok", data: { groupId: GROUP, journey } });
     assert.deepEqual(lastBody(w, "reading-group"), { action: "join", groupId: GROUP, displayName: NAMES.user_a, today: "2026-10-25" });
     const kept = await r.readJourney(JOURNEY);
-    assert.deepEqual([kept.groupId, kept.yearOne, kept.startsOn], [GROUP, 2026, "2026-10-25"]);
+    assert.deepEqual([kept.groupId, kept.dayOne, kept.startsOn], [GROUP, "2026-01-01", "2026-10-25"]);
     assert.deepEqual(await g.readMyGroups(), [{ id: GROUP, name: GROUP_NAME, planId: SIX, startsOn: "2026-01-01", isLeader: false }]);
     assert.deepEqual(w.analyticsCalls, [["group_join_requested", {}], ["reading_group_joined", {}]], "the join's one event, no properties");
   });
@@ -1703,7 +1768,7 @@ async function discoverableChecks() {
     refuse(w, "reading-group", "ACCOUNT_TOO_NEW");
     assert.deepEqual(await g.createGroup({ ...input, listing: { joinRule: "anyone", description: " " } }), { kind: "error", code: "ACCOUNT_TOO_NEW", message: c.groups.listing.tooNew });
     assert.deepEqual(lastBody(w, "reading-group"), { ...created, joinRule: "anyone" }, "no description: none is sent");
-    const journey = groupJourney();
+    const journey = groupJourney({ dayOne: "2026-10-25" });
     answer(w, "reading-group", { groupId: GROUP, journey }, () => {
       seedGroup(w, { members: ["user_a"], startsOn: "2026-10-25" });
       serverJourney(w, journey);

@@ -23,6 +23,8 @@ import { useDefaultGroupName, useDiscoverableOpen } from "@/hooks/useReadingGrou
 import { todayCalendar, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { openLegalPage } from "@/services/externalLinks";
+import { showHeavyAway } from "@/services/leftAnswers";
+import { getSupabaseUserId } from "@/services/supabaseClient";
 import type { HelpKind, ReadingGroupPreviewResponse } from "@/types";
 import { readInviteCode } from "@/utils/groupCode";
 import { planName } from "@/utils/planName";
@@ -62,7 +64,7 @@ type Door = "member" | "sent" | "notTaking" | "anyone" | "request" | "invitation
 // A link's invitation is a card over the screen the person was on (2026-12-30, InvitationCard), with the group shown as Find a
 // group shows one, by its plan's picture; a typed code and a found group's page stay this screen.
 export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenProps<"ReadingGroupJoin">) {
-  const { setLead } = useReadingPlans();
+  const { setLead, journeys } = useReadingPlans();
   const { allowed, setAllowed } = useAiPermission();
   const defaultName = useDefaultGroupName();
   const discoverableOpen = useDiscoverableOpen();
@@ -151,6 +153,12 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     look(wanted, "typed");
   }
 
+  // A heavy name: its private sheet here, or over the screen the person went on to while it was being checked (2026-12-30).
+  function heavyName(account: string | null, helpKind: HelpKind) {
+    if (navigation.isFocused()) setHeavy(helpKind);
+    else showHeavyAway(account, { helpKind, line: copy.groups.heavy.line, words: shownName.trim(), post: null });
+  }
+
   // `permitted` is true right after "Allow": until the screen draws again, `allowed` still holds the answer from before the tap.
   async function join(permitted = allowed) {
     if ((code === null && pageId === null) || preview.kind !== "ready" || joining || shownName.trim() === "") return;
@@ -160,13 +168,14 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     }
     setJoining(true);
     setNotice(null);
+    const account = getSupabaseUserId();
     const outcome =
       pageId !== null
         ? await joinGroupById(pageId, shownName.trim(), todayCalendar())
         : await joinGroup(code ?? "", shownName.trim(), todayCalendar());
     setJoining(false);
     if (outcome.kind === "heavy") {
-      setHeavy(outcome.helpKind);
+      heavyName(account, outcome.helpKind);
       return;
     }
     if (outcome.kind === "refused") {
@@ -192,10 +201,11 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     }
     setJoining(true);
     setNotice(null);
+    const account = getSupabaseUserId();
     const outcome = await askToJoin(pageId, shownName.trim());
     setJoining(false);
     if (outcome.kind === "heavy") {
-      setHeavy(outcome.helpKind);
+      heavyName(account, outcome.helpKind);
       return;
     }
     if (outcome.kind === "refused") {
@@ -262,6 +272,8 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     const plan = calendarPlanById(group.planId);
     const withListing = pageId !== null || discoverableOpen;
     const door = doorOf(group, pageId !== null, answered);
+    // The person reads this group's plan on their own: joining keeps the plan and moves it to the group's days (2026-12-30).
+    const ownPlan = journeys.some((view) => !view.finished && view.journey.groupId === null && view.plan.id === group.planId);
     body = (
       <View className="gap-5">
         <View className={carded ? "card items-center gap-1" : "card gap-1"}>
@@ -290,6 +302,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
         ) : door === "member" ? null : (
           <>
             <Text className="text-body text-ink">{words.sharing}</Text>
+            {ownPlan ? <Text className="text-body text-ink">{words.ownPlan}</Text> : null}
             <GroupTextField
               label={copy.groups.create.appearAs}
               value={shownName}

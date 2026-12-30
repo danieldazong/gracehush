@@ -31,7 +31,7 @@ import { enableReadingReminder } from "@/services/readingReminder";
 import { selectInFriends, useFriendStore } from "@/store/friendStore";
 import { useReadingStore } from "@/store/readingStore";
 import { formatCalendarDayShort } from "@/utils/format";
-import { cameRound, dayTitle, parseIsoDate } from "@/utils/planCalendar";
+import { cameRound, dayOneOf, dayTitle, parseIsoDate } from "@/utils/planCalendar";
 import { planAbout, planReadLine } from "@/utils/planName";
 import { completedDays, ticksByDay } from "@/utils/planProgress";
 
@@ -182,7 +182,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
     // Earlier readings: the days that came round and are not fully read, the newest first. A short plan has none: its days wait.
     const earlier = view.file === null || view.plan.kind === "short"
       ? []
-      : cameRound(view.plan, startsOn, today, view.journey.yearOne).filter((item) => {
+      : cameRound(view.plan, startsOn, today, dayOneOf(view.journey)).filter((item) => {
           const planDay = view.file?.days[item.day - 1];
           return planDay !== undefined && (byDay.get(item.day)?.size ?? 0) < planDay.readings.length;
         });

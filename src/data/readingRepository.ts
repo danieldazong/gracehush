@@ -13,7 +13,7 @@ import * as readingDb from "@/db/readingDb";
 import { subscribe as subscribeSync, syncNow } from "@/services/syncEngine";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type { PlanBookmark, ReadingJourney, ReadingTick, ReadPlanResponse, RepoResult } from "@/types";
-import { dayOn, isoDate } from "@/utils/planCalendar";
+import { dayOn, dayOneOf, isoDate } from "@/utils/planCalendar";
 import { completedDays, roomForWholeBible } from "@/utils/planProgress";
 import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 
@@ -232,7 +232,8 @@ const sameJourney = (a: ReadingJourney, b: ReadingJourney): boolean =>
   a.createdAt === b.createdAt &&
   a.finishedAt === b.finishedAt &&
   a.groupId === b.groupId &&
-  a.yearOne === b.yearOne;
+  a.yearOne === b.yearOne &&
+  a.dayOne === b.dayOne;
 
 // ---------------------------------------------------------------------------------------------------------------- the plan file
 
@@ -315,6 +316,7 @@ async function beginJourney(planId: string, startsOn: CalendarDay): Promise<Repo
       finishedAt: null,
       groupId: null,
       yearOne: null,
+      dayOne: null,
     };
     noteChange(readingChanges.journeyKey(journey.id));
     await readingDb.putJourney(journey);
@@ -420,9 +422,10 @@ async function finishOnce(journeyId: string): Promise<boolean> {
 }
 
 // A journey read with a group goes on (prompt 47, Decision 21): the member stays in the group, so their next journey on the
-// group's plan starts at once, from today, with the group and its year one, and with today's readings ticked as they were on the
-// finished journey. It is queued like any start, offline too, and waits behind the finish (the server allows one unfinished
-// journey of a plan); the finished journey frees its place among the three. A journey read alone never gets one.
+// group's plan starts at once, from today, with the group and its day one (the server gives it the same, from the group), and
+// with today's readings ticked as they were on the finished journey. It is queued like any start, offline too, and waits behind
+// the finish (the server allows one unfinished journey of a plan); the finished journey frees its place among the three. A
+// journey read alone never gets one.
 async function startNextGroupJourney(finished: ReadingJourney, ticks: readonly ReadingTick[]): Promise<void> {
   // A group reads one of the fifteen, never a short plan.
   const plan = calendarPlanById(finished.planId);
@@ -436,11 +439,12 @@ async function startNextGroupJourney(finished: ReadingJourney, ticks: readonly R
     finishedAt: null,
     groupId: finished.groupId,
     yearOne: finished.yearOne,
+    dayOne: finished.dayOne,
   };
   noteChange(readingChanges.journeyKey(next.id));
   await readingDb.putJourney(next);
   if (sends()) await readingChanges.enqueueStart(next, Date.now(), finished.id);
-  const state = dayOn(plan, today, today, finished.yearOne);
+  const state = dayOn(plan, today, today, dayOneOf(finished));
   if (state.kind !== "day") return;
   for (const tick of ticks) {
     if (tick.day !== state.day) continue;
@@ -479,7 +483,7 @@ export async function keepServerJourney(journey: ReadingJourney): Promise<void> 
 }
 
 // The person left a group, was removed, or the group was deleted (prompt 47): its journeys on the phone read on alone, keeping
-// their year one, so their day never moves. With `stop` ("Stop this plan", which the server has already done) the unfinished one
+// their day one, so their day never moves. With `stop` ("Stop this plan", which the server has already done) the unfinished one
 // goes, with its ticks and its waiting changes.
 export async function detachGroupJourneys(groupId: string, stop: boolean): Promise<void> {
   answerWrites += 1;

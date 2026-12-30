@@ -1747,7 +1747,7 @@ async function engineChecks() {
     await db.execAsync("PRAGMA user_version = 1");
     await database.closeUserDatabase();
     await database.openUserDatabase("user_a");
-    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 13);
+    assert.equal((await database.getDb().getFirstAsync("PRAGMA user_version")).user_version, 14);
     const names = (await database.getDb().getAllAsync("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
     assert.ok(names.includes("word_calendar"), "version 4's table is made");
     assert.ok(names.includes("bible_chapters"), "version 6's table is made");
@@ -1761,6 +1761,7 @@ async function engineChecks() {
     const columnsOf = async (table) => (await database.getDb().getAllAsync(`PRAGMA table_info(${table})`)).map((row) => row.name);
     assert.ok((await columnsOf("reading_journeys")).includes("group_id"), "version 9's group_id");
     assert.ok((await columnsOf("reading_journeys")).includes("year_one"), "version 9's year_one");
+    assert.ok((await columnsOf("reading_journeys")).includes("day_one"), "version 14's day_one");
     assert.ok((await columnsOf("reading_changes")).includes("after_journey_id"), "version 9's after_journey_id");
     assert.equal((await outbox.get("c1")).text, WORDS, "the words are still readable with the same key");
     assert.deepEqual([(await outbox.get("c1")).kind, (await outbox.get("a1")).kind], ["reflection", "reflection"], "version 5: what waited is a reflection");

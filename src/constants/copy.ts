@@ -1442,7 +1442,6 @@ export const copy = {
     },
     // The hero's and a day's states.
     state: {
-      rest: "No new reading today.",
       notYet: (date: string, title: string) => `Your plan begins on ${date} with ${title}.`,
       done: "You’ve read today’s passages.",
       // A short plan (prompt 54): under the line above, once today's day is finished. The next day never opens by itself.
@@ -1506,9 +1505,6 @@ export const copy = {
       chooseDate: "Choose a date",
       chooseDateBody: "Pick the day you’d like to begin.",
       startOnBody: (date: string, title: string | null) => (title === null ? `Begin on ${date}.` : `Begin on ${date} with ${title}.`),
-      // A group's plan still follows the calendar, where "Start today" begins mid-way (utils/planCalendar.ts).
-      groupStartTodayBody: (title: string) => `Begin with today’s reading: ${title}.`,
-      startAtBeginning: "Start at the beginning",
       remind: "Remind me each day",
       startPlan: "Start my plan",
       // Prompt 47 (draft 05), after the order while reading groups are open.
@@ -1546,6 +1542,19 @@ export const copy = {
       // 2026-12-26: every day ends in the person's own prayer, as the guided prayer does.
       speakPrayer: "Speak your prayer",
       writeAbout: "Write about this reading",
+      // 2026-12-30 (the lead): while reading groups are open, a day of a plan through the whole Bible ends in its group's
+      // discussion of that day instead of "Speak your prayer"; "Write about this reading" stays, and its page can speak too.
+      comment: "Comment",
+      comments: (count: number) => `Comments · ${count}`,
+      sharedWith: (group: string) => `Shared with ${group}`,
+      commentHint: "Opens your group’s discussion of this day",
+      // The plan is read alone: the card the button opens.
+      noGroup: {
+        title: "No group for this plan yet",
+        body: "Comments are shared with the people you read with. Start a group for this plan, or join one you’ve been invited to.",
+        start: "Start a group",
+        join: "Join a group",
+      },
       wholeChapter: "Read the whole chapter",
     },
     // Today's card, between the deck of words and the capture bar, for the plan opened last.
@@ -1754,9 +1763,10 @@ export const copy = {
       // Prompt 48, Decision 5: the three sharing switches start on.
       sharing:
         "Members will see your name in groups, your profile picture, what you post and, unless you turn it off, when you finish a day’s reading and how many days you’ve read. Your journal, prayers and reflections are never shared.",
+      // 2026-12-30: before joining, for someone who reads the group's plan on their own. The plan is kept and follows the group.
+      ownPlan: "You already read this plan on your own. When you join, your plan follows the group’s days. What you’ve read stays read.",
       invalid: "This invitation isn’t valid anymore.",
       full: "This group is full.",
-      otherYear: "You’re following this plan on your own from another year. To join, stop it first.",
       otherGroup: "You’re reading this plan with another group. To join, leave that group first.",
       planLimit: "You can follow up to three plans through the whole Bible at a time. To join, stop one first.",
       closed: "Reading groups aren’t open yet.",

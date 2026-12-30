@@ -7,12 +7,15 @@ import { useAiPermission } from "@/hooks/useAiPermission";
 import { useFriends } from "@/hooks/useFriends";
 import { useDefaultGroupName } from "@/hooks/useReadingGroups";
 import type { RootStackScreenProps } from "@/navigation/types";
+import { showHeavyAway } from "@/services/leftAnswers";
+import { getSupabaseUserId } from "@/services/supabaseClient";
 import type { HelpKind } from "@/types";
 
 // The name a person has among friends (prompt 55, Decision 4), typed on the setup screen, or on an invitation's by someone who is not
 // in Friends yet: until they type another, the one they have, or their first name and last initial. Google's AI screens it, so the AI
 // permission comes first and nothing is sent before "Allow". A heavy name opens the private sheet and does nothing else: no haptic,
-// no sound, no event, no notice, no log line. `onSaved` is what follows a name that was kept.
+// no sound, no event, no notice, no log line; when the person has left the screen meanwhile, the sheet comes up over the one they are
+// on (2026-12-30). `onSaved` is what follows a name that was kept.
 export function useFriendName(onSaved: () => void) {
   const navigation = useNavigation<RootStackScreenProps<"FriendSetup" | "FriendInvite">["navigation"]>();
   const { allowed, setAllowed } = useAiPermission();
@@ -35,11 +38,15 @@ export function useFriendName(onSaved: () => void) {
     }
     setSaving(true);
     setNotice(null);
+    const account = getSupabaseUserId();
     const outcome = await saveFriendName(name);
     setSaving(false);
     if (outcome.kind === "ok") onSaved();
-    else if (outcome.kind === "heavy") setHeavy(outcome.helpKind);
-    else setNotice(outcome.kind === "refused" ? copy.friends.setup.refused : outcome.message);
+    else if (outcome.kind === "heavy") {
+      const { helpKind } = outcome;
+      if (navigation.isFocused()) setHeavy(helpKind);
+      else showHeavyAway(account, { helpKind, line: copy.friends.heavy, words: name, post: null });
+    } else setNotice(outcome.kind === "refused" ? copy.friends.setup.refused : outcome.message);
   }
 
   return {

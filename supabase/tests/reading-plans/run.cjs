@@ -369,24 +369,24 @@ test("chronological: one chapter sequence shared by all five files", () => {
 });
 
 // ------------------------------------------------------------------ the app's calendar against the files
-test("the app (utils/planCalendar.ts) gives every day of every file its number: with a group on the file's own date, from January 1 of year one; read alone on the days after its start, whatever the date", () => {
+test("the app (utils/planCalendar.ts) gives every day of every file its number, counted from day 1 whatever the date: read alone from the plan's start, and with a group from the group's start, for a member who joined on its day 41 too; nobody reads the files' own dates", () => {
   const env = makeEnv();
   const { dayOn } = env.use("@/utils/planCalendar");
   const { addDays } = env.use("@/utils/zonedTime");
   const faults = [];
+  const begun = { year: 2026, month: 12, day: 28 };
+  const joined = addDays(begun, 40);
   for (const [id, plan] of plans) {
     const info = appCatalog.find((item) => item.id === id);
-    const startsOn = { year: 2026, month: 1, day: 1 };
     for (const day of plan.days) {
-      const date = { year: 2026 + (day.year ?? 1) - 1, month: day.month, day: day.day_of_month };
-      const state = dayOn(info, startsOn, date, 2026);
-      const begun = { year: 2026, month: 12, day: 28 };
-      const alone = dayOn(info, begun, addDays(begun, day.day - 1));
+      const date = addDays(begun, day.day - 1);
+      const alone = dayOn(info, begun, date);
       if (alone.kind !== "day" || alone.day !== day.day) faults.push(`${id} day ${day.day}, read alone: ${JSON.stringify(alone)}`);
-      if (state.kind !== "day" || state.day !== day.day) {
-        faults.push(`${id} day ${day.day} (${date.year}-${date.month}-${date.day}): ${JSON.stringify(state)}`);
-        if (faults.length > 8) break;
-      }
+      // With a group that began that day: the same number, and for the one who joined later nothing before their own start.
+      const member = dayOn(info, joined, date, begun);
+      const right = day.day <= 40 ? member.kind === "notYet" : member.kind === "day" && member.day === day.day;
+      if (!right) faults.push(`${id} day ${day.day}, with a group: ${JSON.stringify(member)}`);
+      if (faults.length > 8) break;
     }
     if (faults.length > 8) break;
   }

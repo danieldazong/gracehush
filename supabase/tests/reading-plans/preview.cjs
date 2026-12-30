@@ -67,6 +67,8 @@ async function test(name, run, { real = [], fakes = {} } = {}) {
     "@/components/StepProgress": host("StepProgress"),
     "@/components/ChoiceChip": host("ChoiceChip"),
     "@/components/ProgressScrubber": host("ProgressScrubber"),
+    // The navigator itself, for a page that opens over any screen (services/leftAnswers.ts): no check here leaves an answer behind.
+    "@/navigation/navigationRef": { __esModule: true, navigationRef: { isReady: () => false } },
     ...fakes,
   });
   for (const component of real) delete rig.fakes[component];
@@ -120,6 +122,9 @@ const SCREENS = {
   ReadingPlan: null,
   NewEntry: null,
   BibleChapter: null,
+  ReadingGroup: null,
+  ReadingGroupCreate: null,
+  ReadingGroupJoin: null,
 };
 // The root stack as React Navigation keeps it: its router answers every move. A move is sent as the library's own helpers send it, with
 // the screen that asked as its source.
@@ -935,9 +940,9 @@ async function beginChecks() {
     await pressButton(wizard, words(w).startPlan);
     const journey = await started(w, stack);
     assert.equal(journey.startsOn, "2026-12-26");
-    const { dayOn, parseIsoDate } = w.use("@/utils/planCalendar");
+    const { dayOn, dayOneOf, parseIsoDate } = w.use("@/utils/planCalendar");
     const { calendarPlanById } = w.use("@/constants/readingPlans");
-    assert.deepEqual(dayOn(calendarPlanById(journey.planId), parseIsoDate(journey.startsOn), DAY(2026, 12, 26), journey.yearOne), { kind: "day", day: 1 });
+    assert.deepEqual(dayOn(calendarPlanById(journey.planId), parseIsoDate(journey.startsOn), DAY(2026, 12, 26), dayOneOf(journey)), { kind: "day", day: 1 });
     assert.deepEqual(w.analyticsCalls.filter(([event]) => event === "reading_plan_started").map(([, props]) => props), [{ arrangement: "traditional", span: "1_year", start: "today" }]);
     wizard.close();
   });
@@ -1128,21 +1133,286 @@ async function beginChecks() {
     wizard.close();
   });
 
-  await test("read together: a group's plan still follows the calendar, with its own two starts and no date to pick", async (w) => {
-    const { wizard } = await lastStep(w);
-    await wizard.press("Choose a date");
-    // A step back, to how to read; the plan's choice of a day does not go with it.
+  await test("read together: a group's plan begins as any plan does (2026-12-30), with day 1 today or on a date the person picks, and Continue takes that day to the group that is made", async (w) => {
+    const { stack, wizard } = await lastStep(w);
+    // A step back, to how to read.
     const back = wizard.draw().find((node) => node.type === "Pressable" && node.props.accessibilityLabel === copyOf(w).reading.a11y.back);
     back.props.onPress();
     await wizard.shown((nodes) => card(nodes, words(w).together) !== undefined, "how to read");
     await wizard.press(words(w).together);
     await pressButton(wizard, words(w).continue);
-    const nodes = await wizard.shown((drawn) => card(drawn, words(w).startToday) !== undefined, "the last step");
-    assert.deepEqual(cards(nodes).map((node) => node.props.accessibilityLabel), ["Start today, chosen", "Start at the beginning"]);
-    assert.match(lines(nodes, "Start today")[1], /^Begin with today’s reading: Genesis \d+\.$/);
-    assert.equal(lines(nodes, "Start at the beginning")[1], "Begin on January 1, 2027 with Genesis 1.");
+    let nodes = await wizard.shown((drawn) => card(drawn, words(w).startToday) !== undefined, "the last step");
+    assert.deepEqual(cards(nodes).map((node) => node.props.accessibilityLabel), ["Start today, chosen", "Choose a date"]);
+    assert.equal(lines(nodes, "Start today")[1], "Begin today with Genesis 1.", "day 1, never the calendar's day 360");
+    assert.ok(!textOf(nodes).some((line) => /beginning|today’s reading/.test(line)), "the calendar's own starts are offered no more");
+    assert.equal(button(nodes, words(w).continue) !== null && button(nodes, words(w).startPlan) === null, true, "Continue: the group is made on the next page");
+    await pressButton(wizard, words(w).continue);
+    assert.deepEqual(stack.pages().at(-1), ["ReadingGroupCreate", { planId: "traditional-order", startsOn: "2026-12-26" }]);
+    assert.deepEqual(await repo(w).readJourneys(), [], "nothing starts before the group is made");
+    // A date picked: the group begins on it.
+    stack.navigationOf(stack.top().key).goBack();
+    nodes = await wizard.press("Choose a date");
+    wheel(nodes).onChange("2027-01-10");
+    nodes = await wizard.still();
+    assert.equal(lines(nodes, "Choose a date")[1], "Begin on January 10, 2027 with Genesis 1.");
+    await pressButton(wizard, words(w).continue);
+    assert.deepEqual(stack.pages().at(-1), ["ReadingGroupCreate", { planId: "traditional-order", startsOn: "2027-01-10" }]);
     wizard.close();
-  }, { fakes: { "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => true, useMyGroups: () => new Map() } } });
+  }, { fakes: { "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => true, useMyGroups: () => new Map(), useDayComments: () => null } } });
+}
+
+// ================================================================== a day's comments (2026-12-30)
+async function commentChecks() {
+  const GROUP = "a1b2c3d4-0000-4000-8000-00000000c0de";
+  const REAL = { real: ["@/hooks/useReadingGroups"] };
+  const groupsOpen = (w) => w.use("@/store/groupStore").useGroupStore.getState().setStatus(true, W.clock.now);
+  const own = (mode, title) => ["NewEntry", { mode, origin: "today", title, returnTo: "back" }];
+  async function openJourneyDay(w, journeyId, number) {
+    const stack = makeStack(w);
+    stack.begin("ReadingDay", { journeyId, day: number });
+    const day = stack.show();
+    await day.shown((nodes) => versesOf(nodes).length > 0, "the day's passages");
+    return { stack, day };
+  }
+  // The person's plan is read with a group that began six days ago: on the server, and on the phone as reading-group answers it.
+  async function readWithGroup(w, journeyId) {
+    await drained(w);
+    w.server.state.readingGroups.push({ id: GROUP, name: "Sunday Readers", plan_id: "traditional-order", starts_on: "2026-12-20", leader_id: "user_b", invite_code: "K7M2P9QX", created_at: "2026-12-20T09:00:00.000Z", members: ["user_b", "user_a"] });
+    for (const [index, userId] of ["user_b", "user_a"].entries()) {
+      w.server.state.groupMembers.push({ group_id: GROUP, user_id: userId, display_name: userId === "user_a" ? "Ada L." : "Ben K.", picture_url: null, joined_at: `2026-12-2${index}T09:00:00.000Z`, left_at: null, welcome_encouragement: true, finished_on: null, days_read: null });
+    }
+    Object.assign(w.server.state.readingJourneys.find((row) => row.id === journeyId), { group_id: GROUP, year_one: 2026, day_one: "2026-12-20" });
+    const journey = await repo(w).readJourney(journeyId);
+    await repo(w).keepServerJourney({ ...journey, groupId: GROUP, yearOne: 2026, dayOne: "2026-12-20" });
+    const groups = w.use("@/data/groupRepository");
+    await groups.refreshMyGroups(true);
+    assert.deepEqual((await groups.readMyGroups()).map((group) => group.name), ["Sunday Readers"], "the group is kept on the phone");
+  }
+  let postNumber = 0;
+  const post = (w, fields = {}) => {
+    postNumber += 1;
+    w.server.state.groupPosts.push({ id: `b0b0b0b0-0000-4000-8000-${String(postNumber).padStart(12, "0")}`, group_id: GROUP, user_id: "user_b", day: 7, parent_id: null, body: "A thought on the reading", created_at: `2026-12-26T0${postNumber}:00:00.000Z`, hidden_at: null, ...fields });
+    return w.server.state.groupPosts.at(-1);
+  };
+  const sheetOf = (nodes) => nodes.find((node) => node.type === "BottomSheet");
+
+  await test("read alone, with reading groups open: the day ends in Comment, which says the plan has no group yet and leads to one; Write about this reading stays, and nothing asks to speak", async (w) => {
+    const words = copyOf(w).reading;
+    groupsOpen(w);
+    const id = await follow(w, "traditional-order");
+    const { stack, day } = await openJourneyDay(w, id, 1);
+    let nodes = await day.still();
+    assert.deepEqual(buttons(nodes), [words.day.markComplete, words.day.comment], "Comment where Speak your prayer stood");
+    const comment = button(nodes, words.day.comment);
+    assert.deepEqual([comment.props.tone, comment.props.accessibilityHint], ["ghost", undefined], "no promise of a discussion that is not there");
+    assert.ok(!textOf(nodes).some((line) => /^Shared with/.test(line)));
+    assert.ok(nodes.indexOf(comment) < nodes.indexOf(only(nodes, words.day.writeAbout)), "Write about this reading under it");
+    assert.equal(sheetOf(nodes), undefined);
+    // The card: what a comment is, and the two ways to a group.
+    nodes = await pressButton(day, words.day.comment);
+    const inSheet = () => inside(day.draw(), sheetOf(day.draw()));
+    assert.deepEqual(textOf(inSheet()).filter((line) => line !== "Not now"), [words.day.noGroup.title, words.day.noGroup.body]);
+    assert.equal(words.day.noGroup.title, "No group for this plan yet");
+    assert.deepEqual(inSheet().filter((node) => node.type === "PrimaryButton").map((node) => [node.props.label, node.props.tone ?? "default"]), [[words.day.noGroup.start, "default"], [words.day.noGroup.join, "ghost"]]);
+    assert.deepEqual(labelsOf(inSheet(), "Pressable"), ["Not now"]);
+    // Not now closes it; so does the veil.
+    only(inSheet(), "Not now").props.onPress();
+    assert.equal(sheetOf(await day.still()), undefined);
+    await pressButton(day, words.day.comment);
+    sheetOf(day.draw()).props.onClose();
+    assert.equal(sheetOf(await day.still()), undefined);
+    // Start a group: the plan's own journey goes to "Create a reading group".
+    await pressButton(day, words.day.comment);
+    await pressButton(day, words.day.noGroup.start);
+    assert.deepEqual([stack.pages().at(-1), sheetOf(day.draw())], [["ReadingGroupCreate", { journeyId: id }], undefined]);
+    stack.navigationOf(stack.top().key).goBack();
+    await pressButton(day, words.day.comment);
+    await pressButton(day, words.day.noGroup.join);
+    assert.deepEqual([stack.pages().at(-1), sheetOf(day.draw())], [["ReadingGroupJoin", null], undefined]);
+    stack.navigationOf(stack.top().key).goBack();
+    // The person's own words are still one tap away, and that page can speak.
+    await day.press(words.day.writeAbout);
+    assert.deepEqual(stack.pages().at(-1), own("write", "Genesis 1"));
+    assert.equal(w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_group_posts").length, 0, "no count is asked for a plan with no group");
+    day.close();
+  }, REAL);
+
+  await test("read with a group: Comment says how many comments the day has and whom a comment is shared with, and opens the group's discussion of that very day, one read ahead too", async (w) => {
+    const words = copyOf(w).reading;
+    groupsOpen(w);
+    const id = await follow(w, "traditional-order");
+    await readWithGroup(w, id);
+    // Day 7 is the group's day: two posts and a reply; a hidden post, another day's and another group's are not its comments.
+    const first = post(w);
+    post(w, { user_id: "user_a", parent_id: first.id });
+    post(w);
+    post(w, { hidden_at: "2026-12-26T09:00:00.000Z" });
+    post(w, { day: 6 });
+    post(w, { group_id: "a1b2c3d4-0000-4000-8000-0000000000ff" });
+    // Nor those of another group the person is in, on the same day.
+    w.server.state.readingGroups.push({ id: "a1b2c3d4-0000-4000-8000-0000000000aa", name: "Family", plan_id: "balanced-1-year", starts_on: "2026-12-20", leader_id: "user_b", invite_code: "M3M3M3M3", created_at: "2026-12-20T09:00:00.000Z", members: ["user_b", "user_a"] });
+    post(w, { group_id: "a1b2c3d4-0000-4000-8000-0000000000aa" });
+    const { stack, day } = await openJourneyDay(w, id, 7);
+    let nodes = await day.shown((drawn) => button(drawn, words.day.comments(3)) !== null, "the day's three comments");
+    assert.deepEqual(buttons(nodes), [words.day.markComplete, "Comments · 3"]);
+    const comment = button(nodes, "Comments · 3");
+    assert.deepEqual([comment.props.tone, comment.props.accessibilityHint], ["ghost", "Opens your group’s discussion of this day"]);
+    assert.ok(textOf(nodes).includes("Shared with Sunday Readers"), "whom a comment is shared with, before a word is written");
+    await pressButton(day, "Comments · 3");
+    assert.deepEqual(stack.pages().at(-1), ["ReadingGroup", { groupId: GROUP, section: "discussion", day: 7 }]);
+    assert.equal(sheetOf(day.draw()), undefined, "no card: the plan has its group");
+    // Back on the page after a comment was written there: the count is asked again.
+    post(w, { user_id: "user_a" });
+    stack.navigationOf(stack.top().key).goBack();
+    day.close();
+    const again = await openJourneyDay(w, id, 7);
+    await again.day.shown((drawn) => button(drawn, words.day.comments(4)) !== null, "four now");
+    again.day.close();
+    // A day read ahead of the group has its own thread: no comment yet, and the button opens that day.
+    const ahead = await openJourneyDay(w, id, 9);
+    nodes = await ahead.day.still();
+    assert.deepEqual(buttons(nodes), [words.day.markComplete, words.day.comment], "no count while there is none: never “Comments · 0”");
+    await pressButton(ahead.day, words.day.comment);
+    assert.deepEqual(ahead.stack.pages().at(-1), ["ReadingGroup", { groupId: GROUP, section: "discussion", day: 9 }]);
+    ahead.day.close();
+    // Only the count was read: no post's words, and never who wrote it.
+    const reads = w.server.state.requests.filter((request) => request.path === "/rest/v1/reading_group_posts");
+    assert.ok(reads.length >= 3 && reads.every((request) => request.method === "HEAD" && new URLSearchParams(request.search).get("select") === "id"), "a count, by the server");
+  }, REAL);
+
+  await test("the day's page counts by itself: a comment shared after the person came back to the reading is counted without leaving it, and one deleted is taken off; a comment that was not shared says why under the button until its words are taken back", async (w) => {
+    const words = copyOf(w).reading;
+    groupsOpen(w);
+    const id = await follow(w, "traditional-order");
+    await readWithGroup(w, id);
+    const { day } = await openJourneyDay(w, id, 7);
+    assert.deepEqual(buttons(await day.still()), [words.day.markComplete, words.day.comment]);
+    // The server shares it a few seconds after the person is back here.
+    const shared = post(w, { user_id: "user_a" });
+    w.server.state.functions["group-post"] = { shift: () => async (call) => (call.body.action === "delete" ? W.json(200, { ok: true }) : W.json(200, { post: { id: shared.id, groupId: GROUP, userId: "user_a", day: 7, parentId: null, body: shared.body, createdAt: shared.created_at } })) };
+    const groups = w.use("@/data/groupRepository");
+    assert.equal((await groups.sendPost(GROUP, 7, shared.body, null)).kind, "ok");
+    await day.shown((nodes) => button(nodes, words.day.comments(1)) !== null, "counted, with the page still in front");
+    w.server.state.groupPosts = w.server.state.groupPosts.filter((row) => row !== shared);
+    assert.equal((await groups.deletePost(shared.id)).kind, "ok");
+    await day.shown((nodes) => button(nodes, words.day.comment) !== null, "and taken off");
+    // One that was not shared: its line stands where "Shared with" stood, on its own day alone.
+    const { useLeftAnswerStore } = w.use("@/store/leftAnswerStore");
+    const refused = copyOf(w).groups.post.refused;
+    const waits = { groupId: GROUP, day: 7, words: "Words", replyTo: null, line: refused };
+    useLeftAnswerStore.getState().leavePost(waits);
+    let nodes = await day.still();
+    assert.deepEqual([textOf(nodes).includes(refused), textOf(nodes).includes("Shared with Sunday Readers")], [true, false]);
+    const other = await openJourneyDay(w, id, 6);
+    assert.deepEqual([textOf(await other.day.still()).includes(refused), textOf(other.day.draw()).includes("Shared with Sunday Readers")], [false, true]);
+    other.day.close();
+    useLeftAnswerStore.getState().dropPost(waits);
+    nodes = await day.still();
+    assert.deepEqual([textOf(nodes).includes(refused), textOf(nodes).includes("Shared with Sunday Readers")], [false, true]);
+    // After a heavy moment nothing is said here.
+    useLeftAnswerStore.getState().leavePost({ ...waits, line: null });
+    assert.ok(textOf(await day.still()).includes("Shared with Sunday Readers"));
+    day.close();
+  }, REAL);
+
+  await test("a member's plan is on the group's day: its page says the group's day, and the earlier readings begin on the day they joined, never on the group's first", async (w) => {
+    const words = copyOf(w).reading;
+    groupsOpen(w);
+    const id = await follow(w, "traditional-order");
+    await readWithGroup(w, id);
+    // The group began on 20 December; this member joined on the 24th, two days before today.
+    const journey = await repo(w).readJourney(id);
+    Object.assign(w.server.state.readingJourneys.find((row) => row.id === id), { starts_on: "2026-12-24" });
+    await repo(w).keepServerJourney({ ...journey, startsOn: "2026-12-24" });
+    const { data: file } = await repo(w).loadPlanFile("traditional-order");
+    const { dayTitle } = w.use("@/utils/planCalendar");
+    const stack = makeStack(w);
+    const { ReadingPlanScreen } = w.use("@/screens/reading/ReadingPlanScreen");
+    stack.begin("ReadingPlan", { journeyId: id });
+    const page = openScreen(w, ReadingPlanScreen, { navigation: stack.navigationOf(stack.top().key), route: stack.top() });
+    const nodes = await page.shown((drawn) => textOf(drawn).includes("Day 7 of 365"), "the group's day 7, not the member's third");
+    const earlier = nodes.filter((node) => node.type === "Pressable" && node.props.accessibilityHint === words.a11y.dayHint && /^December \d+, /.test(node.props.accessibilityLabel));
+    assert.deepEqual(earlier.map((node) => node.props.accessibilityLabel), [`December 25, ${dayTitle(file.days[5])}`, `December 24, ${dayTitle(file.days[4])}`], "days 6 and 5: nothing from before they joined");
+    earlier[0].props.onPress();
+    assert.deepEqual(stack.pages().at(-1), ["ReadingDay", { journeyId: id, day: 6 }]);
+    page.close();
+  }, REAL);
+
+  await test("before joining a group, someone who reads its plan on their own is told that the plan will follow the group's days and that what they read stays read; nobody else is told anything of the kind", async (w) => {
+    const c = copyOf(w);
+    const group = { name: "Sunday Readers", planId: "traditional-order", members: 3, groupId: null, leaderName: null, description: null, joinRule: "invite", request: null };
+    w.server.state.functions["reading-group"] = { shift: () => async (call) => (call.body.action === "preview" ? W.json(200, group) : W.json(200, { enabled: true, discoverable: false })) };
+    groupsOpen(w);
+    const { ReadingGroupJoinScreen } = w.use("@/screens/reading/ReadingGroupJoinScreen");
+    const open = async () => {
+      const screen = openScreen(w, ReadingGroupJoinScreen, { route: { params: { code: "K7M2P9QX" } } });
+      await screen.shown((nodes) => textOf(nodes).includes("Sunday Readers"), "the invitation");
+      return screen;
+    };
+    let screen = await open();
+    assert.equal(textOf(screen.draw()).includes(c.groups.join.ownPlan), false, "not to someone who follows no plan");
+    screen.close();
+    await follow(w, "balanced-1-year");
+    screen = await open();
+    assert.equal(textOf(screen.draw()).includes(c.groups.join.ownPlan), false, "another plan is no matter of this group's");
+    screen.close();
+    const own = await follow(w, "traditional-order");
+    screen = await open();
+    const said = textOf(await screen.still());
+    assert.equal(c.groups.join.ownPlan, "You already read this plan on your own. When you join, your plan follows the group’s days. What you’ve read stays read.");
+    assert.equal(said.indexOf(c.groups.join.ownPlan), said.indexOf(c.groups.join.sharing) + 1, "right under what members will see, over the name and the button");
+    assert.deepEqual(screen.draw().filter((node) => node.type === "PrimaryButton").map((node) => node.props.label), [c.groups.join.joinGroup, c.common.notNow], "and the same one button");
+    screen.close();
+    // Read with another group already: the server will say so, and this line is not for them.
+    const journey = await repo(w).readJourney(own);
+    await repo(w).keepServerJourney({ ...journey, groupId: GROUP, yearOne: 2026, dayOne: "2026-12-20" });
+    screen = await open();
+    assert.equal(textOf(await screen.still()).includes(c.groups.join.ownPlan), false, "a plan read with a group is not one read alone");
+    screen.close();
+    await repo(w).keepServerJourney(journey);
+    // A plan read to its end is no plan that runs.
+    await w.use("@/db/readingDb").setJourneyFinished(own, new Date(W.clock.now).toISOString());
+    screen = await open();
+    assert.equal(textOf(await screen.still()).includes(c.groups.join.ownPlan), false);
+    screen.close();
+  }, REAL);
+
+  await test("offline the button says Comment alone and still opens the group; with groups closed, on a short plan's day and on a finished plan's day the day ends as before, in Speak your prayer", async (w) => {
+    const words = copyOf(w).reading;
+    groupsOpen(w);
+    const id = await follow(w, "traditional-order");
+    await readWithGroup(w, id);
+    post(w);
+    // The day was read before, so its passages are on the phone.
+    (await openJourneyDay(w, id, 7)).day.close();
+    w.use("@/store/offlineStore").useOfflineStore.getState().setNet(false, false);
+    const offline = await openJourneyDay(w, id, 7);
+    let nodes = await offline.day.still();
+    assert.deepEqual(buttons(nodes), [words.day.markComplete, words.day.comment]);
+    assert.ok(textOf(nodes).includes("Shared with Sunday Readers"), "the group's name is kept on the phone");
+    await pressButton(offline.day, words.day.comment);
+    assert.deepEqual(offline.stack.pages().at(-1), ["ReadingGroup", { groupId: GROUP, section: "discussion", day: 7 }]);
+    offline.day.close();
+    w.use("@/store/offlineStore").useOfflineStore.getState().setNet(true, true);
+    // A short plan has no group: its day ends in the person's own prayer.
+    const short = await follow(w, "short-30");
+    const shortDay = await openJourneyDay(w, short, 1);
+    assert.deepEqual(buttons(await shortDay.day.still()), [words.day.markComplete, words.day.speakPrayer]);
+    shortDay.day.close();
+    // A finished plan's day, read with a group or not.
+    await w.use("@/db/readingDb").setJourneyFinished(id, new Date(W.clock.now).toISOString());
+    const past = await openJourneyDay(w, id, 7);
+    assert.deepEqual(buttons(await past.day.still()), [words.day.speakPrayer]);
+    past.day.close();
+    // Reading groups closed (the App Store's version until its readers say yes): nothing of a group shows.
+    w.use("@/store/groupStore").useGroupStore.getState().setStatus(false, W.clock.now);
+    const alone = await follow(w, "balanced-1-year");
+    const closed = await openJourneyDay(w, alone, 1);
+    nodes = await closed.day.still();
+    assert.deepEqual(buttons(nodes), [words.day.markComplete, words.day.speakPrayer]);
+    assert.ok(!textOf(nodes).some((line) => /Comment|Shared with/.test(line)));
+    closed.day.close();
+  }, REAL);
 }
 
 // ================================================================== what a plan has read
@@ -1293,6 +1563,7 @@ async function progressChecks() {
   await homeChecks();
   await progressChecks();
   await beginChecks();
+  await commentChecks();
   finished = true;
   for (const failure of failures) console.log(`  FAIL ${failure}`);
   console.log(`a plan's page and its days: ${passed} of ${passed + failures.length} checks passed`);

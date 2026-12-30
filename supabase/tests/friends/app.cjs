@@ -271,6 +271,66 @@ async function nameChecks() {
     }
   });
 
+  // 2026-12-30: the check takes some seconds, and nobody is held on a page for it.
+  await test("a heavy name whose page was left before the answer: its private sheet is asked for once, over whatever screen is in front, for every place a name is typed (Friends' setup and invitation, a group being made, a group's invitation, a found group), with that place's own words, and nothing else follows; with the page in front the sheet is its own", async (w) => {
+    const { friends, groups } = words(w);
+    const { useLeftAnswerStore } = w.use("@/store/leftAnswerStore");
+    const kept = () => useLeftAnswerStore.getState().heavy;
+    const planId = "traditional-order-6-month";
+    w.use("@/store/groupStore").useGroupStore.getState().setStatus(true, W.clock.now, true);
+    w.navigator.names = ["MainTabs", "HeavyMoment"];
+    let held = deferred();
+    w.server.state.functions["reading-group"] = {
+      shift: () => async ({ body }) => {
+        if (body.action === "status") return W.json(200, { enabled: true, discoverable: true });
+        const joinRule = body.code === undefined ? "request" : "invite";
+        if (body.action === "preview") return W.json(200, { name: GROUP_NAME, planId, members: 3, groupId: null, leaderName: "Ben K.", description: null, joinRule, request: null });
+        assert.ok(["create", "join", "ask"].includes(body.action), body.action);
+        await held.promise;
+        return W.json(200, { heavy: true, helpKind: "crisis" });
+      },
+    };
+    const page = (name, params) => () => openScreen(w, w.use(`@/screens/reading/${name}`)[name], { route: { params } });
+    const places = [
+      ["Friends' setup", () => openSetup(w), friends.setup.start, friends.heavy],
+      ["a friend's invitation", () => openInvite(w, PEOPLE.user_b.code), "Add Ben Kindly as a friend", friends.heavy],
+      ["a group being made", page("ReadingGroupCreateScreen", { planId, startsOn: "2026-12-24" }), groups.create.create, groups.heavy.line],
+      ["a group's invitation", page("ReadingGroupJoinScreen", { code: "K7M2P9QX" }), groups.join.joinGroup, groups.heavy.line],
+      ["a found group", page("ReadingGroupJoinScreen", { groupId: GROUP }), groups.find.ask, groups.heavy.line],
+    ];
+    for (const [place, open, button, line] of places) {
+      seedPerson(w, "user_b");
+      for (const leaves of [true, false]) {
+        held = w.f.hold["set-profile"] = deferred();
+        const screen = await open();
+        await settled(screen);
+        await type(screen, HEAVY);
+        await tapPrimary(screen, button);
+        w.rig.navigation.isFocused = () => !leaves;
+        if (leaves) screen.close();
+        assert.deepEqual([w.navigator.went, kept()], [[], null], `${place}: nothing before the answer`);
+        held.resolve();
+        await W.settle(60);
+        if (leaves) {
+          assert.deepEqual(w.navigator.went.splice(0), [["HeavyMoment"]], `${place}: over whatever is in front, once`);
+          assert.deepEqual(kept(), { helpKind: "crisis", line, words: HEAVY, post: null }, place);
+          useLeftAnswerStore.getState().setHeavy(null);
+        } else {
+          const nodes = await settled(screen);
+          assert.deepEqual(nodes.filter((node) => node.type === "HelpLine").map((node) => node.props.kind), ["crisis"], `${place}: its own sheet`);
+          assert.deepEqual([has(nodes, line), notices(nodes), w.navigator.went, kept()], [true, [], [], null], place);
+          screen.close();
+        }
+        assert.deepEqual([w.rig.navigated, store(w).joined, w.f.profiles.user_a, w.f.sent("ask")], [[], false, undefined, []], `${place}: nothing else`);
+      }
+    }
+    assert.match(
+      read("src/navigation/RootNavigator.tsx"),
+      /<Stack\.Screen name="HeavyMoment" component=\{HeavyMomentScreen\} options=\{cardOptions\} layout=\{modalLayout\} \/>/,
+      "a card over the screen, as an invitation is",
+    );
+  });
+
   await test("a refused name says so in Friends' own words and keeps nothing; a later change is a sheet with the same words, saves the new name and shows it at once, and a heavy one opens the private sheet; the same name again is simply saved", async (w) => {
     const { setup, list, heavy } = words(w).friends;
     const form = openSetup(w);
@@ -599,6 +659,7 @@ async function linkChecks() {
     await type(typed, CODE);
     nodes = await tapPrimary(typed, c.groups.join.find);
     assert.deepEqual([frames(nodes).length, has(nodes, GROUP_NAME), nodes.some((node) => node.type === "ReadingPicture")], [0, true, false], "a typed code's preview is the screen it was");
+    assert.equal(has(nodes, c.groups.join.ownPlan), false, "nothing about a plan of their own to someone who follows none");
     typed.close();
   });
 

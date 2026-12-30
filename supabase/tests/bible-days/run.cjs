@@ -59,8 +59,8 @@ const planOf = (id) => READING_PLANS.find((plan) => plan.id === id);
 const pad = (n) => String(n).padStart(2, "0");
 
 // Somebody who starts on a date and reads each day's readings on its own date, until another. `days` are the dates they read on. With
-// a `yearOne` they read with a group, by the calendar, so a start in the middle of the year begins mid-way through the Bible.
-function readThrough(id, from, until, yearOne = null) {
+// a `dayOne` they read with a group that began on that day, and joined it on `from`: they begin mid-way through the Bible.
+function readThrough(id, from, until, dayOne = null) {
   const plan = planOf(id);
   const file = FILES.get(id);
   const ticks = [];
@@ -68,7 +68,7 @@ function readThrough(id, from, until, yearOne = null) {
   const seen = new Set();
   let finishedOn = null;
   for (let date = D(from); isoDate(date) <= until; date = addDays(date, 1)) {
-    const state = dayOn(plan, D(from), date, yearOne);
+    const state = dayOn(plan, D(from), date, dayOne);
     if (state.kind !== "day" || seen.has(state.day)) continue;
     seen.add(state.day);
     days.push(isoDate(date));
@@ -151,9 +151,9 @@ test("a testament's date is that of the last reading it needed: from January 1 t
   assert.equal(isRead(testamentsRead([readThrough("traditional-order", "2027-01-01", "2027-12-31")], "UTC"), "old"), "2027-10-05");
 });
 
-test("begun in the middle of the year with a group, a plan in the Bible's order ends the New Testament on December 31: said for a week, over the new year too, alone while there is no number, and in the sheet for good", () => {
+test("joined in the middle of March, a group's plan in the Bible's order that began on January 1 ends the New Testament on December 31: said for a week, over the new year too, alone while there is no number, and in the sheet for good", () => {
   for (const id of ["traditional-order", "chronological-1-year"]) {
-    const reader = readThrough(id, "2027-03-14", "2028-12-31", 2027);
+    const reader = readThrough(id, "2027-03-14", "2028-12-31", D("2027-01-01"));
     // What the phone holds on a date: the ticks made until then.
     const at = (today) => year(reader.days.filter((day) => day <= today), today, { plans: [{ ...reader, ticks: reader.ticks.filter((tick) => tick.readAt.slice(0, 10) <= today) }] });
     assert.equal(said(at("2027-12-30")), null);
@@ -215,7 +215,7 @@ test("plans add up, whichever is first: half of the New Testament in one and hal
 });
 
 test("a testament's date is the phone's own, and one from a clock set wrong waits for its date", () => {
-  const reader = { ...readThrough("traditional-order", "2027-03-14", "2027-12-31", 2027), finishedOn: null };
+  const reader = { ...readThrough("traditional-order", "2027-03-14", "2027-12-31", D("2027-01-01")), finishedOn: null };
   assert.equal(isRead(testamentsRead([reader], "Pacific/Kiritimati"), "new"), "2028-01-01");
   assert.deepEqual(year([], "2027-06-01", { plans: [reader] }).milestones, []);
 });

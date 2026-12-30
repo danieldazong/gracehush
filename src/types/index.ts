@@ -765,7 +765,7 @@ export interface ReadBibleAudioError {
 // { refused: true }. A journey in an answer is the person's journey on the group's plan as the server now holds it. A preview
 // names the group, its plan and its member count, and the group's id only to a person already in it. GROUPS_OFF: the switch is
 // off. BARRED: GraceHush barred the person from every group. INVITE_INVALID: no group has the code, or the person was removed
-// from it. GROUP_FULL: the group has 50 members. JOURNEY_OTHER_YEAR, JOURNEY_IN_GROUP and PLAN_LIMIT: Decision 4's refusals.
+// from it. GROUP_FULL: the group has 50 members. JOURNEY_IN_GROUP and PLAN_LIMIT: Decision 4's refusals.
 // NOT_MEMBER: the person is no longer in the group. NOT_FOUND: no such group or journey, or not one the person may change.
 // RATE_LIMITED: the day's limit of groups created or joined. AI_UNAVAILABLE: the screening or the kindness check gave no answer.
 // Prompt 48: `sharing` answers the person's four switches in the group, and `set-sharing` writes any of them and answers the
@@ -859,6 +859,7 @@ export interface GroupJourney {
   finishedAt: string | null;
   groupId: string | null;
   yearOne: number | null;
+  dayOne: string | null;
 }
 export interface ReadingGroupStatusResponse {
   enabled: boolean;
@@ -935,7 +936,6 @@ export type ReadingGroupErrorCode =
   | "BARRED"
   | "INVITE_INVALID"
   | "GROUP_FULL"
-  | "JOURNEY_OTHER_YEAR"
   | "JOURNEY_IN_GROUP"
   | "PLAN_LIMIT"
   | "NOT_MEMBER"
@@ -1207,10 +1207,13 @@ export interface ReadingJourney {
   startsOn: string;
   createdAt: string;
   finishedAt: string | null;
-  // Prompt 47: the group the journey reads with (null when read alone), and the calendar year its plan's year one is (the group's
-  // start's; null for a journey that was never in a group, whose year one is its start's).
+  // Prompt 47: the group the journey reads with (null when read alone), and the calendar year of that group's start, which the
+  // database wants beside a group and which decides no day any more (null for a journey that was never in a group).
   groupId: string | null;
   yearOne: number | null;
+  // 2026-12-30: the date that is day 1 when it is not the journey's own start ("YYYY-MM-DD"): the start of the group it reads
+  // with, or read with, so every member is on the group's day. Null for a journey always read alone. Only the server writes it.
+  dayOne: string | null;
 }
 // Reading groups as the app shows them (prompt 47; data/groupRepository.ts). A group is one the person is in. Its members include
 // the ones who left (their posts keep their name, marked "Former member"); a thread is one day of the plan, its posts oldest

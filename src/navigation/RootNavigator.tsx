@@ -17,6 +17,7 @@ import { AskPrayerScreen } from "@/screens/friends/AskPrayerScreen";
 import { FriendInboxScreen } from "@/screens/friends/FriendInboxScreen";
 import { FriendInviteScreen } from "@/screens/friends/FriendInviteScreen";
 import { FriendSetupScreen } from "@/screens/friends/FriendSetupScreen";
+import { HeavyMomentScreen } from "@/screens/reading/HeavyMomentScreen";
 import { ReadingDayScreen } from "@/screens/reading/ReadingDayScreen";
 import { ReadingGroupCreateScreen } from "@/screens/reading/ReadingGroupCreateScreen";
 import { ReadingGroupFindScreen } from "@/screens/reading/ReadingGroupFindScreen";
@@ -159,6 +160,8 @@ export function RootNavigator() {
           <Stack.Screen name="ReadingGroupFind" component={ReadingGroupFindScreen} />
           <Stack.Screen name="ReadingGroup" component={ReadingGroupScreen} getId={({ params }) => params.groupId} />
           <Stack.Screen name="GroupSharing" component={GroupSharingScreen} />
+          {/* A heavy moment's private sheet, over whatever screen is in front (services/leftAnswers.ts). */}
+          <Stack.Screen name="HeavyMoment" component={HeavyMomentScreen} options={cardOptions} layout={modalLayout} />
           {/* Friends (prompt 55): the name friends will see, and adding someone; an invitation link opens it as a group's opens Join. */}
           <Stack.Screen name="FriendSetup" component={FriendSetupScreen} />
           <Stack.Screen
