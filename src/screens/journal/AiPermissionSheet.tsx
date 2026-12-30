@@ -125,9 +125,7 @@ export function AiPermissionSheet({ onAllow, onNotNow, onOpenPrivacy }: AiPermis
         <View style={styles.handle} />
         <ScrollView showsVerticalScrollIndicator={false}>
           <View className="items-center gap-3">
-            <View className="size-14 items-center justify-center rounded-full border border-petal bg-card">
-              <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
-            </View>
+            <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
             <Text accessibilityRole="header" className="text-center text-headline text-plum-deep">
               {text.title}
             </Text>
@@ -192,7 +190,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.petal,
     marginBottom: 20,
   },
-  // The mark fills 72% of its square, so 44 shows a mark about 32 tall in the 56 circle.
-  mark: { width: 44, height: 44 },
+  mark: { width: 43, height: 56 },
   pressed: { opacity: 0.6 },
 });

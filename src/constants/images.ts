@@ -105,11 +105,12 @@ import type { ShortPlanId } from "@/constants/readingPlans";
 import type { ScholarVoiceKey } from "@/constants/scholarVoices";
 
 export const images = {
-  // The brand mark (a flame over open hands): plum and rose on transparency, for light surfaces; and its light
-  // form, white and rose, for the brand gradient and plum surfaces. Both carry the mark at 72% of a 456 px square.
+  // The brand mark, on every screen since 2026-12-30 (the lead; a flame over open hands before): the lead's Bible, alone on
+  // transparency, for light surfaces; and the flame of its cover, cream and rose, for dark ones, where a purple Bible would be
+  // lost. Each file is cut to its drawing (232 by 306 and 156 by 240 px) and drawn with nothing behind it.
   logoMark,
   logoMarkLight,
-  // The app's icon as the phone shows it (the lead's Bible on its rounded tile, 64 px: the favicon's own file). Only where a screen
+  // The app's icon as the phone shows it (the Bible that fills its rounded tile, 64 px: the favicon's own file). Only where a screen
   // draws what the phone itself will show: onboarding's sample notification. Everywhere else the brand is the mark.
   appIcon,
   // Apple's "Download on the App Store" badge (black, US), unaltered: Apple's own SVG of 2017 drawn at 359 by 120 pixels with

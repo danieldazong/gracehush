@@ -13,12 +13,12 @@ type WordmarkProps = {
 
 // The brand lockup: the mark beside the two-tone "GraceHush" wordmark (Fraunces SemiBold 22, Grace in plum-deep and
 // Hush in rosewood). The tab header, the Welcome step and Sign In all draw it, so the brand the person meets on the
-// first screen is the one they see every day (2026-11-01). The mark's visible height (72% of the 40 box, 29 dp) spans
-// the whole wordmark with a little over at the flame's tip, so the mark anchors the name instead of trailing it; the
-// 6-dp gap plus the box's own padding leaves about 12 dp between the two.
+// first screen is the one they see every day (2026-11-01). Since 2026-12-30 the mark is the Bible of the app's icon, alone,
+// with nothing behind it (the lead). At 34 it stands a little over the name above and below, so it anchors the name instead
+// of trailing it. The row stays 40 tall: the two covers count on it where the lockup overlaps their scene.
 export function Wordmark({ accessibilityLabel, accessibilityRole }: WordmarkProps) {
   return (
-    <View className="flex-row items-center gap-1.5">
+    <View className="h-10 flex-row items-center gap-2.5">
       <Image source={images.logoMark} contentFit="contain" style={styles.emblem} />
       <Text
         accessibilityRole={accessibilityRole}
@@ -34,5 +34,5 @@ export function Wordmark({ accessibilityLabel, accessibilityRole }: WordmarkProp
 }
 
 const styles = StyleSheet.create({
-  emblem: { width: 40, height: 40 },
+  emblem: { width: 26, height: 34 },
 });

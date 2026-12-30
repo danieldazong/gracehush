@@ -75,10 +75,8 @@ function AffirmationsPane({ affirmations, add }: { affirmations: Affirmation[]; 
           )}
           className="flex-row items-start gap-3 rounded-xl border border-petal bg-linen/80 p-3"
         >
-          <View className="size-8 items-center justify-center rounded-full border border-petal bg-blush">
-            {/* The mark at 18: a GraceHush affirmation. */}
-            <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
-          </View>
+          {/* The mark at 28, alone: a GraceHush affirmation. */}
+          <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
           <View className="flex-1">
             <Text className="text-section text-ink">{affirmation.headline}</Text>
             {affirmation.verse ? (
@@ -182,5 +180,5 @@ export function ReflectionCarousel({ devotional, affirmations, initialTab, add }
 
 // expo-image takes a style, not a className (Style Exception Rules).
 const styles = StyleSheet.create({
-  mark: { width: 18, height: 18 },
+  mark: { width: 22, height: 28 },
 });

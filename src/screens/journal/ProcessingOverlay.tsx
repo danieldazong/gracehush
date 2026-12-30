@@ -16,7 +16,7 @@ import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors, emotionColors, layout, shadows } from "@/constants/theme";
+import { colors, emotionColors, layout } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { usePulse } from "@/hooks/usePulse";
 
@@ -191,12 +191,7 @@ export function ProcessingOverlay({ entryKind, steps, failure, prayer = false }:
               <Animated.View style={[styles.halo, { transform: [{ scale: haloScale }] }]}>
                 <View className="flex-1 rounded-full bg-plum/15" />
               </Animated.View>
-              <View
-                className="items-center justify-center rounded-full bg-plum"
-                style={[styles.mark, shadows.orb]}
-              >
-                <Image source={images.logoMarkLight} contentFit="contain" style={styles.logo} />
-              </View>
+              <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
             </View>
             <Text
               accessibilityRole="header"
@@ -252,8 +247,8 @@ const styles = StyleSheet.create({
   },
   pulse: { width: 128, height: 128 },
   halo: { position: "absolute", width: 128, height: 128 },
-  mark: { width: 80, height: 80 },
-  logo: { width: 36, height: 36 },
+  // The launch screen's size for the Bible.
+  mark: { width: 55, height: 72 },
   title: { maxWidth: 320 },
   subtitle: { maxWidth: 384 },
   hidden: { position: "absolute", width: 1, height: 1, opacity: 0.01 },

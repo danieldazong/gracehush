@@ -54,9 +54,7 @@ export function TypingIndicator() {
         accessibilityState={{ busy: true }}
         className="flex-row items-center gap-2"
       >
-        <View className="size-8 items-center justify-center rounded-full border border-petal bg-blush">
-          <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
-        </View>
+        <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
         <View className="h-9 w-14 flex-row items-center justify-center gap-1.5 rounded-full border border-rose/50 bg-rose/25">
           {dots.map((dot, index) => (
             <Animated.View
@@ -80,6 +78,6 @@ export function TypingIndicator() {
 
 // expo-image and Animated.View take a style, not a className (Style Exception Rules).
 const styles = StyleSheet.create({
-  mark: { width: 18, height: 18 },
+  mark: { width: 22, height: 28 },
   dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.plum },
 });

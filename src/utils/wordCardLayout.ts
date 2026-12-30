@@ -35,11 +35,10 @@ export const WORD_PICTURE = {
   // picture stays a card and does not become a page.
   minFontScale: 0.82,
   maxFontScale: 1.36,
-  // The brand lockup at the foot, where the card on the screen has its Share and heart buttons: the light mark in a 26-point
-  // box (the mark itself is 72% of it) beside "GraceHush" in the header wordmark's face, at the header's own proportions
-  // (a 40 box, a 6 gap and 22-point letters with -2.5% tracking there). It does not follow the text size. The reference
-  // keeps 12 points clear of it.
-  brand: { mark: 26, gap: 4, size: 14, line: 18, tracking: -0.35, clearance: 12 },
+  // The brand lockup at the foot, where the card on the screen has its Share and heart buttons: the light mark (since
+  // 2026-12-30 the flame of the Bible's cover, 13 by 20) beside "GraceHush" in the header wordmark's face and tracking
+  // (-2.5%). It does not follow the text size. The reference keeps 12 points clear of it.
+  brand: { markWidth: 13, markHeight: 20, gap: 6, size: 14, line: 18, tracking: -0.35, clearance: 12 },
   // Apple's App Store badge at the top left (2026-11-23, the lead's mock-up): Apple's own black "Download on the App Store"
   // artwork, unaltered, 14 points tall (42 pixels, over the 40 Apple asks for on a screen), its top 12 points down and its left
   // on the text's 20 of padding. Apple asks for clear space of a quarter of its height; the scene's room keeps the words far

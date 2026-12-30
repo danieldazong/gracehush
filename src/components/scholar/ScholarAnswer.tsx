@@ -131,10 +131,8 @@ export function ScholarAnswer({ message, animate, listen, onListen, onStopListen
 
   return (
     <View className="gap-2">
-      <View className="flex-row items-center gap-2">
-        <View className="size-8 items-center justify-center rounded-full border border-petal bg-blush">
-          <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
-        </View>
+      <View className="min-h-8 flex-row items-center gap-2">
+        <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
         <Text className="text-label-md text-plum-deep">{copy.scholar.name}</Text>
       </View>
       {animate ? (
@@ -157,6 +155,6 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: radii.bubble,
     borderBottomLeftRadius: radii.bubbleTail,
   },
-  mark: { width: 18, height: 18 },
+  mark: { width: 22, height: 28 },
   pressed: { opacity: 0.6 },
 });
