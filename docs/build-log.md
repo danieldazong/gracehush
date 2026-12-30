@@ -5283,3 +5283,17 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
   - B4 from John 21 on to Acts 1 (the page at once, the voice after 9.8 seconds, its first recording) and, paused, back to John 21, silent.
   - Genesis 1 dims the back arrow and Revelation 22 the forward one. The owner's place was put back.
 - Not verified: a long name on a narrow phone, and the arrow on a plan's day by hand (the suites draw both). Android was not run (it waits).
+
+**The week's circles leave the Home tab (2026-12-30).** The lead's second change for the next build, passed on by the owner with a picture of the seven circles under the greeting: "lets take this away".
+
+- Decisions:
+  1. The strip goes whole: the seven circles with their letters and suns, and the one sentence a screen reader heard in their place ("This week. You were here on Monday. 2 days in a row."). The greeting stands alone, and the word card comes 24 under it, as every section does. Nothing takes its place.
+  2. The count behind the sentence goes with it. Home asked the server for the person's days in a row at every load and each time a reflection was finished, and kept a count of its own for when no answer came; nothing else in the app used either. A hidden line in the developer panel went too.
+  3. The database keeps `reflection_streak_days`: the version in the App Store still asks for it. It can go with a migration once no such version is in use.
+  4. The gentle count of the year's days with the Bible, on the Plans tab under Completed, is another thing and stays: it only goes up, and never counts days in a row.
+- Changed: `WeekStrip.tsx` deleted; `JournalFeedScreen.tsx`, `useJournalHome.ts`, `selectors.ts`, `journalRepository.ts`, `entriesRemote.ts`, `copy.ts`, the developer panel and a comment in `pendingEntries.ts`; the journal's and the Realtime suites, their fake server and the bench that draws the screens; the rules in `screens.md`, `data-and-sync.md` and `ui-and-design.md`; the tree. No package, server or migration changed.
+- Measured (no phone):
+  - The checks failed first: Home's data has no run of days, the phone works out none, the server is asked for none, and the greeting has nothing under it. The fake server now counts such a question as a refusal, so every suite that loads Home holds the app to it.
+  - Five planted faults in a copy were each caught, the clean copy passing before and after. The 45 app suites pass; `npm run typecheck` and `npm run lint` exit 0. The bundle for both phones, each alone: 3,295 modules on iOS and 3,274 on Android, one fewer each: the strip.
+- **On the iPhone (the same day, the development build, 17 seconds after a fresh start): PASS**, read through the dev server's inspector. Home holds the greeting, the deck of words 24 points under it, the capture bar, the verse of the day, the plan's card, Listen again and the entries; no strip, no module of it in the app, and no sentence about the week for a screen reader.
+- The App Store's pictures that show the circles are among the ones to be made again for 1.6.0.

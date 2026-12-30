@@ -70,7 +70,7 @@ The tabs are labeled **Today**, **Prayers**, **Bible** and **Scholar**, in that 
 | `plum-deep`  | `#3E2741` | Duration pills, titles on light surfaces            |
 | `rose`       | `#D4A5A5` | Badge fills, waveform accents (never text)          |
 | `rosewood`   | `#96555D` | Scripture refs, links, eyebrows                     |
-| `terracotta` | `#C4704F` | Consistency chip, "Save 50%", answered prayers      |
+| `terracotta` | `#C4704F` | "Save 50%", answered prayers                        |
 | `sage`       | `#8FA58A` | Checks, success, synced                             |
 | `linen`      | `#FBF7F2` | App background                                      |
 | `linen-deep` | `#F1EDE8` | Chip and segmented-control track backgrounds        |
@@ -356,7 +356,7 @@ Decided in step 04. Every sheet (the email sheet, Mark Answered, Filter) is a `B
 
 - Gentle, validating, and never preachy. Validate feelings before offering scripture.
 - No toxic positivity ("Just trust God and be happy!").
-- No guilt or shame around streaks, missed days, or upgrading. Use "5 days of reflection," never "You broke your streak."
+- No guilt or shame around streaks, missed days, or upgrading. A count of days in a row is not shown at all since 2026-12-30 (the lead); never "You broke your streak."
 - **The count of the year (prompt 59).** The owner approved `copy.bible.year` on 2026-12-26. The number stands by itself: never "in a row", "so far", "keep going", "missed" or "behind", never a goal, a share of 365, last year's number beside this year's, or the date of the last day. The one moment it says more is the week after a milestone, in the same row: a blush card with a white disc (`BibleRow`'s `tone`), ink and mauve on it, and no badge, haptic, notification or animation.
 - No pressure tactics on the Paywall: no fake countdowns, no fake scarcity.
 - **What the app is called (2026-12-30, the lead).** GraceHush in everything the app, the website and the legal pages say about it. Where the phone names it (under the icon, in Settings, on a notification, in a permission prompt) it is Bible, and in the App Store Bible by GraceHush, so a line that sends a person there uses that name or none: "Allow notifications in Settings.", "you can remove Bible by GraceHush in Settings, under your name", and "Bible · Sample" on onboarding's sample notification. `plain-words/run.cjs` holds the sample's name to app.json's.
