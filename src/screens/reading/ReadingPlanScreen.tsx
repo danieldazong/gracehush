@@ -9,6 +9,7 @@ import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
 import { PlanDayRow } from "@/components/reading/PlanDayRow";
+import { PlanProgress } from "@/components/reading/PlanProgress";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
 import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
@@ -188,7 +189,6 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
     const shown = showAll ? earlier : earlier.slice(0, EARLIER_SHOWN);
     const dayLine = !view.finished && view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
     const read = planReadLine(view);
-    const standing = [dayLine, read].filter((part): part is string => part !== null);
     const complete = short && view.file !== null ? completedDays(view.file, view.ticks) : new Set<number>();
     const allDays =
       short && view.file !== null ? (
@@ -211,10 +211,10 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
         <View className="gap-4">
           <ReadingPicture picture={planBanner(view.plan)} height={160} shape="banner" />
           {groupName !== null ? <Text className="text-label-lg text-plum">{words.plan.withGroup(groupName)}</Text> : null}
-          {standing.length > 0 ? (
+          {dayLine !== null || read !== null ? (
             <View className="gap-2">
-              <Text className="text-body-sm text-mauve">{standing.join(" · ")}</Text>
-              {read !== null ? <ProgressBar percent={view.percent} label={read} /> : null}
+              {dayLine !== null ? <Text className="text-body-sm text-mauve">{dayLine}</Text> : null}
+              {read !== null ? <PlanProgress line={read} percent={view.percent} /> : null}
             </View>
           ) : null}
         </View>

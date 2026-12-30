@@ -36,12 +36,12 @@ import type {
   ReadingTick,
   ReadPlanResponse,
 } from "@/types";
-import { cameRound, dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
+import { dateOfDay, dayOn, dayTitle, parseIsoDate, type PlanDayState } from "@/utils/planCalendar";
 import { planName, planOnLockScreen } from "@/utils/planName";
 import { passageBlocks } from "@/utils/planPassage";
 import {
   completedDays,
-  daysRead,
+  percentRead,
   roomForWholeBible,
   runningLead,
   shortPlanDay,
@@ -151,12 +151,10 @@ export type JourneyView = {
   nextDay: number | null;
   // Today's day's title, when today has a reading and the file is here.
   todayTitle: string | null;
-  daysComplete: number;
-  // The days read of those that have come round since the start, today included when it has a reading (2026-12-18): "2 of 3
-  // days read"; of a short plan's, of all its days. `percent` is that share for the bar, rounded down, and full once the plan is
-  // finished.
+  // The days read, of all the plan's days (the lead, 2026-12-30): every complete day, also one read ahead of its date ("12 of
+  // 365 days read"). `percent` is that share of the whole plan, for the bar and the number beside it: 0 before a day is read,
+  // then never under 1, never 100 before every day is read, and full once the plan is finished.
   daysRead: number;
-  daysDue: number;
   percent: number;
   todayComplete: boolean;
   finished: boolean;
@@ -179,10 +177,10 @@ export function viewOf(
   if (plan === null) return null;
   const file = fileState?.status === "ready" ? fileState.file : null;
   const complete = file === null ? new Set<number>() : completedDays(file, ticks);
-  const { todayState, due, todayComplete, nextDay } =
-    plan.kind === "short" ? shortStanding(plan, file, ticks, today) : calendarStanding(plan, journey, today, complete);
+  const { todayState, todayComplete, nextDay } =
+    plan.kind === "short" ? shortStanding(file, ticks, today) : calendarStanding(plan, journey, today, complete);
   const todayDay = todayState.kind === "day" ? (file?.days[todayState.day - 1] ?? null) : null;
-  const read = daysRead(due, complete);
+  const daysRead = Math.min(complete.size, plan.totalDays);
   const finished = journey.finishedAt !== null;
   return {
     journey,
@@ -192,10 +190,8 @@ export function viewOf(
     fileStatus: fileState?.status ?? "loading",
     today: todayState,
     todayTitle: todayDay === null ? null : dayTitle(todayDay),
-    daysComplete: complete.size,
-    daysRead: read.read,
-    daysDue: read.due,
-    percent: finished ? 100 : read.percent,
+    daysRead,
+    percent: finished ? 100 : percentRead(daysRead, plan.totalDays),
     todayComplete,
     nextDay,
     finished,
@@ -206,12 +202,11 @@ export function viewOf(
 
 type Standing = {
   todayState: JourneyView["today"];
-  due: ReadonlySet<number>;
   todayComplete: boolean;
   nextDay: number | null;
 };
 
-// Where a plan of the lead's stands today: its day by the calendar, and the days that have come round.
+// Where a plan of the lead's stands today: its day by the calendar.
 function calendarStanding(
   plan: CalendarPlan,
   journey: ReadingJourney,
@@ -220,17 +215,14 @@ function calendarStanding(
 ): Standing {
   const startsOn = parseIsoDate(journey.startsOn);
   const todayState = dayOn(plan, startsOn, today, journey.yearOne);
-  const due = new Set(cameRound(plan, startsOn, today, journey.yearOne).map((item) => item.day));
-  if (todayState.kind === "day") due.add(todayState.day);
-  return { todayState, due, todayComplete: todayState.kind === "day" && complete.has(todayState.day), nextDay: null };
+  return { todayState, todayComplete: todayState.kind === "day" && complete.has(todayState.day), nextDay: null };
 }
 
-// Where a short plan stands (prompt 54, Decisions 2 and 3): its day waits for the person, and the days read are of all its days.
-function shortStanding(plan: ShortPlan, file: ReadPlanResponse | null, ticks: ReadingTick[], today: CalendarDay): Standing {
-  const due = new Set(Array.from({ length: plan.totalDays }, (_, index) => index + 1));
-  if (file === null) return { todayState: { kind: "unknown" }, due, todayComplete: false, nextDay: null };
+// Where a short plan stands (prompt 54, Decisions 2 and 3): its day waits for the person.
+function shortStanding(file: ReadPlanResponse | null, ticks: ReadingTick[], today: CalendarDay): Standing {
+  if (file === null) return { todayState: { kind: "unknown" }, todayComplete: false, nextDay: null };
   const { day, done, next } = shortPlanDay(file, ticks, today, getDeviceTimezone());
-  return { todayState: { kind: "day", day }, due, todayComplete: done, nextDay: done ? next : null };
+  return { todayState: { kind: "day", day }, todayComplete: done, nextDay: done ? next : null };
 }
 
 // The hero's state, from a plan's view: what the hero of My plans, Today's card and the plan screen's card say.
@@ -489,7 +481,6 @@ export type ReadingDayView = {
   complete: boolean;
   finished: boolean;
   daysRead: number;
-  daysDue: number;
   percent: number;
 };
 
@@ -712,7 +703,6 @@ export function useReadingDay(
       complete: completeWith(isRead),
       finished: view?.finished ?? false,
       daysRead: view?.daysRead ?? 0,
-      daysDue: view?.daysDue ?? dayPlan.totalDays,
       percent: view?.percent ?? 0,
     },
     setRead,

@@ -1457,8 +1457,12 @@ export const copy = {
     },
     numbers: {
       dayOf: (day: number, total: number) => `Day ${day} of ${total}`,
-      // What a plan has read (2026-12-18): the days read of those that have come round since its start, and a day's readings.
-      daysRead: (read: number, due: number) => `${read} of ${due} ${due === 1 ? "day" : "days"} read`,
+      // What a plan has read (the lead, 2026-12-30): the days read of all the plan's days, the share of the plan that is,
+      // beside the bar, and what a screen reader hears where a card says both in one label ("12 of 365 days read, 3 percent").
+      daysRead: (read: number, total: number) => `${read} of ${total} ${total === 1 ? "day" : "days"} read`,
+      percent: (percent: number) => `${percent}%`,
+      readSpoken: (line: string, percent: number) => `${line}, ${percent} percent`,
+      // How much of a day's readings is read.
       partRead: (read: number, total: number) => `${read} of ${total} read`,
       complete: "Complete",
     },

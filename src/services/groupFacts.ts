@@ -9,7 +9,7 @@ import { isoDate } from "@/utils/planCalendar";
 
 // The phone's two facts in each of the account's reading groups (prompt 48, Decision 6), taken from the group journey's view as
 // the plan's page makes it (viewOf): whether today's day of the plan is complete (`finishedOn`, the phone's own date, else null)
-// and how many days are read (`daysRead`, the page's number: a day ticked ahead of its date is not counted). They go with
+// and how many days are read (`daysRead`, the page's number: every day read, of all the plan's days). They go with
 // reading-group's `progress` after the server confirms a tick or an untick (GROUP_FACTS_DELAY_MS after the last one), after a
 // sharing switch is turned on, and when a group opens; only when they differ from what this session last sent for the group. The
 // server keeps only the facts whose switch is on. A failure waits for the next of those moments. Nothing here is logged.

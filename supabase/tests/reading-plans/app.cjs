@@ -684,8 +684,8 @@ async function hookChecks() {
     assert.equal(s.lead.name, "Traditional order · 1 year");
     assert.deepEqual(s.lead.today, { kind: "day", day: 298 }, "25 October is day 298");
     assert.deepEqual(hooks.heroStateOf(s.lead), { kind: "reading", day: 298, title: "Genesis 48" });
-    assert.deepEqual([s.lead.daysComplete, s.lead.percent, s.lead.todayComplete, s.lead.finished], [0, 0, false, false]);
-    assert.deepEqual([s.lead.daysRead, s.lead.daysDue], [0, 298], "nothing read of the 298 days that have come round since 1 January, today included");
+    assert.deepEqual([s.lead.daysRead, s.lead.percent, s.lead.todayComplete, s.lead.finished], [0, 0, false, false], "nothing read: no share to say");
+    assert.deepEqual([s.lead.daysDue, s.lead.daysComplete], [undefined, undefined], "one count, of all the plan's days (2026-12-30)");
     assert.equal(s.canStartWhole, true);
     assert.deepEqual(s.today, DAY(2026, 10, 25));
     assert.equal(planCalls(w).length, 1, "the file once");
@@ -696,7 +696,7 @@ async function hookChecks() {
     await until(() => h.result.current.lead?.todayComplete === true, "the tick reaches the hook");
     s = h.result.current;
     assert.deepEqual(hooks.heroStateOf(s.lead), { kind: "done", day: 298, next: null }, "a calendar plan names no next day");
-    assert.deepEqual([s.lead.daysComplete, s.lead.daysRead, s.lead.daysDue, s.lead.percent], [1, 1, 298, 0], "1 of the 298 days that came round: the share rounds down");
+    assert.deepEqual([s.lead.daysRead, s.lead.percent], [1, 1], "1 of the plan's 365 days: 1%, never 0 once a day is read");
     // A second plan: the one the store names stays the lead until the person opens the new one.
     later();
     const { data: k } = await r.startReadingJourney("balanced-6-month", DAY(2026, 7, 1));
@@ -746,7 +746,7 @@ async function hookChecks() {
     w.appState.emit("active");
     await until(() => byId(k.id)?.today.kind === "day", "the clock read again on return");
     assert.deepEqual([byId(j.id).today.day, byId(k.id).today.day], [5, 1]);
-    assert.deepEqual([byId(j.id).daysRead, byId(j.id).daysDue], [0, 5]);
+    assert.deepEqual([byId(j.id).daysRead, byId(j.id).percent], [0, 0]);
     assert.deepEqual(h.result.current.today, DAY(2027, 1, 1));
     h.unmount();
   }, { now: Date.UTC(2026, 11, 28, 12) });
@@ -944,7 +944,7 @@ async function hookChecks() {
     h2.unmount();
   });
 
-  await test("hooks: a plan started today counts only the days that have come round since its start (1 of 1, a full bar), a day ticked ahead counts for nothing, and listening from a card starts the day's readings with their ticks; a day the plan does not have starts nothing", async (w) => {
+  await test("hooks: a plan started today counts its days read of all its days (1 of 365 is 1%, far from a full bar), a day read ahead of its date counts too, and listening from a card starts the day's readings with their ticks; a day the plan does not have starts nothing", async (w) => {
     const r = repo(w);
     const hooks = hooksOf(w);
     await hydrated(w);
@@ -952,15 +952,15 @@ async function hookChecks() {
     const h = w.renderHook(() => hooks.useReadingPlans());
     await until(() => h.result.current.lead?.fileStatus === "ready", "the plan and its file");
     let lead = h.result.current.lead;
-    assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [0, 1, 0], "only today has come round");
+    assert.deepEqual([lead.daysRead, lead.percent], [0, 0], "nothing read yet");
     await r.setReadingRead(j.id, 1, 0, true);
     await until(() => h.result.current.lead?.todayComplete === true, "today read");
     lead = h.result.current.lead;
-    assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [1, 1, 100], "1 of 1 day read: a full bar");
+    assert.deepEqual([lead.daysRead, lead.percent], [1, 1], "1 of 365 days read: 1%");
     await r.setReadingRead(j.id, 2, 0, true);
-    await until(() => h.result.current.lead?.daysComplete === 2, "tomorrow ticked ahead");
+    await until(() => h.result.current.lead?.daysRead === 2, "tomorrow read ahead");
     lead = h.result.current.lead;
-    assert.deepEqual([lead.daysRead, lead.daysDue, lead.percent], [1, 1, 100], "a day that has not come round is not counted");
+    assert.deepEqual([lead.daysRead, lead.percent], [2, 1], "a day read ahead of its date is a day read");
     hooks.listenToDay(lead, 1);
     assert.equal(w.readingAudio.starts.length, 1);
     assert.deepEqual(w.readingAudio.starts[0], {
@@ -1053,7 +1053,7 @@ async function shortChecks() {
     await until(() => lead()?.fileStatus === "ready", "the plan and its file");
     assert.equal(lead().name, "Tired and rest");
     assert.deepEqual(hooks.heroStateOf(lead()), { kind: "reading", day: 1, title: "A made-up title 1" });
-    assert.deepEqual([lead().daysRead, lead().daysDue, lead().percent, lead().nextDay], [0, 5, 0, null], "of all its days");
+    assert.deepEqual([lead().daysRead, lead().percent, lead().nextDay], [0, 0, null]);
     const day = w.renderHook(() => hooks.useReadingDay(j.id, 1));
     await until(() => day.result.current.status === "ready", "day 1");
     assert.equal(day.result.current.view.date, null, "a day has no date");
@@ -1061,10 +1061,10 @@ async function shortChecks() {
     day.result.current.completeDay();
     await until(() => lead()?.todayComplete === true, "day 1 read");
     assert.deepEqual(hooks.heroStateOf(lead()), { kind: "done", day: 1, next: 2 });
-    assert.deepEqual([lead().daysRead, lead().daysDue, lead().percent], [1, 5, 20]);
+    assert.deepEqual([lead().daysRead, lead().percent], [1, 20], "1 of its 5 days");
     // Day 2 on the same date: the same words, with day 3.
     await r.completeReadingDay(j.id, 2, [0]);
-    await until(() => lead()?.daysComplete === 2, "day 2 read");
+    await until(() => lead()?.daysRead === 2, "day 2 read");
     assert.deepEqual(hooks.heroStateOf(lead()), { kind: "done", day: 2, next: 3 });
     day.unmount();
     // Ten days later: day 3 waits, and nothing was missed.
@@ -1072,11 +1072,11 @@ async function shortChecks() {
     w.appState.emit("active");
     await until(() => lead()?.today.kind === "day" && lead().today.day === 3, "day 3 waits");
     assert.deepEqual(hooks.heroStateOf(lead()), { kind: "reading", day: 3, title: "A made-up title 3" });
-    assert.deepEqual([lead().daysRead, lead().daysDue], [2, 5]);
+    assert.deepEqual([lead().daysRead, lead().percent], [2, 40]);
     await r.completeReadingDay(j.id, 3, [0, 1]);
     await r.completeReadingDay(j.id, 4, [0]);
     const last = w.renderHook(() => hooks.useReadingDay(j.id, 5));
-    await until(() => last.result.current.status === "ready" && lead()?.daysComplete === 4, "the last day");
+    await until(() => last.result.current.status === "ready" && lead()?.daysRead === 4, "the last day");
     last.result.current.completeDay();
     await until(() => lead()?.finished === true, "finished");
     assert.deepEqual(hooks.heroStateOf(lead()), { kind: "finished" });
@@ -1455,18 +1455,22 @@ async function shortChecks() {
 
 // ================================================================== the pure pieces
 async function pureChecks() {
-  await test("progress: the days read are the complete days among those that have come round, over those days, as a share rounded down and full only when every one is read; in words, nothing until a day is read, then the days read, then Complete", async (w) => {
+  await test("progress: what a plan has read is its complete days of all its days, as a whole percent that is 1 from the first day read and 100 only when every day is; in words, nothing until a day is read, then the days read of the plan's, then Complete", async (w) => {
     const progress = w.use("@/utils/planProgress");
-    assert.deepEqual(progress.daysRead(new Set([1, 2, 3]), new Set([1, 3, 9])), { read: 2, due: 3, percent: 66 });
-    assert.deepEqual(progress.daysRead(new Set([5]), new Set([5])), { read: 1, due: 1, percent: 100 });
-    assert.deepEqual(progress.daysRead(new Set([1, 2, 3]), new Set()), { read: 0, due: 3, percent: 0 });
-    assert.deepEqual(progress.daysRead(new Set(), new Set([1])), { read: 0, due: 0, percent: 0 }, "nothing has come round before the start");
-    assert.equal(progress.percentRead, undefined, "the share of the whole plan is gone (Decision 7's bar, revised 2026-12-18)");
+    const shares = (total, days) => days.map((read) => progress.percentRead(read, total));
+    assert.deepEqual(shares(365, [0, 1, 3, 4, 182, 183, 361, 364, 365]), [0, 1, 1, 1, 49, 50, 98, 99, 100], "a year: rounded down, 1 from the first day, 99 until the last");
+    assert.deepEqual(shares(730, [1, 7, 8, 729, 730]), [1, 1, 1, 99, 100], "two years: the first week is 1, not 0");
+    assert.deepEqual(shares(5, [0, 1, 2, 3, 4, 5]), [0, 20, 40, 60, 80, 100], "a short plan");
+    assert.deepEqual([progress.percentRead(9, 5), progress.percentRead(-1, 5), progress.percentRead(1, 0)], [100, 0, 0], "never past its ends");
+    assert.equal(progress.daysRead, undefined, "the days that had come round are counted no more (2026-12-18 to 2026-12-30)");
     const names = w.use("@/utils/planName");
-    assert.equal(names.planReadLine({ finished: false, daysRead: 0, daysDue: 3 }), null, "nothing read: no count of what is not");
-    assert.equal(names.planReadLine({ finished: false, daysRead: 2, daysDue: 3 }), "2 of 3 days read");
-    assert.equal(names.planReadLine({ finished: false, daysRead: 1, daysDue: 1 }), "1 of 1 day read");
-    assert.equal(names.planReadLine({ finished: true, daysRead: 0, daysDue: 0 }), "Complete");
+    const plan = { totalDays: 365 };
+    assert.equal(names.planReadLine({ finished: false, daysRead: 0, plan }), null, "nothing read: no count of what is not");
+    assert.equal(names.planReadLine({ finished: false, daysRead: 12, plan }), "12 of 365 days read");
+    assert.equal(names.planReadLine({ finished: false, daysRead: 1, plan: { totalDays: 1 } }), "1 of 1 day read");
+    assert.equal(names.planReadLine({ finished: true, daysRead: 0, plan }), "Complete");
+    assert.equal(names.planReadSpoken({ finished: false, daysRead: 12, percent: 3, plan }), "12 of 365 days read, 3 percent", "what a card's one label says");
+    assert.equal(names.planReadSpoken({ finished: false, daysRead: 0, percent: 0, plan }), null, "and nothing before a day is read");
   });
 
   await test("passage: a verse range shows exactly its verses, a heading before its first verse, a break only between two of its verses; a whole chapter is the chapter", async (w) => {
@@ -1852,6 +1856,7 @@ async function sourceChecks() {
       "src/components/reading/ReadingPicture.tsx",
       "src/components/reading/PlanCover.tsx",
       "src/components/reading/ProgressBar.tsx",
+      "src/components/reading/PlanProgress.tsx",
       "src/components/reading/ReminderRow.tsx",
       "src/components/reading/ReadingHeroCard.tsx",
       "src/components/reading/JourneyRow.tsx",
@@ -1949,7 +1954,8 @@ async function sourceChecks() {
     const row = read("src/components/reading/JourneyRow.tsx");
     has(row, "<PlanCover plan={view.plan} size={80} />", "the plan's cover, 80 (2026-12-23; 64 and no words until then)");
     has(row, "planReadLine(view)", "the days read");
-    assert.ok(!row.includes("numbers.percent"), "no percent");
+    has(row, "<PlanProgress line={read} percent={view.percent} />", "with the share of the plan beside them, over the bar (2026-12-30)");
+    assert.ok(!row.includes('" · "'), "the day stands on a line of its own");
     const plan = read("src/screens/reading/ReadingPlanScreen.tsx");
     has(plan, '<ReadingPicture picture={planBanner(view.plan)} height={160} shape="banner" />', "the plan's banner: a whole-Bible plan's order, a short plan's own (prompt 54)");
     has(plan, "{words.plan.readings}", "one list of readings");
@@ -1974,6 +1980,7 @@ async function sourceChecks() {
     const copy = N.world().use("@/constants/copy").copy;
     assert.equal(copy.reading.numbers.daysRead(2, 3), "2 of 3 days read");
     assert.equal(copy.reading.numbers.daysRead(1, 1), "1 of 1 day read");
+    assert.deepEqual([copy.reading.numbers.percent(3), copy.reading.numbers.readSpoken("12 of 365 days read", 3)], ["3%", "12 of 365 days read, 3 percent"]);
     assert.equal(copy.reading.numbers.partRead(1, 2), "1 of 2 read");
     assert.equal(copy.reading.plan.readings, "Readings");
     assert.equal(copy.reading.plan.today, "Today");
@@ -1981,7 +1988,7 @@ async function sourceChecks() {
     assert.equal(copy.bible.noBooks("xyz"), "No book matches “xyz”.");
     assert.equal(copy.bible.a11y.findBook, "Find a book by its name");
     const { home: tab, finish, ...reading } = copy.reading;
-    const gone = [reading.numbers.percent, reading.listen.instead, reading.a11y.progress, reading.a11y.partRead, reading.plan.earlier, tab.subtitle, tab.browse, tab.showAll, tab.continueAt, finish.earlier, finish.earlierEmpty];
+    const gone = [reading.listen.instead, reading.a11y.progress, reading.a11y.partRead, reading.plan.earlier, tab.subtitle, tab.browse, tab.showAll, tab.continueAt, finish.earlier, finish.earlierEmpty];
     assert.ok(gone.every((line) => line === undefined), "the copy of what was removed is gone");
   });
 

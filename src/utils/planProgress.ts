@@ -6,9 +6,9 @@ import { sameDay } from "@/utils/planCalendar";
 import { calendarDayIn, type CalendarDay } from "@/utils/zonedTime";
 
 // How far a journey has come (prompt 45, Decision 7). A day is complete when every reading of it is marked as read, and the plan
-// when every day is. Since 2026-12-18 the bar shows the days read of those that have come round since the start, not of the
-// whole plan (the owner's redesign: progress says what was done, and someone who began today is never shown 0%). Prompt 49 adds
-// a finished journey's numbers, the plan that leads and a plan that may begin again; prompt 54 a short plan's day for today.
+// when every day is. Since 2026-12-30 (the lead: the bar stands for the whole plan, and says its share) what is read is counted
+// of all the plan's days; from 2026-12-18 until then it was counted of the days that had come round since the start. Prompt 49
+// adds a finished journey's numbers, the plan that leads and a plan that may begin again; prompt 54 a short plan's day for today.
 // Pure: data in, answers out.
 
 // The positions ticked on each day.
@@ -72,15 +72,13 @@ export function shortPlanDay(
   return { day: next ?? file.totalDays, done: false, next };
 }
 
-export type DaysRead = { read: number; due: number; percent: number };
-
-// Of the days that have come round (`due`: since the start, today included when it has a reading), how many are complete, and
-// that share as a whole percent rounded down, so the bar is full only when every one is read. A day ticked ahead of its date
-// is not counted, and before the start nothing has come round.
-export function daysRead(due: ReadonlySet<number>, complete: ReadonlySet<number>): DaysRead {
-  let read = 0;
-  for (const day of due) if (complete.has(day)) read += 1;
-  return { read, due: due.size, percent: due.size === 0 ? 0 : Math.floor((read / due.size) * 100) };
+// The share of a plan that is read, as a whole percent (the lead, 2026-12-30): the days read of all the plan's days, rounded
+// down. It is never at an end too early: 1 from the first day read, however long the plan (1 of 365 is 1, not 0), and 100 only
+// when every day is read (364 of 365 is 99).
+export function percentRead(daysRead: number, totalDays: number): number {
+  if (totalDays <= 0 || daysRead <= 0) return 0;
+  if (daysRead >= totalDays) return 100;
+  return Math.min(99, Math.max(1, Math.floor((daysRead / totalDays) * 100)));
 }
 
 // A finished journey at a glance (prompt 49, Decision 3): the plan's days, and the Bible's books and chapters as the book list

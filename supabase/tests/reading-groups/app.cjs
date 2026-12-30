@@ -1211,7 +1211,7 @@ async function sharingChecks() {
     assert.deepEqual(blocked.members.map((member) => member.userId), ["user_a", "user_c"]);
   });
 
-  await test("facts: today's completion goes as the phone's own date and the days read as the plan's page counts them (a day ticked ahead is not one), and only when they changed; forgotten, the same go again; offline nothing goes; a reading change the server confirmed sends them two seconds after the last one", async (w) => {
+  await test("facts: today's completion goes as the phone's own date and the days read as the plan's page counts them (a day read ahead of its date is one, since 2026-12-30), and only when they changed; forgotten, the same go again; offline nothing goes; a reading change the server confirmed sends them two seconds after the last one", async (w) => {
     const g = groupsOf(w);
     const r = readingOf(w);
     const facts = w.use("@/services/groupFacts");
@@ -1236,32 +1236,35 @@ async function sharingChecks() {
       await facts.shareGroupFacts();
       assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: "2026-10-25", daysRead: 1 });
       await r.setReadingRead(JOURNEY, TODAY + 2, 0, true);
+      answer(w, "reading-group", { ok: true });
       await facts.shareGroupFacts();
-      assert.equal(calls(w, "reading-group").length, 2, "a day ticked ahead of its date is not counted");
+      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: "2026-10-25", daysRead: 2 }, "a day read ahead of its date is a day read");
+      await facts.shareGroupFacts();
+      assert.equal(calls(w, "reading-group").length, 3, "unchanged: nothing goes");
       facts.forgetSentFacts(GROUP);
       answer(w, "reading-group", { ok: true });
       await facts.shareGroupFacts();
-      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: "2026-10-25", daysRead: 1 }, "again");
+      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: "2026-10-25", daysRead: 2 }, "again");
       refuse(w, "reading-group", "RATE_LIMITED");
       facts.forgetSentFacts(GROUP);
       await facts.shareGroupFacts();
       answer(w, "reading-group", { ok: true });
       await facts.shareGroupFacts();
-      assert.equal(calls(w, "reading-group").length, 5, "a failure is not remembered: the next moment sends them");
+      assert.equal(calls(w, "reading-group").length, 6, "a failure is not remembered: the next moment sends them");
       await r.setReadingRead(JOURNEY, TODAY, 0, false);
       setOnline(w, false);
       await facts.shareGroupFacts();
-      assert.equal(calls(w, "reading-group").length, 5, "nothing offline");
+      assert.equal(calls(w, "reading-group").length, 6, "nothing offline");
       setOnline(w, true);
       answer(w, "reading-group", { ok: true });
       await w.startEngine();
       for (let i = 0; i < 400 && (await r.countPendingReadingChanges()) > 0; i += 1) await W.settle(2);
       assert.equal(await r.countPendingReadingChanges(), 0, "the changes reached the server");
       await W.settle(10);
-      assert.equal(calls(w, "reading-group").length, 5, "not before two seconds");
+      assert.equal(calls(w, "reading-group").length, 6, "not before two seconds");
       await W.advance(2_000);
       await W.settle(20);
-      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: null, daysRead: 0 }, "two seconds after");
+      assert.deepEqual(lastBody(w, "reading-group"), { action: "progress", groupId: GROUP, finishedOn: null, daysRead: 1 }, "two seconds after: today unticked, the day read ahead still read");
     } finally {
       stop();
     }

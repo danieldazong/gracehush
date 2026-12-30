@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
+import { PlanProgress } from "@/components/reading/PlanProgress";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { HeroPill, ReadingHeroFrame, ReadingHeroLoading } from "@/components/reading/ReadingHeroFrame";
 import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
@@ -11,7 +12,7 @@ import { copy } from "@/constants/copy";
 import { colors } from "@/constants/theme";
 import { heroStateOf, type HeroState, type JourneyView } from "@/hooks/useReadingPlans";
 import { formatCalendarDate } from "@/utils/format";
-import { planNameParts, planReadLine } from "@/utils/planName";
+import { planNameParts, planReadLine, planReadSpoken } from "@/utils/planName";
 
 const words = copy.reading;
 const icons = {
@@ -51,8 +52,8 @@ type Face = {
 // passages." with "Open your plan" (and, for a short plan, "Day 2 is ready when you are.": the next day never opens by itself,
 // prompt 54); "No new reading today." (February 29, a six-month plan's last days of December); "Your plan
 // begins on {date} with {title}." before the start; and the plan's file offline or unavailable with "Try again". What has been
-// read shows once a day is ("2 of 3 days read"), never before. A finished plan shows the finish card instead (prompt 49), so
-// this card draws nothing for one.
+// read shows once a day is ("12 of 365 days read" with its share of the plan, over the bar: PlanProgress), never before. A
+// finished plan shows the finish card instead (prompt 49), so this card draws nothing for one.
 export function ReadingHeroCard({ view, variant, onOpenDay, onOpenPlan, onRetry, onListen }: ReadingHeroCardProps) {
   const state = heroStateOf(view);
   if (state.kind === "finished") return null;
@@ -67,7 +68,7 @@ export function ReadingHeroCard({ view, variant, onOpenDay, onOpenPlan, onRetry,
   const read = face.meta ? planReadLine(view) : null;
   const meta = dayOf === null ? view.name : `${view.name} · ${dayOf}`;
   const about = face.meta ? [view.name, dayOf].filter(Boolean).join(", ") : view.name;
-  const spoken = joinSpoken([face.eyebrow, face.title, face.line ?? null, about, read]);
+  const spoken = joinSpoken([face.eyebrow, face.title, face.line ?? null, about, face.meta ? planReadSpoken(view) : null]);
   const card = (
     <View className="card card--hero p-0">
       <ReadingPicture picture="hero" height={132} shape="top" />
@@ -77,7 +78,11 @@ export function ReadingHeroCard({ view, variant, onOpenDay, onOpenPlan, onRetry,
           <Text className="mt-1 text-headline text-plum-deep">{face.title}</Text>
           {face.line !== undefined ? <Text className="mt-1.5 text-body text-ink">{face.line}</Text> : null}
           {face.meta ? <Text className="mt-1.5 text-body-sm text-mauve">{meta}</Text> : null}
-          {read !== null ? <ReadSoFar percent={view.percent} line={read} tone="light" /> : null}
+          {read !== null ? (
+            <View className="mt-3">
+              <PlanProgress line={read} percent={view.percent} />
+            </View>
+          ) : null}
         </View>
         {face.action !== null ? (
           <View className="mt-4 flex-row items-center justify-between gap-3">
@@ -116,7 +121,7 @@ function PlanHero({
   const day = dayLine(view);
   const read = planReadLine(view);
   const today = state.kind === "reading" ? words.home.today(state.title) : face.title;
-  const spoken = joinSpoken([words.home.yourPlan, view.name, day, read, today, face.line ?? null]);
+  const spoken = joinSpoken([words.home.yourPlan, view.name, day, planReadSpoken(view), today, face.line ?? null]);
   // The pill has a thing of its own to do: today's reading, or the plan's file again. In every other state it opens the plan, and
   // the whole card is that one button.
   const own = state.kind === "reading" || state.kind === "offline" || state.kind === "unavailable";
@@ -125,7 +130,11 @@ function PlanHero({
       <Text className={DARK_EYEBROW}>{words.home.yourPlan}</Text>
       <Text className="mt-1 text-headline text-white">{title}</Text>
       <Text className="mt-1 text-body-sm text-white/80">{[pace, day].filter((part) => part !== null).join(" · ")}</Text>
-      {read !== null ? <ReadSoFar percent={view.percent} line={read} tone="dark" /> : null}
+      {read !== null ? (
+        <View className="mt-3">
+          <PlanProgress line={read} percent={view.percent} tone="dark" />
+        </View>
+      ) : null}
       <Text className="mt-3 text-body text-white">{today}</Text>
       {face.line !== undefined ? <Text className="mt-1 text-body text-white">{face.line}</Text> : null}
     </>
@@ -169,18 +178,6 @@ function PlanHero({
 // "Day 73 of 365", on a day the plan has.
 function dayLine(view: JourneyView): string | null {
   return view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
-}
-
-// What has been read: the bar, and "2 of 3 days read".
-function ReadSoFar({ percent, line, tone }: { percent: number; line: string; tone: "dark" | "light" }) {
-  return (
-    <View className="mt-3 flex-row items-center gap-2">
-      <View className="flex-1">
-        <ProgressBar percent={percent} label={line} tone={tone} />
-      </View>
-      <Text className={tone === "dark" ? "text-label-md text-white/80" : "text-label-md text-mauve"}>{line}</Text>
-    </View>
-  );
 }
 
 // The first of a plan's readings (2026-12-18): a blush card under "Today" with the day's title and, while today has a reading

@@ -5,7 +5,7 @@ import { colors, radii } from "@/constants/theme";
 type ProgressBarProps = {
   // Whole percent, 0 to 100.
   percent: number;
-  // What it says to a screen reader: "2 of 3 days read", or "1 of 2 read" for a day's readings.
+  // What it says to a screen reader: "12 of 365 days read", or "1 of 2 read" for a day's readings.
   label: string;
   // On a dark card the track is a translucent white and the fill rose.
   tone?: "light" | "dark";
@@ -13,10 +13,13 @@ type ProgressBarProps = {
   thin?: boolean;
 };
 
-// The bar of a reading plan (prompt 45): since 2026-12-18 the days read of those that have come round since the start, and in a
-// plan's readings how much of a partly read day is read. It says its words to a screen reader.
+// The bar of a reading plan (prompt 45): since 2026-12-30 the share of the whole plan that is read (PlanProgress writes the
+// number beside it), and in a plan's readings how much of a partly read day is read. It says its words to a screen reader, who
+// hears the share from its value. A bar that has begun shows it: its fill is never narrower than the bar is high, so 1 of 365
+// is a round dot and not a sliver nobody sees.
 export function ProgressBar({ percent, label, tone = "light", thin = false }: ProgressBarProps) {
   const shown = Math.min(100, Math.max(0, Math.round(percent)));
+  const least = shown > 0 ? (thin ? styles.thin.height : styles.track.height) : 0;
   return (
     <View
       accessibilityRole="progressbar"
@@ -24,7 +27,7 @@ export function ProgressBar({ percent, label, tone = "light", thin = false }: Pr
       accessibilityValue={{ min: 0, max: 100, now: shown }}
       style={[styles.track, thin && styles.thin, tone === "dark" && styles.trackDark]}
     >
-      <View style={[styles.fill, tone === "dark" && styles.fillDark, { width: `${shown}%` }]} />
+      <View style={[styles.fill, tone === "dark" && styles.fillDark, { width: `${shown}%`, minWidth: least }]} />
     </View>
   );
 }

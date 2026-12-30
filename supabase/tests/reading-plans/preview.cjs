@@ -865,7 +865,7 @@ async function homeChecks() {
     const { data: file } = await repo(w).loadPlanFile("chronological-6-month");
     for (const [position] of file.days[0].readings.entries()) await repo(w).setReadingRead(read, 1, position, true);
     let card = await shown(/^You’ve read today’s passages\.$/);
-    assert.deepEqual(card.said, ["Your plan", "Chronological order", "6 months · Day 1 of 181", "1 of 1 day read", "You’ve read today’s passages."]);
+    assert.deepEqual(card.said, ["Your plan", "Chronological order", "6 months · Day 1 of 181", "1 of 181 days read", "1%", "You’ve read today’s passages."]);
     wholeOpens(card, read);
     card.tab.close();
     await stop(read);
@@ -1145,11 +1145,153 @@ async function beginChecks() {
   }, { fakes: { "@/hooks/useReadingGroups": { __esModule: true, useGroupsOpen: () => true, useMyGroups: () => new Map() } } });
 }
 
+// ================================================================== what a plan has read
+async function progressChecks() {
+  const flat = (style) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+  // The words' colours and the bar's, on a light card or page and on a dark one.
+  const LIGHT = { ink: ["text-mauve", "text-plum-deep"], bar: "plum" };
+  const DARK = { ink: ["text-white/80", "text-white"], bar: "rose" };
+  // What a plan has read, as one place draws it: its two lines and their colours, what a screen reader hears, and the bar's fill.
+  const progressIn = (w, nodes) => {
+    const part = nodes.filter((node) => /\/PlanProgress[/#]/.test(node.at));
+    if (part.length === 0) return null;
+    const bars = part.filter((node) => node.props?.accessibilityRole === "progressbar");
+    assert.equal(bars.length, 1, "one bar");
+    const fill = flat(inside(part, bars[0])[0].props.style);
+    const { colors } = w.use("@/constants/theme");
+    const quiet = part.filter((node) => node.props?.accessibilityElementsHidden === true && node.props.importantForAccessibility === "no-hide-descendants");
+    return {
+      said: textOf(part),
+      ink: part.filter((node) => node.type === "Text").map((node) => node.props.className.split(" ").filter((name) => /^text-(?!label|body)/.test(name)).join(" ")),
+      // The bar says the count and holds the share; the two lines over it are for the eye, and are heard once, not twice.
+      heard: [bars[0].props.accessibilityLabel, bars[0].props.accessibilityValue],
+      once: quiet.length === 1 && textOf(inside(part, quiet[0])).length === 2,
+      bar: Object.keys(colors).find((name) => colors[name] === fill.backgroundColor),
+      fill: [fill.width, fill.minWidth],
+    };
+  };
+  const shows = (line, percent, tone) => ({
+    said: [line, `${percent}%`],
+    ink: tone.ink,
+    bar: tone.bar,
+    heard: [line, { min: 0, max: 100, now: percent }],
+    once: true,
+    fill: [`${percent}%`, 6],
+  });
+  const REAL = ["@/components/reading/ReadingHeroCard", "@/components/reading/JourneyRow", "@/components/reading/ProgressBar", "@/components/today/ReadingCard"];
+  const COVER = { "@/components/reading/PlanCover": host("PlanCover") };
+
+  await test("what a plan has read is said the same on every card and page: the days read of all the plan's days with the share of the plan beside them, over the bar; nothing before the first day is read, 1% from the first, and a day read ahead of its date counts", async (w) => {
+    const words = copyOf(w).reading;
+    const year = await follow(w, "traditional-order");
+    const half = await follow(w, "chronological-6-month");
+    w.use("@/store/readingStore").useReadingStore.getState().setLead(year);
+    const files = {
+      [year]: (await repo(w).loadPlanFile("traditional-order")).data,
+      [half]: (await repo(w).loadPlanFile("chronological-6-month")).data,
+    };
+    const readDay = async (id, day) => {
+      for (const [position] of files[id].days[day - 1].readings.entries()) await repo(w).setReadingRead(id, day, position, true);
+    };
+    const hero = (nodes) => nodes.filter((node) => /\/ReadingHeroCard[/#]/.test(node.at));
+    const row = (nodes) => nodes.filter((node) => /\/JourneyRow[/#]/.test(node.at));
+    const all = (nodes) => nodes;
+    const { ReadingPlanScreen } = w.use("@/screens/reading/ReadingPlanScreen");
+    const { ReadingDayScreen } = w.use("@/screens/reading/ReadingDayScreen");
+    // The year's plan in its five places (My plans' row is the other plan's, below): the screen, the part of it that is the plan's,
+    // the colours of its words there, and how the place looks once it is drawn.
+    const places = {
+      "My plans' card": [openScreen(w, w.use("@/screens/plans/PlansScreen").PlansScreen), hero, DARK, (nodes) => textOf(hero(nodes)).includes("1 year · Day 1 of 365")],
+      "Home's card": [openScreen(w, w.use("@/components/today/ReadingCard").ReadingCard), all, LIGHT, (nodes) => textOf(nodes).includes("Traditional order · 1 year · Day 1 of 365")],
+      "the plan's page": [openScreen(w, ReadingPlanScreen, { route: { params: { journeyId: year } } }), all, LIGHT, (nodes) => textOf(nodes).includes("Day 1 of 365")],
+      "the day's page": [openScreen(w, ReadingDayScreen, { route: { params: { journeyId: year, day: 1 } } }), all, LIGHT, (nodes) => versesOf(nodes).length > 0],
+    };
+    // Before a day is read: the day of the plan, and no count, no share and no bar. Never "0%".
+    for (const [name, [screen, part, , drawn]] of Object.entries(places)) {
+      const nodes = await screen.shown(drawn, name);
+      assert.equal(progressIn(w, part(nodes)), null, `${name}: nothing before a day is read`);
+      assert.ok(!textOf(nodes).some((line) => /\d%|days? read/.test(line)), `${name}: no count of what is not read`);
+      assert.ok(!nodes.some((node) => node.props?.accessibilityRole === "progressbar"), `${name}: no empty bar`);
+    }
+    const says = async (line, percent, what) => {
+      for (const [name, [screen, part, tone]] of Object.entries(places)) {
+        const nodes = await screen.shown((drawn) => progressIn(w, part(drawn))?.said[0] === line, `${name}: ${what}`);
+        assert.deepEqual(progressIn(w, part(nodes)), shows(line, percent, tone), name);
+      }
+    };
+    await readDay(year, 1);
+    await says("1 of 365 days read", 1, "the first day read: 1%, though it is less than one in a hundred");
+    await readDay(year, 2);
+    await says("2 of 365 days read", 1, "a day read ahead of its date is a day read");
+    // The day stays on a line of its own, and names today's reading.
+    assert.ok(textOf(places["the plan's page"][0].draw()).includes("Day 1 of 365"));
+    assert.ok(textOf(hero(places["My plans' card"][0].draw())).includes("1 year · Day 1 of 365"));
+    // A card that is one element for a screen reader says the count and its share in its own label.
+    const spoken = (nodes) => labelsOf(nodes, "Pressable").filter((label) => label.includes("days read"));
+    assert.deepEqual(spoken(hero(places["My plans' card"][0].draw())), ["Your plan. Traditional order · 1 year. Day 1 of 365. 2 of 365 days read, 1 percent. You’ve read today’s passages. Open your plan"]);
+    const home = spoken(places["Home's card"][0].draw());
+    assert.equal(home.length, 1);
+    assert.match(home[0], /Traditional order · 1 year, Day 1 of 365\. 2 of 365 days read, 1 percent\. Open your plan$/);
+    // A row of My plans: the plan's name, its day on a line of its own, then the same count, share and bar.
+    const rowSays = () => {
+      const drawn = row(places["My plans' card"][0].draw());
+      return { said: textOf(drawn), heard: labelsOf(drawn, "Pressable"), progress: progressIn(w, drawn) };
+    };
+    assert.deepEqual(rowSays(), { said: ["Chronological order · 6 months", "Day 1 of 181"], heard: ["Chronological order · 6 months, Day 1 of 181"], progress: null });
+    await readDay(half, 1);
+    await places["My plans' card"][0].shown((drawn) => progressIn(w, row(drawn)) !== null, "the row's first day read");
+    assert.deepEqual(rowSays(), {
+      said: ["Chronological order · 6 months", "Day 1 of 181", "1 of 181 days read", "1%"],
+      heard: ["Chronological order · 6 months, Day 1 of 181, 1 of 181 days read, 1 percent"],
+      progress: shows("1 of 181 days read", 1, LIGHT),
+    });
+    // On the reader's black page the words are white.
+    w.use("@/store/readerStore").useReaderStore.getState().setTheme("dark");
+    assert.deepEqual(progressIn(w, await places["the day's page"][0].still()), shows("2 of 365 days read", 1, DARK));
+    for (const [screen] of Object.values(places)) screen.close();
+  }, { real: REAL, fakes: COVER });
+
+  await test("a short plan's share is of all its days too, and a plan read to its end says Complete over a full bar", async (w) => {
+    const id = await follow(w, "short-30");
+    const { data: plan } = await repo(w).loadPlanFile("short-30");
+    const { ReadingPlanScreen } = w.use("@/screens/reading/ReadingPlanScreen");
+    const page = openScreen(w, ReadingPlanScreen, { route: { params: { journeyId: id } } });
+    const after = async (line) => progressIn(w, await page.shown((drawn) => progressIn(w, drawn)?.said[0] === line, line));
+    const readTo = async (last) => {
+      for (const day of plan.days.filter((one) => one.day <= last)) await repo(w).completeReadingDay(id, day.day, day.readings.map((_, position) => position));
+    };
+    await readTo(1);
+    assert.deepEqual(await after("1 of 12 days read"), shows("1 of 12 days read", 8, LIGHT), "rounded down: 8, not 8.3");
+    await readTo(6);
+    assert.deepEqual(await after("6 of 12 days read"), shows("6 of 12 days read", 50, LIGHT));
+    await readTo(11);
+    assert.deepEqual(await after("11 of 12 days read"), shows("11 of 12 days read", 91, LIGHT), "not 100 before the last day");
+    await readTo(12);
+    assert.deepEqual(await after("Complete"), shows("Complete", 100, LIGHT));
+    page.close();
+  }, { real: REAL, fakes: COVER });
+
+  await test("the bar: empty before anything is read, a round dot as soon as something is, never past its ends; a day's thin bar the same", async (w) => {
+    const { ProgressBar } = w.use("@/components/reading/ProgressBar");
+    const bar = (props) => {
+      const screen = openScreen(w, ProgressBar, { label: "A day’s readings", ...props });
+      const [track, fill] = screen.draw();
+      screen.close();
+      return [track.props.accessibilityValue.now, flat(fill.props.style).width, flat(fill.props.style).minWidth];
+    };
+    assert.deepEqual(bar({ percent: 0 }), [0, "0%", 0], "nothing read: an empty track");
+    assert.deepEqual(bar({ percent: 1 }), [1, "1%", 6], "as wide as it is high: a dot, not a sliver nobody sees");
+    assert.deepEqual(bar({ percent: 50, thin: true }), [50, "50%", 4], "the thin bar of a day's readings");
+    assert.deepEqual([bar({ percent: 140 }), bar({ percent: -3 })], [[100, "100%", 6], [0, "0%", 0]]);
+  }, { real: REAL });
+}
+
 (async () => {
   await pageChecks();
   await dayChecks();
   await endChecks();
   await homeChecks();
+  await progressChecks();
   await beginChecks();
   finished = true;
   for (const failure of failures) console.log(`  FAIL ${failure}`);

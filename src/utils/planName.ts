@@ -25,12 +25,21 @@ export function planLength(plan: ShortPlan): string {
   return `${copy.reading.find.days(plan.totalDays)} · ${copy.reading.find.minutes(plan.minutes)}`;
 }
 
-// What a plan has read, in words (2026-12-18): "2 of 3 days read" once a day of those that have come round is read, and
+type PlanRead = { finished: boolean; daysRead: number; plan: { totalDays: number } };
+
+// What a plan has read, in words (the lead, 2026-12-30): "12 of 365 days read", of all the plan's days, once a day is read, and
 // "Complete" when the whole plan is. Before the first day is read it says nothing: a count of what is not done is never shown
-// (Decision 3). The plan's rows, its screen, the hero of My plans, Today's card and a day's bar all say it this way.
-export function planReadLine(progress: { finished: boolean; daysRead: number; daysDue: number }): string | null {
+// (Decision 3). The plan's rows, its screen, the hero of My plans, Today's card and a day's page all say it this way, with the
+// share of the plan beside it (components/reading/PlanProgress).
+export function planReadLine(progress: PlanRead): string | null {
   if (progress.finished) return copy.reading.numbers.complete;
-  return progress.daysRead > 0 ? copy.reading.numbers.daysRead(progress.daysRead, progress.daysDue) : null;
+  return progress.daysRead > 0 ? copy.reading.numbers.daysRead(progress.daysRead, progress.plan.totalDays) : null;
+}
+
+// The same for a screen reader, on a card that says everything in one label: "12 of 365 days read, 3 percent".
+export function planReadSpoken(progress: PlanRead & { percent: number }): string | null {
+  const line = planReadLine(progress);
+  return line === null ? null : copy.reading.numbers.readSpoken(line, progress.percent);
 }
 
 // What a listen says of its plan on the lock screen, which anyone can see: a calendar plan's name, and for a short plan the day

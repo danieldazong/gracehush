@@ -14,7 +14,7 @@ import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { FLOATING_PLAYER_ROOM, FloatingPlayer } from "@/components/reading/FloatingPlayer";
-import { ProgressBar } from "@/components/reading/ProgressBar";
+import { PlanProgress } from "@/components/reading/PlanProgress";
 import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
@@ -116,7 +116,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
   const heardHere = useReadingPlayerStore(
     (heard) => dayToPlay !== null && heard.planId === dayToPlay.planId && heard.journeyId === dayToPlay.journeyId && heard.day === day,
   );
-  // The days read of those that have come round (2026-12-18), shown with the bar once a day is read.
+  // What the plan has read, of all its days (2026-12-30), shown under the header once a day is read.
   const readLine = view === null ? null : planReadLine(view);
 
   // The person's look for the Bible's page (the reader's settings, behind the gear): the day is such a page.
@@ -307,7 +307,9 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
             <BibleTools />
             <ReaderSettingsButton translation={view?.translation ?? null} />
           </View>
-          {view !== null && readLine !== null ? <ProgressBar percent={view.percent} label={readLine} tone={look.dark ? "dark" : "light"} /> : null}
+          {view !== null && readLine !== null ? (
+            <PlanProgress line={readLine} percent={view.percent} tone={look.dark ? "dark" : "light"} />
+          ) : null}
         </View>
       </View>
       {body}
