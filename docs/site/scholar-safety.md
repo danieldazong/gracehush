@@ -69,7 +69,7 @@ The check is automatic. It can miss a message from someone in danger, and it can
 
 ## Who Scholar is for
 
-GraceHush is made for adults, 18 and over. If you tell Scholar you are younger, in a hard moment it still answers you with the same care and points you to the help line and to an adult you trust. Otherwise it tells you kindly that GraceHush is for adults, and Scholar then closes for your account. If that was a mistake, write to us at [{{SUPPORT_EMAIL}}](mailto:{{SUPPORT_EMAIL}}).
+GraceHush is made for adults, 18 and over. Scholar is for adults. AI companions such as Scholar may not be suitable for some minors. If you tell Scholar you are younger, in a hard moment it still answers you with the same care and points you to the help line and to an adult you trust. Otherwise it tells you kindly that GraceHush is for adults, and Scholar then closes for your account. If that was a mistake, write to us at [{{SUPPORT_EMAIL}}](mailto:{{SUPPORT_EMAIL}}).
 
 ## Questions
 

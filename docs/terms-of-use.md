@@ -18,7 +18,7 @@ You must be at least 18 and able to enter a binding contract where you live. The
 
 GraceHush is a private audio prayer journal. You speak or write a prayer, and GraceHush creates a reflection for you: a Bible passage from the public-domain Bible translation you choose (the Berean Standard Bible unless you choose another), a short spoken devotional, a closing prayer and three affirmations, each with a Bible verse. GraceHush also includes Scholar, an AI Bible companion you can ask, by typing or speaking, about Scripture and your day, and talk with out loud in a live voice talk.
 
-Scholar is a computer program, not a person, and it can be wrong, in a live talk as in writing. GraceHush, Scholar included, is **not** pastoral counseling, therapy, medical advice or an emergency or crisis service, and it is not a substitute for a pastor, a counselor, a doctor or emergency services. If you are in danger or thinking about harming yourself, contact your local emergency number; in the US you can call or text 988.
+Scholar is a computer program, not a person, and it can be wrong, in a live talk as in writing. Scholar is for adults. AI companions such as Scholar may not be suitable for some minors. GraceHush, Scholar included, is **not** pastoral counseling, therapy, medical advice or an emergency or crisis service, and it is not a substitute for a pastor, a counselor, a doctor or emergency services. If you are in danger or thinking about harming yourself, contact your local emergency number; in the US you can call or text 988.
 
 ## 3. Your account
 
