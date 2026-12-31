@@ -197,6 +197,10 @@ The `200` rewrites in `_redirects` are confirmed only on the live site. A rewrit
 
 **The App Store's button comes first on both invitation pages (2026-12-30).** From version 1.6 a link opens the app and passes the page by, so most who read it have no app yet, or an old one, which the same button updates. "Open the app" is the quiet second button, under "If you already have the app": without the app Safari only says that the address is invalid. After it stands what to tap in an app that does not read the button's code (build 17 and earlier). Neither page names what to open (the phone calls it Bible).
 
+**The Consumer Health Data Privacy Policy (2026-12-30)** is a page of its own, `docs/site/health-data.md` at `/health-data/`, never a part of the Privacy Policy: Profile's About opens it (`HEALTH_DATA_POLICY_URL`), and every page of the website links to it at its foot (`FOOT` in the build script; each link there stays in one piece). Its words, and the lines that `profile-sync/run.cjs` reads in the Terms, the policy and the page on Scholar and hard moments, are approved ones: a change of one needs a new approval.
+
+**The Terms and the policy in `docs/` are the approved texts of version 1.6 (2026-12-30).** They go on the website with that version and not before, because they describe it. What the texts say about reading groups and Friends follows whether they are open on that day; the owner's production tools hold both versions of those words.
+
 **One page changed while the Terms and the policy wait (2026-12-30).** An upload replaces the whole site, and `site/` holds the repository's Terms and policy, which may be ahead of the approved ones. While they wait for the lawyer, the folder to upload is made of the live pages as they are, with only the changed page and the invitation links' four files from the build; it is compared with the live site before the upload and after it (`verify-live.cjs` in the owner's production tools).
 
 

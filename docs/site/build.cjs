@@ -2,7 +2,7 @@
 //
 //   node docs/site/build.cjs ["November 4, 2026"]      (the optional argument is the effective date, today's date if left out)
 //
-// - Sources: docs/privacy-policy.md, docs/terms-of-use.md and docs/site/{home,support,delete-account,scholar-safety,not-found}.md, and the
+// - Sources: docs/privacy-policy.md, docs/terms-of-use.md and docs/site/{home,support,health-data,delete-account,scholar-safety,not-found}.md, and the
 //   reading groups' join page and the friends' page, whose few lines are JOIN_PAGE and FRIEND_PAGE below.
 // - {{COMPANY_NAME}} and {{COMPANY_ADDRESS}} come from docs/site/facts.json, which is git-ignored: the company's details are on the published
 //   pages and stay out of the public repository, and out of the site/ folder too, so uploading site/ publishes nothing but the pages.
@@ -10,7 +10,7 @@
 //   app and the pages never disagree; the build stops while that address is null. {{SITE}}, {{DATE}} and {{YEAR}} are set here.
 // - The Apple Team ID (appleTeamId in facts.json) goes only into the two association files below. The build stops when it is missing or is
 //   not 10 capital letters and digits, and when git finds it in any file git tracks or would track (it names the files, never the ID).
-// - Output: site/index.html, site/{privacy,terms,support,delete-account,scholar-safety,join}/index.html, site/404.html, site/logo.png (the app's icon as the phone draws it, in the header)
+// - Output: site/index.html, site/{privacy,health-data,terms,support,delete-account,scholar-safety,join}/index.html, site/404.html, site/logo.png (the app's icon as the phone draws it, in the header)
 //   and site/favicon.png (the same picture, in the browser's tab).
 //   Every page is plain HTML with its style inline: no script but the few lines of the two invitation pages (INVITE_SCRIPT; the build stops
 //   at any other), no cookie, no analytics and no request to another site. For the reading groups' invitation links (prompt 47), which open GraceHush on an iPhone that has it (a universal link):
@@ -77,6 +77,8 @@ const INVITE_SCRIPT = `var found=/^\\/(join|friend)\\/([A-HJKMNP-Z2-9]{8})\\/?$/
 const PAGES = [
   { src: "docs/site/home.md", out: "index.html", title: "GraceHush", description: "A private audio prayer journal: speak or write what you are carrying and get a Bible passage, a short spoken devotional and three gentle affirmations.", home: true },
   { src: "docs/privacy-policy.md", out: "privacy/index.html", title: "Privacy Policy", description: "What information GraceHush handles, why, who helps us, how long we keep it, and your choices." },
+  // A policy of its own behind a link of its own, at the foot of every page and in the app's Profile (HEALTH_DATA_POLICY_URL).
+  { src: "docs/site/health-data.md", out: "health-data/index.html", title: "Consumer Health Data Privacy Policy", description: "How GraceHush handles consumer health data, for people in Washington and in other states with a similar law." },
   { src: "docs/terms-of-use.md", out: "terms/index.html", title: "Terms of Use", description: "The terms for using GraceHush." },
   { src: "docs/site/support.md", out: "support/index.html", title: "Support", description: "Help with GraceHush: deleting your account, exporting your journal, subscriptions and more." },
   { src: "docs/site/delete-account.md", out: "delete-account/index.html", title: "Delete your account", description: "How to delete your GraceHush account, in the app or by email." },
@@ -85,6 +87,11 @@ const PAGES = [
   ...(FRIENDS_ON_SITE ? [{ source: FRIEND_PAGE, name: "FRIEND_PAGE (docs/site/build.cjs)", out: "friend/index.html", title: "A friend invited you", description: "A friend would like to pray and read the Bible with you on GraceHush.", hidden: true, codeLabel: "Your friend’s code:" }] : []),
   { src: "docs/site/not-found.md", out: "404.html", title: "Page not found", description: "This page does not exist.", hidden: true },
 ];
+
+// The links at the foot of every page, each in one piece: a line breaks between two of them, never inside a name.
+const FOOT = [["/support/", "Support"], ["/privacy/", "Privacy Policy"], ["/health-data/", "Consumer Health Data Privacy Policy"], ["/terms/", "Terms of Use"]]
+  .map(([href, name]) => `<a href="${href}" style="display:inline-block">${name}</a>`)
+  .join("");
 
 function fail(message) {
   console.error(`build-site: ${message}`);
@@ -250,7 +257,7 @@ function page({ title, description, home, hidden }, body) {
 ${body}
 </main>
 <footer>
-<nav><a href="/support/">Support</a><a href="/privacy/">Privacy Policy</a><a href="/terms/">Terms of Use</a></nav>
+<nav>${FOOT}</nav>
 <p>© ${tokens.YEAR} ${escape(tokens.COMPANY_NAME)}. GraceHush is not a crisis, medical or counseling service.</p>
 </footer>
 </body>

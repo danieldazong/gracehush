@@ -5426,6 +5426,16 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
 - On the live site: the owner uploaded the folder the same evening. Read at 21:33 UTC, all 28 addresses on both host names are the folder's, byte for byte, and in Chrome both pages show the App Store's button first and the code of their own address behind "Open the app". The lead was shown the live friend page and agrees.
 - Not verified: a tap on the page on an iPhone without the app. The App Store still has 1.0.0, so someone new can take an invitation only once 1.6 is released.
 
+**The Consumer Health Data Privacy Policy, and the approved words of the Terms and the policy (2026-12-30, night).** The owner passed on the approval of both texts for version 1.6, with the small changes recommended beside them.
+
+- The word "anonymous" left the live policy first, the same evening: that word and the date alone, in eight places of the live page. Read afterwards, all 28 addresses were the uploaded folder's.
+- The new page goes on the website now and does not wait for version 1.6, since it speaks of the app that is in the App Store too. Its words are the approved ones, compared by a script to the letter. Profile's About has had its row since the first build of 1.6, and until this upload the row opens "Page not found".
+- Every page of the website links to it at its foot, by its full name. On a phone the longer line broke inside the names, so that a line began with what read as a second "Privacy Policy": the links at the foot now stay in one piece each, and the line breaks between them. Looked at in Chrome at 320, 390 and 760 points wide.
+- The Terms, the policy and the page on Scholar and hard moments have their approved changes: who can find a reading group, what a voice is used for and what it is not, "Do Not Track", that Scholar is for adults, the number of the group screens that are counted, and a missing space. They go on the website with version 1.6, with the rest of both texts.
+- Changed: `docs/site/health-data.md` (new), `docs/site/build.cjs` (the page, `FOOT`), `docs/privacy-policy.md`, `docs/terms-of-use.md`, `docs/site/scholar-safety.md`, two checks in `profile-sync/run.cjs` (each failed first), the rules in `testing-and-release.md`, the tree. No file of the app.
+- Measured: the 46 app suites pass on a clean copy that holds the last commit and this change alone. The folder to upload is the live site with the new page and the new foot, and nothing else of any page or file changed.
+- On the live site the same night, uploaded by the owner together with the new logo: all 32 addresses on both host names are the folder's, byte for byte, the page answers at its address, and nine pages of nine link to it at their foot. Profile's row opens it.
+
 **One logo everywhere: the lead's Bible, with nothing behind it (2026-12-30, night).**
 
 - What happened: the lead looked at build 17 in TestFlight and asked that the white container round the icon go, "just only the Logo without white background". The owner asked whether the logo at the top of Home, and wherever the old one appears, had changed. It had not: keeping the flame inside the app was the agent's decision of 2026-12-29, not the lead's. The owner got one picture of both changes, today beside proposed, and said: "yes, put the new icon and replace the old flame everywhere".

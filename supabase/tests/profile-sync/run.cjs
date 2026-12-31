@@ -407,6 +407,53 @@ const row = ({
     );
     assert.equal(env.use("@/constants/copy").copy.profile.about.healthDataPolicy, "Consumer Health Data Privacy Policy");
   });
+  await test("profile: the health data policy's row opens a page the website builds, with its approved words, and every page of the website links to it by its full name", async () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const root = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
+    const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8").replace(/\r\n/g, "\n");
+    const { env } = await onboarding(undefined);
+    const address = env.use("@/constants/app").HEALTH_DATA_POLICY_URL.replace("https://gracehush.com", "");
+    const name = env.use("@/constants/copy").copy.profile.about.healthDataPolicy;
+    const build = read("docs/site/build.cjs");
+    assert.ok(build.includes(`{ src: "docs/site/health-data.md", out: "${address.slice(1)}index.html", title: "${name}",`), "the page is built at the row's address");
+    assert.ok(/const FOOT = (.*)\n/.exec(build)[1].includes(`["${address}", "${name}"]`) && build.includes("<footer>\n<nav>${FOOT}</nav>"), "a link of its own at the foot of every page");
+    const page = read("docs/site/health-data.md");
+    for (const line of [
+      `# ${name}`,
+      "This page is for people in Washington, and in other states with a similar law.",
+      "- **Whether an entry or a message showed signs that you may be in danger**, and which help line was shown: to answer with care and to show the right help line.",
+      "We do not sell it, and we do not share it for advertising.",
+      "We share it with no affiliates.",
+      "You can ask whether we hold such data about you, get a copy with a list of everyone we shared it with, take back your permission, and have it deleted. In the app, use Export Journal, the two sharing switches and Delete Account in Profile, or delete a single reflection or conversation.",
+      "We answer within 30 days.",
+      "If we refuse a request, you can appeal by replying to our answer. We decide within 45 days and tell you why.",
+      "(https://www.atg.wa.gov/file-complaint)",
+    ]) assert.ok(page.includes(line), line);
+  });
+  // 2026-12-30: approved words that no feature's own suite reads. A change of one needs a new approval.
+  await test("legal: the Terms, the policy and the page on Scholar and hard moments hold the approved words, each where it belongs, once", async () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const root = process.env.GRACEHUSH_REPO ?? path.resolve(__dirname, "..", "..", "..");
+    const part = (file, from, to) => {
+      const text = fs.readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n");
+      const start = text.indexOf(`\n${from}\n`);
+      const end = text.indexOf(`\n${to}\n`, start);
+      assert.ok(start >= 0 && end > start, `${file}: ${from}`);
+      return text.slice(start, end);
+    };
+    const policy = "docs/privacy-policy.md";
+    const adults = "Scholar is for adults. AI companions such as Scholar may not be suitable for some minors.";
+    for (const [where, line] of [
+      [part(policy, "## The short version", "## 1. Information we handle"), "A group is private and joined only by invitation, unless its leader lets others find it (section 1.7). Every name and post is checked by Google’s AI, with your permission, before anyone sees it."],
+      [part(policy, "### 1.4 Usage information, only if you choose", "### 1.5 What stays on your device"), "the five reading group screens,"],
+      [part(policy, "### 1.6 What we do not collect", "### 1.7 Reading groups"), "Because GraceHush does not track you across other companies’ apps or websites, it does not respond to “Do Not Track” signals."],
+      [part(policy, "## 4. Your prayers are sensitive", "## 5. If an entry shows you may be in danger"), "We use your voice to turn it into text and, in a live talk, to answer you. We do not use it to identify you, we make no voiceprint from it, and we do not ask our providers to."],
+      [part("docs/terms-of-use.md", "## 2. What GraceHush is, and is not", "## 3. Your account"), adults],
+      [part("docs/site/scholar-safety.md", "## Who Scholar is for", "## Questions"), adults],
+    ]) assert.equal(where.split(line).length, 2, line.slice(0, 90));
+  });
   await test("verse: the card sets a verse as one flowing paragraph (whitespace only), with balanced breaks, and the share message keeps the lines", async () => {
     const fs = require("node:fs");
     const path = require("node:path");
