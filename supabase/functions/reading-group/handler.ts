@@ -12,7 +12,7 @@ import {
   dayNumber,
   type GroupContext,
   readGroupBody,
-  screenAndCheck,
+  screenNames,
   serveGroupRequest,
   serverDay,
   textField,
@@ -63,7 +63,7 @@ import { refusalFor, ruleRefusal } from "./words.ts";
 // group can always be stopped) and BARRED to a person GraceHush barred.
 //
 // A name (a group's, or the name a person appears as) is screened like an entry before anything else is decided about it, then
-// it meets the action's own rules and the day's limit, then the kindness check, and only then is anything written: a heavy name
+// it meets the action's own rules and the day's limit, then the list of names.ts, and only then is anything written: a heavy name
 // answers { heavy, helpKind } and saves and counts nothing, a refused one { refused }. The writes that must happen together
 // (a group with its leader and journey, a join, a leave) are the migration's functions, which answer one word each (words.ts).
 // The service role bypasses row level security, so every query filters by the verified user id or by a group the function has
@@ -192,10 +192,9 @@ async function create(
   const listed = listing?.visibility === "discoverable" ? listing : null;
   const about = listed?.description ?? null;
 
-  // The group's name and the person's name are screened, and checked, as one text, with a listed group's description. A
-  // listed group's description has no link, and its leader meets Decision 5, before 47's rules.
-  const text = about === null ? `${name}\n${displayName}` : `${name}\n${displayName}\n${about}`;
-  const answer = await screenAndCheck(context, text, async () => {
+  // The group's name and the person's name are screened as one text, with a listed group's description, which alone is checked
+  // for kindness. That description has no link, and its leader meets Decision 5, before 47's rules.
+  const answer = await screenNames(context, { group: name, person: displayName }, async () => {
     if (listed !== null) {
       if (about !== null && hasLink(about)) throw new AppError("LINK", "link");
       await refuseUnlisted(admin, context, me);
@@ -211,7 +210,7 @@ async function create(
       if (noPlanLeft(open)) throw ruleRefusal("create", "plan_limit");
     }
     await refuseCreatedToday(admin, context, me);
-  });
+  }, about);
   if (answer !== null) return ok(answer);
 
   const pictureUrl = await pictureOrNone(me);
@@ -376,7 +375,7 @@ async function rename(admin: SupabaseClient, context: GroupContext, me: string, 
   await refuseClosed(admin, context, me);
   // Only the leader's new name is screened: anyone else's request ends here.
   await readLedGroup(admin, context, me, groupId);
-  const answer = await screenAndCheck(context, name);
+  const answer = await screenNames(context, { group: name });
   if (answer !== null) return ok(answer);
   const { data, error } = await timedDb(
     context,
@@ -421,7 +420,7 @@ async function deleteGroup(admin: SupabaseClient, context: GroupContext, me: str
 async function setName(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
   const displayName = textField(body, "displayName", GROUP_TEXT.displayNameMax);
   await refuseClosed(admin, context, me);
-  const answer = await screenAndCheck(context, displayName);
+  const answer = await screenNames(context, { person: displayName });
   if (answer !== null) return ok(answer);
   const { error } = await timedDb(
     context,

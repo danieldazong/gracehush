@@ -92,7 +92,13 @@ Deno.test(
     ]);
     assertEquals(world.callOrder, ["screening", "kindness"]);
     const screened = JSON.stringify(world.screenCalls[0].json);
+    const checked = JSON.stringify(world.kindnessCalls[0].json);
     for (const words of ["Wizard test group", "Dana R.", "We read slowly."]) assert(screened.includes(words), words);
+    assertEquals(["Wizard test group", "Dana R.", "We read slowly."].map((words) => checked.includes(words)), [
+      false,
+      false,
+      true,
+    ]);
     assertEquals(world.rpcCalls.map((call) => call.name), ["create_reading_group", "set_reading_group_listing"]);
     assertEquals(world.rpcCalls[1].args, {
       p_leader: ME,

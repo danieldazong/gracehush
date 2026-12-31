@@ -4,14 +4,7 @@ import { AppError } from "../_shared/errors.ts";
 import { DAY_MS, GROUP_LIMITS, GROUP_TEXT, LISTING } from "../_shared/groups/constants.ts";
 import { hasLink } from "../_shared/groups/links.ts";
 import { pushBehind } from "../_shared/groups/push.ts";
-import {
-  type Body,
-  type GroupContext,
-  screenAndCheck,
-  textField,
-  timedDb,
-  uuidField,
-} from "../_shared/groups/request.ts";
+import { type Body, type GroupContext, screenNames, textField, timedDb, uuidField } from "../_shared/groups/request.ts";
 import { readGroup, refuseDiscoverableClosed, windowStart } from "../_shared/groups/store.ts";
 import { dayWindow } from "../_shared/limits/weekly.ts";
 import type {
@@ -172,7 +165,7 @@ function toFoundGroup(row: FoundRow): FoundGroup {
 
 // ---- ask --------------------------------------------------------------------------------------------------------------
 // Decision 7: the door, the group's join rule, then one waiting request (asking again changes nothing and screens nothing),
-// then the name screened, the cap, Decision 4's rules and the day's 10 requests, then the kindness check. ask_reading_group
+// then the name screened, the cap, Decision 4's rules and the day's 10 requests, then the list of names.ts. ask_reading_group
 // decides again with the group's row locked, and its word wins.
 export async function ask(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
   const groupId = uuidField(body, "groupId");
@@ -185,7 +178,7 @@ export async function ask(admin: SupabaseClient, context: GroupContext, me: stri
   if (group === null || group.join_rule !== "request") throw notTaking("join_rule");
   if (await requestState(admin, context, me, groupId) === "waiting") return ok({ ok: true });
 
-  const answer = await screenAndCheck(context, displayName, async () => {
+  const answer = await screenNames(context, { person: displayName }, async () => {
     if (await countCurrentMembers(admin, context, groupId) >= GROUP_LIMITS.discoverableMembers) {
       throw ruleRefusal("ask", "full");
     }
@@ -356,10 +349,10 @@ export async function setListing(
     description = listing.description === undefined ? group.description ?? null : listing.description;
     if (description !== null && description !== (group.description ?? null)) {
       const about = description;
-      const answer = await screenAndCheck(context, about, async () => {
+      const answer = await screenNames(context, {}, async () => {
         if (hasLink(about)) throw new AppError("LINK", "link");
         await refuseUnlisted(admin, context, me);
-      });
+      }, about);
       if (answer !== null) return ok(answer);
     } else {
       await refuseUnlisted(admin, context, me);

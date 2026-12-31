@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { AppError } from "../_shared/errors.ts";
 import { DAY_MS, GROUP_LIMITS, LISTING, memberCap, PLANS_AT_ONCE } from "../_shared/groups/constants.ts";
-import { type Body, type GroupContext, screenAndCheck, timedDb, todayField } from "../_shared/groups/request.ts";
+import { type Body, type GroupContext, screenNames, timedDb, todayField } from "../_shared/groups/request.ts";
 import { ok, pictureOrNone, rpcWord, word } from "../_shared/groups/rpc.ts";
 import { type GroupRow, readGroup, windowStart } from "../_shared/groups/store.ts";
 import { planInfo } from "../_shared/plans/catalog.ts";
@@ -151,7 +151,7 @@ export function joinRule(group: GroupRow, open: JourneyRow[]): "other_group" | "
 
 // ---- a join -------------------------------------------------------------------------------------------------------------
 // 47's join once its door is passed: the name screened, then the group's cap (Decision 10: 50, or 200 when it is
-// discoverable), Decision 4's rules and the day's limit, then the kindness check; `recheck` right before join_reading_group,
+// discoverable), Decision 4's rules and the day's limit, then the list of names.ts; `recheck` right before join_reading_group,
 // whose word wins.
 export async function admit(
   admin: SupabaseClient,
@@ -160,7 +160,7 @@ export async function admit(
   group: GroupRow,
   join: { displayName: string; today: string; rpc: GroupRpc; recheck?: () => Promise<void> },
 ): Promise<Response> {
-  const answer = await screenAndCheck(context, join.displayName, async () => {
+  const answer = await screenNames(context, { person: join.displayName }, async () => {
     if (await countCurrentMembers(admin, context, group.id) >= memberCap(group.visibility)) {
       throw ruleRefusal(join.rpc, "full");
     }

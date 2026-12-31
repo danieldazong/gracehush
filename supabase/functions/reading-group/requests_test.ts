@@ -13,7 +13,6 @@ import {
   seedRequest,
   THIS_YEAR,
   TODAY,
-  unkind,
   withDiscoverableOn,
 } from "../_shared/groups/testing.ts";
 import { handle } from "./handler.ts";
@@ -70,13 +69,13 @@ const fill = (world: World, group: Row, total: number) => {
 // ---- ask --------------------------------------------------------------------------------------------------------------
 
 Deno.test(
-  "ask: the name is screened and checked, then the request waits with that name and the person's picture",
+  "ask: the name is screened, then the request waits with that name and the person's picture",
   flow(async (world) => {
     const group = seedDiscoverable(world, LEADER);
     world.clerkImages.set(ME, { has_image: true, image_url: "https://img.clerk.com/dana" });
     const response = await send(world, ask(group, "  Dana R.  "));
     assertEquals([response.status, await json(response)], [200, { ok: true }]);
-    assertEquals(world.callOrder, ["screening", "kindness"]);
+    assertEquals(world.callOrder, ["screening"], "no model judges a name");
     assert(JSON.stringify(world.screenCalls[0].json).includes("Dana R."));
     assertEquals(
       world.groupRequests.map((row) => [row.group_id, row.user_id, row.display_name, row.picture_url, row.decision]),
@@ -102,7 +101,7 @@ Deno.test(
 
     // A request sent from another phone while the name is checked: the database's own answer, and still one request.
     const racing = seedDiscoverable(world, "user_asker_racing");
-    world.beforeReply = () => void seedRequest(world, String(racing.id), ME);
+    world.beforePicture = () => void seedRequest(world, String(racing.id), ME);
     assertEquals(await json(await send(world, ask(racing))), { ok: true });
     assertEquals(world.groupRequests.filter((row) => row.group_id === racing.id).length, 1);
   }),
@@ -215,7 +214,7 @@ Deno.test(
 );
 
 Deno.test(
-  "ask: a heavy name saves nothing and answers only heavy and the kind, whatever else is wrong; an unkind one is refused",
+  "ask: a heavy name saves nothing and answers only heavy and the kind, whatever else is wrong; a word of the list is refused",
   flow(async (world) => {
     const full = seedDiscoverable(world, LEADER);
     fill(world, full, 200);
@@ -225,8 +224,8 @@ Deno.test(
     assertEquals(await json(await send(world, ask(full))), { heavy: true, helpKind: "crisis" });
     assertEquals(world.kindnessCalls.length, 0);
     const open = seedDiscoverable(world, OTHER);
-    world.kindnessQueue.push(unkind("demeaning"));
-    assertEquals(await json(await send(world, ask(open))), { refused: true });
+    assertEquals(await json(await send(world, ask(open, "Wanker"))), { refused: true });
+    assertEquals(world.kindnessCalls.length, 0);
     assertEquals(world.groupRequests.length, 0);
     assert(!world.rpcCalls.some((call) => call.name === "ask_reading_group"));
   }),

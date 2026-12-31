@@ -11,7 +11,6 @@ import { blankLogLine } from "../_shared/log.ts";
 import {
   daysFrom,
   hoursAgo,
-  kindnessDown,
   logLines,
   screenBlocked,
   screenDown,
@@ -134,16 +133,16 @@ Deno.test(
 // ---- create -------------------------------------------------------------------------------------------------------------
 
 Deno.test(
-  "create, a new plan: the names are screened once and checked once, then the group, the leader and the journey are made",
+  "create, a new plan: the names are screened once and no model judges them, then the group, the leader and the journey are made",
   flow(async (world) => {
     world.clerkImages.set(ME, { has_image: true, image_url: "https://img.clerk.com/abc123" });
     const response = await send(world, createNew());
     assertEquals(response.status, 200);
     const body = await json(response);
     const journey = body.journey as GroupJourney;
-    assertEquals(world.callOrder, ["screening", "kindness"]);
-    assert(JSON.stringify(world.screenCalls[0].json).includes("Wizard test group"));
-    assert(JSON.stringify(world.screenCalls[0].json).includes("Dana R."));
+    assertEquals(world.callOrder, ["screening"], "no model judges a name");
+    assert(JSON.stringify(world.screenCalls[0].json).includes("Group name: Wizard test group"));
+    assert(JSON.stringify(world.screenCalls[0].json).includes("Person’s name: Dana R."));
     assertEquals(world.groups.length, 1);
     const group = world.groups[0];
     assertEquals(body.groupId, group.id);
@@ -169,7 +168,7 @@ Deno.test(
     const call = world.rpcCalls.find((entry) => entry.name === "create_reading_group")!;
     assertEquals([call.args.p_user, call.args.p_plan, call.args.p_starts_on], [ME, "chronological-1-year", TODAY]);
     const line = lastLog(world);
-    assertEquals([line.groupAction, line.screen, line.kindness, line.status], ["create", "clear", "clear", 200]);
+    assertEquals([line.groupAction, line.screen, line.kindness, line.status], ["create", "clear", null, 200]);
   }),
 );
 
@@ -307,16 +306,33 @@ Deno.test(
 );
 
 Deno.test(
-  "create: a screening that gives no answer, a refusal and a failed kindness check save nothing",
+  "create: a screening that gives no answer and a name on the list save nothing, whichever of the two names it is",
   flow(async (world) => {
     world.screenQueue.push(...screenDown());
     assertEquals(await failure(await send(world, createNew())), "AI_UNAVAILABLE");
-    world.kindnessQueue.push(unkind("attack"));
-    assertEquals(await json(await send(world, createNew())), { refused: true });
-    world.kindnessQueue.push(...kindnessDown());
-    assertEquals(await failure(await send(world, createNew())), "AI_UNAVAILABLE");
+    assertEquals(await json(await send(world, createNew({ name: "A Shitty group" }))), { refused: true });
+    assertEquals(await json(await send(world, createNew({ displayName: "Bullshit" }))), { refused: true });
     savedNothing(world, 0, 0, 0);
-    assertEquals(logLines(world).map((line) => line.kindness), [null, "refused", "failed"]);
+    assertEquals([logLines(world).map((line) => line.kindness), world.kindnessCalls.length], [[
+      null,
+      "refused",
+      "refused",
+    ], 0]);
+  }),
+);
+
+Deno.test(
+  "create: a name no model has met is taken as it is typed, though the kindness check would refuse whatever it was asked",
+  flow(async (world) => {
+    world.kindnessQueue.push(unkind("spam"), unkind("spam"), unkind("spam"));
+    for (const name of ["Lords People", "Ìjọ Olúwa", "Ụmụ Chineke"]) {
+      const response = await send(world, createNew({ name }));
+      assertEquals([response.status, world.groups[0]?.name], [200, name]);
+      world.groups.length = 0;
+      world.groupMembers.length = 0;
+      world.journeys.length = 0;
+    }
+    assertEquals(world.kindnessCalls.length, 0);
   }),
 );
 
@@ -344,7 +360,7 @@ Deno.test(
     assertEquals(made.invite_code, "FRESH567");
     const calls = world.rpcCalls.filter((call) => call.name === "create_reading_group");
     assertEquals(calls.map((call) => call.args.p_code), ["TAKEN234", "FRESH567"]);
-    assertEquals(world.screenCalls.length + world.kindnessCalls.length, 2, "the names are screened and checked once");
+    assertEquals(world.screenCalls.length + world.kindnessCalls.length, 1, "the names are screened once");
   }),
 );
 
@@ -407,7 +423,7 @@ Deno.test(
     ]);
     assertEquals(world.journeys.length, 1, "no second journey");
     assertEquals(world.groupMembers.filter((row) => row.group_id === group.id).length, 2);
-    assertEquals(world.callOrder, ["screening", "kindness"]);
+    assertEquals(world.callOrder, ["screening"], "no model judges a name");
   }),
 );
 
@@ -545,11 +561,10 @@ Deno.test(
       const response = await send(world, { action: "join", code: group.invite_code, displayName: "Dana R.", today });
       assertEquals(await failure(response), "INVALID_REQUEST", today);
     }
-    world.kindnessQueue.push(unkind("demeaning"));
     const refused = await send(world, {
       action: "join",
       code: group.invite_code,
-      displayName: "Dana R.",
+      displayName: "Wanker",
       today: TODAY,
     });
     assertEquals(await json(refused), { refused: true });
@@ -563,7 +578,7 @@ Deno.test(
   flow(async (world) => {
     // A group that fills while the name is checked.
     const filling = seedGroup(world, OTHER);
-    world.beforeReply = () => {
+    world.beforePicture = () => {
       for (let n = 0; n < 49; n += 1) seedMember(world, String(filling.id), `user_late_${n}`);
     };
     const full = await send(world, { action: "join", code: filling.invite_code, displayName: "Dana R.", today: TODAY });
@@ -572,7 +587,7 @@ Deno.test(
 
     // A removal that lands while the name is checked.
     const strict = seedGroup(world, OTHER);
-    world.beforeReply = () => {
+    world.beforePicture = () => {
       seedMember(world, String(strict.id), ME, { left_at: hoursAgo(0), removed_at: hoursAgo(0) });
     };
     const removed = await send(world, {
@@ -584,7 +599,7 @@ Deno.test(
     assertEquals(await failure(removed), "INVITE_INVALID");
 
     // The same plan started on another phone while the group's name is checked.
-    world.beforeReply = () => void seedJourney(world, ME, { plan_id: "chronological-1-year" });
+    world.beforePicture = () => void seedJourney(world, ME, { plan_id: "chronological-1-year" });
     assertEquals(await failure(await send(world, createNew())), "INVALID_REQUEST");
     assertEquals(world.groups.filter((row) => row.leader_id === ME).length, 0);
     assertEquals(world.journeys.filter((row) => row.user_id === ME).length, 1, "only the journey started elsewhere");
@@ -742,7 +757,7 @@ Deno.test(
 // ---- names and pictures -----------------------------------------------------------------------------------------------
 
 Deno.test(
-  "set-name: screened and checked, then the name in groups and every current membership change; a past one keeps its name",
+  "set-name: screened, then the name in groups and every current membership change; a past one keeps its name",
   flow(async (world) => {
     const now = seedGroup(world, OTHER);
     const past = seedGroup(world, OTHER);
@@ -752,8 +767,8 @@ Deno.test(
     assertEquals((world.users.find((row) => row.id === ME) as Row).group_name, "Dana");
     const rows = world.groupMembers.filter((row) => row.user_id === ME);
     assertEquals(rows.map((row) => row.display_name), ["Dana", "Old name"]);
-    world.kindnessQueue.push(unkind("hate"));
-    assertEquals(await json(await send(world, { action: "set-name", displayName: "Another" })), { refused: true });
+    assertEquals(await json(await send(world, { action: "set-name", displayName: "Wanker" })), { refused: true });
+    assertEquals(world.kindnessCalls.length, 0);
     assertEquals((world.users.find((row) => row.id === ME) as Row).group_name, "Dana");
   }),
 );

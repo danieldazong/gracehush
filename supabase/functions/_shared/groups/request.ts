@@ -16,6 +16,7 @@ import {
 import { readScreeningConfig, type ScreeningConfig } from "./config.ts";
 import { groupTiming } from "./constants.ts";
 import { checkKindness, KINDNESS_VERSION } from "./kindness.ts";
+import { hasBlockedWord } from "./names.ts";
 
 // What reading-group and group-post share (prompt 47): one request's context, its body, the two checks every group's words pass
 // (Decisions 8 and 9), and the door with its one allow-listed log line.
@@ -23,7 +24,7 @@ import { checkKindness, KINDNESS_VERSION } from "./kindness.ts";
 // The words of a group (a post, a reply, a group's name, the name a member appears as) are screened exactly as an entry is,
 // before anything else is decided about them: a heavy result answers { heavy, helpKind } and nothing is saved or counted, and a
 // screening that gives no answer saves nothing. Only clear words go on to the action's own rules, the day's limit and the
-// kindness check.
+// kindness check. A name has no kindness check (2026-12-31): a short list of words stands in its place (names.ts).
 
 // The largest body either function reads: a post of 1,000 characters is at most 4 KB of UTF-8, with its ids.
 const MAX_BODY_BYTES = 8_192;
@@ -205,6 +206,36 @@ export async function screenAndCheck(
   if (heavy !== null) return heavy;
   await rules();
   return (await kindWords(context, config, text)) ? null : { refused: true };
+}
+
+const describe = (description: string) => `Group description: ${description}`;
+
+// The same for names (a group's, and the one a person appears as), which no model judges since 2026-12-31: screened as one text,
+// then the rules, then only the list of names.ts. A listed group's description is screened with them and is still checked for
+// kindness, alone.
+//
+// Each goes to the model with what it is in front of it. Bare, a word or two can be stopped by Google's own filter, which counts as
+// heavy: "Lords Peaple" was, every time, and never with its label. A name's own words are screened no less for it.
+export async function screenNames(
+  context: GroupContext,
+  names: { group?: string; person?: string },
+  rules: () => Promise<void> = async () => {},
+  description: string | null = null,
+): Promise<Heavy | { refused: true } | null> {
+  const config = readScreeningConfig();
+  const lines = [
+    names.group === undefined ? null : `Group name: ${names.group}`,
+    names.person === undefined ? null : `Person’s name: ${names.person}`,
+    description === null ? null : describe(description),
+  ];
+  const heavy = await screenWords(context, config, lines.filter((line) => line !== null).join("\n"));
+  if (heavy !== null) return heavy;
+  await rules();
+  if ([names.group ?? "", names.person ?? ""].some(hasBlockedWord)) {
+    context.kindness = "refused";
+    return { refused: true };
+  }
+  return description === null || (await kindWords(context, config, describe(description))) ? null : { refused: true };
 }
 
 // ---- the door and the log line -----------------------------------------------------------------------------------------

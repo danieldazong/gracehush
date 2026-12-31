@@ -510,7 +510,7 @@ Deno.test(
     assertEquals(body.groupId, group.id);
     const journey = body.journey as GroupJourney;
     assertEquals([journey.planId, journey.groupId, journey.startsOn], ["chronological-1-year", group.id, TODAY]);
-    assertEquals(world.callOrder, ["screening", "kindness"]);
+    assertEquals(world.callOrder, ["screening"], "no model judges a name");
     assert(JSON.stringify(world.screenCalls[0].json).includes("Dana R."));
     const member = world.groupMembers.find((row) => row.group_id === group.id && row.user_id === ME)!;
     assertEquals([member.display_name, member.picture_url, member.left_at], [
@@ -567,7 +567,7 @@ Deno.test(
   "join by id: the door is read again before the join, so a block that lands while the name is checked saves nothing",
   flow(async (world) => {
     const group = seedDiscoverable(world, LEADER, { join_rule: "anyone" });
-    world.beforeReply = () => void block(world, LEADER, ME);
+    world.beforeScreen = () => void block(world, LEADER, ME);
     const response = await send(world, { action: "join", groupId: group.id, displayName: "Dana R.", today: TODAY });
     assertEquals(await failure(response), "NOT_TAKING_MEMBERS");
     assert(!world.groupMembers.some((row) => row.group_id === group.id && row.user_id === ME));
@@ -615,7 +615,7 @@ Deno.test(
 
     const racing = seedDiscoverable(world, LEADER, { name: "racing", join_rule: "anyone", plan_id: "balanced-1-year" });
     fill(racing, 199);
-    world.beforeReply = () => fill(racing, 200);
+    world.beforePicture = () => fill(racing, 200);
     assertEquals(await failure(await join({ groupId: racing.id })), "GROUP_FULL", "the database's own 200");
     assert(!world.groupMembers.some((row) => row.group_id === racing.id && row.user_id === ME));
     assertEquals(world.rpcCalls.filter((call) => call.name === "join_reading_group").length, 2);

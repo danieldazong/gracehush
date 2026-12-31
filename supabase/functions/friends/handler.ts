@@ -14,6 +14,7 @@ import {
   type GroupContext,
   readGroupBody,
   screenAndCheck,
+  screenNames,
   serveGroupRequest,
   textField,
   timedDb,
@@ -224,7 +225,7 @@ async function setProfile(
   await refuseClosed(admin, context, me);
   let mine = await readProfile(admin, context, "user_id", me);
   if (mine?.display_name === displayName) return ok({ ok: true });
-  const answer = await screenAndCheck(context, displayName);
+  const answer = await screenNames(context, { person: displayName });
   if (answer !== null) return ok(answer);
 
   if (mine === null) {

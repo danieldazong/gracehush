@@ -2,7 +2,6 @@ import { FRIENDS } from "../_shared/friends/constants.ts";
 import { befriend, daysAgo, seedAsked, seedFriend, seedPhone, withFriendsOn } from "../_shared/friends/testing.ts";
 import {
   hoursAgo,
-  kindnessDown,
   logLines,
   screenBlocked,
   screenDown,
@@ -10,7 +9,6 @@ import {
   screenUncertain,
   seedGroup,
   seedMember,
-  unkind,
 } from "../_shared/groups/testing.ts";
 import { blankLogLine } from "../_shared/log.ts";
 import type { FriendsError, FriendsHomeResponse, FriendsRequest } from "../process-entry/contracts.ts";
@@ -200,7 +198,7 @@ Deno.test(
 
 // ---- the name -------------------------------------------------------------------------------------------------------------
 Deno.test(
-  "set-profile: a first name is screened and checked, then kept with a code and the picture from Clerk",
+  "set-profile: a first name is screened, then kept with a code and the picture from Clerk",
   flow(async (world) => {
     world.clerkImages.set(ME, { has_image: true, image_url: "https://img.clerk.com/dana" });
     const response = await post(
@@ -210,7 +208,7 @@ Deno.test(
       { sub: ME },
     );
     assertEquals([response.status, await json(response)], [200, { ok: true }]);
-    assertEquals(world.callOrder, ["screening", "kindness"]);
+    assertEquals(world.callOrder, ["screening"], "no model judges a name");
     assertEquals(world.friendProfiles.map(({ created_at: _at, inbox_seen_at: _seen, ...row }) => row), [{
       user_id: ME,
       display_name: "Dana R.",
@@ -219,7 +217,7 @@ Deno.test(
       notifications_on: true,
     }]);
     const line = lastLog(world);
-    assertEquals([line.groupAction, line.screen, line.kindness, line.status], ["set-profile", "clear", "clear", 200]);
+    assertEquals([line.groupAction, line.screen, line.kindness, line.status], ["set-profile", "clear", null, 200]);
   }),
 );
 
@@ -240,16 +238,13 @@ Deno.test(
 );
 
 Deno.test(
-  "set-profile: a refused name, and a check with no answer, keep nothing",
+  "set-profile: a word of the list, and a screening with no answer, keep nothing",
   flow(async (world) => {
     const name = { action: "set-profile", displayName: "A name" };
-    world.kindnessQueue.push(unkind("harassment"));
-    assertEquals(await answered(world, name), { refused: true });
+    assertEquals(await answered(world, { ...name, displayName: "Wanker" }), { refused: true });
     world.screenQueue.push(...screenDown());
     assertEquals(await refused(world, name), [503, "AI_UNAVAILABLE"]);
-    world.kindnessQueue.push(...kindnessDown());
-    assertEquals(await refused(world, name), [503, "AI_UNAVAILABLE"]);
-    assertEquals(world.friendProfiles.length, 0);
+    assertEquals([world.friendProfiles.length, world.kindnessCalls.length], [0, 0]);
   }),
 );
 

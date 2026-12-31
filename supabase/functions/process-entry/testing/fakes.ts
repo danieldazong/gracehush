@@ -666,6 +666,10 @@ export type World = {
   reportWordOnce: string | null;
   storageTimes: Map<string, string>;
   beforeReply: (() => void) | null;
+  // The same for a name, which no writer is asked about (2026-12-31): once when its screening arrives, and once when Clerk is asked
+  // for the picture, which is after the action's rules and right before the write.
+  beforeScreen: (() => void) | null;
+  beforePicture: (() => void) | null;
   // Runs after each database request has been applied (2026-11-27), with its table and the request: a test can change the world
   // between two writes of the function, as another request of the same person would (a turn in pieces: _shared/voice/pieces.ts).
   afterRest: ((table: string, request: Recorded) => void) | null;
@@ -3590,7 +3594,12 @@ async function clerkApi(world: World, request: Request, recorded: Recorded): Pro
   if (!sameInstance || !world.clerkUsers.has(id)) {
     return jsonResponse(404, { errors: [{ code: "resource_not_found", message: "not found" }] });
   }
-  if (request.method === "GET") return jsonResponse(200, { id, object: "user", ...(world.clerkImages.get(id) ?? {}) });
+  if (request.method === "GET") {
+    const hook = world.beforePicture;
+    world.beforePicture = null;
+    hook?.();
+    return jsonResponse(200, { id, object: "user", ...(world.clerkImages.get(id) ?? {}) });
+  }
   if (request.method === "DELETE") {
     world.clerkUsers.delete(id);
     return jsonResponse(200, { id, object: "user", deleted: true });
@@ -3809,6 +3818,8 @@ export function installWorld(): World {
     reportWordOnce: null,
     storageTimes: new Map(),
     beforeReply: null,
+    beforeScreen: null,
+    beforePicture: null,
     afterRest: null,
     slowInsert: null,
     slowMark: 0,
@@ -3931,6 +3942,11 @@ export function installWorld(): World {
 
     if (url.host === GEMINI_HOST) {
       const screening = isScreeningRequest(json);
+      if (screening && world.beforeScreen !== null) {
+        const hook = world.beforeScreen;
+        world.beforeScreen = null;
+        hook();
+      }
       if (!screening && world.beforeReply !== null) {
         const hook = world.beforeReply;
         world.beforeReply = null;
