@@ -666,7 +666,7 @@ export function ConversationScreen({ navigation, route }: RootStackScreenProps<"
         </Text>
       ) : null}
 
-      <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)} onDismiss={runAfterMenu}>
+      <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)} onDismiss={runAfterMenu} closeButton>
         <View className="rounded-card border border-petal bg-card" style={shadows.card}>
           <View className="overflow-hidden rounded-card">
             <Pressable
@@ -675,11 +675,11 @@ export function ConversationScreen({ navigation, route }: RootStackScreenProps<"
               onPress={pickDelete}
               style={({ pressed }) => pressed && styles.pressed}
             >
-              <View className="list-row justify-center">
+              <View className="list-row gap-4 px-4">
                 <View className="size-9 items-center justify-center rounded-full bg-crisis/12">
                   <Icon name={icons.delete} size={18} color={colors.crisis} />
                 </View>
-                <Text className="shrink text-body text-crisis">{copy.scholar.delete.menu}</Text>
+                <Text className="flex-1 text-body text-crisis">{copy.scholar.delete.menu}</Text>
               </View>
             </Pressable>
           </View>

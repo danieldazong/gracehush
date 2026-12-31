@@ -8,6 +8,9 @@ import { colors, radii, spacing } from "@/constants/theme";
 
 const { done } = copy.onboarding.rhythm;
 
+// iOS draws a wheel 320 wide and at the left of the room it is given, so each gets that width and stands in the middle (2026-12-31).
+export const wheelStyle = { width: 320, alignSelf: "center" } as const;
+
 type PickerSheetProps = {
   visible: boolean;
   onClose: () => void;

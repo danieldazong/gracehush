@@ -1786,6 +1786,8 @@ export const copy = {
       members: "Members",
       // 2026-12-31 (the lead): Members is a row of the group's menu and a page of its own; the leader's row says who waits.
       membersAsking: (n: number) => `Members · ${n} asking to join`,
+      // 2026-12-31 (the lead): the reminder is a row of the group's menu; while it is on the row says when.
+      remindAt: (time: string) => `Remind me each day · ${time}`,
       memberCount: (n: number) => (n === 1 ? "1 member" : `${n} members`),
       // "3 members · Traditional order · 1 year", in white on the painting.
       heading: (members: string, plan: string) => `${members} · ${plan}`,

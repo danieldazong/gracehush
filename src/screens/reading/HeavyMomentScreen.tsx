@@ -16,7 +16,7 @@ const CLOSED_BY_PERSON = ["GO_BACK", "POP", "REPLACE"];
 // goes on to a private New Entry with the words; "Close", the veil, the back key and VoiceOver's scrub leave a comment's words
 // waiting in its day's writing box. No haptic, no sound, no event and no log line, and no screen of this name is ever sent.
 export function HeavyMomentScreen({ navigation }: RootStackScreenProps<"HeavyMoment">) {
-  const { top } = useSafeAreaInsets();
+  const { top, bottom } = useSafeAreaInsets();
   const heavy = useLeftAnswerStore((state) => state.heavy);
   // It keeps saying what it said while it slides away.
   const [shown, setShown] = useState(heavy);
@@ -42,7 +42,7 @@ export function HeavyMomentScreen({ navigation }: RootStackScreenProps<"HeavyMom
   return (
     // accessibilityViewIsModal keeps VoiceOver on the sheet and off the screen under it.
     <View style={styles.screen} accessibilityViewIsModal onAccessibilityEscape={() => navigation.goBack()}>
-      <SheetFrame top={top} onClose={() => navigation.goBack()}>
+      <SheetFrame top={top} bottom={bottom} onClose={() => navigation.goBack()}>
         <GroupHeavyWords helpKind={helpKind} line={line} onKeep={keep} onClose={() => navigation.goBack()} />
       </SheetFrame>
     </View>

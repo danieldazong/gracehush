@@ -2,7 +2,7 @@ import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { Platform } from "react-native";
 
-import { PickerSheet } from "@/components/PickerSheet";
+import { PickerSheet, wheelStyle } from "@/components/PickerSheet";
 import { parseCalendarDate, toCalendarDate } from "@/utils/prayerDates";
 
 // The days a reading plan can begin on, each "YYYY-MM-DD".
@@ -38,6 +38,7 @@ export function StartDatePicker({ visible, value, first, last, onChange, onClose
         mode="date"
         display="spinner"
         themeVariant="light"
+        style={wheelStyle}
         minimumDate={toDate(first)}
         maximumDate={toDate(last)}
         onValueChange={(_event, date) => onChange(toCalendarDate(date))}

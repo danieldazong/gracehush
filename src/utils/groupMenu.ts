@@ -9,6 +9,8 @@ export type GroupMenuAction =
   // 2026-12-31 (the lead): the group's members, a page of their own, and stopping the plan the group reads, which leaves the group.
   | "members"
   | "stopPlan"
+  // 2026-12-31 (the lead): the plans' daily reminder, which stood on the group's Today.
+  | "reminder"
   | "invite"
   | "sharing"
   | "changeName"
@@ -51,6 +53,12 @@ export const GROUP_MENU: Record<GroupMenuAction, PrayerMenuItem<GroupMenuAction>
     action: "sharing",
     label: words.sharing.title,
     icon: { android: "tune", ios: "slider.horizontal.3" },
+    destructive: false,
+  },
+  reminder: {
+    action: "reminder",
+    label: copy.reading.wizard.remind,
+    icon: { android: "notifications", ios: "bell" },
     destructive: false,
   },
   changeName: {

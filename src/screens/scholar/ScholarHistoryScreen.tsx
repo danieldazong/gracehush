@@ -322,7 +322,7 @@ export function ScholarHistoryScreen({ navigation }: RootStackScreenProps<"Schol
         </Text>
       ) : null}
 
-      <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)} onDismiss={runAfterMenu}>
+      <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)} onDismiss={runAfterMenu} closeButton>
         <View className="gap-3">
           <Text numberOfLines={2} className="px-2 text-center text-body-sm text-mauve">
             {menuFor?.title ?? copy.scholar.untitled}
@@ -335,11 +335,11 @@ export function ScholarHistoryScreen({ navigation }: RootStackScreenProps<"Schol
                 onPress={pickDelete}
                 style={({ pressed }) => pressed && styles.pressed}
               >
-                <View className="list-row justify-center">
+                <View className="list-row gap-4 px-4">
                   <View className="size-9 items-center justify-center rounded-full bg-crisis/12">
                     <Icon name={icons.delete} size={18} color={colors.crisis} />
                   </View>
-                  <Text className="shrink text-body text-crisis">{copy.scholar.delete.menu}</Text>
+                  <Text className="flex-1 text-body text-crisis">{copy.scholar.delete.menu}</Text>
                 </View>
               </Pressable>
             </View>

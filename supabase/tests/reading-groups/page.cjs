@@ -175,7 +175,7 @@ async function test(name, run, { enabled = true, discoverable = false } = {}) {
         orderPicture: (order) => order,
       },
       "@/components/reading/ReminderRow": host("ReminderRow"),
-      "@/components/ReminderTimePicker": { ...host("ReminderTimePicker"), openAndroidTimeDialog: () => undefined },
+      "@/components/ReminderTimePicker": { ...host("ReminderTimePicker"), ...host("TimeWheel"), openAndroidTimeDialog: () => undefined },
       "@/screens/journal/AiPermissionSheet": host("AiPermissionSheet"),
       // A tapped notification's own module, and the navigator it speaks to: the stack of the check.
       "@/services/notifications": {
@@ -619,7 +619,7 @@ async function todayChecks() {
     assert.deepEqual(w.rig.stack.pages(), [["ReadingGroup", { groupId: GROUP, section: "today" }]], "one group is one screen");
   });
 
-  await test("Today holds what the plan's page held: where the plan stands, “Readings” with today's card and its play button, the earlier readings not fully read (the newest first, each opening its day), the reminder and what the plan is", async (w) => {
+  await test("Today holds what the plan's page held: where the plan stands, “Readings” with today's card and its play button, the earlier readings not fully read (the newest first, each opening its day) and what the plan is; the reminder left it for the menu", async (w) => {
     seedGroup(w);
     const journey = await groupPlan(w);
     await known(w);
@@ -653,12 +653,8 @@ async function todayChecks() {
     nodes = await screen.shown((drawn) => textOf(drawn).includes("1 of 181 days read"), "what the plan has read");
     assert.deepEqual(buttons(nodes).filter((label) => /^October \d+, /.test(label)), [`October 24, ${titleOf(w, file, 2)}`]);
     assert.ok(!textOf(nodes).some((line) => /behind|missed|left to read/i.test(line)), "nothing says how far behind");
-    // The reminder: the plans' one switch, which ticks once when it changes.
-    const reminder = nodes.find((node) => node.type === "ReminderRow");
-    assert.deepEqual([reminder.props.on, reminder.props.denied], [false, false]);
-    reminder.props.onToggle(true);
-    await screen.still();
-    assert.deepEqual([w.readingReminderCalls.enabled, w.hapticsCalls.filter((call) => call === "selection").length], [1, 1]);
+    // 2026-12-31 (the lead): the reminder is a row of the group's menu (its own check below).
+    assert.ok(!nodes.some((node) => node.type === "ReminderRow"), "no reminder on the page");
     // The plan's own page is opened by nothing here: the group is that page.
     assert.ok(!buttons(nodes).some((label) => /Open your plan|Open the group/.test(label)));
   });
@@ -687,7 +683,7 @@ async function todayChecks() {
     let nodes = await screen.still();
     assert.ok(textOf(nodes).includes("The group begins on October 26, 2026."));
     assert.deepEqual(headings(nodes).filter((line) => line !== GROUP_NAME), ["About this plan"]);
-    assert.ok(nodes.some((node) => node.type === "ReminderRow"), "the reminder can be set before the start");
+    assert.ok((await menuOf(screen)).includes("Remind me each day"), "the reminder can be set before the start");
     w.rig.stack.back();
     // A group that runs, and a word of encouragement from the last day.
     const group = w.server.state.readingGroups[0];
@@ -704,7 +700,7 @@ async function todayChecks() {
     assert.ok(cheer > lines.indexOf("Readings") && cheer < lines.indexOf("About this plan"), "with the readings");
   });
 
-  await test("Today is the phone's own: offline, a group never opened in this session shows its name, its plan and the readings, with the reminder; the Discussion says it needs the internet, the menu waits, and back online the group is whole", async (w) => {
+  await test("Today is the phone's own: offline, a group never opened in this session shows its name, its plan and the readings; the Discussion says it needs the internet, the menu waits, and back online the group is whole", async (w) => {
     seedGroup(w);
     const journey = await groupPlan(w);
     await known(w);
@@ -715,7 +711,7 @@ async function todayChecks() {
     const lines = textOf(nodes);
     assert.ok(lines.includes("Traditional order · 6 months"), "the plan, with no count of members the phone does not keep");
     assert.ok(!lines.some((line) => / members? · /.test(line)));
-    assert.ok(lines.includes("Day 3 of 181") && nodes.some((node) => node.type === "ReminderRow"));
+    assert.ok(lines.includes("Day 3 of 181"));
     assert.ok(buttons(nodes).includes(`October 24, ${titleOf(w, file, 2)}`));
     assert.ok(!buttons(nodes).includes("Group options"), "the menu is the server's");
     assert.ok(!has(nodes, "Connect to the internet to open this group."), "no wall in the plan's place");
@@ -761,7 +757,7 @@ async function menuChecks() {
     await groupPlan(w);
     await known(w);
     const screen = await openGroup(w);
-    assert.deepEqual(await menuOf(screen), ["Members", "Invite", "Sharing and notifications", "Change my name in groups", "Leave the group", "Stop this plan"]);
+    assert.deepEqual(await menuOf(screen), ["Members", "Invite", "Sharing and notifications", "Remind me each day", "Change my name in groups", "Leave the group", "Stop this plan"]);
     w.rig.stack.back();
     w.server.state.readingGroups[0].leader_id = "user_a";
     const leader = await openGroup(w);
@@ -769,6 +765,7 @@ async function menuChecks() {
       "Members",
       "Invite",
       "Sharing and notifications",
+      "Remind me each day",
       "Change my name in groups",
       "Leave the group",
       "Stop this plan",
@@ -785,6 +782,55 @@ async function menuChecks() {
     w.rig.stack.back();
     await choose(leader, "Group options", "Hand over");
     assert.deepEqual(w.rig.stack.pages().at(-1), ["GroupMembers", { groupId: GROUP }]);
+  });
+
+  await test("“Remind me each day” is a row of the menu while the person's plan runs: its sheet holds the plans' one switch and its time, whose wheel opens under the row and never in a second sheet; while it is on the row says when, and a refused permission leaves it off", async (w) => {
+    seedGroup(w);
+    await groupPlan(w);
+    await known(w);
+    const store = w.use("@/store/readingStore").useReadingStore;
+    const screen = await openGroup(w);
+    const row = (nodes) => nodes.find((node) => node.type === "ReminderRow");
+    let nodes = await choose(screen, "Group options", "Remind me each day");
+    assert.deepEqual([row(nodes).props.on, row(nodes).props.time, row(nodes).props.denied], [false, "07:00", false]);
+    // The switch: it ticks once, for a changed value.
+    row(nodes).props.onToggle(true);
+    nodes = await screen.still();
+    assert.deepEqual([w.readingReminderCalls.enabled, w.hapticsCalls.filter((call) => call === "selection").length], [1, 1]);
+    // The time: a wheel under the row, open and closed by the time itself, in the one sheet.
+    row(nodes).props.onChangeTime();
+    nodes = await screen.still();
+    const wheel = nodes.find((node) => node.type === "TimeWheel");
+    assert.equal(wheel.props.value, "07:00");
+    assert.ok(!nodes.some((node) => node.type === "ReminderTimePicker"), "a picker's sheet is never opened from inside another Modal");
+    wheel.props.onChange("06:30");
+    nodes = await screen.still();
+    assert.deepEqual([store.getState().reminderTime, row(nodes).props.time], ["06:30", "06:30"], "kept at once");
+    row(nodes).props.onChangeTime();
+    nodes = await screen.still();
+    assert.ok(!nodes.some((node) => node.type === "TimeWheel"));
+    nodes.find((node) => node.type === "PrimaryButton" && node.props.label === "Done").props.onPress();
+    nodes = await screen.still();
+    assert.equal(row(nodes), undefined, "Done closes the sheet");
+    // On, the row says when; off again, it is the plain row.
+    store.getState().setReminderOn(true);
+    await screen.still();
+    assert.ok((await menuOf(screen)).includes("Remind me each day · 6:30 AM"));
+    store.getState().setReminderOn(false);
+    // Notifications refused: the switch stays off, with the line that opens Settings, and nothing ticks.
+    const ticks = w.hapticsCalls.length;
+    w.use("@/services/readingReminder").enableReadingReminder = async () => "denied";
+    nodes = await choose(screen, "Group options", "Remind me each day");
+    row(nodes).props.onToggle(true);
+    nodes = await screen.still();
+    assert.deepEqual([row(nodes).props.on, row(nodes).props.denied, store.getState().reminderOn, w.hapticsCalls.length - ticks], [false, true, false, 0]);
+  });
+
+  await test("a group whose plan the person does not run offers no reminder and nothing to stop", async (w) => {
+    seedGroup(w);
+    await known(w);
+    const screen = await openGroup(w);
+    assert.deepEqual(await menuOf(screen), ["Members", "Invite", "Sharing and notifications", "Change my name in groups", "Leave the group"]);
   });
 
   await test("“Stop this plan” asks with the plan's and the group's names, and “Keep reading” changes nothing; stopped, the plan and the membership are gone and the page closes; offline it says so and nothing goes", async (w) => {
@@ -1069,6 +1115,7 @@ async function sourceChecks() {
     assert.deepEqual([copy.groups.a11y.groupMenuAsking(1), copy.groups.a11y.groupMenuAsking(3)], ["Group options, 1 person is asking to join", "Group options, 3 people are asking to join"]);
     const menu = require("../profile-sync/loader.cjs").makeEnv().use("@/utils/groupMenu").GROUP_MENU;
     assert.deepEqual([menu.members.label, menu.stopPlan.label, menu.stopPlan.destructive], ["Members", "Stop this plan", true]);
+    assert.deepEqual([menu.reminder.label, menu.reminder.destructive, copy.groups.group.remindAt("7:00 AM")], [copy.reading.wizard.remind, false, `${copy.reading.wizard.remind} · 7:00 AM`]);
   });
 }
 

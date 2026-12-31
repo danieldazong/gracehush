@@ -3700,7 +3700,7 @@ function historySourceChecks() {
     assert.match(screen, /keyboardAppearance="light"/);
     assert.match(screen, /onLongPress=\{\(\) => onMenu\(item\.conversation\)\}/, "a long press offers the delete");
     assert.match(screen, /accessibilityActions=\{\[\{ name: "delete"/, "a screen reader gets the same action");
-    assert.match(screen, /<BottomSheet visible=\{menuOpen\} onClose=\{\(\) => setMenuOpen\(false\)\} onDismiss=\{runAfterMenu\}>/, "the sheet hands over to the dialog once it has gone");
+    assert.match(screen, /<BottomSheet visible=\{menuOpen\} onClose=\{\(\) => setMenuOpen\(false\)\} onDismiss=\{runAfterMenu\} closeButton>/, "the sheet hands over to the dialog once it has gone, and has an X");
     assert.match(screen, /if \(Platform\.OS === "ios"\) setTimeout\(runAfterMenu, MODAL_HANDOFF_FALLBACK_MS\);\s+else runAfterMenu\(\);/);
     assert.match(screen, /tone="destructive"/, "the confirmation is the destructive one");
     assert.match(screen, /const empty =\s+state\.phase === "ready" \?/, "the empty states belong to a loaded list");

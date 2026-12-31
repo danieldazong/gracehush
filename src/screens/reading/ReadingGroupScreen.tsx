@@ -30,7 +30,7 @@ import { PrayerMenuSheet } from "@/components/prayers/PrayerMenuSheet";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { EarlierReadings } from "@/components/reading/EarlierReadings";
 import { PlanProgress } from "@/components/reading/PlanProgress";
-import { PlanReminder } from "@/components/reading/PlanReminder";
+import { PlanReminderSheet } from "@/components/reading/PlanReminderSheet";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
 import { ReadingHeroFrame } from "@/components/reading/ReadingHeroFrame";
 import { orderBanner } from "@/components/reading/ReadingPicture";
@@ -80,9 +80,10 @@ import { leaveComment } from "@/services/leftAnswers";
 import { allowPushNotifications } from "@/services/pushRegistration";
 import { useGroupStore } from "@/store/groupStore";
 import { type LeftPost, useLeftAnswerStore } from "@/store/leftAnswerStore";
+import { useReadingStore } from "@/store/readingStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import type { GroupMember, GroupThreadPost, GroupWaitingPost, HelpKind } from "@/types";
-import { formatCalendarDate } from "@/utils/format";
+import { formatCalendarDate, formatTime12 } from "@/utils/format";
 import { inviteLink } from "@/utils/groupCode";
 import { GROUP_MENU, type GroupMenuAction } from "@/utils/groupMenu";
 import { dayOn, dayTitle, parseIsoDate } from "@/utils/planCalendar";
@@ -133,6 +134,8 @@ type GroupMenuFacts = {
   approving: boolean;
   // Whether the person's plan with the group runs: only then is there a plan to stop.
   reads: boolean;
+  // The daily reminder's time while it is on, null while it is off: its row says so.
+  remindsAt: string | null;
   // How many people ask to join, for the leader: the Members row says so.
   asking: number;
 };
@@ -143,20 +146,24 @@ type GroupMenuFacts = {
 // is that page now), and the leader's Rename, New invitation code, Hand over (it opens Members, where each member's menu hands
 // the group over) and Delete the group. A post's: Report and Block on another's post, Delete on one's own, Remove for the leader.
 // Prompt 50, while groups anyone can find are open: the leader's "Who can find this group", and every other member's "Report this
-// group" (a leader reporting their own group would only take it out of Find). Prompt 50c: the leader's "Approve posts first" (or,
+// group" (a leader reporting their own group would only take it out of Find). Since 2026-12-31 (the lead) "Remind me each day", while the
+// person's plan runs: it stood on Today, and opens a sheet of its own. Prompt 50c: the leader's "Approve posts first" (or,
 // while it is on, "Stop approving posts"), and Delete on one's own post that waits.
 function menuItems(menu: Menu, facts: GroupMenuFacts): PrayerMenuItem<GroupMenuAction>[] {
-  const { me, leader, discoverable, approving, reads, asking } = facts;
+  const { me, leader, discoverable, approving, reads, remindsAt, asking } = facts;
   switch (menu.kind) {
     case "group": {
       const members = asking > 0 ? { ...GROUP_MENU.members, label: words.group.membersAsking(asking) } : GROUP_MENU.members;
       const stop = reads ? [GROUP_MENU.stopPlan] : [];
+      const at = remindsAt === null ? GROUP_MENU.reminder : { ...GROUP_MENU.reminder, label: words.group.remindAt(formatTime12(remindsAt)) };
+      const reminder = reads ? [at] : [];
       return leader
         ? [
             members,
             GROUP_MENU.invite,
             ...(discoverable ? [GROUP_MENU.listing] : []),
             GROUP_MENU.sharing,
+            ...reminder,
             GROUP_MENU.changeName,
             GROUP_MENU.leave,
             ...stop,
@@ -170,6 +177,7 @@ function menuItems(menu: Menu, facts: GroupMenuFacts): PrayerMenuItem<GroupMenuA
             members,
             GROUP_MENU.invite,
             GROUP_MENU.sharing,
+            ...reminder,
             GROUP_MENU.changeName,
             ...(discoverable ? [GROUP_MENU.reportGroup] : []),
             GROUP_MENU.leave,
@@ -276,6 +284,8 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const [nameEdit, setNameEdit] = useState<NameEdit | null>(null);
   const [nameOpen, setNameOpen] = useState(false);
   const [listingOpen, setListingOpen] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const remindsAt = useReadingStore((state) => (state.reminderOn ? state.reminderTime : null));
   // How many people ask to join, for the leader (prompt 50): the menu's button carries a dot and its Members row says so. Their
   // names are the Members page's.
   const [requestCount, setRequestCount] = useState(0);
@@ -599,6 +609,9 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       case "sharing":
         navigation.navigate("GroupSharing", { groupId });
         return;
+      case "reminder":
+        setReminderOpen(true);
+        return;
       case "changeName":
         editName("set-name");
         return;
@@ -873,7 +886,6 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
               />
             ) : null}
           </View>
-          {reading !== null ? <PlanReminder /> : null}
           {plan !== null ? (
             <View className="gap-2">
               <Text accessibilityRole="header" className="text-section text-plum-deep">
@@ -1151,12 +1163,14 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
                 discoverable: discoverableOpen,
                 approving,
                 reads: runningJourneyId !== null,
+                remindsAt,
                 asking: askingToJoin,
               })
         }
         onPick={pick}
         onClose={() => setMenuOpen(false)}
       />
+      <PlanReminderSheet visible={reminderOpen} onClose={() => setReminderOpen(false)} />
       <GroupReportSheet
         visible={reportOpen}
         target={reportTarget}

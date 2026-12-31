@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { BottomSheet } from "@/components/BottomSheet";
@@ -27,7 +27,8 @@ type PrayerMenuSheetProps<A extends string> = {
 // blush, and the destructive colour is Crisis Red). Most choices open another Modal (a dialog, the Mark Answered sheet), and iOS
 // cannot present one while another is still on its way out, so there the choice goes on from the sheet's onDismiss (or from a
 // timer, if iOS never reports it). Android overlaps its dialogs fine and goes on at once. Since prompt 47 it is also a group's
-// post, member and group menu, with a caption of its own.
+// post, member and group menu, with a caption of its own. Since 2026-12-31 (the lead) its rows stand at the card's left edge, as
+// Profile's do; until then each stood in the middle of the card.
 export function PrayerMenuSheet<A extends string = PrayerMenuAction>({
   visible,
   prayer = null,
@@ -39,10 +40,6 @@ export function PrayerMenuSheet<A extends string = PrayerMenuAction>({
   const heading = prayer !== null ? getPrayerName(prayer) : caption;
   // What was chosen, waiting for the sheet to finish closing.
   const afterClose = useRef<(() => void) | null>(null);
-  // The widest label of the menu so far. Every label gets that width as a minimum, so the icons line up in one column and the
-  // labels start at one edge, while the icon and label of a row stay together as one group centered in the card. It only grows
-  // (a label measured wider raises it), so it never settles on a width that is too small, and it needs no reset.
-  const [labelWidth, setLabelWidth] = useState(0);
 
   function runAfterClose() {
     const run = afterClose.current;
@@ -58,7 +55,7 @@ export function PrayerMenuSheet<A extends string = PrayerMenuAction>({
   }
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} onDismiss={runAfterClose}>
+    <BottomSheet visible={visible} onClose={onClose} onDismiss={runAfterClose} closeButton>
       {heading !== null ? (
         <Text numberOfLines={2} className="mb-3 text-center text-body-sm text-mauve">
           {heading}
@@ -78,11 +75,9 @@ export function PrayerMenuSheet<A extends string = PrayerMenuAction>({
                 onPress={() => pick(item.action)}
                 style={({ pressed }) => pressed && styles.pressed}
               >
-                {/* Icon and label are one group centered in the card (like the sheet's caption, the Filter sheet's chips and the
-                    dialogs); the labels share the widest one's width so the icons and the labels line up from row to row, and
-                    shrink lets a long label wrap. The icon sits in a soft circle as on Profile's rows: linen for a normal row,
-                    a Crisis Red tint for the delete. */}
-                <View className="list-row justify-center">
+                {/* The icon sits in a soft circle as on Profile's rows: linen for a normal row, a Crisis Red tint for the
+                    delete. A long label wraps. */}
+                <View className="list-row gap-4 px-4">
                   <View
                     className={
                       item.destructive
@@ -92,18 +87,7 @@ export function PrayerMenuSheet<A extends string = PrayerMenuAction>({
                   >
                     <Icon name={item.icon} size={18} color={item.destructive ? colors.crisis : colors.plum} />
                   </View>
-                  <Text
-                    onLayout={(event) => {
-                      const width = Math.ceil(event.nativeEvent.layout.width);
-                      setLabelWidth((widest) => Math.max(widest, width));
-                    }}
-                    style={labelWidth > 0 ? { minWidth: labelWidth } : undefined}
-                    className={
-                      item.destructive
-                        ? "shrink text-left text-body text-crisis"
-                        : "shrink text-left text-body text-ink"
-                    }
-                  >
+                  <Text className={item.destructive ? "flex-1 text-body text-crisis" : "flex-1 text-body text-ink"}>
                     {item.label}
                   </Text>
                 </View>

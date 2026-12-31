@@ -23,12 +23,13 @@ type InvitationCardProps = {
 // card opens in turn (the AI permission, the private sheet, the group it joins) then never meets iOS's one Modal at a time. The veil,
 // the quiet button, Android's back key and VoiceOver's two-finger scrub close it.
 export function InvitationCard({ title, onClose, footer = null, over, children }: InvitationCardProps) {
-  const { top } = useSafeAreaInsets();
+  const { top, bottom } = useSafeAreaInsets();
   return (
     // accessibilityViewIsModal keeps VoiceOver on the card and off the screen under it.
     <View style={styles.screen} accessibilityViewIsModal onAccessibilityEscape={onClose}>
       <SheetFrame
         top={top}
+        bottom={bottom}
         onClose={onClose}
         footer={
           <View className="gap-3 pt-4">
