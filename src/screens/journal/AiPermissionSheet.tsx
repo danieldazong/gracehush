@@ -190,6 +190,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.petal,
     marginBottom: 20,
   },
-  mark: { width: 43, height: 56 },
+  mark: { width: 56, height: 56 },
   pressed: { opacity: 0.6 },
 });

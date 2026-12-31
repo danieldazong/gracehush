@@ -106,7 +106,7 @@ const LONG = {
   fontScale: 1.35,
 };
 const SCENE_FILES = Array.from({ length: 20 }, (_, i) => asset(`images/player-scene-${i + 1}.jpg`));
-const MARK_FILE = asset("images/logo-mark-light.png");
+const MARK_FILE = asset("images/logo-mark.png");
 // Apple's "Download on the App Store" badge (2026-11-23), drawn from Apple's own SVG at 359 by 120 pixels.
 const BADGE_FILE = asset("images/app-store-badge.png");
 // The four font files App.tsx loads, by the module the app imports them from and the family name the theme gives each.
@@ -322,7 +322,7 @@ async function renderWorld() {
       },
     },
     "react-native": { StyleSheet: { create: (styles) => styles } },
-    "@/constants/images": { __esModule: true, images: { logoMarkLight: MARK_FILE, appStoreBadge: BADGE_FILE }, playerScenes: SCENE_FILES },
+    "@/constants/images": { __esModule: true, images: { logoMark: MARK_FILE, appStoreBadge: BADGE_FILE }, playerScenes: SCENE_FILES },
   };
   for (const font of FONT_FILES) fakes[font.specifier] = { __esModule: true, [font.name]: font.file };
   const env = makeEnv({ fakes });
@@ -416,7 +416,7 @@ async function layoutChecks() {
     assert.equal(WORD_PICTURE.quality, 92, "the JPEG's quality");
     assert.deepEqual([WORD_PICTURE.minWidth, WORD_PICTURE.maxWidth, WORD_PICTURE.defaultWidth], [280, 440, 350]);
     assert.deepEqual([WORD_PICTURE.minFontScale, WORD_PICTURE.maxFontScale], [0.82, 1.36]);
-    assert.deepEqual(WORD_PICTURE.brand, { markWidth: 13, markHeight: 20, gap: 6, size: 14, line: 18, tracking: -0.35, clearance: 12 });
+    assert.deepEqual(WORD_PICTURE.brand, { mark: 22, gap: 6, size: 14, line: 18, tracking: -0.35, clearance: 12 });
     assert.deepEqual(WORD_PICTURE.storeBadge, { height: 14, top: 12 }, "the App Store badge: 14 tall, 12 from the top");
   });
 
@@ -616,8 +616,8 @@ async function pictureChecks() {
     }
     nearList(name.runs[0].color, [1, 1, 1, 1], 1e-6, "Grace in white");
     nearList(name.runs[1].color, [212 / 255, 165 / 255, 165 / 255, 1], 1e-6, "Hush in rose");
-    // The reference keeps 12 clear of the lockup (the mark's 13, a gap of 6 and the name).
-    assert.equal(reference.width, 310 - (13 + 6 + Math.ceil(name.longestLine)) - 12);
+    // The reference keeps 12 clear of the lockup (the mark's 22, a gap of 6 and the name).
+    assert.equal(reference.width, 310 - (22 + 6 + Math.ceil(name.longestLine)) - 12);
   });
 
   await test("picture: the words sit where the card puts them, and the GraceHush lockup stands where the card has its two buttons", async () => {
@@ -634,16 +634,16 @@ async function pictureChecks() {
     assert.ok(headline.at.y >= 112, "under the room the scene keeps");
     near(reference.at.y + reference.height / 2, footTop + 22, 1e-6, "the reference in the middle of the foot row");
 
-    // The lockup: the light mark (the flame of the Bible's cover) at 13 by 20, 6, then the name, ending at the text's right edge, on the
+    // The lockup: the mark (the app's icon, as on every screen) at 22, 6, then the name, ending at the text's right edge, on the
     // foot row's middle.
-    assert.equal(mark.file, MARK_FILE, "the light mark");
-    assert.deepEqual([mark.dst.width, mark.dst.height], [13, 20]);
-    assert.equal(mark.size.width * 20, mark.size.height * 13, "in its own proportions, never stretched");
+    assert.equal(mark.file, MARK_FILE, "the mark of every screen");
+    assert.deepEqual([mark.dst.width, mark.dst.height], [22, 22]);
+    assert.equal(mark.size.width, mark.size.height, "in its own proportions, never stretched");
     assert.deepEqual([mark.src.x, mark.src.y, mark.src.width, mark.src.height], [0, 0, mark.size.width, mark.size.height], "the whole mark");
     assert.equal(mark.mipmap, world.types.MipmapMode.Linear, "drawn small, so sampled through its smaller copies");
-    near(mark.dst.y + 10, footTop + 22, 1e-6, "the mark in the middle of the foot row");
+    near(mark.dst.y + 11, footTop + 22, 1e-6, "the mark in the middle of the foot row");
     near(name.at.y + name.height / 2, footTop + 22, 1e-6, "the name too");
-    near(mark.dst.x + 13 + 6, name.at.x, 1e-6, "the name 6 after the mark");
+    near(mark.dst.x + 22 + 6, name.at.x, 1e-6, "the name 6 after the mark");
     near(name.at.x + Math.ceil(name.longestLine), 350 - 20, 1e-6, "ending at the text's right edge");
     assert.ok(reference.at.x + reference.longestLine + 12 <= mark.dst.x + 1e-6, "the reference stays clear of it");
 
@@ -1369,7 +1369,7 @@ async function sourceChecks() {
     }
     // The fake images module of these checks is shaped like the real one.
     const images = read("src/constants/images.ts");
-    assert.ok(images.includes('import logoMarkLight from "@/assets/images/logo-mark-light.png";'));
+    assert.ok(images.includes('import logoMark from "@/assets/images/logo-mark.png";'));
     const list = images.replace(/\r\n/g, "\n").match(/export const playerScenes = \[\n([\s\S]*?)\] as const;/);
     assert.ok(list, "the playerScenes list");
     const names = list[1].split(",").map((name) => name.trim()).filter(Boolean);
@@ -1378,7 +1378,7 @@ async function sourceChecks() {
       assert.ok(images.includes(`import playerScene${n} from "@/assets/images/player-scene-${n}.jpg";`), `scene ${n}`);
     }
     assert.match(renderer, /playerScenes\[picture\.scene\] \?\? playerScenes\[0\]/);
-    assert.match(renderer, /loadData\(images\.logoMarkLight\)/);
+    assert.match(renderer, /loadData\(images\.logoMark\)/);
     // Apple's App Store badge (2026-11-23): its file is Apple's artwork as drawn, 359 by 120 with clear corners (RGBA), it is
     // read with the mark, and no screen of the app draws it: only the shared picture.
     assert.ok(images.includes('import appStoreBadge from "@/assets/images/app-store-badge.png";'));
@@ -1407,15 +1407,15 @@ async function sourceChecks() {
     assert.match(renderer, /copy\.header\.wordmark\.grace[\s\S]*copy\.header\.wordmark\.hush/);
   });
 
-  // The lead, 2026-12-30: one logo, the Bible, with nothing behind it.
-  await test("source: the Bible fills the app's icon to its edges, and stands alone wherever a screen or the website draws it", async () => {
+  // The lead, 2026-12-31: one logo everywhere, the app's own icon.
+  await test("source: the Bible fills the app's icon to its edges, and that same picture is the logo of every screen, the word card, the launch screen and the website", async () => {
     const { PNG } = require(nm("pngjs"));
     const icon = fs.readFileSync(asset("images/icon.png"));
     assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20), icon[25]], [1024, 1024, 2], "1024 square with no see-through part");
-    const { data } = PNG.sync.read(icon);
+    const whole = PNG.sync.read(icon);
     for (let i = 0; i < 1024; i += 1) {
       for (const at of [i, 1023 * 1024 + i, i * 1024, i * 1024 + 1023]) {
-        const [r, g, b] = data.subarray(at * 4, at * 4 + 3);
+        const [r, g, b] = whole.data.subarray(at * 4, at * 4 + 3);
         assert.ok(r < 100 && g < 60 && b < 100, `the cover's purple at the edge, no light ground: ${r}, ${g}, ${b}`);
       }
     }
@@ -1427,8 +1427,42 @@ async function sourceChecks() {
     }
     assert.equal(JSON.parse(read("app.json")).expo.android.adaptiveIcon.backgroundColor, "#4D204C");
 
-    const mark = PNG.sync.read(fs.readFileSync(asset("images/logo-mark.png")));
-    assert.deepEqual([mark.width, mark.height, mark.data[(mark.width - 1) * 4 + 3]], [232, 306, 0], "the Bible alone, on a clear ground");
+    // Part by part, a picture shows what the icon shows there. A part the rounded corners cut is left out.
+    const part = ({ data, width }, x0, y0, side) => {
+      const sum = [0, 0, 0, 0];
+      let clearest = 255;
+      for (let y = y0; y < y0 + side; y += 1) {
+        for (let x = x0; x < x0 + side; x += 1) {
+          for (let c = 0; c < 4; c += 1) sum[c] += data[(y * width + x) * 4 + c];
+          clearest = Math.min(clearest, data[(y * width + x) * 4 + 3]);
+        }
+      }
+      return { colour: sum.slice(0, 3).map((value) => value / side ** 2), clearest };
+    };
+    const showsTheIcon = (file, [left, top, side], parts, atLeast) => {
+      const picture = PNG.sync.read(fs.readFileSync(asset(file)));
+      const alpha = (x, y) => picture.data[((top + y) * picture.width + left + x) * 4 + 3];
+      for (const [x, y] of [[0, 0], [side - 1, 0], [0, side - 1], [side - 1, side - 1]]) assert.equal(alpha(x, y), 0, `${file}: clear outside its corners`);
+      const step = side / parts;
+      let compared = 0;
+      for (let row = 0; row < parts; row += 1) {
+        for (let column = 0; column < parts; column += 1) {
+          const here = part(picture, left + column * step, top + row * step, step);
+          if (here.clearest < 255) continue;
+          const there = part(whole, (column * 1024) / parts, (row * 1024) / parts, 1024 / parts);
+          compared += 1;
+          here.colour.forEach((value, c) => near(value, there.colour[c], 5, `${file}: the icon's own picture at ${column}, ${row}`));
+        }
+      }
+      assert.ok(compared >= atLeast, `${file}: ${compared} parts compared`);
+      return picture;
+    };
+    const mark = showsTheIcon("images/logo-mark.png", [0, 0, 240], 16, 200);
+    assert.deepEqual([mark.width, mark.height], [240, 240], "square, three pixels to a point at its largest size");
+    showsTheIcon("images/favicon.png", [0, 0, 64], 8, 32);
+    showsTheIcon("images/splash-icon.png", [192, 78, 216], 8, 32); // 72 points, over the name
+    assert.deepEqual(read("src/constants/images.ts").match(/@\/assets\/images\/logo[^"]*/g), ["@/assets/images/logo-mark.png"], "and the app names no second logo");
+
     const drawing = [];
     const walk = (dir) => {
       for (const entry of fs.readdirSync(path.join(REPO, dir), { withFileTypes: true })) {
@@ -1438,22 +1472,27 @@ async function sourceChecks() {
       }
     };
     walk("src");
-    assert.deepEqual(drawing.sort(), [
-      "src/components/ReflectionCarousel.tsx",
-      "src/components/Wordmark.tsx",
-      "src/components/scholar/ScholarAnswer.tsx",
-      "src/components/scholar/TypingIndicator.tsx",
-      "src/screens/journal/AiPermissionSheet.tsx",
-      "src/screens/journal/ProcessingOverlay.tsx",
-    ]);
+    const SIZES = {
+      "src/components/ReflectionCarousel.tsx": 28,
+      "src/components/Wordmark.tsx": 34,
+      "src/components/scholar/ScholarAnswer.tsx": 28,
+      "src/components/scholar/TypingIndicator.tsx": 28,
+      "src/screens/journal/AiPermissionSheet.tsx": 56,
+      "src/screens/journal/ProcessingOverlay.tsx": 72,
+    };
+    assert.deepEqual(drawing.sort(), Object.keys(SIZES));
     for (const file of drawing) {
       const source = read(file);
-      assert.doesNotMatch(source, /logoMarkLight/, `${file}: the flame alone is for dark pictures`);
-      assert.doesNotMatch(source, /rounded-full[^>]*>\s*(\{\/\*[^*]*\*\/\}\s*)?<Image source=\{images\.logoMark\}/, `${file}: no circle behind the Bible`);
+      const style = source.match(/<Image source=\{images\.logoMark\} contentFit="contain" style=\{styles\.(\w+)\} \/>/);
+      assert.ok(style, `${file}: the logo is drawn once, whole`);
+      assert.ok(source.includes(`  ${style[1]}: { width: ${SIZES[file]}, height: ${SIZES[file]} },`), `${file}: ${SIZES[file]} square`);
+      assert.doesNotMatch(source, /rounded-full[^>]*>\s*(\{\/\*[^*]*\*\/\}\s*)?<Image source=\{images\.logoMark\}/, `${file}: no circle behind the logo`);
     }
     const site = read("docs/site/build.cjs");
-    assert.match(site, /<img src="\/logo-mark\.png" alt="" width="26" height="34">/, "the website's header, in the Bible's proportions");
-    assert.match(site, /<link rel="icon" href="\/favicon\.png">/, "and its tab wears the app's icon");
+    assert.match(site, /<img src="\/logo\.png" alt="" width="34" height="34">/, "the website's header draws the same picture, square");
+    assert.match(site, /\[\["logo-mark\.png", "logo\.png"\], \["favicon\.png", "favicon\.png"\]\]/, "copied from the app's own files");
+    assert.match(site, /\.brand img\{width:34px;height:34px\}/);
+    assert.match(site, /<link rel="icon" href="\/favicon\.png">/, "and so does its tab");
   });
 }
 

@@ -6,7 +6,6 @@ import iconAnxious from "@/assets/images/icon-anxious.svg";
 import iconCheckBadge from "@/assets/images/icon-check-badge.svg";
 import iconOpenBook from "@/assets/images/icon-open-book.svg";
 import iconSunrise from "@/assets/images/icon-sunrise.svg";
-import logoMarkLight from "@/assets/images/logo-mark-light.png";
 import logoMark from "@/assets/images/logo-mark.png";
 import onboardingScene1 from "@/assets/images/onboarding-scene-1.jpg";
 import onboardingScene2 from "@/assets/images/onboarding-scene-2.jpg";
@@ -105,13 +104,11 @@ import type { ShortPlanId } from "@/constants/readingPlans";
 import type { ScholarVoiceKey } from "@/constants/scholarVoices";
 
 export const images = {
-  // The brand mark, on every screen since 2026-12-30 (the lead; a flame over open hands before): the lead's Bible, alone on
-  // transparency, for light surfaces; and the flame of its cover, cream and rose, for dark ones, where a purple Bible would be
-  // lost. Each file is cut to its drawing (232 by 306 and 156 by 240 px) and drawn with nothing behind it.
+  // The brand mark, on every screen and on the shared word card: the app's own icon as the phone draws it, the Bible that fills
+  // its rounded square (2026-12-31, the lead: one logo everywhere; the Bible in its own outline on 2026-12-30, a flame over open
+  // hands before). 240 px, made from icon.png, clear outside its corners and drawn with nothing behind it.
   logoMark,
-  logoMarkLight,
-  // The app's icon as the phone shows it (the Bible that fills its rounded tile, 64 px: the favicon's own file). Only where a screen
-  // draws what the phone itself will show: onboarding's sample notification. Everywhere else the brand is the mark.
+  // The same picture at 64 px, the favicon's own file, for onboarding's sample notification.
   appIcon,
   // Apple's "Download on the App Store" badge (black, US), unaltered: Apple's own SVG of 2017 drawn at 359 by 120 pixels with
   // its clear corners. Only the word card's shared picture draws it (services/wordCardImage.ts), never a screen of the app.

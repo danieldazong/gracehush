@@ -75,7 +75,7 @@ function AffirmationsPane({ affirmations, add }: { affirmations: Affirmation[]; 
           )}
           className="flex-row items-start gap-3 rounded-xl border border-petal bg-linen/80 p-3"
         >
-          {/* The mark at 28, alone: a GraceHush affirmation. */}
+          {/* The mark at 28: a GraceHush affirmation. */}
           <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
           <View className="flex-1">
             <Text className="text-section text-ink">{affirmation.headline}</Text>
@@ -180,5 +180,5 @@ export function ReflectionCarousel({ devotional, affirmations, initialTab, add }
 
 // expo-image takes a style, not a className (Style Exception Rules).
 const styles = StyleSheet.create({
-  mark: { width: 22, height: 28 },
+  mark: { width: 28, height: 28 },
 });

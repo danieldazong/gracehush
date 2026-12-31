@@ -81,7 +81,7 @@ async function loadKit(): Promise<Kit | null> {
     if (typeface === null) return null;
     provider.registerFont(typeface, family);
   }
-  const data = await loadData(images.logoMarkLight);
+  const data = await loadData(images.logoMark);
   const mark = data === null ? null : Skia.Image.MakeImageFromEncoded(data);
   if (mark === null) return null;
   const badgeData = await loadData(images.appStoreBadge);
@@ -167,7 +167,7 @@ function draw(picture: WordPicture, { fonts: provider, mark, badge }: Kit, scene
   );
   const name = brandName(provider, textWidth);
   const nameWidth = Math.ceil(name.getLongestLine());
-  const lockupWidth = brand.markWidth + brand.gap + nameWidth;
+  const lockupWidth = brand.mark + brand.gap + nameWidth;
   const reference = paragraph(
     provider,
     picture.reference,
@@ -217,16 +217,16 @@ function draw(picture: WordPicture, { fonts: provider, mark, badge }: Kit, scene
   const inRow = (height: number) => frame.footTop + (frame.footHeight - height) / 2;
   reference.paint(canvas, frame.textLeft, inRow(reference.getHeight()));
   const lockupLeft = frame.textLeft + frame.textWidth - lockupWidth;
-  // The mark is drawn at a quarter of its size, so it is sampled through its smaller copies.
+  // The mark is drawn at about a quarter of its size, so it is sampled through its smaller copies.
   canvas.drawImageRectOptions(
     mark,
     Skia.XYWHRect(0, 0, mark.width(), mark.height()),
-    Skia.XYWHRect(lockupLeft, inRow(brand.markHeight), brand.markWidth, brand.markHeight),
+    Skia.XYWHRect(lockupLeft, inRow(brand.mark), brand.mark, brand.mark),
     FilterMode.Linear,
     MipmapMode.Linear,
     Skia.Paint(),
   );
-  name.paint(canvas, lockupLeft + brand.markWidth + brand.gap, inRow(name.getHeight()));
+  name.paint(canvas, lockupLeft + brand.mark + brand.gap, inRow(name.getHeight()));
 
   // Apple's App Store badge at the top left, whole and in its own proportions, at a third of its size or less, so it is sampled
   // through its smaller copies as the mark is.

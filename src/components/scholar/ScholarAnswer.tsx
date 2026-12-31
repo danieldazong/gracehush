@@ -155,6 +155,6 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: radii.bubble,
     borderBottomLeftRadius: radii.bubbleTail,
   },
-  mark: { width: 22, height: 28 },
+  mark: { width: 28, height: 28 },
   pressed: { opacity: 0.6 },
 });

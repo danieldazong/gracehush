@@ -78,6 +78,6 @@ export function TypingIndicator() {
 
 // expo-image and Animated.View take a style, not a className (Style Exception Rules).
 const styles = StyleSheet.create({
-  mark: { width: 22, height: 28 },
+  mark: { width: 28, height: 28 },
   dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.plum },
 });

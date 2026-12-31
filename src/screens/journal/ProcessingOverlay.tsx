@@ -247,8 +247,8 @@ const styles = StyleSheet.create({
   },
   pulse: { width: 128, height: 128 },
   halo: { position: "absolute", width: 128, height: 128 },
-  // The launch screen's size for the Bible.
-  mark: { width: 55, height: 72 },
+  // The launch screen's size for the mark.
+  mark: { width: 72, height: 72 },
   title: { maxWidth: 320 },
   subtitle: { maxWidth: 384 },
   hidden: { position: "absolute", width: 1, height: 1, opacity: 0.01 },
