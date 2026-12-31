@@ -1964,9 +1964,14 @@ async function sourceChecks() {
     has(plan, "{words.plan.readings}", "one list of readings");
     has(plan, 'variant="plan"', "today first");
     has(plan, "listenToDay(view, day);", "listening from the plan's today card");
-    has(plan, "words.numbers.partRead(", "a partly read day says how much");
-    has(plan, "thin />", "with a thin bar");
-    assert.ok(!plan.includes("incomplete_circle") && !plan.includes("partRead: {"), "no half-moon icon");
+    // The earlier readings are a part of their own since 2026-12-31: a plan's page and its group's Today draw the same list.
+    has(plan, "<EarlierReadings view={view} today={today}", "the earlier readings under today's card");
+    const earlier = read("src/components/reading/EarlierReadings.tsx");
+    has(earlier, "words.numbers.partRead(", "a partly read day says how much");
+    has(earlier, "thin />", "with a thin bar");
+    has(earlier, "const EARLIER_SHOWN = 7;", "seven, then all");
+    assert.ok(!earlier.includes("incomplete_circle") && !earlier.includes("partRead: {") && !plan.includes("incomplete_circle"), "no half-moon icon");
+    has(read("src/screens/reading/ReadingGroupScreen.tsx"), "<EarlierReadings", "the group's Today lists them too");
     assert.equal(plan.split("<ReadingHeroCard").length - 1, 1, "the hero card once, not twice");
     const bar = read("src/components/reading/ProgressBar.tsx");
     has(bar, "accessibilityLabel={label}", "the bar says the days read");

@@ -1315,27 +1315,26 @@ async function commentChecks() {
     day.close();
   }, REAL);
 
-  await test("a member's plan is on the group's day: its page says the group's day, and the earlier readings begin on the day they joined, never on the group's first", async (w) => {
-    const words = copyOf(w).reading;
+  // 2026-12-31 (the lead): a plan read with a group has no page of its own any more. Its group's Today is that page, with the
+  // group's day and the earlier readings from the day the member joined (supabase/tests/reading-groups/page.cjs), and every way to
+  // the plan opens the group: here the wizard's.
+  await test("an order whose plan is read with a group opens the group over the wizard, with no part of it named; one whose plan is read alone opens the plan's own page", async (w) => {
     groupsOpen(w);
     const id = await follow(w, "traditional-order");
+    const alone = await follow(w, "chronological-1-year");
     await readWithGroup(w, id);
-    // The group began on 20 December; this member joined on the 24th, two days before today.
-    const journey = await repo(w).readJourney(id);
-    Object.assign(w.server.state.readingJourneys.find((row) => row.id === id), { starts_on: "2026-12-24" });
-    await repo(w).keepServerJourney({ ...journey, startsOn: "2026-12-24" });
-    const { data: file } = await repo(w).loadPlanFile("traditional-order");
-    const { dayTitle } = w.use("@/utils/planCalendar");
     const stack = makeStack(w);
-    const { ReadingPlanScreen } = w.use("@/screens/reading/ReadingPlanScreen");
-    stack.begin("ReadingPlan", { journeyId: id });
-    const page = openScreen(w, ReadingPlanScreen, { navigation: stack.navigationOf(stack.top().key), route: stack.top() });
-    const nodes = await page.shown((drawn) => textOf(drawn).includes("Day 7 of 365"), "the group's day 7, not the member's third");
-    const earlier = nodes.filter((node) => node.type === "Pressable" && node.props.accessibilityHint === words.a11y.dayHint && /^December \d+, /.test(node.props.accessibilityLabel));
-    assert.deepEqual(earlier.map((node) => node.props.accessibilityLabel), [`December 25, ${dayTitle(file.days[5])}`, `December 24, ${dayTitle(file.days[4])}`], "days 6 and 5: nothing from before they joined");
-    earlier[0].props.onPress();
-    assert.deepEqual(stack.pages().at(-1), ["ReadingDay", { journeyId: id, day: 6 }]);
-    page.close();
+    stack.begin("ReadingPlanStart", { span: "1_year" });
+    const wizard = stack.show();
+    const followed = (nodes) => nodes.filter((node) => node.type === "Pressable" && node.props.accessibilityLabel?.endsWith("You’re following this plan."));
+    const both = await wizard.shown((drawn) => followed(drawn).length === 2, "both run");
+    assert.deepEqual(followed(both).map((node) => node.props.accessibilityLabel.split(".")[0]), ["Traditional order", "Chronological order"]);
+    followed(both)[0].props.onPress();
+    assert.deepEqual(stack.pages(), [["ReadingPlanStart", { span: "1_year" }], ["ReadingGroup", { groupId: GROUP }]], "the group, over the wizard");
+    stack.navigationOf(stack.top().key).goBack();
+    followed(both)[1].props.onPress();
+    assert.deepEqual(stack.pages(), [["ReadingPlanStart", { span: "1_year" }], ["ReadingPlan", { journeyId: alone }]], "read alone: its own page");
+    wizard.close();
   }, REAL);
 
   await test("before joining a group, someone who reads its plan on their own is told that the plan will follow the group's days and that what they read stays read; nobody else is told anything of the kind", async (w) => {

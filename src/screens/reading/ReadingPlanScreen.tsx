@@ -1,20 +1,20 @@
+import { CommonActions, StackActions } from "@react-navigation/native";
 import type { SymbolViewProps } from "expo-symbols";
 import { useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BottomSheet } from "@/components/BottomSheet";
 import { ShareWithFriendsDialog } from "@/components/friends/ShareWithFriendsDialog";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
+import { EarlierReadings } from "@/components/reading/EarlierReadings";
 import { EarlierJourneysRow, FinishCard } from "@/components/reading/FinishCard";
 import { PlanDayRow } from "@/components/reading/PlanDayRow";
 import { PlanProgress } from "@/components/reading/PlanProgress";
-import { ProgressBar } from "@/components/reading/ProgressBar";
+import { PlanReminder } from "@/components/reading/PlanReminder";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
 import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
-import { ReminderRow } from "@/components/reading/ReminderRow";
-import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
 import { Skeleton } from "@/components/Skeleton";
 import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
@@ -26,22 +26,16 @@ import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useToast } from "@/hooks/useToast";
 import type { RootStackScreenProps } from "@/navigation/types";
-import { haptics } from "@/services/haptics";
-import { enableReadingReminder } from "@/services/readingReminder";
 import { selectInFriends, useFriendStore } from "@/store/friendStore";
 import { useReadingStore } from "@/store/readingStore";
-import { formatCalendarDayShort } from "@/utils/format";
-import { cameRound, dayOneOf, dayTitle, parseIsoDate } from "@/utils/planCalendar";
 import { planAbout, planReadLine } from "@/utils/planName";
-import { completedDays, ticksByDay } from "@/utils/planProgress";
+import { completedDays } from "@/utils/planProgress";
 
 const words = copy.reading;
 const icons = {
   back: { android: "chevron_left", ios: "chevron.left" },
-  chevron: { android: "chevron_right", ios: "chevron.right" },
   people: { android: "group", ios: "person.2" },
 } satisfies Record<string, SymbolViewProps["name"]>;
-const EARLIER_SHOWN = 7;
 const BOTTOM_AIR = 36;
 
 // One plan the person follows (prompt 45; a show page since 2026-12-18): the order's painting as a banner, where the plan
@@ -55,6 +49,9 @@ const BOTTOM_AIR = 36;
 // the internet and says so. A short plan (prompt 54) has no dates and no group: after today's card come "All the days", each with
 // its title, its passages and a check once it is read, and every one opens; they stay under a finished one's card too. That card offers to
 // share the plan with friends (prompt 57), after a question that names it.
+// 2026-12-31 (the lead): a running plan read with a group has no page here while groups are open. Its group's screen is that page
+// (Today holds the readings, the reminder and what the plan is, and the menu stops it), every way to the plan opens the group, and
+// a page of it that is still open leaves the stack. A plan read alone and a finished one keep this page.
 export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"ReadingPlan">) {
   const { journeyId } = route.params;
   const plans = useReadingPlans();
@@ -70,17 +67,10 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
   const readWith = view?.journey.groupId ?? null;
   const groupName = groupId === null ? null : (myGroups.get(groupId)?.name ?? null);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
-  const [showAll, setShowAll] = useState(false);
   // The sheet that asks before the journey leaves: "Stop" for a running plan, "Remove" for a finished one, kept as it opened.
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetKind, setSheetKind] = useState<"stop" | "remove">("stop");
   const [stopping, setStopping] = useState(false);
-  const [reminderDenied, setReminderDenied] = useState(false);
-  const [timeOpen, setTimeOpen] = useState(false);
-  const reminderOn = useReadingStore((state) => state.reminderOn);
-  const reminderTime = useReadingStore((state) => state.reminderTime);
-  const setReminderOn = useReadingStore((state) => state.setReminderOn);
-  const setReminderTime = useReadingStore((state) => state.setReminderTime);
   const insets = useSafeAreaInsets();
   const inFriends = useFriendStore(selectInFriends);
   const [sharing, setSharing] = useState(false);
@@ -97,27 +87,19 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
     if (!loading && view === null && !stopping) navigation.goBack();
   }, [loading, view, stopping, navigation]);
 
-  // The switch ticks once for a changed value, like every toggle in the app (UI Quality Bar): off always changes it, and on only
-  // when the reminder is really on (a denied permission leaves the switch off and makes no haptic).
-  async function toggleReminder(on: boolean) {
-    if (!on) {
-      setReminderOn(false);
-      setReminderDenied(false);
-      haptics.selection();
-      return;
-    }
-    const outcome = await enableReadingReminder();
-    setReminderDenied(outcome === "denied");
-    if (outcome === "on") haptics.selection();
-  }
-
-  function changeTime() {
-    if (Platform.OS === "android") {
-      openAndroidTimeDialog(reminderTime, setReminderTime);
-      return;
-    }
-    setTimeOpen(true);
-  }
+  // A running plan read with a group has no page of its own (2026-12-31, the lead): its group's Today is that page. A page still
+  // open when its plan comes to be read with a group (made into one from here or from one of its days, joined, or on another
+  // phone) leaves the stack; in front, the group takes its place.
+  const groupPage = running ? groupId : null;
+  const routeKey = route.key;
+  useEffect(() => {
+    if (groupPage === null) return;
+    navigation.dispatch((state) => {
+      if (state.routes[state.index]?.key === routeKey) return StackActions.replace("ReadingGroup", { groupId: groupPage });
+      const routes = state.routes.filter((item) => item.key !== routeKey);
+      return CommonActions.reset({ ...state, routes, index: routes.length - 1 });
+    });
+  }, [groupPage, navigation, routeKey]);
 
   function openSheet(kind: "stop" | "remove") {
     setSheetKind(kind);
@@ -176,17 +158,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
       </View>
     );
   } else {
-    const startsOn = parseIsoDate(view.journey.startsOn);
-    const byDay = ticksByDay(view.ticks);
     const short = view.plan.kind === "short";
-    // Earlier readings: the days that came round and are not fully read, the newest first. A short plan has none: its days wait.
-    const earlier = view.file === null || view.plan.kind === "short"
-      ? []
-      : cameRound(view.plan, startsOn, today, dayOneOf(view.journey)).filter((item) => {
-          const planDay = view.file?.days[item.day - 1];
-          return planDay !== undefined && (byDay.get(item.day)?.size ?? 0) < planDay.readings.length;
-        });
-    const shown = showAll ? earlier : earlier.slice(0, EARLIER_SHOWN);
     const dayLine = !view.finished && view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
     const read = planReadLine(view);
     const complete = short && view.file !== null ? completedDays(view.file, view.ticks) : new Set<number>();
@@ -249,45 +221,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
                 navigation.navigate("ReadingDay", { journeyId, day });
               }}
             />
-            {shown.map((item) => {
-              const planDay = view.file?.days[item.day - 1];
-              if (planDay === undefined) return null;
-              const ticked = byDay.get(item.day)?.size ?? 0;
-              const total = planDay.readings.length;
-              // A partly read day says how much, with a thin bar; a day not started says nothing more.
-              const part = ticked > 0 ? words.numbers.partRead(ticked, total) : null;
-              const title = dayTitle(planDay);
-              const date = formatCalendarDayShort(item.date);
-              return (
-                <Pressable
-                  key={item.day}
-                  accessibilityRole="button"
-                  accessibilityLabel={[date, title, part].filter(Boolean).join(", ")}
-                  accessibilityHint={words.a11y.dayHint}
-                  onPress={() => navigation.navigate("ReadingDay", { journeyId, day: item.day })}
-                  style={({ pressed }) => pressed && styles.pressed}
-                >
-                  <View className="card min-h-[60px] flex-row items-center gap-3 px-3 py-2.5">
-                    <View className="flex-1 gap-0.5">
-                      <Text className="text-label-md text-mauve">{date}</Text>
-                      <Text className="text-label-lg text-ink">{title}</Text>
-                      {part !== null ? (
-                        <View className="mt-1 flex-row items-center gap-2">
-                          <View className="w-16">
-                            <ProgressBar percent={Math.floor((ticked / total) * 100)} label={part} thin />
-                          </View>
-                          <Text className="text-label-md text-mauve">{part}</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    <Icon name={icons.chevron} size={18} color={colors.mauve} />
-                  </View>
-                </Pressable>
-              );
-            })}
-            {!showAll && earlier.length > EARLIER_SHOWN ? (
-              <PrimaryButton label={words.plan.showAll} tone="ghost" onPress={() => setShowAll(true)} />
-            ) : null}
+            <EarlierReadings view={view} today={today} onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId, day })} />
           </View>
         )}
         {allDays}
@@ -306,15 +240,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
             onPress={() => navigation.navigate("ReadingGroupCreate", { journeyId })}
           />
         ) : null}
-        {!view.finished ? (
-          <ReminderRow
-            on={reminderOn}
-            time={reminderTime}
-            onToggle={(on) => void toggleReminder(on)}
-            onChangeTime={changeTime}
-            denied={reminderDenied}
-          />
-        ) : null}
+        {!view.finished ? <PlanReminder /> : null}
         <View className="gap-2">
           <Text accessibilityRole="header" className="text-section text-plum-deep">
             {words.plan.about}
@@ -375,7 +301,6 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
           <PrimaryButton label={sheetWords.keep} tone="ghost" onPress={() => setSheetOpen(false)} />
         </View>
       </BottomSheet>
-      <ReminderTimePicker visible={timeOpen} value={reminderTime} onChange={setReminderTime} onClose={() => setTimeOpen(false)} />
       <ShareWithFriendsDialog
         what={sharing && view !== null ? { kind: "plan", plan: view.plan } : null}
         onSay={say}

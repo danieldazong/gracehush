@@ -20,7 +20,7 @@ import { PLAN_ARRANGEMENTS, PLAN_SPANS, planFor, type PlanArrangement, type Plan
 import { colors } from "@/constants/theme";
 import { startReadingJourney } from "@/data/readingRepository";
 import { useGroupsOpen } from "@/hooks/useReadingGroups";
-import { usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
+import { useOpenJourney, usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { track } from "@/services/analytics";
 import { planEventProps } from "@/services/analyticsPolicy";
@@ -110,8 +110,9 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   const plan = span !== null && arrangement !== null ? planFor(arrangement, span) : null;
   const { state: file } = usePlanFile(plan?.id ?? null);
   // The plans the person follows, each with its journey.
-  const running = new Map(journeys.filter((view) => !view.finished).map((view) => [view.plan.id, view.journey.id]));
+  const running = new Map(journeys.filter((view) => !view.finished).map((view) => [view.plan.id, view.journey]));
   const followed = (order: PlanArrangement) => (span === null ? undefined : running.get(planFor(order, span).id));
+  const openJourney = useOpenJourney(navigation);
 
   // The phone's back gesture or key goes a step back too, until the first step. "Create a reading group", pushed over the last
   // step, lets the wizard go when it lands in the group; coming back to the wizard makes the back gesture a step back again.
@@ -252,7 +253,8 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
           {words.orderTitle}
         </Text>
         {PLAN_ARRANGEMENTS.map((item) => {
-          const journeyId = followed(item);
+          // The plan the person follows at this pace and order: its page, or its group's (2026-12-31), over the wizard.
+          const journey = followed(item);
           return (
             <ChoiceCard
               key={item}
@@ -260,7 +262,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
               title={copy.reading.names.arrangement[item]}
               body={words.order[item]}
               chosen={arrangement === item}
-              onOpenPlan={journeyId === undefined ? undefined : () => navigation.navigate("ReadingPlan", { journeyId })}
+              onOpenPlan={journey === undefined ? undefined : () => openJourney(journey)}
               onPress={() => setArrangement(item)}
             />
           );

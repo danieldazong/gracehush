@@ -47,11 +47,14 @@ export type RootStackParamList = {
   // notification opens it on a section (a reply's on its day's Discussion, encouragement's on Today), and one group is one screen
   // (getId), so a tap reaches a group already open; its Sharing and notifications is pushed from the group's menu.
   // Prompt 50 (groups anyone can find): Find a group, pushed from Join's "Find a group", opens a discoverable group's page on
-  // Join by its id (`groupId`); a tapped request to join opens the leader's group on Members.
+  // Join by its id (`groupId`); a tapped request to join opens the leader's group with its Members over it.
+  // 2026-12-31 (the lead): the group is its plan's page, so it opens on Today, and its members are a page of their own, from its
+  // menu (one page a group: getId).
   ReadingGroupCreate: { planId: string; startsOn: string } | { journeyId: string };
   ReadingGroupJoin: { code?: string; groupId?: string } | undefined;
   ReadingGroupFind: undefined;
-  ReadingGroup: { groupId: string; section?: "today" | "discussion" | "members"; day?: number };
+  ReadingGroup: { groupId: string; section?: "today" | "discussion"; day?: number };
+  GroupMembers: { groupId: string };
   // A heavy moment's private sheet over any screen, for someone who left the page they wrote on before the answer came (2026-12-30;
   // services/leftAnswers.ts). It takes nothing: what it shows is in memory, never in a route.
   HeavyMoment: undefined;

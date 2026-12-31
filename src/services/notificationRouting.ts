@@ -16,9 +16,10 @@ import { isTrialReminderTap } from "@/utils/trialReminder";
 // service says, once the account's database is open), and otherwise My plans.
 // A tapped group notification (prompt 48, pushed by the server) opens its group, a reply's on that day's Discussion and
 // encouragement's on Today, only when the group is one of the signed-in account's groups (the push registration says, once the
-// account's database is open); otherwise nothing opens. Prompt 50: a request to join opens the leader's group on Members, and a
-// welcome opens the group on Today once the account's groups were read again (the phone does not keep the group yet). Prompt 50c: a
-// post that waits opens the leader's group on the Discussion.
+// account's database is open); otherwise nothing opens. Prompt 50: a request to join opens the leader's group with its Members over
+// it (a page of their own since 2026-12-31, so back from them is the group), and a welcome opens the group on Today once the
+// account's groups were read again (the phone does not keep the group yet). Prompt 50c: a post that waits opens the leader's group
+// on the Discussion.
 // A tapped notification of Friends (prompt 55) opens the Plans tab on "Friends", read again at once: its data names nobody. Once that read
 // has answered, the view goes to the part the notification is about (prompt 57).
 
@@ -168,6 +169,12 @@ async function openGroupTap(
   if (!mine || !navigationRef.isReady() || !navigationRef.getRootState()?.routeNames.includes("ReadingGroup")) return;
   // pop: true goes back to the group's screen when it is already open (one group is one screen: getId) and follows the section
   // there, and otherwise pushes it over whatever is in front.
+  if (tap.section === "members") {
+    // A request to join: the group, then its Members over it, where the leader answers (one page a group, too).
+    navigationRef.navigate("ReadingGroup", { groupId: tap.groupId }, { pop: true });
+    navigationRef.navigate("GroupMembers", { groupId: tap.groupId }, { pop: true });
+    return;
+  }
   navigationRef.navigate(
     "ReadingGroup",
     tap.section === "discussion"

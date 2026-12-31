@@ -1024,6 +1024,11 @@ async function endChecks() {
     assert.match(screen, /ask\(\{ kind: "block", userId: personId, name, friend: mayBeFriend\(personId\) \}\)/);
     assert.match(screen, /body: confirm\.friend \? copy\.friends\.confirm\.blockBody : words\.block\.body/);
     assert.match(screen, /case "block":\n\s+personBlocked\(asked\.userId\);/);
+    // The same from a member's own menu, on the group's members' page (2026-12-31).
+    const members = read("src/screens/reading/GroupMembersScreen.tsx");
+    assert.match(members, /ask\(\{ kind: "block", member, friend: mayBeFriend\(member\.userId\) \}\)/);
+    assert.match(members, /body: confirm\.friend \? copy\.friends\.confirm\.blockBody : words\.block\.body/);
+    assert.match(members, /if \(asked\.kind === "block"\) personBlocked\(asked\.member\.userId\);/);
     w.f.pairs = w.f.pairs.filter((row) => row.from !== "user_b");
   });
 }

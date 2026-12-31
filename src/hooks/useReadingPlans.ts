@@ -24,6 +24,7 @@ import { track } from "@/services/analytics";
 import { planEventProps } from "@/services/analyticsPolicy";
 import { haptics } from "@/services/haptics";
 import { startReadings } from "@/services/readingPlayer";
+import { selectGroupsOpen, useGroupStore } from "@/store/groupStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
 import { useReadingStore } from "@/store/readingStore";
 import type {
@@ -435,13 +436,33 @@ export function planCardLine(plan: ShortPlan, journeys: readonly JourneyView[]):
     : copy.reading.find.days(plan.totalDays);
 }
 
-// Opens the right screen for any plan of the catalog (prompt 54): its own page while it runs, a short plan's page before it
-// starts, and the wizard with the plan chosen for one of the fifteen. The shelf, Find and the finish cards open a plan with it.
+// Where a plan the person follows opens (2026-12-31, the lead). A running plan read with a group opens its group, on Today: the
+// group's screen is that plan's page, and the plan has no other. Every other plan opens its own page: one read alone, a finished
+// one, and any plan while reading groups are closed (nothing of groups shows then). My plans' card and rows, Home's card, the
+// wizard's order and useOpenPlan open a plan with it. `from`: the page that asks, when it is a screen with its own navigation at
+// hand; a card deeper down asks the navigator it stands in.
+export function useOpenJourney(
+  from?: Pick<RootStackScreenProps<"ReadingPlanFind">["navigation"], "navigate">,
+): (journey: Pick<ReadingJourney, "id" | "groupId" | "finishedAt">) => void {
+  const own = useNavigation<RootStackScreenProps<"ReadingPlanFind">["navigation"]>();
+  const navigation = from ?? own;
+  const groupsOpen = useGroupStore(selectGroupsOpen);
+  return (journey) => {
+    if (groupsOpen && journey.groupId !== null && journey.finishedAt === null) {
+      navigation.navigate("ReadingGroup", { groupId: journey.groupId });
+    } else navigation.navigate("ReadingPlan", { journeyId: journey.id });
+  };
+}
+
+// Opens the right screen for any plan of the catalog (prompt 54): its own page while it runs (its group's, for a plan read with
+// one), a short plan's page before it starts, and the wizard with the plan chosen for one of the fifteen. The shelf, Find and the
+// finish cards open a plan with it.
 export function useOpenPlan(journeys: readonly Pick<JourneyView, "journey">[]): (planId: string) => void {
   const navigation = useNavigation<RootStackScreenProps<"ReadingPlanFind">["navigation"]>();
+  const openJourney = useOpenJourney();
   return (planId) => {
     const running = journeys.find((view) => view.journey.planId === planId && view.journey.finishedAt === null);
-    if (running !== undefined) navigation.navigate("ReadingPlan", { journeyId: running.journey.id });
+    if (running !== undefined) openJourney(running.journey);
     else if (planById(planId)?.kind === "short") navigation.navigate("ReadingPlanPreview", { planId });
     else navigation.navigate("ReadingPlanStart", { planId });
   };

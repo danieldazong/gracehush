@@ -786,7 +786,9 @@ async function sourceChecks() {
     const plan = read("src/screens/reading/ReadingPlanScreen.tsx");
     assert.match(plan, /<FinishCard\s+view=\{view\}\s+variant="plan"/, "the plan look");
     has(plan, "{view.finished ? (", "the finish in place of the readings");
-    assert.match(plan, /\{!view\.finished \? \(\s*<ReminderRow/, "no reminder row for a finished plan");
+    assert.match(plan, /\{!view\.finished \? <PlanReminder \/> : null\}/, "no reminder row for a finished plan");
+    assert.equal(plan.split("<PlanReminder").length - 1, 1);
+    has(read("src/components/reading/PlanReminder.tsx"), "<ReminderRow", "the row, with its switch's rule and its time's picker (2026-12-31)");
     has(plan, 'openSheet(view.finished ? "remove" : "stop")', "Remove this journey for a finished plan, Stop this plan for a running one");
     has(plan, "{view.finished ? words.finish.remove : words.plan.stop}", "the row's words");
     has(plan, "words.finish.removeTitle(", "its own sheet");

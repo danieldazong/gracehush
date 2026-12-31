@@ -13,10 +13,9 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { EncourageSheet } from "@/components/groups/EncourageSheet";
 import { GroupHeavySheet } from "@/components/groups/GroupHeavySheet";
 import { GroupListingSheet } from "@/components/groups/GroupListingSheet";
 import { GroupNameSheet } from "@/components/groups/GroupNameSheet";
@@ -29,6 +28,9 @@ import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrayerMenuSheet } from "@/components/prayers/PrayerMenuSheet";
 import { PrimaryButton } from "@/components/PrimaryButton";
+import { EarlierReadings } from "@/components/reading/EarlierReadings";
+import { PlanProgress } from "@/components/reading/PlanProgress";
+import { PlanReminder } from "@/components/reading/PlanReminder";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
 import { ReadingHeroFrame } from "@/components/reading/ReadingHeroFrame";
 import { orderBanner } from "@/components/reading/ReadingPicture";
@@ -48,7 +50,6 @@ import { calendarPlanById } from "@/constants/readingPlans";
 import { colors } from "@/constants/theme";
 import { mayBeFriend, personBlocked } from "@/data/friendRepository";
 import {
-  answerJoinRequest,
   answerPost,
   blockMember,
   changeGroup,
@@ -64,7 +65,13 @@ import {
   type GroupOutcome,
 } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
-import { useDiscoverableOpen, useGroupSpace, useGroupThread, useWaitingPosts } from "@/hooks/useReadingGroups";
+import {
+  useDiscoverableOpen,
+  useGroupSpace,
+  useGroupThread,
+  useMyGroups,
+  useWaitingPosts,
+} from "@/hooks/useReadingGroups";
 import { listenToDay, usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { AiPermissionSheet } from "@/screens/journal/AiPermissionSheet";
@@ -74,11 +81,12 @@ import { allowPushNotifications } from "@/services/pushRegistration";
 import { useGroupStore } from "@/store/groupStore";
 import { type LeftPost, useLeftAnswerStore } from "@/store/leftAnswerStore";
 import { selectCanSend, useOfflineStore } from "@/store/offlineStore";
-import type { GroupJoinRequest, GroupMember, GroupThreadPost, GroupWaitingPost, HelpKind } from "@/types";
+import type { GroupMember, GroupThreadPost, GroupWaitingPost, HelpKind } from "@/types";
 import { formatCalendarDate } from "@/utils/format";
 import { inviteLink } from "@/utils/groupCode";
-import { dayOn, dayTitle, isoDate, parseIsoDate } from "@/utils/planCalendar";
-import { planName } from "@/utils/planName";
+import { GROUP_MENU, type GroupMenuAction } from "@/utils/groupMenu";
+import { dayOn, dayTitle, parseIsoDate } from "@/utils/planCalendar";
+import { planAbout, planName, planReadLine } from "@/utils/planName";
 import type { PrayerMenuItem } from "@/utils/prayerMenu";
 
 const words = copy.groups;
@@ -88,40 +96,23 @@ const icons = {
   more: { android: "more_horiz", ios: "ellipsis" },
   send: { android: "arrow_upward", ios: "arrow.up" },
 } satisfies Record<string, SymbolViewProps["name"]>;
+// The air under the last line: above the composer, and at the foot of a page with none.
+const COMPOSER_AIR = 24;
+const BOTTOM_AIR = 36;
 
-type Segment = "today" | "discussion" | "members";
-type MenuAction =
-  | "invite"
-  | "sharing"
-  | "changeName"
-  | "leave"
-  | "rename"
-  | "newCode"
-  | "handOver"
-  | "deleteGroup"
-  | "report"
-  | "block"
-  | "delete"
-  | "remove"
-  // Prompt 50, while groups anyone can find are open: the leader's listing, and a report of the group itself.
-  | "listing"
-  | "reportGroup"
-  // Prompt 50c: the leader's switch for reading posts before the group does.
-  | "approvalOn"
-  | "approvalOff";
-// Whose menu is open: the group's, a post's or a member's. Kept while the sheet slides away, so its choice still knows.
+type Segment = "today" | "discussion";
+// Whose menu is open: the group's or a post's. Kept while the sheet slides away, so its choice still knows.
 type Menu =
   | { kind: "group" }
   | { kind: "post"; post: GroupThreadPost; writer: PostWriter }
-  | { kind: "waiting"; post: GroupWaitingPost; writer: PostWriter }
-  | { kind: "member"; member: GroupMember };
+  | { kind: "waiting"; post: GroupWaitingPost; writer: PostWriter };
 // What a confirmation asks before it is done.
 type Confirm =
   | { kind: "leave" }
+  // "Stop this plan" (2026-12-31): the plan goes with its ticks, and the person leaves the group.
+  | { kind: "stopPlan" }
   | { kind: "deleteGroup" }
   | { kind: "newCode" }
-  | { kind: "handOver"; member: GroupMember }
-  | { kind: "removeMember"; member: GroupMember }
   | { kind: "deletePost"; post: GroupThreadPost; own: boolean }
   | { kind: "deleteWaiting"; post: GroupWaitingPost }
   | { kind: "approval"; on: boolean }
@@ -134,122 +125,62 @@ type Asking = { kind: "post" } | { kind: "name"; edit: NameEdit };
 // "Keep it in my journal".
 type Heavy = { helpKind: HelpKind; words: string; from: "post" | "name" | "listing" };
 
-const ITEMS: Record<MenuAction, PrayerMenuItem<MenuAction>> = {
-  invite: {
-    action: "invite",
-    label: words.group.invite,
-    icon: { android: "person_add", ios: "person.badge.plus" },
-    destructive: false,
-  },
-  sharing: {
-    action: "sharing",
-    label: words.sharing.title,
-    icon: { android: "tune", ios: "slider.horizontal.3" },
-    destructive: false,
-  },
-  changeName: {
-    action: "changeName",
-    label: words.group.changeName,
-    icon: { android: "badge", ios: "person.text.rectangle" },
-    destructive: false,
-  },
-  leave: {
-    action: "leave",
-    label: words.group.leave,
-    icon: { android: "logout", ios: "rectangle.portrait.and.arrow.right" },
-    destructive: false,
-  },
-  rename: { action: "rename", label: words.group.rename, icon: { android: "edit", ios: "pencil" }, destructive: false },
-  newCode: {
-    action: "newCode",
-    label: words.group.newCode,
-    icon: { android: "refresh", ios: "arrow.clockwise" },
-    destructive: false,
-  },
-  handOver: {
-    action: "handOver",
-    label: words.group.handOver,
-    icon: { android: "swap_horiz", ios: "arrow.left.arrow.right" },
-    destructive: false,
-  },
-  deleteGroup: {
-    action: "deleteGroup",
-    label: words.group.deleteGroup,
-    icon: { android: "delete", ios: "trash" },
-    destructive: true,
-  },
-  report: { action: "report", label: words.group.report, icon: { android: "flag", ios: "flag" }, destructive: false },
-  block: { action: "block", label: words.group.block, icon: { android: "block", ios: "hand.raised" }, destructive: false },
-  delete: { action: "delete", label: words.group.delete, icon: { android: "delete", ios: "trash" }, destructive: true },
-  remove: {
-    action: "remove",
-    label: words.group.remove,
-    icon: { android: "remove_circle", ios: "minus.circle" },
-    destructive: true,
-  },
-  listing: {
-    action: "listing",
-    label: words.listing.title,
-    icon: { android: "search", ios: "magnifyingglass" },
-    destructive: false,
-  },
-  reportGroup: {
-    action: "reportGroup",
-    label: words.find.reportGroup,
-    icon: { android: "flag", ios: "flag" },
-    destructive: false,
-  },
-  approvalOn: {
-    action: "approvalOn",
-    label: words.approval.turnOn,
-    icon: { android: "approval", ios: "checkmark.bubble" },
-    destructive: false,
-  },
-  approvalOff: {
-    action: "approvalOff",
-    label: words.approval.turnOff,
-    icon: { android: "approval", ios: "checkmark.bubble" },
-    destructive: false,
-  },
+// What the group's own menu depends on.
+type GroupMenuFacts = {
+  me: string | null;
+  leader: boolean;
+  discoverable: boolean;
+  approving: boolean;
+  // Whether the person's plan with the group runs: only then is there a plan to stop.
+  reads: boolean;
+  // How many people ask to join, for the leader: the Members row says so.
+  asking: number;
 };
 
-// The rows of a menu (Decisions 11, 12, 14): the group's (Invite, Sharing and notifications since prompt 48, Change my name in
-// groups, Leave the group, and the leader's Rename, New invitation code, Hand over and Delete the group); a post's (Report and
-// Block on another's post, Delete on one's own, Remove for the leader); a member's (Report and Block, and the leader's Hand over
-// and Remove). Prompt 50, while groups anyone can find are open: the leader's "Who can find this group", and every other
-// member's "Report this group" (a leader reporting their own group would only take it out of Find). Prompt 50c: the leader's
-// "Approve posts first" (or, while it is on, "Stop approving posts"), and Delete on one's own post that waits.
-function menuItems(
-  menu: Menu,
-  me: string | null,
-  leader: boolean,
-  discoverable: boolean,
-  approving: boolean,
-): PrayerMenuItem<MenuAction>[] {
+// The rows of a menu (Decisions 11, 12, 14; utils/groupMenu.ts). The group's: Members first since 2026-12-31 (the lead: its page,
+// in place of the third tab; the leader's row says how many ask to join), Invite, Sharing and notifications since prompt 48,
+// Change my name in groups, Leave the group, since 2026-12-31 "Stop this plan" (the plan's own page had it, and the group's screen
+// is that page now), and the leader's Rename, New invitation code, Hand over (it opens Members, where each member's menu hands
+// the group over) and Delete the group. A post's: Report and Block on another's post, Delete on one's own, Remove for the leader.
+// Prompt 50, while groups anyone can find are open: the leader's "Who can find this group", and every other member's "Report this
+// group" (a leader reporting their own group would only take it out of Find). Prompt 50c: the leader's "Approve posts first" (or,
+// while it is on, "Stop approving posts"), and Delete on one's own post that waits.
+function menuItems(menu: Menu, facts: GroupMenuFacts): PrayerMenuItem<GroupMenuAction>[] {
+  const { me, leader, discoverable, approving, reads, asking } = facts;
   switch (menu.kind) {
     case "group": {
+      const members = asking > 0 ? { ...GROUP_MENU.members, label: words.group.membersAsking(asking) } : GROUP_MENU.members;
+      const stop = reads ? [GROUP_MENU.stopPlan] : [];
       return leader
         ? [
-            ITEMS.invite,
-            ...(discoverable ? [ITEMS.listing] : []),
-            ITEMS.sharing,
-            ITEMS.changeName,
-            ITEMS.leave,
-            ITEMS.rename,
-            approving ? ITEMS.approvalOff : ITEMS.approvalOn,
-            ITEMS.newCode,
-            ITEMS.handOver,
-            ITEMS.deleteGroup,
+            members,
+            GROUP_MENU.invite,
+            ...(discoverable ? [GROUP_MENU.listing] : []),
+            GROUP_MENU.sharing,
+            GROUP_MENU.changeName,
+            GROUP_MENU.leave,
+            ...stop,
+            GROUP_MENU.rename,
+            approving ? GROUP_MENU.approvalOff : GROUP_MENU.approvalOn,
+            GROUP_MENU.newCode,
+            GROUP_MENU.handOver,
+            GROUP_MENU.deleteGroup,
           ]
-        : [ITEMS.invite, ITEMS.sharing, ITEMS.changeName, ...(discoverable ? [ITEMS.reportGroup] : []), ITEMS.leave];
+        : [
+            members,
+            GROUP_MENU.invite,
+            GROUP_MENU.sharing,
+            GROUP_MENU.changeName,
+            ...(discoverable ? [GROUP_MENU.reportGroup] : []),
+            GROUP_MENU.leave,
+            ...stop,
+          ];
     }
     case "post":
-      if (menu.post.userId === me) return [ITEMS.delete];
-      return leader ? [ITEMS.report, ITEMS.block, ITEMS.remove] : [ITEMS.report, ITEMS.block];
+      if (menu.post.userId === me) return [GROUP_MENU.delete];
+      return leader ? [GROUP_MENU.report, GROUP_MENU.block, GROUP_MENU.remove] : [GROUP_MENU.report, GROUP_MENU.block];
     case "waiting":
-      return [ITEMS.delete];
-    case "member":
-      return leader ? [ITEMS.report, ITEMS.block, ITEMS.handOver, ITEMS.remove] : [ITEMS.report, ITEMS.block];
+      return [GROUP_MENU.delete];
   }
 }
 
@@ -257,14 +188,12 @@ function confirmed(confirm: Confirm, groupId: string): Promise<GroupOutcome<unkn
   switch (confirm.kind) {
     case "leave":
       return leaveGroup(groupId, false);
+    case "stopPlan":
+      return leaveGroup(groupId, true);
     case "deleteGroup":
       return deleteGroup(groupId);
     case "newCode":
       return newInviteCode(groupId);
-    case "handOver":
-      return changeGroup({ action: "hand-over", groupId, userId: confirm.member.userId });
-    case "removeMember":
-      return changeGroup({ action: "remove", groupId, userId: confirm.member.userId });
     case "deletePost":
       return deletePost(confirm.post.id);
     case "deleteWaiting":
@@ -279,19 +208,23 @@ function confirmed(confirm: Confirm, groupId: string): Promise<GroupOutcome<unkn
 const NO_MEMBERS: GroupMember[] = [];
 
 // A reading group's own space (prompt 47, draft 08 without its tab bar): a row with the back chevron and the group's menu, the
-// order's painting with the group's name and "{n} members · {plan}", then Today (the member's own journey, as its plan's page
-// shows it), Discussion (one thread a reading day, oldest first, with hearts, replies one level deep, the post menus and the
-// composer) and Members. Everyone is on the group's day, from the group's start and its year one. Opening it makes the member's
-// journey on the group's plan the plan opened last. The members and the posts are held in memory for the session only
-// (data/groupRepository.ts); offline, what this session loaded still shows, and every action says it needs the internet. A heavy
-// post or name is answered by the private sheet alone: no haptic, no sound, no event, no notice and no log line.
-// Prompt 48: the menu opens Sharing and notifications; Members shows what each member shares ("Read today", "{n} days read")
-// and Encourage for a member who welcomes it ("Encouraged" for 24 hours once sent); Today shows the encouragement received in
-// the last 24 hours; after a create or a join the notification question waits here; a tapped notification opens a section
-// (and a reply's day), followed when it changes while the screen is open (one group is one screen).
-// Prompt 50, while groups anyone can find are open: the leader's menu opens "Who can find this group" (the listing sheet), every
-// member's menu "Report this group", and the leader's Members shows "Asking to join" above the members (read when Members opens,
-// on a tapped request and on pull; held here alone), each request with Welcome and Decline.
+// order's painting with the group's name and "{n} members · {plan}", then Today and Discussion (one thread a reading day, oldest
+// first, with hearts, replies one level deep, the post menus and the composer). Everyone is on the group's day, from the group's
+// start. Opening it makes the member's journey on the group's plan the plan opened last. The members and the posts are held in
+// memory for the session only (data/groupRepository.ts); offline, what this session loaded still shows, and every action says it
+// needs the internet. A heavy post or name is answered by the private sheet alone: no haptic, no sound, no event, no notice and
+// no log line.
+// 2026-12-31 (the lead): the group is its plan's page. A plan read with a group opens here, on Today, from every place that opened
+// the plan's own page, and Today holds what that page held: where the plan stands, today's reading, the earlier readings, the
+// reminder and what the plan is; "Stop this plan" is in the menu. Today is drawn from the phone's own copy (the group's name, plan
+// and start, and the person's journey), so it is there at once and offline too, as the plan's page was; the Discussion and the
+// menu wait for the server. The members are a page of their own (GroupMembers), the menu's first row; for the leader, while someone
+// asks to join, the menu's button carries a dot and that row says how many.
+// Prompt 48: the menu opens Sharing and notifications; Today shows the encouragement received in the last 24 hours; after a
+// create or a join the notification question waits here; a tapped notification opens a section (and a reply's day), followed
+// when it changes while the screen is open (one group is one screen).
+// Prompt 50, while groups anyone can find are open: the leader's menu opens "Who can find this group" (the listing sheet), and
+// every other member's "Report this group".
 // Prompt 50c: the leader's menu turns on reading posts before the group does. The posts that wait stand at the top of their
 // Discussion, whatever day they are about, each with Approve and Decline, and the Discussion's tab carries their number; a member's
 // own that waits, or was not shared, stands at the end of its day, seen by nobody else; and while the switch is on every member but
@@ -303,6 +236,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const { user } = useUser();
   const me = userId ?? null;
   const { allowed, setAllowed } = useAiPermission();
+  const insets = useSafeAreaInsets();
   const canSend = useOfflineStore(selectCanSend);
   const discoverableOpen = useDiscoverableOpen();
   const space = useGroupSpace(groupId);
@@ -311,11 +245,16 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const ready = space.state.kind === "ready" ? space.state : null;
   const group = ready?.group ?? null;
   const members = ready?.members ?? NO_MEMBERS;
-  const plan = group === null ? null : calendarPlanById(group.planId);
+  // The phone's own copy of the group (its name, plan and start), there before the server answers and offline too: the banner and
+  // Today are drawn from it, as the plan's own page was drawn from the phone (2026-12-31).
+  const kept = useMyGroups().get(groupId) ?? null;
+  const shell = group ?? kept;
+  const plan = shell === null ? null : calendarPlanById(shell.planId);
   const { state: fileState } = usePlanFile(plan?.id ?? null);
   const leader = group !== null && me !== null && group.leaderId === me;
 
-  const [segment, setSegment] = useState<Segment>(route.params.section ?? "discussion");
+  // Today first (2026-12-31, the lead): the group is its plan's page. A notification and a day's "Comment" name the Discussion.
+  const [segment, setSegment] = useState<Segment>(route.params.section ?? "today");
   // The Discussion's day: null follows the group's day; an earlier one is chosen with the chevrons (or a tapped reply's).
   const [pickedDay, setPickedDay] = useState<number | null>(
     route.params.section === "discussion" ? (route.params.day ?? null) : null,
@@ -336,12 +275,10 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [nameEdit, setNameEdit] = useState<NameEdit | null>(null);
   const [nameOpen, setNameOpen] = useState(false);
-  const [encouraging, setEncouraging] = useState<GroupMember | null>(null);
-  const [encourageOpen, setEncourageOpen] = useState(false);
   const [listingOpen, setListingOpen] = useState(false);
-  // The leader's waiting requests (prompt 50): read when Members opens, on a tapped request and on pull, and never kept.
-  const [requests, setRequests] = useState<GroupJoinRequest[]>([]);
-  const [answering, setAnswering] = useState<string | null>(null);
+  // How many people ask to join, for the leader (prompt 50): the menu's button carries a dot and its Members row says so. Their
+  // names are the Members page's.
+  const [requestCount, setRequestCount] = useState(0);
   const askNotifications = useGroupStore((state) => state.askNotifications);
   // The notification question is a Modal, and iOS drops one asked for while the screen is still sliding in (a create or a
   // join replaces its screen with this one at the moment the question is raised): it waits until this screen has arrived.
@@ -376,7 +313,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
 
   // The group's day, the same for every member: counted from the group's start, its day 1 (2026-12-30). Before the start the
   // Discussion gathers on day 1's thread.
-  const groupStart = group?.startsOn ?? null;
+  const groupStart = shell?.startsOn ?? null;
   const calendar = useMemo(() => {
     if (groupStart === null || plan === null) return null;
     const state = dayOn(plan, parseIsoDate(groupStart), today);
@@ -471,55 +408,37 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
     setReplyTo(null);
   }
 
-  // The requests are the leader's, while groups anyone can find are open. A tapped request (new params) reads them again.
-  const readsRequests = segment === "members" && leader && discoverableOpen;
-  useEffect(() => {
-    if (!readsRequests) return;
-    let live = true;
-    void readJoinRequests(groupId).then((outcome) => {
-      if (live && outcome.kind === "ok") setRequests(outcome.data);
-    });
-    return () => {
-      live = false;
-    };
-  }, [readsRequests, groupId, followed]);
+  // The leader's requests, while groups anyone can find are open: counted each time the group comes to the front (back from
+  // Members too, where they are answered) and on pull, for the dot on the menu and the number in its Members row.
+  const countsRequests = leader && discoverableOpen;
+  useFocusEffect(
+    useCallback(() => {
+      if (!countsRequests) return undefined;
+      let live = true;
+      void readJoinRequests(groupId).then((outcome) => {
+        if (live && outcome.kind === "ok") setRequestCount(outcome.data.length);
+      });
+      return () => {
+        live = false;
+      };
+    }, [countsRequests, groupId]),
+  );
+  const askingToJoin = countsRequests ? requestCount : 0;
 
-  async function readRequestsNow() {
+  async function countRequestsNow() {
     const outcome = await readJoinRequests(groupId);
-    if (outcome.kind === "ok") setRequests(outcome.data);
+    if (outcome.kind === "ok") setRequestCount(outcome.data.length);
   }
 
   async function pull() {
     setPulling(true);
     await Promise.all([
       reload(),
-      segment === "discussion" ? thread.refresh() : Promise.resolve(),
+      segment === "discussion" && ready !== null ? thread.refresh() : Promise.resolve(),
       waiting.refresh(),
-      readsRequests ? readRequestsNow() : Promise.resolve(),
+      countsRequests ? countRequestsNow() : Promise.resolve(),
     ]);
     setPulling(false);
-  }
-
-  // Welcome puts the person in the group (the members are read again); Decline tells them nothing. A person who can no longer
-  // join, and a request gone meanwhile, leave the list; a full group keeps the request waiting, with the line that says so.
-  async function answer(request: GroupJoinRequest, welcome: boolean) {
-    if (answering !== null) return;
-    setAnswering(request.requestId);
-    setNotice(null);
-    const outcome = await answerJoinRequest(groupId, request.requestId, welcome);
-    setAnswering(null);
-    const drop = () => setRequests((list) => list.filter((item) => item.requestId !== request.requestId));
-    if (outcome.kind === "ok") {
-      drop();
-      if (outcome.data === "lapsed") setNotice(words.find.cantJoin(request.displayName));
-      else if (welcome) void reload();
-      return;
-    }
-    if (outcome.kind === "error" && outcome.code === "NOT_FOUND") {
-      drop();
-      void reload();
-    }
-    setNotice(outcome.kind === "error" ? outcome.message : words.post.actionFailed);
   }
 
   // The leader's yes or no to a post that waits (prompt 50c), one at a time. Approved, it joins its day as the newest. One that is not
@@ -666,9 +585,14 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   // A menu's choice, once the menu has gone (PrayerMenuSheet waits for it).
-  function pick(action: MenuAction) {
+  function pick(action: GroupMenuAction) {
     if (menu === null || group === null) return;
     switch (action) {
+      case "members":
+      // "Hand over" opens Members too: each member's menu there hands the group over.
+      case "handOver":
+        navigation.navigate("GroupMembers", { groupId });
+        return;
       case "invite":
         void openSystemShare(words.group.inviteMessage(inviteLink(group.inviteCode), group.inviteCode));
         return;
@@ -684,24 +608,20 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       case "leave":
         ask({ kind: "leave" });
         return;
+      case "stopPlan":
+        ask({ kind: "stopPlan" });
+        return;
       case "newCode":
         ask({ kind: "newCode" });
         return;
       case "deleteGroup":
         ask({ kind: "deleteGroup" });
         return;
-      case "handOver":
-        // From the group's menu: Members, where each member's menu hands the group over.
-        if (menu.kind === "member") ask({ kind: "handOver", member: menu.member });
-        else setSegment("members");
-        return;
       case "report":
         if (menu.kind === "post") openReport({ groupId, postId: menu.post.id });
-        else if (menu.kind === "member") openReport({ groupId, userId: menu.member.userId });
         return;
       case "block":
         if (menu.kind === "post") askBlock(menu.post.userId, menu.writer.name);
-        else if (menu.kind === "member") askBlock(menu.member.userId, menu.member.displayName);
         return;
       case "delete":
         if (menu.kind === "post") ask({ kind: "deletePost", post: menu.post, own: true });
@@ -709,7 +629,6 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         return;
       case "remove":
         if (menu.kind === "post") ask({ kind: "deletePost", post: menu.post, own: false });
-        else if (menu.kind === "member") ask({ kind: "removeMember", member: menu.member });
         return;
       case "listing":
         setListingOpen(true);
@@ -739,13 +658,14 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         setNotice(words.approval.gone);
         return;
       }
-      // No longer in the group, or the member asked about is gone: the group reads again (a leave answers ok either way).
+      // No longer in the group: the group reads again (a leave answers ok either way).
       if (outcome.kind === "error" && (outcome.code === "NOT_MEMBER" || outcome.code === "NOT_FOUND")) void reload();
       setNotice(outcome.kind === "error" ? outcome.message : words.post.actionFailed);
       return;
     }
     switch (asked.kind) {
       case "leave":
+      case "stopPlan":
       case "deleteGroup":
         navigation.goBack();
         return;
@@ -788,22 +708,17 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         };
       case "newCode":
         return { title: words.confirm.newCodeTitle, body: "", label: words.confirm.newCode, cancel, destructive: false };
-      case "handOver":
+      case "stopPlan": {
+        // The plan's own page asked the same (ReadingPlanScreen), with what a leader's leaving means for the group.
+        const leaving = copy.reading.plan.stopGroupBody(groupName);
         return {
-          title: words.confirm.handTitle(groupName, confirm.member.displayName),
-          body: "",
-          label: words.confirm.hand,
-          cancel,
-          destructive: false,
-        };
-      case "removeMember":
-        return {
-          title: words.confirm.removeTitle(confirm.member.displayName),
-          body: words.confirm.removeBody,
-          label: words.confirm.remove,
-          cancel,
+          title: copy.reading.plan.stopTitle(plan === null ? groupName : planName(plan)),
+          body: leader ? `${leaving} ${words.confirm.leaveLeaderBody}` : leaving,
+          label: copy.reading.plan.stopConfirm,
+          cancel: copy.reading.plan.keepReading,
           destructive: true,
         };
+      }
       case "deletePost":
         return {
           title: confirm.own ? words.confirm.deletePostTitle : words.confirm.removePostTitle,
@@ -852,45 +767,41 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   const noticeView = notice !== null ? <NoticeBanner message={notice} onDismiss={() => setNotice(null)} /> : null;
 
   let body;
-  if (space.state.kind === "loading") {
-    body = (
-      <View className="gap-4" accessible accessibilityLabel={copy.bible.a11y.loading}>
-        <Skeleton height={180} radius={24} />
-        <Skeleton height={44} radius={22} />
-        <Skeleton height={96} radius={16} />
-      </View>
-    );
-  } else if (group === null || calendar === null || shownDay === null || currentDay === null) {
-    // Not ready: offline with nothing loaded in this session, the server did not answer (or named a plan this app does not
-    // know), or the person is no longer in the group.
-    const gone = space.state.kind === "gone";
-    const message =
-      space.state.kind === "gone"
-        ? space.state.message
-        : space.state.kind === "offline"
-          ? words.group.offline
-          : words.group.failed;
+  if (space.state.kind === "gone") {
+    // The person is no longer in the group, or the group was deleted.
     body = (
       <View className="items-center gap-4 pt-10">
         <Text accessibilityLiveRegion="polite" className="text-center text-body text-ink">
-          {message}
+          {space.state.message}
         </Text>
-        {gone ? (
-          <PrimaryButton label={copy.reading.a11y.back} tone="ghost" onPress={() => navigation.goBack()} />
-        ) : (
-          <PrimaryButton label={copy.reading.state.tryAgain} tone="ghost" onPress={() => void reload()} />
-        )}
+        <PrimaryButton label={copy.reading.a11y.back} tone="ghost" onPress={() => navigation.goBack()} />
       </View>
     );
+  } else if (shell === null || calendar === null || shownDay === null || currentDay === null) {
+    // Nothing of the group is on this phone (or it names a plan this app does not know): its page waits for the server, and says
+    // so when the server cannot be had.
+    body =
+      space.state.kind === "loading" ? (
+        <View className="gap-4" accessible accessibilityLabel={copy.bible.a11y.loading}>
+          <Skeleton height={180} radius={24} />
+          <Skeleton height={44} radius={22} />
+          <Skeleton height={96} radius={16} />
+        </View>
+      ) : (
+        <View className="items-center gap-4 pt-10">
+          <Text accessibilityLiveRegion="polite" className="text-center text-body text-ink">
+            {space.state.kind === "offline" ? words.group.offline : words.group.failed}
+          </Text>
+          <PrimaryButton label={copy.reading.state.tryAgain} tone="ghost" onPress={() => void reload()} />
+        </View>
+      );
   } else {
     const current = members.filter((member) => member.leftAt === null);
     const currentIds = new Set(current.map((member) => member.userId));
-    const count = words.group.memberCount(current.length);
-    // Encouragement of the last 24 hours (prompt 48): the members the person encouraged, and what they received from current
-    // members.
-    const recent = (sentAt: string) => now.getTime() - Date.parse(sentAt) < GROUP_ENCOURAGEMENT_SHOWN_MS;
-    const encouraged = new Set((ready?.sent ?? []).filter((item) => recent(item.sentAt)).map((item) => item.userId));
-    const cheers = (ready?.received ?? []).filter((item) => recent(item.sentAt) && currentIds.has(item.userId));
+    // The encouragement received in the last 24 hours from current members (prompt 48).
+    const cheers = (ready?.received ?? []).filter(
+      (item) => now.getTime() - Date.parse(item.sentAt) < GROUP_ENCOURAGEMENT_SHOWN_MS && currentIds.has(item.userId),
+    );
     const cheerViews = cheers.map((item) => {
       const from = byId.get(item.userId);
       const line = words.encourage.from(from?.displayName ?? "", words.encourage.lines[item.line]);
@@ -901,15 +812,11 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         </View>
       );
     });
-    // What a member shares: "Read today" on the viewer's own date, and the days read from one on.
-    const todayIso = isoDate(today);
-    const factsOf = (member: GroupMember): string | null => {
-      const readToday = member.finishedOn === todayIso ? words.facts.readToday : null;
-      const days = member.daysRead !== null && member.daysRead >= 1 ? words.facts.daysRead(member.daysRead) : null;
-      return readToday !== null && days !== null ? words.facts.both(readToday, days) : (readToday ?? days);
-    };
-    const heading = plan === null ? count : words.group.heading(count, planName(plan));
-    const begins = words.group.begins(formatCalendarDate(group.startsOn));
+    // "3 members · Traditional order · 1 year": the plan alone until the server has said who is in the group.
+    const planTitle = plan === null ? null : planName(plan);
+    const count = ready === null ? null : words.group.memberCount(current.length);
+    const heading = count === null ? planTitle : planTitle === null ? count : words.group.heading(count, planTitle);
+    const begins = words.group.begins(formatCalendarDate(shell.startsOn));
     const posts = thread.posts;
     const roots = (posts ?? []).filter((post) => post.parentId === null);
     // One's own posts of the shown day that wait or were not shared. A leader's own from before they led stands in their list.
@@ -919,27 +826,83 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
 
     let pane;
     if (segment === "today") {
+      // The plan's own page, for a plan read with a group (2026-12-31): where the plan stands, then "Readings" (today first, as
+      // its card, then the encouragement received, then the earlier readings), the reminder and what the plan is. All of it from
+      // the phone.
+      const reading = groupJourney !== null && !groupJourney.finished ? groupJourney : null;
+      const dayOf =
+        reading !== null && reading.today.kind === "day"
+          ? copy.reading.numbers.dayOf(reading.today.day, reading.plan.totalDays)
+          : null;
+      const read = reading === null ? null : planReadLine(reading);
       pane = (
-        <View className="gap-4">
-          {!calendar.begun ? (
-            <Text className="text-body text-mauve">{begins}</Text>
-          ) : groupJourney !== null ? (
-            <ReadingHeroCard
-              view={groupJourney}
-              variant="plan"
-              onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId: groupJourney.journey.id, day })}
-              onOpenPlan={() => navigation.navigate("ReadingPlan", { journeyId: groupJourney.journey.id })}
-              onRetry={() => retryFile(groupJourney.plan.id)}
-              onListen={(day) => {
-                listenToDay(groupJourney, day);
-                navigation.navigate("ReadingDay", { journeyId: groupJourney.journey.id, day });
-              }}
-            />
+        <View className="gap-6">
+          {reading !== null && (dayOf !== null || read !== null) ? (
+            <View className="gap-2">
+              {dayOf !== null ? <Text className="text-body-sm text-mauve">{dayOf}</Text> : null}
+              {read !== null ? <PlanProgress line={read} percent={reading.percent} /> : null}
+            </View>
           ) : null}
-          {cheerViews}
+          <View className="gap-3">
+            {!calendar.begun ? (
+              <Text className="text-body text-mauve">{begins}</Text>
+            ) : reading !== null ? (
+              <>
+                <Text accessibilityRole="header" className="text-section text-plum-deep">
+                  {copy.reading.plan.readings}
+                </Text>
+                <ReadingHeroCard
+                  view={reading}
+                  variant="plan"
+                  onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId: reading.journey.id, day })}
+                  onOpenPlan={() => undefined}
+                  onRetry={() => retryFile(reading.plan.id)}
+                  onListen={(day) => {
+                    listenToDay(reading, day);
+                    navigation.navigate("ReadingDay", { journeyId: reading.journey.id, day });
+                  }}
+                />
+              </>
+            ) : null}
+            {cheerViews}
+            {calendar.begun && reading !== null ? (
+              <EarlierReadings
+                view={reading}
+                today={today}
+                onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId: reading.journey.id, day })}
+              />
+            ) : null}
+          </View>
+          {reading !== null ? <PlanReminder /> : null}
+          {plan !== null ? (
+            <View className="gap-2">
+              <Text accessibilityRole="header" className="text-section text-plum-deep">
+                {copy.reading.plan.about}
+              </Text>
+              <Text className="text-body text-mauve">{planAbout(plan)}</Text>
+            </View>
+          ) : null}
         </View>
       );
-    } else if (segment === "discussion") {
+    } else if (ready === null) {
+      // The Discussion is the server's: awaited, or it could not be had (Today above is the phone's own).
+      pane =
+        space.state.kind === "loading" ? (
+          <View className="gap-3" accessible accessibilityLabel={copy.bible.a11y.loading}>
+            <Skeleton height={96} radius={16} />
+            <Skeleton height={96} radius={16} />
+          </View>
+        ) : (
+          <View className="items-center gap-4 pt-6">
+            <Text accessibilityLiveRegion="polite" className="text-center text-body text-ink">
+              {space.state.kind === "offline" ? words.group.threadOffline : words.group.failed}
+            </Text>
+            {canSend ? (
+              <PrimaryButton label={copy.reading.state.tryAgain} tone="ghost" onPress={() => void reload()} />
+            ) : null}
+          </View>
+        );
+    } else {
       const isToday = calendar.begun && shownDay === currentDay;
       const title = titleOf(shownDay);
       const dayHeading = isToday ? words.group.todaysReading(title) : words.group.dayReading(shownDay, title);
@@ -1066,140 +1029,15 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           })}
         </View>
       );
-    } else {
-      const shownRequests = leader && discoverableOpen ? requests : [];
-      const membersCard = (
-        <View className="card px-4 py-1">
-          {current.map((member, index) => {
-            const isLeader = member.userId === group.leaderId;
-            const facts = factsOf(member);
-            const mine = member.userId === me;
-            const sentToday = !mine && encouraged.has(member.userId);
-            const canEncourage = !mine && !sentToday && member.welcomesEncouragement;
-            const label = words.a11y.member(member.displayName, isLeader);
-            return (
-              <View key={member.userId}>
-                {index > 0 ? <View className="divider" /> : null}
-                <View className="list-row">
-                  <MemberAvatar name={member.displayName} pictureUrl={member.pictureUrl} size={40} />
-                  <View className="flex-1">
-                    <View accessible accessibilityLabel={facts === null ? label : `${label}, ${facts}`}>
-                      <Text className="text-label-lg text-ink">{member.displayName}</Text>
-                      {isLeader ? <Text className="text-label-md text-mauve">{words.group.leader}</Text> : null}
-                      {facts !== null ? <Text className="text-label-md text-mauve">{facts}</Text> : null}
-                    </View>
-                    {canEncourage ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={words.a11y.encourage(member.displayName)}
-                        onPress={() => {
-                          setEncouraging(member);
-                          setEncourageOpen(true);
-                        }}
-                        style={({ pressed }) => [styles.start, pressed && styles.pressed]}
-                      >
-                        <View className="min-h-11 justify-center">
-                          <View className="chip bg-blush">
-                            <Text className="text-label-md text-plum">{words.encourage.encourage}</Text>
-                          </View>
-                        </View>
-                      </Pressable>
-                    ) : sentToday ? (
-                      <View
-                        accessible
-                        accessibilityLabel={words.a11y.encouraged(member.displayName)}
-                        className="min-h-11 justify-center self-start"
-                      >
-                        <Text className="text-label-md text-mauve">{words.encourage.encouraged}</Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  {member.userId === me ? null : (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={words.a11y.memberMenu(member.displayName)}
-                      onPress={() => openMenu({ kind: "member", member })}
-                      style={({ pressed }) => pressed && styles.pressed}
-                    >
-                      <View className="-mr-2 size-11 items-center justify-center">
-                        <Icon name={icons.more} size={20} color={colors.mauve} />
-                      </View>
-                    </Pressable>
-                  )}
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      );
-      pane =
-        shownRequests.length === 0 ? (
-          membersCard
-        ) : (
-          <View className="gap-5">
-            <View className="gap-2">
-              <Text accessibilityRole="header" className="eyebrow">
-                {words.find.asking}
-              </Text>
-              <View className="card px-4 py-1">
-                {shownRequests.map((request, index) => {
-                  const busy = answering !== null;
-                  return (
-                    <View key={request.requestId}>
-                      {index > 0 ? <View className="divider" /> : null}
-                      <View className="list-row">
-                        <MemberAvatar name={request.displayName} pictureUrl={request.pictureUrl} size={40} />
-                        <View className="flex-1">
-                          <Text className="text-label-lg text-ink">{request.displayName}</Text>
-                          <View className="flex-row flex-wrap gap-x-2">
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={words.a11y.welcome(request.displayName)}
-                              accessibilityState={{ disabled: busy, busy: answering === request.requestId }}
-                              disabled={busy}
-                              onPress={() => void answer(request, true)}
-                              style={({ pressed }) => [pressed && styles.pressed, busy && styles.disabled]}
-                            >
-                              <View className="min-h-11 justify-center">
-                                <View className="chip bg-plum">
-                                  <Text className="text-label-md text-white">{words.find.welcome}</Text>
-                                </View>
-                              </View>
-                            </Pressable>
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={words.a11y.decline(request.displayName)}
-                              accessibilityState={{ disabled: busy }}
-                              disabled={busy}
-                              onPress={() => void answer(request, false)}
-                              style={({ pressed }) => [pressed && styles.pressed, busy && styles.disabled]}
-                            >
-                              <View className="min-h-11 justify-center">
-                                <View className="chip bg-blush">
-                                  <Text className="text-label-md text-plum">{words.find.decline}</Text>
-                                </View>
-                              </View>
-                            </Pressable>
-                          </View>
-                        </View>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-            {membersCard}
-          </View>
-        );
     }
 
     body = (
       <>
         <ReadingHeroFrame picture={plan === null ? "hero" : orderBanner(plan.arrangement)}>
           <Text accessibilityRole="header" className="text-headline text-white">
-            {group.name}
+            {shell.name}
           </Text>
-          <Text className="mt-1 text-body-sm text-white/80">{heading}</Text>
+          {heading !== null ? <Text className="mt-1 text-body-sm text-white/80">{heading}</Text> : null}
         </ReadingHeroFrame>
         <SegmentedControl
           accessibilityLabel={words.a11y.sections}
@@ -1215,7 +1053,6 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
                 ? { count: forLeader.length, accessibilityLabel: words.a11y.discussionWaiting(forLeader.length) }
                 : {}),
             },
-            { value: "members", label: words.group.members },
           ]}
         />
         {segment === "discussion" ? null : noticeView}
@@ -1225,18 +1062,12 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   const showComposer = segment === "discussion" && ready !== null && shownDay !== null;
-  const menuCaption =
-    menu === null
-      ? null
-      : menu.kind === "group"
-        ? groupName
-        : menu.kind === "post" || menu.kind === "waiting"
-          ? menu.writer.name
-          : menu.member.displayName;
+  const menuCaption = menu === null ? null : menu.kind === "group" ? groupName : menu.writer.name;
   const nameInitial = nameEdit === "rename" ? groupName : (myRow?.displayName ?? "");
 
+  // The composer stands on the safe area. With none, the page runs to the screen's edge, as a plan's own page does.
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={showComposer ? ["top", "bottom"] : ["top"]} style={styles.screen}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         {/* Under the permission sheet nothing here can be reached by a screen reader until the person has answered. */}
         <View
@@ -1259,12 +1090,16 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
               {group !== null ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={words.a11y.groupMenu}
+                  accessibilityLabel={askingToJoin > 0 ? words.a11y.groupMenuAsking(askingToJoin) : words.a11y.groupMenu}
                   onPress={() => openMenu({ kind: "group" })}
                   style={({ pressed }) => pressed && styles.pressed}
                 >
                   <View className="-mr-3 size-11 items-center justify-center">
                     <Icon name={icons.more} size={22} color={colors.ink} />
+                    {/* Someone asks to join (the leader's alone): the dot Friends' bell carries, and the label says how many. */}
+                    {askingToJoin > 0 ? (
+                      <View className="absolute right-2.5 top-2.5 size-2.5 rounded-full border border-linen bg-rosewood" />
+                    ) : null}
                   </View>
                 </Pressable>
               ) : null}
@@ -1272,9 +1107,10 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.content}
+            scrollIndicatorInsets={{ bottom: showComposer ? 0 : insets.bottom }}
+            contentContainerStyle={{ paddingBottom: showComposer ? COMPOSER_AIR : insets.bottom + BOTTOM_AIR }}
             refreshControl={
-              ready !== null ? (
+              space.state.kind !== "loading" && space.state.kind !== "gone" ? (
                 <RefreshControl
                   refreshing={pulling}
                   onRefresh={() => void pull()}
@@ -1306,7 +1142,18 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
       <PrayerMenuSheet
         visible={menuOpen}
         caption={menuCaption}
-        items={menu === null ? [] : menuItems(menu, me, leader, discoverableOpen, approving)}
+        items={
+          menu === null
+            ? []
+            : menuItems(menu, {
+                me,
+                leader,
+                discoverable: discoverableOpen,
+                approving,
+                reads: runningJourneyId !== null,
+                asking: askingToJoin,
+              })
+        }
         onPick={pick}
         onClose={() => setMenuOpen(false)}
       />
@@ -1349,13 +1196,6 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
         onClose={() => setListingOpen(false)}
       />
       <GroupHeavySheet helpKind={heavy?.helpKind ?? null} onKeep={keepInJournal} onClose={() => setHeavy(null)} />
-      <EncourageSheet
-        visible={encourageOpen}
-        groupId={groupId}
-        member={encouraging}
-        onAnswered={() => void reload()}
-        onClose={() => setEncourageOpen(false)}
-      />
       {/* After a create or a join on a phone that never answered (prompt 48, Decision 9), once the screen has arrived and
           nothing else is open: iOS presents one sheet at a time, and none while a screen slides in. */}
       <GroupNotifySheet
@@ -1369,7 +1209,6 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
           !reportOpen &&
           !confirmOpen &&
           !nameOpen &&
-          !encourageOpen &&
           !listingOpen
         }
         onAllow={() => void allowPushNotifications()}
@@ -1504,9 +1343,8 @@ function GroupComposer({ value, onChange, replyName, onCancelReply, sending, not
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.linen },
   flex: { flex: 1 },
-  content: { paddingBottom: 24 },
   grow: { flex: 1 },
-  // Encourage keeps its own width under the member's name.
+  // "Show all" keeps its own width under the posts that wait.
   start: { alignSelf: "flex-start" },
   input: { minHeight: 46, maxHeight: 120, paddingTop: 12, paddingBottom: 12 },
   pressed: { opacity: 0.6 },

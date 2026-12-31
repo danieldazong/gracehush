@@ -168,6 +168,9 @@ async function test(name, run) {
       "@/components/HelpLine": host("HelpLine"),
       "@/components/groups/MemberAvatar": host("MemberAvatar"),
       "@/components/reading/ReadingPicture": { __esModule: true, orderBanner: () => "hero" },
+      // The reminder on the group's Today (2026-12-31) is the plans' own: what it shows is page.cjs's.
+      "@/components/reading/ReminderRow": host("ReminderRow"),
+      "@/components/ReminderTimePicker": { ...host("ReminderTimePicker"), openAndroidTimeDialog: () => undefined },
       "@/screens/journal/AiPermissionSheet": host("AiPermissionSheet"),
       // The navigator, for what opens over any screen: what was asked of it, with the signed-in screens there unless a check says so.
       "@/navigation/navigationRef": {
@@ -267,9 +270,11 @@ function seedWaiting(w, userId, body, fields = {}) {
   w.server.state.groupWaiting.push(row);
   return row;
 }
+// The group on its Discussion, as a notification or a day's "Comment" opens it: the checks here are the Discussion's. Opened by its
+// id alone the group shows Today (2026-12-31), which is page.cjs's.
 async function openGroup(w, params = {}) {
   const { ReadingGroupScreen } = w.use("@/screens/reading/ReadingGroupScreen");
-  const screen = openScreen(w, ReadingGroupScreen, { route: { params: { groupId: GROUP, ...params } } });
+  const screen = openScreen(w, ReadingGroupScreen, { route: { params: { groupId: GROUP, section: "discussion", ...params } } });
   await screen.shown((nodes) => textOf(nodes).includes(GROUP_NAME), "the group");
   await screen.still();
   return screen;
@@ -361,12 +366,20 @@ async function switchChecks() {
     seedWaiting(w, "user_c", "This reading stayed with me");
     const screen = await openGroup(w);
     assert.ok(has(screen.draw(), "Waiting for you"));
-    await screen.press("Members");
-    await choose(w, screen, "Options for Ben K.", "Hand over");
-    await screen.press("Hand over");
-    await screen.still();
+    // The lead is handed over on the members' page (2026-12-31), over the group's.
+    const { GroupMembersScreen } = w.use("@/screens/reading/GroupMembersScreen");
+    const members = openScreen(w, GroupMembersScreen, { route: { params: { groupId: GROUP } } });
+    await members.shown((all) => labelsOf(all, "Pressable").includes("Options for Ben K."), "the members");
+    await choose(w, members, "Options for Ben K.", "Hand over");
+    await members.press("Hand over");
+    await members.still();
+    members.close();
     assert.deepEqual([groupRow(w).leader_id, groupRow(w).approve_posts], ["user_b", false]);
-    let nodes = await screen.press("Discussion");
+    // Back on the group's page, which reads the group again when it comes to the front.
+    w.setFocused(false);
+    await screen.still();
+    w.setFocused(true);
+    let nodes = await screen.shown((all) => !has(all, "Waiting for you"), "nothing left to answer");
     assert.ok(!has(nodes, "Waiting for you"));
     assert.ok(!(await menuOf(screen)).some((item) => /approv/i.test(item)));
     // And handed back: the post waits for this person again, with the switch still off.
@@ -773,8 +786,8 @@ async function leaderChecks() {
     nodes = await screen.press("Show all");
     assert.equal(list().length, 7);
     assert.ok(!buttons(nodes).includes("Show all"));
-    // The number shows on the other parts too.
-    nodes = await screen.press("Members");
+    // The number shows on the other part too.
+    nodes = await screen.press("Today");
     assert.ok(buttons(nodes).includes("Discussion, 7 posts waiting for you"));
     screen.close();
   });
@@ -875,7 +888,7 @@ async function restChecks() {
     await W.advance(60_000);
     await screen.still();
     assert.equal(reads(w), now + 2);
-    await screen.press("Members");
+    await screen.press("Today");
     const away = reads(w);
     await W.advance(90_000);
     assert.equal(reads(w), away);

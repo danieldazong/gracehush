@@ -1509,13 +1509,13 @@ async function sharingChecks() {
     assert.deepEqual(names(), ["MainTabs", "ReadingDay"], "back in the reading here too");
   });
 
-  await ntest("files: register-push is one of the app's functions; encouragement's event is sent once, by the repository; the sharing screen and the two new sheets send no event and log nothing, and the notification question sheet makes no haptic; the push and facts services log nothing; Today's line, the facts and Encourage live on the group's screen", async () => {
+  await ntest("files: register-push is one of the app's functions; encouragement's event is sent once, by the repository; the sharing screen and the two new sheets send no event and log nothing, and the notification question sheet makes no haptic; the push and facts services log nothing; Today's line lives on the group's screen, the facts and Encourage on its members' page (2026-12-31)", async () => {
     const api = read("src/api/journalApi.ts");
     assert.ok(api.includes('| "register-push"'), "register-push in FunctionName");
     assert.ok(api.includes('callFunction("register-push", request, REGISTER_PUSH_TIMEOUT_MS, isOk)'));
     const repository = read("src/data/groupRepository.ts");
     assert.equal(repository.split('track("encouragement_sent", {})').length - 1, 1, "encouragement_sent once in the repository");
-    for (const file of ["src/screens/reading/GroupSharingScreen.tsx", "src/components/groups/EncourageSheet.tsx", "src/components/groups/GroupNotifySheet.tsx", "src/screens/reading/ReadingGroupScreen.tsx"]) {
+    for (const file of ["src/screens/reading/GroupSharingScreen.tsx", "src/components/groups/EncourageSheet.tsx", "src/components/groups/GroupNotifySheet.tsx", "src/screens/reading/ReadingGroupScreen.tsx", "src/screens/reading/GroupMembersScreen.tsx"]) {
       const text = read(file);
       assert.ok(!text.includes('"encouragement_sent"'), `${file} sends the event itself`);
       assert.ok(!/console\.\w+\(/.test(text), `${file} logs`);
@@ -1530,8 +1530,15 @@ async function sharingChecks() {
     const screen = read("src/screens/reading/ReadingGroupScreen.tsx");
     // The screen reads its words as \`words\` (copy.groups).
     assert.ok(screen.includes("const words = copy.groups;"));
-    for (const needle of ["words.encourage.from(", "words.facts.both(", "words.encourage.encourage", "GROUP_ENCOURAGEMENT_SHOWN_MS", '"GroupSharing"']) {
+    for (const needle of ["words.encourage.from(", "GROUP_ENCOURAGEMENT_SHOWN_MS", '"GroupSharing"', '"GroupMembers"']) {
       assert.ok(screen.includes(needle), needle);
+    }
+    // What members share, and Encourage, are the members' page's.
+    const members = read("src/screens/reading/GroupMembersScreen.tsx");
+    assert.ok(members.includes("const words = copy.groups;"));
+    for (const needle of ["words.facts.both(", "words.encourage.encourage", "GROUP_ENCOURAGEMENT_SHOWN_MS", "<EncourageSheet"]) {
+      assert.ok(members.includes(needle), needle);
+      if (needle !== "GROUP_ENCOURAGEMENT_SHOWN_MS") assert.ok(!screen.includes(needle), `${needle} is not the group's screen's any more`);
     }
   });
 }
@@ -1800,6 +1807,7 @@ async function fileChecks() {
     assert.ok(repository.includes('if (outcome.kind === "ok" && "sent" in outcome.data) track("group_join_requested", {});'));
     const screens = [
       "src/screens/reading/ReadingGroupScreen.tsx",
+      "src/screens/reading/GroupMembersScreen.tsx",
       "src/screens/reading/ReadingGroupCreateScreen.tsx",
       "src/screens/reading/ReadingGroupJoinScreen.tsx",
       "src/screens/reading/ReadingGroupFindScreen.tsx",

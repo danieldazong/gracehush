@@ -24,7 +24,14 @@ import { mayShareFinish, PLAN_SPANS, type ReadingPlanInfo } from "@/constants/re
 import { colors } from "@/constants/theme";
 import { useFriendsChip } from "@/hooks/useFriends";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
-import { finishedViews, listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
+import {
+  finishedViews,
+  listenToDay,
+  nextJourneys,
+  useOpenJourney,
+  useOpenPlan,
+  useReadingPlans,
+} from "@/hooks/useReadingPlans";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
 import { useToast } from "@/hooks/useToast";
 import type { MainTabScreenProps } from "@/navigation/types";
@@ -118,9 +125,11 @@ export function PlansScreen({ navigation }: MainTabScreenProps<"Plans">) {
 // hero's place (prompt 49) until another leads, and can be shared with friends (prompt 57). A start the
 // server refused for good is said here (the notice store) until it is dismissed. While reading groups are open (prompt 47) "Join a
 // group" stands under the invitation's button or at the end of the plans, and a plan read with a group says "With {group name}".
+// Such a plan opens its group, on Today, from the card and from its row (2026-12-31, the lead: useOpenJourney); every other plan its own page.
 function MyPlans({ plans, navigation, onChip, onShare }: PartProps & { onShare: (plan: ReadingPlanInfo) => void }) {
   const { loading, journeys, lead, retryFile } = plans;
   const openPlan = useOpenPlan(journeys);
+  const openJourney = useOpenJourney();
   const groupsOpen = useGroupsOpen();
   const myGroups = useMyGroups();
   const inFriends = useFriendStore(selectInFriends);
@@ -153,7 +162,7 @@ function MyPlans({ plans, navigation, onChip, onShare }: PartProps & { onShare: 
         view={lead}
         variant="home"
         onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId: lead.journey.id, day })}
-        onOpenPlan={() => navigation.navigate("ReadingPlan", { journeyId: lead.journey.id })}
+        onOpenPlan={() => openJourney(lead.journey)}
         onRetry={() => retryFile(lead.plan.id)}
         onListen={(day) => {
           listenToDay(lead, day);
@@ -196,7 +205,7 @@ function MyPlans({ plans, navigation, onChip, onShare }: PartProps & { onShare: 
               key={view.journey.id}
               view={view}
               groupName={groupNameOf(view.journey.groupId)}
-              onOpen={() => navigation.navigate("ReadingPlan", { journeyId: view.journey.id })}
+              onOpen={() => openJourney(view.journey)}
             />
           ))}
         </View>

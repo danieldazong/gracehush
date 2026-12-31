@@ -1784,6 +1784,8 @@ export const copy = {
       today: "Today",
       discussion: "Discussion",
       members: "Members",
+      // 2026-12-31 (the lead): Members is a row of the group's menu and a page of its own; the leader's row says who waits.
+      membersAsking: (n: number) => `Members · ${n} asking to join`,
       memberCount: (n: number) => (n === 1 ? "1 member" : `${n} members`),
       // "3 members · Traditional order · 1 year", in white on the painting.
       heading: (members: string, plan: string) => `${members} · ${plan}`,
@@ -2010,6 +2012,8 @@ export const copy = {
       postMenu: (name: string) => `Options for the post by ${name}`,
       memberMenu: (name: string) => `Options for ${name}`,
       groupMenu: "Group options",
+      // 2026-12-31: the same button while someone asks to join (the leader's dot on it).
+      groupMenuAsking: (n: number) => `Group options, ${n === 1 ? "1 person is" : `${n} people are`} asking to join`,
       earlierDay: "Earlier day",
       laterDay: "Later day",
       segment: (label: string, chosen: boolean) => `${label}${chosen ? ", chosen" : ""}`,
@@ -2017,7 +2021,7 @@ export const copy = {
       member: (name: string, leader: boolean) => `${name}${leader ? ", leader" : ""}`,
       unblock: (name: string) => `Unblock ${name}`,
       openGroupRow: (name: string) => `Open the group, ${name}`,
-      // Beyond the prompt's list: a post's Reply button, and the control over the group's three parts.
+      // Beyond the prompt's list: a post's Reply button, and the control over the group's parts (two since 2026-12-31).
       reply: (name: string) => `Reply to ${name}`,
       sections: "Group sections",
       // Prompt 48: a sharing switch with its state, Encourage with the member's name (and the line already sent), a line to

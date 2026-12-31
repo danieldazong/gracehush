@@ -2,7 +2,7 @@ import { useNavigation } from "@react-navigation/native";
 
 import { FinishCard } from "@/components/reading/FinishCard";
 import { ReadingHeroCard } from "@/components/reading/ReadingHeroCard";
-import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
+import { listenToDay, nextJourneys, useOpenJourney, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { MainTabScreenProps } from "@/navigation/types";
 import { type PlansChip, useReadingStore } from "@/store/readingStore";
 
@@ -15,6 +15,8 @@ export function ReadingCard() {
   const navigation = useNavigation<MainTabScreenProps<"Journal">["navigation"]>();
   const plans = useReadingPlans();
   const openPlan = useOpenPlan(plans.journeys);
+  // "Open your plan": the plan's own page, or its group's for a plan read with one (2026-12-31).
+  const openJourney = useOpenJourney();
   const closeFinish = useReadingStore((state) => state.closeFinish);
   const setPlansChip = useReadingStore((state) => state.setPlansChip);
   function openPlans(chip: PlansChip) {
@@ -42,7 +44,7 @@ export function ReadingCard() {
       view={lead}
       variant="today"
       onOpenDay={(day) => navigation.navigate("ReadingDay", { journeyId: lead.journey.id, day })}
-      onOpenPlan={() => navigation.navigate("ReadingPlan", { journeyId: lead.journey.id })}
+      onOpenPlan={() => openJourney(lead.journey)}
       onRetry={() => plans.retryFile(lead.plan.id)}
       onListen={(day) => {
         listenToDay(lead, day);
