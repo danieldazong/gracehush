@@ -106,7 +106,7 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
       return;
     }
     if (outcome.kind === "refused") {
-      setNotice(copy.groups.post.refused);
+      setNotice(listed && listing.description.trim() !== "" ? copy.groups.create.refused : copy.groups.create.refusedName);
       return;
     }
     if (outcome.kind === "error") {
@@ -172,7 +172,7 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View className="screen__content gap-5 pt-5">
-          {notice !== null ? <NoticeBanner message={notice} onDismiss={() => setNotice(null)} /> : null}
+          {notice !== null ? <NoticeBanner icon="info" message={notice} onDismiss={() => setNotice(null)} /> : null}
           <GroupTextField label={words.nameLabel} value={name} onChange={setName} maxLength={GROUP_NAME_MAX_LENGTH} />
           <GroupTextField
             label={words.appearAs}

@@ -106,7 +106,7 @@ export function GroupListingSheet({ visible, groupId, onHeavy, onClose }: GroupL
         closeThen(() => onHeavy(outcome.helpKind, description));
         return;
       case "refused":
-        setError(copy.groups.post.refused);
+        setError(copy.groups.create.refusedDescription);
         return;
       case "error":
         if (outcome.code === "ACCOUNT_TOO_NEW" || outcome.code === "LISTING_REFUSED") {

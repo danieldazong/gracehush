@@ -179,7 +179,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
       return;
     }
     if (outcome.kind === "refused") {
-      setNotice(copy.groups.post.refused);
+      setNotice(copy.groups.create.refusedName);
       return;
     }
     if (outcome.kind === "error") {
@@ -209,7 +209,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
       return;
     }
     if (outcome.kind === "refused") {
-      setNotice(copy.groups.post.refused);
+      setNotice(copy.groups.create.refusedName);
       return;
     }
     if (outcome.kind === "error") {
@@ -379,7 +379,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
     }
   }
 
-  const noticed = notice !== null ? <NoticeBanner message={notice} onDismiss={() => setNotice(null)} /> : null;
+  const noticed = notice !== null ? <NoticeBanner icon="info" message={notice} onDismiss={() => setNotice(null)} /> : null;
   // What the screen opens over itself: the private sheet after a heavy name, a report, and the AI permission before a name is sent.
   const over = (
     <>

@@ -1730,6 +1730,10 @@ export const copy = {
       title: "Create a reading group",
       nameLabel: "Group name",
       appearAs: "You’ll appear as",
+      // 2026-12-31: only a word of the server's short list refuses a name; a discoverable group's description is checked as a post is.
+      refused: "This name or description can’t be used. Please try different words.",
+      refusedName: "This name can’t be used. Please try a different one.",
+      refusedDescription: "This description can’t be used. Please try different words.",
       privacy: "Private: only people with your invitation can join.",
       create: "Create group",
       offline: "Connect to the internet to create a group.",

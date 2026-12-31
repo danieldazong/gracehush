@@ -48,7 +48,7 @@ export function GroupNameSheet({
   onSaved,
   onHeavy,
   onClose,
-  refused = copy.groups.post.refused,
+  refused = copy.groups.create.refusedName,
   saveLabel = copy.groups.group.save,
   optional = false,
 }: GroupNameSheetProps) {
