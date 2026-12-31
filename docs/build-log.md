@@ -5448,3 +5448,32 @@ Each step appends its entry at the end of this file in the same step (see "AGENT
 - Not verified: the icon itself on a phone, Xcode's compile of the document with this picture (the document is build 17's with one picture and two colours changed) and iOS's tinted and clear looks: they need a build. The Welcome, Sign In and the typing dots were not opened on the phone (the same lockup and picture as above).
 - Still with the old flame: five of the nine App Store pictures (2, 4, 6, 8 and 9), to be made again for 1.6.0.
 - Phone walk-through: with a build that carries this, B1 of prompt 35: the Bible fills its square with no white round it, also with Dark icons.
+
+**One logo everywhere: the app's own icon (2026-12-31).**
+
+- What happened: with build 18 on the phone, the lead saw two drawings of one Bible, the icon's, which fills its square, and the one inside the app, in its own outline, and asked for one. The lead first wanted the icon to become the one inside the app. An iPhone draws every icon as a full rounded square, and the App Store refuses a see-through one, so that Bible would need a colour behind it, and the lead had just asked for the white behind it to go. The owner got a preview of it on the app's rose. The lead then turned it round: the icon stays as it is, and its picture becomes the logo on every screen and on every page of the website. The owner: "yes, that's what I mean, finish steps 1 to 3" (the checks and the rules, the website's folder, the App Store pictures).
+- Decisions (the agent's):
+  1. The logo is made from `icon.png` itself, cut to the rounded square an iPhone draws, so the two cannot drift apart. It is square, and its heights are the ones the screens already had: 34 in the lockup, 28 beside Scholar's answers and the affirmations, 56 on the AI permission's sheet, 72 on the short screen after Save and on the launch screen.
+  2. The word card's shared picture draws it too, at 22. On the card's dark foot the gold line, the flame and the pages carry it, so the flame alone, made for dark pictures the day before, is gone. 22 and not 24: beside 22 the longest reference ("1 Thessalonians 5:16-18 · BSB", 177 points) still stands on one line on a 375-point phone, which leaves it 181.
+  3. The launch picture keeps its place, its size and the name's own pixels; only the logo over the name changed.
+  4. Android's themed icon and its notification glyph are the same Bible in one colour, with no Android build.
+  5. On the website the picture has a new file name, `logo.png`: a browser keeps a picture for four hours, and would have drawn the old, narrow one in the new square place.
+- Changed: `assets/images/` (`logo-mark.png`, `splash-icon.png`, `android-icon-monochrome.png`, `notification-icon.png`; `logo-mark-light.png` deleted), `Wordmark.tsx`, `ScholarAnswer.tsx`, `TypingIndicator.tsx`, `ReflectionCarousel.tsx`, `AiPermissionSheet.tsx`, `ProcessingOverlay.tsx`, `images.ts`, `wordCardLayout.ts`, `wordCardImage.ts`, `docs/site/build.cjs`, and `share-card/run.cjs`. The rule: "Icons & Imagery" in `ui-and-design.md`, with the standing instruction of the name. The icon's own files, the copy, the packages, the server and the migrations did not change.
+- The recipe (outside the repo, `$HOME/Downloads/GraceHush-tools/logo-bible/uniform/`): `tile.py` cuts the logo from the icon, `mono.cjs` draws the two one-colour marks, `set.py` makes the four files.
+- Measured:
+  - Types and lint exit 0. The 46 app suites pass (one stopped at its own 20-second limit while four ran side by side, and passed alone). The logo's check now compares the logo, the launch picture and the website tab's picture with the icon, part by part, and holds each place with its size. It caught eight planted faults in a copy (two old sizes, the old logo, another picture of the right size, the old launch picture, a stretched logo on the word card, the website's old size, a second logo) and passed on the clean copy.
+  - The bundles, each alone: 3,297 modules on iOS and 3,276 on Android, one fewer on each (the second logo is gone), with the new logo in both and the old one in neither. A scratch prebuild: the iPhone project's three launch pictures are the new one, and its icon document still holds `icon.png` byte for byte.
+  - Looked at: every place at its real size, drawn with the app's fonts; the word card as the app's own renderer draws it; four pages of the website at a phone's width and one at a computer's.
+- The website's folder to upload is the live site with the logo changed on its ten pages and nothing else: the legal texts are the live ones, and the approved changes to the Terms and the policy still wait for the release of 1.6.
+- App Store pictures 2, 3, 6 and 8 show the logo and are made again: only the logo's own area differs from the approved ones. The phone held the TestFlight build, so the logo was put into the captures, after the old one drawn the same way had matched the phone's own.
+- Not verified: the logo on a phone. The iPhone has build 18 from TestFlight in place of the development build, so none of the screens above was opened on it. It needs the next build, on the owner's own words.
+- Phone walk-through, with a build that carries this: the launch screen, Home, Plans, Scholar and Prayers show the icon's own Bible beside the name; so do a Scholar answer, a reflection's affirmations and a shared word card.
+
+**The one logo on the iPhone: the walk-through (2026-12-31).** The owner put the development build of 2026-12-19 back on the phone in place of build 18. The agent drove every check over the dev server; nothing was saved or sent, and the AI permission is as it was.
+
+- B0 PASS: the phone runs the new code, the second logo is gone and the mark on the word card is 22.
+- B1 PASS: the logo is 34 square at the same place on Home, Plans, Scholar and Prayers; the Bible tab draws none, as before.
+- B2 PASS: 28 beside Scholar's answers, level with the name. B3 PASS: 28 on each of the three affirmations, its top level with the headline's.
+- B4 PASS: 72 on the short screen after Save, 56 on the AI permission's sheet.
+- B5 PASS: the word card's picture, made on the phone at 335 points wide with made-up words: the logo reads on the dark foot, and "1 Thessalonians 5:16-18 · BSB" stays on one line beside it.
+- Not checked: the launch screen (native, so it needs the next build), and Welcome and Sign In (the owner stayed signed in; both draw the header's lockup).
