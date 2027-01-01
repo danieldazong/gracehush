@@ -160,6 +160,15 @@ export function addTapListener(listener: (tap: NotificationTap) => void): () => 
   return () => subscription.remove();
 }
 
+// A notification that arrives while the app is open: its data, before anybody taps it.
+export function addArrivalListener(listener: (data: unknown) => void): () => void {
+  if (!Notifications) return () => undefined;
+  const subscription = Notifications.addNotificationReceivedListener((notification) => {
+    listener(notification.request.content.data);
+  });
+  return () => subscription.remove();
+}
+
 // The tap that opened the app, if one did and nothing has taken it yet. It is cleared as it is taken, so it is acted on once.
 export function takeLastTap(): NotificationTap | null {
   if (!Notifications) return null;

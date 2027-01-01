@@ -1,7 +1,13 @@
 import { navigationRef } from "@/navigation/navigationRef";
 import { readTapData, type AffirmationTapData } from "@/services/affirmationPlanner";
 import { track } from "@/services/analytics";
-import { addTapListener, showNotificationsQuietly, takeLastTap, type NotificationTap } from "@/services/notifications";
+import {
+  addArrivalListener,
+  addTapListener,
+  showNotificationsQuietly,
+  takeLastTap,
+  type NotificationTap,
+} from "@/services/notifications";
 import { useFriendStore, type FriendPart } from "@/store/friendStore";
 import { useReadingStore } from "@/store/readingStore";
 import { readReadingTap } from "@/utils/readingReminder";
@@ -21,7 +27,8 @@ import { isTrialReminderTap } from "@/utils/trialReminder";
 // account's groups were read again (the phone does not keep the group yet). Prompt 50c: a post that waits opens the leader's group
 // on the Discussion.
 // A tapped notification of Friends (prompt 55) opens the Plans tab on "Friends", read again at once: its data names nobody. Once that read
-// has answered, the view goes to the part the notification is about (prompt 57).
+// has answered, the view goes to the part the notification is about (prompt 57). One that arrives while the app is open has the friends
+// read again at once, untapped and opening nothing (2027-01-01): someone who accepts a link shows on a Friends view already in front.
 
 let tapUser: string | null = null; // the signed-in account's hash (database.ts userHash), set by the scheduler
 let pending: AffirmationTapData | null = null;
@@ -38,10 +45,16 @@ const handled: string[] = []; // the listener and the last response can both rep
 // Once, when the app starts (App.tsx). The tap that opened the app is read here; later taps come through the listener.
 export function startNotificationRouting(): () => void {
   showNotificationsQuietly();
-  const stop = addTapListener(receive);
+  const stopTaps = addTapListener(receive);
+  const stopArrivals = addArrivalListener((data) => {
+    if (readFriendTap(data) !== null) void friendRefresh?.();
+  });
   const opening = takeLastTap();
   if (opening !== null) receive(opening);
-  return stop;
+  return () => {
+    stopTaps();
+    stopArrivals();
+  };
 }
 
 function receive(tap: NotificationTap): void {

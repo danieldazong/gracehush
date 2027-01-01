@@ -43,6 +43,8 @@ import {
   answerFriend,
   blockFriend,
   leaveFriends,
+  inviteFriend,
+  inviteSent,
   newFriendCode,
   refreshFriendPicture,
   refreshFriends,
@@ -203,6 +205,7 @@ export function FriendsView({ onOpenPlan }: { onOpenPlan: (planId: string) => vo
 
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [inviting, setInviting] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [menu, setMenu] = useState<Menu>({ kind: "me" });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -294,6 +297,17 @@ export function FriendsView({ onOpenPlan }: { onOpenPlan: (planId: string) => vo
     const outcome = await work();
     setBusy(false);
     if (outcome.kind === "error") setNotice(outcome.message);
+  }
+
+  // "Share my link": a link of its own each time, made by the server first. A person who has left meanwhile finds it at the next tap.
+  async function invite() {
+    setInviting(true);
+    setNotice(null);
+    const outcome = await inviteFriend();
+    setInviting(false);
+    if (outcome.kind === "error") setNotice(outcome.message);
+    if (outcome.kind !== "ok" || !navigation.isFocused()) return;
+    if (await openSystemShare(words.invite.message(friendLink(outcome.data), outcome.data))) inviteSent();
   }
 
   // A heart is shown at once and holds no other button; only one that could not be sent is said.
@@ -405,7 +419,14 @@ export function FriendsView({ onOpenPlan }: { onOpenPlan: (planId: string) => vo
     const shown = new Set([...friends, ...requests].map((person) => person.userId));
     const mayKnow = fellows.filter((fellow) => !shown.has(fellow.userId));
     const asked = new Set(home.asked);
-    const invite = <InviteCard code={me.code} onHaveCode={() => navigation.navigate("FriendInvite")} />;
+    const inviteCard = (
+      <InviteCard
+        code={me.code}
+        sharing={inviting}
+        onShare={() => void invite()}
+        onHaveCode={() => navigation.navigate("FriendInvite")}
+      />
+    );
     body = (
       <>
         <View className="flex-row items-center gap-3">
@@ -484,7 +505,7 @@ export function FriendsView({ onOpenPlan }: { onOpenPlan: (planId: string) => vo
           onMenu={(share, friend) => openMenu(friend === null ? { kind: "ownShare", share } : { kind: "shared", person: friend })}
           onLayout={place("shared")}
         />
-        {friends.length === 0 ? invite : null}
+        {friends.length === 0 ? inviteCard : null}
         <PeopleCard
           title={words.list.title}
           people={friends}
@@ -526,7 +547,7 @@ export function FriendsView({ onOpenPlan }: { onOpenPlan: (planId: string) => vo
             );
           }}
         />
-        {friends.length > 0 ? invite : null}
+        {friends.length > 0 ? inviteCard : null}
       </>
     );
   }
@@ -672,18 +693,16 @@ function StartCard({ onStart }: { onStart: () => void }) {
   );
 }
 
-// The person's link and code, and the field for someone else's.
-function InviteCard({ code, onHaveCode }: { code: string; onHaveCode: () => void }) {
+// A link to share, the person's code, and the field for someone else's.
+type InviteCardProps = { code: string; sharing: boolean; onShare: () => void; onHaveCode: () => void };
+function InviteCard({ code, sharing, onShare, onHaveCode }: InviteCardProps) {
   return (
     <View className="card gap-3">
       <Text accessibilityRole="header" className="text-section text-plum-deep">
         {words.invite.title}
       </Text>
       <Text className="text-body text-ink">{words.invite.body}</Text>
-      <PrimaryButton
-        label={words.invite.share}
-        onPress={() => void openSystemShare(words.invite.message(friendLink(code), code))}
-      />
+      <PrimaryButton label={words.invite.share} loading={sharing} onPress={onShare} />
       <View className="flex-row flex-wrap items-center justify-between gap-x-4">
         <Text selectable accessibilityLabel={words.a11y.code(code)} className="text-body-sm text-mauve">
           {words.invite.code(code)}

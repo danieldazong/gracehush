@@ -75,7 +75,7 @@ function makeRig() {
         rig.picture.opened.push(uri);
         return rig.picture.menu?.promise ?? Promise.resolve();
       },
-      openSystemShare: async (message) => void rig.shared.push(message),
+      openSystemShare: async (message) => (rig.shared.push(message), rig.shareClosed !== true),
       shareToApp: async () => undefined,
     },
     "@/services/wordCardShare": {

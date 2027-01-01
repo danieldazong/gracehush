@@ -42,6 +42,7 @@ const {
   labelsOf,
   menuOf,
   MINUTE,
+  LINK_CODES,
   NEW_CODES,
   notices,
   only,
@@ -216,7 +217,7 @@ async function nameChecks() {
     await tapPrimary(screen, "Allow notifications");
     assert.ok(w.pushCalls.includes("allow"));
     await tapPrimary(screen, "Share my link");
-    assert.deepEqual(w.rig.shared, ["Let’s pray and read the Bible together on GraceHush: https://gracehush.com/friend/ADAAAAA2 My friend code: ADAAAAA2"]);
+    assert.deepEqual(w.rig.shared, ["Let’s pray and read the Bible together on GraceHush: https://gracehush.com/friend/RNKKKKK3 Or type this code in the app: RNKKKKK3. It works once."]);
     // Another account's name is not kept anywhere: the check's end looks at the log, the storage and the database.
     screen.close();
   });
@@ -563,6 +564,58 @@ async function linkChecks() {
     const own = await openInvite(w, PEOPLE.user_a.code);
     assert.deepEqual([has(own.draw(), add.own), primaries(own.draw())], [true, [[words(w).common.close, "ghost"]]], "nothing to take: only the way out");
     own.close();
+  });
+
+  // ---- a link of its own, accepted once (2026-12-31)
+  await test("Share my link: a link of its own each time; one the share sheet was closed on is offered again; too many in a day, and no connection, say so and share nothing", async (w) => {
+    const { invite } = words(w).friends;
+    seedPerson(w, "user_a");
+    const view = await openFriends(w);
+    const codes = () => w.rig.shared.map((message) => /friend\/(\w+) /.exec(message)[1]);
+    w.rig.shareClosed = true;
+    await tapPrimary(view, invite.share);
+    w.rig.shareClosed = false;
+    await tapPrimary(view, invite.share);
+    await tapPrimary(view, invite.share);
+    assert.deepEqual([codes(), w.f.sent("invite-link").length], [[LINK_CODES[0], LINK_CODES[0], LINK_CODES[1]], 2]);
+    w.f.limited = true;
+    const nodes = await tapPrimary(view, invite.share);
+    assert.deepEqual([notices(nodes), w.rig.shared.length], [[invite.limit], 3]);
+    view.close();
+  });
+
+  await test("a link: “Accept Ben Kindly as a friend” makes the two friends at once, with nobody left to answer; opened again it says so; for anyone after the first it is not valid anymore", async (w) => {
+    const { add, invite } = words(w).friends;
+    seedPerson(w, "user_a");
+    seedPerson(w, "user_b");
+    w.f.links = [{ code: LINK_CODES[0], from: "user_b" }];
+    const screen = await openInvite(w, LINK_CODES[0]);
+    let nodes = screen.draw();
+    assert.deepEqual(primaries(nodes)[0], ["Accept Ben Kindly as a friend", "default"]);
+    assert.ok(!hasPrimary(nodes, add.add(PEOPLE.user_b.friend)));
+    assert.deepEqual(w.f.pairs, [], "opening it makes nobody friends");
+    nodes = await tapPrimary(screen, add.accept(PEOPLE.user_b.friend));
+    assert.deepEqual([has(nodes, add.friends(PEOPLE.user_b.friend)), w.f.requests], [true, []]);
+    assert.deepEqual(w.f.pairs.map(({ from, to }) => [from, to]), [["user_b", "user_a"]]);
+    screen.close();
+    const again = await openInvite(w, LINK_CODES[0]);
+    assert.ok(has(again.draw(), add.friends(PEOPLE.user_b.friend)));
+    again.close();
+    w.f.links = [{ code: LINK_CODES[1], from: "user_c", used: "user_b" }];
+    seedPerson(w, "user_c");
+    const late = await openInvite(w, LINK_CODES[1]);
+    assert.ok(has(late.draw(), add.invalid));
+    late.close();
+    // The same code typed in, as the message offers for a phone that got the app after it.
+    w.f.links = [{ code: LINK_CODES[2], from: "user_c" }];
+    const typed = await openInvite(w);
+    await type(typed, LINK_CODES[2].toLowerCase());
+    nodes = await tapPrimary(typed, add.find);
+    nodes = await tapPrimary(typed, add.accept(PEOPLE.user_c.friend));
+    assert.ok(has(nodes, add.friends(PEOPLE.user_c.friend)));
+    typed.close();
+    assert.ok(invite.message("L", "C").includes("L "), "the link stands alone in the message");
+    w.events = [friendAdded, friendAdded];
   });
 
   // ---- an invitation's card (2026-12-30)
@@ -1035,11 +1088,12 @@ async function endChecks() {
 
 // ================================================================== the person's own options
 async function optionChecks() {
-  await test("options: a new link asks first and is shown and shared at once; notifications turn off and on by the same row, and turned on they ask a phone that never answered", async (w) => {
+  await test("options: a new code asks first and is shown at once, and ends the links nobody has accepted; notifications turn off and on by the same row, and turned on they ask a phone that never answered", async (w) => {
     const { list, confirm: asked, invite, notify } = words(w).friends;
     seedPerson(w, "user_a");
     const screen = await openFriends(w);
     assert.deepEqual(await menuOf(screen, list.options), [list.changeName, list.newLink, list.notificationsOff, list.leave]);
+    await tapPrimary(screen, invite.share);
     let nodes = await choose(screen, list.options, list.newLink);
     assert.ok(has(nodes, asked.newLinkTitle));
     w.f.hold.home = deferred();
@@ -1047,7 +1101,8 @@ async function optionChecks() {
     assert.ok(has(nodes, invite.code(NEW_CODES[0])));
     w.f.hold.home.resolve();
     await tapPrimary(screen, invite.share);
-    assert.ok(w.rig.shared[0].includes(`/friend/${NEW_CODES[0]} `) && !w.rig.shared[0].includes(PEOPLE.user_a.code));
+    assert.deepEqual(w.f.links.map((link) => link.code), [LINK_CODES[1]], "the link sent before has ended");
+    assert.ok(!w.rig.shared.join().includes(PEOPLE.user_a.code) && !w.rig.shared.join().includes(NEW_CODES[0]), "never the person's own code");
     await choose(screen, list.options, list.notificationsOff);
     assert.equal(w.f.profiles.user_a.on, false);
     assert.ok((await menuOf(screen, list.options)).includes(list.notificationsOn));

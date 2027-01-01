@@ -30,7 +30,7 @@ type Tile = {
   hint: string;
   // A bundled tile (images.ts), or null for More, which draws its own circle.
   source: typeof images.shareWhatsApp | null;
-  send: (message: string) => Promise<void>;
+  send: (message: string) => Promise<unknown>;
 };
 
 // GraceHush's share panel (2026-11-16, the owner's request: after sharing, the person ends up in the chat they chose), laid out
@@ -48,7 +48,7 @@ export function ShareSheet({ text, whatsApp, onClose }: ShareSheetProps) {
     run?.();
   }
 
-  function choose(send: (message: string) => Promise<void>) {
+  function choose(send: (message: string) => Promise<unknown>) {
     if (text === null) return;
     const message = text;
     after.current = () => void send(message);

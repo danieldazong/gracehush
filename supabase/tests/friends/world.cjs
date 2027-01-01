@@ -48,6 +48,7 @@ const PEOPLE = {
   user_d: { friend: "Dee Song", group: "Dee from church", code: "DEEDDDD2" },
 };
 const NEW_CODES = ["NEWNNNN3", "NEWNNNN4", "NEWNNNN5"];
+const LINK_CODES = ["RNKKKKK3", "RNKKKKK4", "RNKKKKK5"];
 const HEAVY = "Words the screening holds back";
 // Prompt 56: what a friend asks prayer for, and the person's own words. A friend's are never written to the phone; the person's own only
 // as an entry of theirs, sealed.
@@ -59,6 +60,7 @@ const FORBIDDEN = [
   ...Object.keys(PEOPLE),
   ...Object.values(PEOPLE).flatMap((person) => Object.values(person)),
   ...NEW_CODES,
+  ...LINK_CODES,
   GROUP_NAME,
   SECOND_NAME,
   HEAVY,
@@ -230,10 +232,17 @@ function friendServer(w) {
   const ask = (me, body) => {
     const byCode = body.code !== undefined;
     const nobody = byCode ? refuse(404, "INVITE_INVALID") : refuse(404, "NOT_FOUND");
-    const to = byCode ? Object.keys(f.profiles).find((id) => f.profiles[id].code === body.code) : body.userId;
+    const link = byCode ? linkOf(body.code) : undefined;
+    const to = byCode ? (link?.from ?? Object.keys(f.profiles).find((id) => f.profiles[id].code === body.code)) : body.userId;
     if (to === undefined || blocked(me, to) || f.barred.has(to)) return nobody;
     if (to === me || f.profiles[me] === undefined) return refuse(400, "INVALID_REQUEST");
     if (friends(me, to)) return good({ state: "friends", made: false });
+    if (link !== undefined) {
+      if (link.used !== undefined) return nobody;
+      if (f.full.has(to)) return refuse(409, "FRIENDS_FULL");
+      link.used = me;
+      return made(to, me);
+    }
     if (f.requests.some((row) => row.from === to && row.to === me)) return f.full.has(to) ? refuse(409, "FRIENDS_FULL") : made(to, me);
     if (!byCode && !inOneGroup(me, to)) return nobody;
     if (f.closed.has(me)) return refuse(403, "FRIENDS_CLOSED");
@@ -269,7 +278,10 @@ function friendServer(w) {
     else mine.name = name;
     return good({ ok: true });
   };
+  // 2026-12-31: a link of its own for each share, accepted once.
+  const linkOf = (code) => (f.links ??= []).find((row) => row.code === code);
   let codes = 0;
+  let linked = 0;
   // What the function answers to one person.
   f.answer = (me, body) => {
     if (body.action === "status") {
@@ -288,12 +300,21 @@ function friendServer(w) {
         return good({ pictureUrl: f.profiles[me].picture });
       case "new-code":
         f.profiles[me].code = NEW_CODES[codes++];
+        f.links = (f.links ?? []).filter((row) => row.from !== me || row.used !== undefined);
         return good({ code: f.profiles[me].code });
+      case "invite-link": {
+        if (f.limited) return refuse(429, "RATE_LIMITED");
+        const code = LINK_CODES[linked++];
+        (f.links ??= []).push({ code, from: me });
+        return good({ code });
+      }
       case "preview": {
-        const id = Object.keys(f.profiles).find((other) => f.profiles[other].code === body.code);
+        const link = linkOf(body.code);
+        const id = link?.from ?? Object.keys(f.profiles).find((other) => f.profiles[other].code === body.code);
         if (id === undefined || blocked(me, id) || f.barred.has(id)) return refuse(404, "INVITE_INVALID");
         const state = id === me ? "self" : friends(me, id) ? "friends" : f.requests.some((row) => row.from === me && row.to === id) ? "waiting" : "none";
-        return good({ displayName: f.profiles[id].name, pictureUrl: f.profiles[id].picture, state });
+        if (link?.used !== undefined && !["self", "friends"].includes(state)) return refuse(404, "INVITE_INVALID");
+        return good({ displayName: f.profiles[id].name, pictureUrl: f.profiles[id].picture, state: link !== undefined && state === "waiting" ? "none" : state, invited: link !== undefined });
       }
       case "ask":
         return ask(me, body);
@@ -618,6 +639,7 @@ module.exports = {
   GROUP_NAME,
   SECOND_NAME,
   PEOPLE,
+  LINK_CODES,
   NEW_CODES,
   HEAVY,
   THEIRS,

@@ -2442,6 +2442,7 @@ async function journalChecks() {
       __esModule: true,
       showNotificationsQuietly: () => undefined,
       takeLastTap: () => null,
+      addArrivalListener: () => () => undefined,
       addTapListener: (listener) => {
         tapRig.listener = listener;
         return () => undefined;

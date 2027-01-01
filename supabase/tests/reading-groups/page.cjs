@@ -182,6 +182,7 @@ async function test(name, run, { enabled = true, discoverable = false } = {}) {
         __esModule: true,
         showNotificationsQuietly: () => undefined,
         takeLastTap: () => null,
+        addArrivalListener: () => () => undefined,
         addTapListener: (listener) => {
           rig.tap = listener;
           return () => undefined;

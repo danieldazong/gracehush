@@ -97,12 +97,13 @@ export async function shareToApp(app: ShareApp, message: string): Promise<void> 
 }
 
 // The system share sheet: Copy, Mail, AirDrop and every other app on the phone. Each app's panel in it closes back into
-// GraceHush after Send, as iOS does. A sheet that cannot open shares nothing, and there is nothing to show.
-export async function openSystemShare(message: string): Promise<void> {
+// GraceHush after Send, as iOS does. A sheet that cannot open shares nothing, and there is nothing to show. Answers whether the
+// message left: false when the sheet was closed (iOS alone says so) or could not open.
+export async function openSystemShare(message: string): Promise<boolean> {
   try {
-    await Share.share({ message });
+    return (await Share.share({ message })).action !== Share.dismissedAction;
   } catch {
-    // The share sheet could not open.
+    return false;
   }
 }
 

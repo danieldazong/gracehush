@@ -56,6 +56,7 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
   const presented = []; // { request: { identifier, content }, date }
   const listeners = new Set();
   // Prompt 48: who listens for a new device token, and each ask for the Expo push token (its project id).
+  const arrivalListeners = new Set();
   const tokenListeners = new Set();
   const calls = {
     schedule: [],
@@ -150,6 +151,10 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
       listeners.add(listener);
       return { remove: () => listeners.delete(listener) };
     },
+    addNotificationReceivedListener: (listener) => {
+      arrivalListeners.add(listener);
+      return { remove: () => arrivalListeners.delete(listener) };
+    },
     getLastNotificationResponse: () => state.lastResponse,
     clearLastNotificationResponse: () => {
       state.lastResponse = null;
@@ -194,6 +199,10 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
     for (const listener of [...listeners]) listener(response);
     return response;
   }
+  // A notification arrives while the app is open, and nobody taps it.
+  function arrive(data) {
+    for (const listener of [...arrivalListeners]) listener({ date: Date.now(), request: { identifier: "arrived", content: { title: "t", body: "b", data } } });
+  }
   // The app was closed: the tap is only kept as the last response, and no listener exists yet.
   function coldTap(identifier, data, options = {}) {
     state.lastResponse = responseFor(identifier, data, options);
@@ -201,7 +210,7 @@ function makeNotifications({ platform = "ios", expoGoOthers = [] } = {}) {
   const ours = () => [...scheduled.keys()].filter((identifier) => identifier.startsWith("aff-"));
   // The trial reminder's own (2026-11-18): "trial-ending", and the developer button's "trial-test-{ms}".
   const trialIds = () => [...scheduled.keys()].filter((identifier) => identifier.startsWith("trial-"));
-  return { module, scheduled, presented, listeners, tokenListeners, calls, state, deliverDue, tap, coldTap, ours, trialIds, newDeviceToken };
+  return { module, scheduled, presented, listeners, tokenListeners, calls, state, deliverDue, tap, arrive, coldTap, ours, trialIds, newDeviceToken };
 }
 
 // ------------------------------------------------------------------ the navigation container's ref

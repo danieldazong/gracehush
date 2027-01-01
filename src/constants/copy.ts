@@ -2067,23 +2067,26 @@ export const copy = {
     },
     invite: {
       title: "Invite a friend",
-      body: "Send your link to someone you pray or read with. When they ask, you say yes.",
+      body: "Send your link to someone you pray or read with. When they accept, you’re friends. Each link is for one person.",
       share: "Share my link",
       code: (code: string) => `Your code: ${code}`,
       haveCode: "Have a code?",
       message: (link: string, code: string) =>
-        `Let’s pray and read the Bible together on GraceHush: ${link} My friend code: ${code}`,
+        `Let’s pray and read the Bible together on GraceHush: ${link} Or type this code in the app: ${code}. It works once.`,
+      limit: "You’ve made a lot of links today. Try again tomorrow.",
     },
     add: {
       title: "Add a friend",
       codeLabel: "Friend code",
       find: "Find",
       add: (name: string) => `Add ${name} as a friend`,
+      // From a link: its sender has said yes by sending it (2026-12-31).
+      accept: (name: string) => `Accept ${name} as a friend`,
       asked: (name: string) => `Your request was sent. You’ll be friends when ${name} says yes.`,
       friends: (name: string) => `You and ${name} are friends.`,
       own: "This is your own link. Share it with someone you pray or read with.",
       // The same for a code nobody has, a block and a barred person, so a block is never told.
-      invalid: "This invitation isn’t valid anymore.",
+      invalid: "This invitation isn’t valid anymore. A link works once, so ask for a new one.",
     },
     requests: {
       line: "Would like to be your friend",
@@ -2105,7 +2108,7 @@ export const copy = {
       seenAs: (name: string) => `Friends see you as ${name}`,
       options: "Friends options",
       changeName: "Change my name",
-      newLink: "Make a new link",
+      newLink: "Make a new code",
       notificationsOff: "Turn notifications off",
       notificationsOn: "Turn notifications on",
       leave: "Leave Friends",
@@ -2118,7 +2121,7 @@ export const copy = {
       removeBody: "You won’t be friends anymore. They won’t be told.",
       blockTitle: (name: string) => `Block ${name}?`,
       blockBody: "You won’t be friends anymore, and you won’t see each other’s posts in any group. They won’t be told.",
-      newLinkTitle: "Make a new link? The old link and code will stop working.",
+      newLinkTitle: "Make a new code? The old code and every link you’ve sent will stop working.",
       leaveTitle: "Leave Friends?",
       leaveBody: "Your friends, your requests and your link go. Your journal stays as it is.",
     },

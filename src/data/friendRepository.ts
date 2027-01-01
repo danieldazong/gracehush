@@ -187,6 +187,7 @@ export function forgetFriendMemory(): void {
   homeAskedAt = 0;
   seen = NOTHING;
   seenBy = null;
+  unsent = null;
   useFriendStore.getState().forget();
 }
 
@@ -260,10 +261,30 @@ export async function refreshFriendPicture(): Promise<void> {
   if (outcome.kind === "ok") changedMe({ pictureUrl: outcome.data.pictureUrl });
 }
 
-// A new code: the old link and the old code stop working at once.
+// A link of its own for each share: the first person to accept it is a friend at once. One the person closed the share sheet on is
+// offered again at the next tap, so nothing is made for nothing; it is held in memory for its account alone.
+let unsent: { account: string | null; code: string } | null = null;
+
+export async function inviteFriend(): Promise<GroupOutcome<string>> {
+  const account = myUserId();
+  if (unsent !== null && unsent.account === account) return { kind: "ok", data: unsent.code };
+  const outcome = await ask(() => friends({ action: "invite-link" }), { limited: copy.friends.invite.limit });
+  if (outcome.kind !== "ok") return outcome;
+  unsent = { account, code: outcome.data.code };
+  return { kind: "ok", data: outcome.data.code };
+}
+
+export function inviteSent(): void {
+  unsent = null;
+}
+
+// A new code: the old one, and every link nobody has accepted yet, stops working at once.
 export async function newFriendCode(): Promise<GroupOutcome<true>> {
   const outcome = await ask(() => friends({ action: "new-code" }));
-  if (outcome.kind === "ok") changedMe({ code: outcome.data.code });
+  if (outcome.kind === "ok") {
+    unsent = null;
+    changedMe({ code: outcome.data.code });
+  }
   return done(outcome);
 }
 
@@ -282,6 +303,7 @@ export async function leaveFriends(): Promise<GroupOutcome<true>> {
   const outcome = await ask(() => friends({ action: "leave" }));
   if (outcome.kind === "ok") {
     dropHomeRead();
+    unsent = null;
     useFriendStore.getState().setPlace({ joined: false, waiting: 0 });
     useFriendStore.getState().setAskNotifications(false);
     show(NOTHING);
@@ -326,8 +348,8 @@ export async function previewFriend(code: string): Promise<GroupOutcome<FriendPr
   return status.kind === "ok" ? preview : status;
 }
 
-// Asks someone to be friends, by their code or as a member of a group both are in (Decision 2). When they had asked first, both have
-// said yes, and the two are friends.
+// Asks someone to be friends, by their code or as a member of a group both are in (Decision 2). When they had asked first, or the code
+// is a link's (sending it was their yes, 2026-12-31), both have said yes, and the two are friends.
 export async function addFriend(by: { code: string } | { userId: string }): Promise<GroupOutcome<"asked" | "friends">> {
   const userId = "userId" in by ? by.userId : null;
   const outcome = await ask(() => friends({ action: "ask", ...by }), { gone: copy.friends.people.cantAdd });

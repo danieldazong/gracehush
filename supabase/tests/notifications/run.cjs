@@ -1408,6 +1408,26 @@ async function pushChecks() {
     stopRouting();
   });
 
+  await test("friend arrival (2027-01-01): any of the five notifications, arriving while the app is open, has the friends read again once and opens nothing; any other reads nothing; without a session, and after the routing stops, nothing is read", async () => {
+    const { w, friends } = pushWorld();
+    const routing = w.routing();
+    const stopRouting = routing.startNotificationRouting();
+    w.navigation.signedIn();
+    let reads = 0;
+    w.notifications.arrive({ kind: "friend_accepted" });
+    routing.setFriendTapRefresh(async () => void (reads += 1));
+    await W.settle();
+    assert.equal(reads, 0, "no session then, and nothing is kept for later");
+    for (const kind of ["friend_request", "friend_accepted", "prayer_request", "prayer_prayed", "prayer_answered"]) w.notifications.arrive({ kind });
+    for (const other of [null, {}, { kind: "group_reply", groupId: "g-one", day: 3 }, { kind: "affirmation" }]) w.notifications.arrive(other);
+    await W.settle();
+    assert.deepEqual([reads, w.navigation.navigations, friends().getState().part, w.analyticsCalls], [5, [], null, []]);
+    stopRouting();
+    w.notifications.arrive({ kind: "friend_accepted" });
+    await W.settle();
+    assert.equal(reads, 5);
+  });
+
   await test("group tap: a reply's notification opens its group's Discussion on the day and encouragement its Today, with pop: true, only for a group of this account's; a tap before the session's lookup waits for it; anything else is not a group tap", async () => {
     const { w, push } = pushWorld({ groups: [{ id: "g-one" }] });
     const routing = w.routing();

@@ -1771,7 +1771,7 @@ function sourceChecks() {
       /const url = app === "whatsApp" \? whatsAppShareUrl\(message\) : messagesShareUrl\(message, Platform\.OS\);\r?\n  const opened = await openUrl\(url\);\r?\n  if \(!opened\.ok\) await openSystemShare\(message\);/,
       "an app that cannot be opened falls back to the iPhone's menu",
     );
-    assert.match(links, /export async function openSystemShare\(message: string\): Promise<void> \{\r?\n  try \{\r?\n    await Share\.share\(\{ message \}\);/);
+    assert.match(links, /export async function openSystemShare\(message: string\): Promise<boolean> \{\r?\n  try \{\r?\n    return \(await Share\.share\(\{ message \}\)\)\.action !== Share\.dismissedAction;/);
     assert.ok(!/openAppAfterShare|shareReturn|activityType/.test(links), "nothing opened after the iPhone's menu");
     const sheet = read("src/components/ShareSheet.tsx");
     assert.match(sheet, /<BottomSheet visible=\{text !== null\} onClose=\{onClose\} onDismiss=\{runAfter\}>/, "goes on from the dismissal");

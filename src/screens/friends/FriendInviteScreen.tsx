@@ -36,9 +36,10 @@ type Preview =
 const KNOWN_REFUSALS = new Set(["FRIENDS_OFF", "BARRED", "INVITE_INVALID"]);
 
 // Add a friend (prompt 55, Decision 5): from an invitation link (its code), or from "Have a code?" on the Friends view, where a field
-// takes the code. Whose it is first, with their picture; then "Add {name} as a friend", which asks them: opening a link makes nobody
-// friends, because a link is easily forwarded. Someone who is not in Friends yet has the name friends will see and the group rules on
-// the same screen, and the one button saves the name and asks. A code nobody has, a block either way and a barred person say the same.
+// takes the code. Whose it is first, with their picture. A link's button is "Accept {name} as a friend" (2026-12-31): sending the link
+// was their yes, so accepting makes the two friends at once, and the link is used up. A person's own code has "Add {name} as a friend",
+// which asks them. Opening either makes nobody friends. Someone who is not in Friends yet has the name friends will see and the group rules on
+// the same screen, and the one button saves the name first. A code nobody has, a block either way and a barred person say the same.
 // A link's invitation is a card over the screen the person was on (2026-12-30, InvitationCard); a code typed here stays this screen.
 export function FriendInviteScreen({ navigation, route }: RootStackScreenProps<"FriendInvite">) {
   const insets = useSafeAreaInsets();
@@ -126,7 +127,7 @@ export function FriendInviteScreen({ navigation, route }: RootStackScreenProps<"
       </View>
     );
   } else {
-    const { displayName, pictureUrl, state } = preview.person;
+    const { displayName, pictureUrl, state, invited } = preview.person;
     const said = {
       self: words.own,
       friends: words.friends(displayName),
@@ -155,7 +156,7 @@ export function FriendInviteScreen({ navigation, route }: RootStackScreenProps<"
         <>
           {joined ? null : <GroupRules line={copy.friends.setup.rules} />}
           <PrimaryButton
-            label={words.add(displayName)}
+            label={invited ? words.accept(displayName) : words.add(displayName)}
             disabled={!joined && name.empty}
             loading={name.saving || adding}
             onPress={() => (joined ? void add() : name.save())}
