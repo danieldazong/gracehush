@@ -354,6 +354,8 @@ const COLUMNS: Record<string, string[]> = {
   ],
   friendships: ["user_low", "user_high", "asked_by", "created_at"],
   friend_requests: ["from_id", "to_id", "created_at", "passed_at"],
+  // 2026-12-31: a link accepted once.
+  friend_links: ["code", "user_id", "created_at", "used_by"],
   // Prompt 56: a report may be about a prayer request (request_id).
   friend_reports: [
     "id",
@@ -607,6 +609,8 @@ export type World = {
   friendProfiles: Row[];
   friendships: Row[];
   friendRequests: Row[];
+  // 2026-12-31: the links (written by make_friend_link and ask_friend; the friends function deletes the unused ones for a new code).
+  friendLinks: Row[];
   friendReports: Row[];
   // Prompt 56: prayer requests among friends (written by share_prayer_request, pray_for_request and report_prayer_request, and by the
   // friends function when one is answered or removed; prayerRpc below).
@@ -889,6 +893,7 @@ const GROUP_TABLES = new Set([
   "friend_profiles",
   "friendships",
   "friend_requests",
+  "friend_links",
   "friend_reports",
   "prayer_requests",
   "prayer_request_friends",
@@ -1191,6 +1196,7 @@ function dropFromFriends(world: World, users: ReadonlySet<unknown>): void {
   keep(world.friendProfiles, (row) => !users.has(row.user_id));
   keep(world.friendships, (row) => !users.has(row.user_low) && !users.has(row.user_high));
   keep(world.friendRequests, (row) => !users.has(row.from_id));
+  keep(world.friendLinks, (row) => !users.has(row.user_id) && !users.has(row.used_by));
   dropPrayerRequests(world, world.prayerRequests.filter((row) => users.has(row.user_id)));
   keep(world.prayerFriends, (row) => !users.has(row.friend_id));
   keep(world.prayerResponses, (row) => !users.has(row.user_id));
@@ -1231,6 +1237,7 @@ function barEndsFriends(world: World, user: unknown): void {
 }
 
 const FRIENDS_MAX = 150;
+const LINKS_PER_DAY = 20;
 const REQUESTS_MAX = 20;
 const REQUEST_DAYS = 30;
 const standsStill = (row: Row) => Date.parse(String(row.created_at)) > Date.now() - REQUEST_DAYS * DAY_MS;
@@ -1266,6 +1273,8 @@ function friendRpc(world: World, name: string, request: Recorded): Response {
       return jsonResponse(200, heartShare(world, args));
     case "ask_friend":
       return jsonResponse(200, askFriend(world, args));
+    case "make_friend_link":
+      return jsonResponse(200, makeFriendLink(world, args));
     case "answer_friend_request":
       return jsonResponse(200, answerFriend(world, args));
     case "share_prayer_request":
@@ -1536,12 +1545,31 @@ function makeFriends(world: World, a: unknown, b: unknown, askedBy: unknown): st
   return "made";
 }
 
+function makeFriendLink(world: World, { p_user: me, p_code: code }: Row): string {
+  if (!world.friendProfiles.some((row) => row.user_id === me)) return "no_profile";
+  if ((world.users.find((row) => row.id === me)?.friends_closed_at ?? null) !== null) return "closed";
+  if (friendCount(world, me) >= FRIENDS_MAX) return "full";
+  const kept = world.friendLinks.filter(standsStill);
+  world.friendLinks.splice(0, world.friendLinks.length, ...kept);
+  const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  const today = kept.filter((row) => row.user_id === me && Date.parse(String(row.created_at)) > dayAgo);
+  if (today.length >= LINKS_PER_DAY) return "limit";
+  if ([...world.friendProfiles, ...world.friendLinks].some((row) => row.code === code)) return "code_taken";
+  world.friendLinks.push({ code, user_id: me, created_at: world.now(), used_by: null });
+  return "made";
+}
+
 function askFriend(world: World, { p_user: me, p_code: code, p_to: member }: Row): string {
   const given = [code, member].filter((value) => (value ?? null) !== null);
   if (typeof me !== "string" || given.length !== 1) {
     throw new PgError(400, "22023", "a person, and a code or a member, are required");
   }
-  const to = (member ?? null) !== null ? member : world.friendProfiles.find((row) => row.code === code)?.user_id;
+  const link = (code ?? null) === null
+    ? undefined
+    : world.friendLinks.find((row) => row.code === code && standsStill(row));
+  const to = (member ?? null) !== null
+    ? member
+    : (link ?? world.friendProfiles.find((row) => row.code === code))?.user_id;
   if (to === undefined) return "invalid";
   if (to === me) return "self";
   const user = (id: unknown) => world.users.find((row) => row.id === id);
@@ -1553,10 +1581,13 @@ function askFriend(world: World, { p_user: me, p_code: code, p_to: member }: Row
   if (blocked || (user(to)?.groups_barred_at ?? null) !== null) return "invalid";
   if (isFriend(world, me, to)) return "friends";
   const theirs = requestBetween(world, to, me);
-  if (theirs !== undefined && standsStill(theirs)) {
+  const unused = link !== undefined && (link.used_by ?? null) === null;
+  if (unused || (theirs !== undefined && standsStill(theirs))) {
     if (friendCount(world, me) >= FRIENDS_MAX || friendCount(world, to) >= FRIENDS_MAX) return "full";
+    if (unused) link.used_by = me;
     return makeFriends(world, me, to, to);
   }
+  if (link !== undefined) return "invalid";
   if ((code ?? null) === null) {
     const groupsOf = (id: unknown) =>
       world.groupMembers.filter((row) => row.user_id === id && (row.left_at ?? null) === null).map((row) =>
@@ -1638,6 +1669,9 @@ function strikeFriend(world: World, person: string, voices: unknown[]): string {
   if (closedAt === null) {
     profile.friends_closed_at = world.now();
     for (const row of world.friendRequests.filter((asked) => asked.from_id === person)) dropRequest(world, row);
+    // The trigger of 2026-12-31: the links they had sent end too.
+    const kept = world.friendLinks.filter((row) => row.user_id !== person || (row.used_by ?? null) !== null);
+    world.friendLinks.splice(0, world.friendLinks.length, ...kept);
     if ((profile.groups_upheld_at ?? null) === null) return "closed";
     const fresh = voices.filter((id) =>
       !world.groupReports.some((row) => row.group_id === profile.groups_upheld_group && row.reporter_id === id)
@@ -2695,6 +2729,8 @@ function rest(world: World, table: string, request: Recorded): Response {
     ? world.friendships
     : table === "friend_requests"
     ? world.friendRequests
+    : table === "friend_links"
+    ? world.friendLinks
     : table === "friend_reports"
     ? world.friendReports
     : table === "prayer_requests"
@@ -3785,6 +3821,7 @@ export function installWorld(): World {
     friendProfiles: [],
     friendships: [],
     friendRequests: [],
+    friendLinks: [],
     friendReports: [],
     prayerRequests: [],
     prayerFriends: [],
@@ -4042,7 +4079,7 @@ export function installWorld(): World {
         if (url.pathname === "/rest/v1/rpc/report_in_group") return reportRpc(world, recorded);
         if (url.pathname === "/rest/v1/rpc/answer_waiting_post") return waitingRpc(world, recorded);
         const friendCall =
-          /^\/rest\/v1\/rpc\/(ask_friend|answer_friend_request|report_friend|friends_home|friend_prayers|prayer_request_audience|share_prayer_request|pray_for_request|report_prayer_request|friend_feed|friend_inbox|share_with_friends|heart_share)$/
+          /^\/rest\/v1\/rpc\/(ask_friend|make_friend_link|answer_friend_request|report_friend|friends_home|friend_prayers|prayer_request_audience|share_prayer_request|pray_for_request|report_prayer_request|friend_feed|friend_inbox|share_with_friends|heart_share)$/
             .exec(url.pathname);
         if (friendCall) return friendRpc(world, friendCall[1], recorded);
         if (url.pathname.startsWith("/rest/v1/")) {

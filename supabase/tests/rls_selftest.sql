@@ -548,6 +548,16 @@ declare
   a_closed constant text[] := array[friends_setup, friends_of_a, format(report_person, 'selftest_b', 'selftest_a', 'unkind'),
     format(report_person, 'selftest_c', 'selftest_a', 'unkind')];
   -- Everything in one check has one now(): what came before is put two days back, and what closed a one day back.
+  -- 2026-12-31: links. make_link (with format: who, a code); a_link is a's, FRNDXXX2, and b_accepts accepts it. links_of_a lists a's.
+  make_link constant text := $q$select public.make_friend_link(%L, %L)$q$;
+  a_link constant text := format(make_link, 'selftest_a', 'FRNDXXX2');
+  b_accepts constant text := format(ask_code, 'selftest_b', 'FRNDXXX2');
+  links_old constant text := $q$update public.friend_links set created_at = now() - interval '30 days'$q$;
+  a_closes constant text := $q$update public.users_profile set friends_closed_at = now() where id = 'selftest_a'$q$;
+  a_sent_many constant text := $q$insert into public.friend_links (code, user_id)
+    select 'MANY' || translate(lpad(n::text, 4, '0'), '01', 'XY'), 'selftest_a' from generate_series(1, %s) n$q$;
+  links_of_a constant text := $q$select coalesce(string_agg(code || case when used_by is null then '' else ' used' end, ' '
+    order by code), 'none') from public.friend_links where user_id = 'selftest_a'$q$;
   days_later constant text := $q$
     update public.friend_reports set created_at = now() - interval '2 days' where reported_user_id = 'selftest_a';
     update public.users_profile set friends_closed_at = now() - interval '1 day' where id = 'selftest_a'$q$;
@@ -5525,6 +5535,73 @@ begin
     and (select count(*) = 1 from pg_proc p
           where p.oid = 'public.reading_journeys_day_one()'::regprocedure
             and not p.prosecdef and p.proconfig @> array['search_path=""']));
+
+  -- 2026-12-31: a link is accepted once. a sends FRNDXXX2; whoever accepts it first is a friend with nothing for a to answer.
+  insert into rls_results values (250, 'the links of friends are the server''s alone',
+    pg_temp.try_as('authenticated', claims_a, friends_setup, 'select * from public.friend_links') = '42501'
+    and pg_temp.try_as('anon', no_claims, friends_setup, 'select * from public.friend_links') = '42501'
+    and pg_temp.try_as('authenticated', claims_a, friends_setup,
+      $q$insert into public.friend_links (code, user_id) values ('FRNDXXX2', 'selftest_a')$q$) = '42501'
+    and pg_temp.try_as('service_role', no_claims, friends_setup, 'select * from public.friend_links') like 'ok:%'
+    and pg_temp.value_as('authenticated', claims_a, array[friends_setup], a_link) = '42501'
+    and not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'friend_links')
+    and (select c.relrowsecurity from pg_class c where c.oid = 'public.friend_links'::regclass)
+    and not exists (select 1 from pg_attribute t cross join lateral aclexplode(t.attacl) x
+                     where t.attrelid = 'public.friend_links'::regclass and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+    and (select count(*) = 2 and bool_and(not p.prosecdef and p.proconfig @> array['search_path=""']
+                                          and not has_function_privilege('authenticated', p.oid, 'execute')
+                                          and not has_function_privilege('anon', p.oid, 'execute'))
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace and p.proname in ('make_friend_link', 'friend_links_close')));
+
+  insert into rls_results values (251, 'the first to accept a link is a friend at once, asked by its sender, and it ends every request between the two; it is used once',
+    pg_temp.call_then(array[friends_setup, a_link], b_accepts, friends_state) = 'made|a-b:a / none'
+    and pg_temp.call_then(array[friends_setup, a_link, format(ask_code, 'selftest_b', 'FRNDAAA2'), a_asks_b], b_accepts, friends_state)
+      = 'friends|a-b:b / none'
+    and pg_temp.call_then(array[friends_setup, a_link, format(ask_code, 'selftest_b', 'FRNDAAA2')], b_accepts, friends_state)
+      = 'made|a-b:a / none'
+    and pg_temp.call_then(array[friends_setup, a_link, b_accepts], b_accepts, friends_state) = 'friends|a-b:a / none'
+    and pg_temp.call_then(array[friends_setup, a_link, b_accepts], format(ask_code, 'selftest_c', 'FRNDXXX2'), friends_state)
+      = 'invalid|a-b:a / none'
+    -- A friend removed cannot come back by the link they used.
+    and pg_temp.call_then(array[friends_setup, a_link, b_accepts, 'delete from public.friendships'], b_accepts, friends_state)
+      = 'invalid|none / none'
+    and pg_temp.call_then(array[friends_setup, a_link], format(ask_code, 'selftest_a', 'FRNDXXX2'), friends_state) = 'self|none / none'
+    and pg_temp.call_then(array[friends_setup, a_link], format(ask_code, 'selftest_f', 'FRNDXXX2'), links_of_a) = 'no_profile|FRNDXXX2'
+    and pg_temp.call_then(array[friends_setup, a_link, block_a_b], b_accepts, links_of_a) = 'invalid|FRNDXXX2'
+    -- Its sender's list and bell say who came.
+    and pg_temp.value_as('service_role', no_claims, array[friends_setup, a_link, b_accepts], format(home_of, 'selftest_a'))
+      = 'ok:Ann | Ben | none | 0 | none');
+
+  insert into rls_results values (252, 'a link ends after 30 days, with reports that close the way to new friends, with leaving, and never past 150 friends',
+    pg_temp.call_then(array[friends_setup, a_link,
+        $q$update public.friend_links set created_at = now() - interval '29 days 23 hours 59 minutes'$q$], b_accepts, friends_state)
+      = 'made|a-b:a / none'
+    and pg_temp.call_then(array[friends_setup, a_link, links_old], b_accepts, friends_state) = 'invalid|none / none'
+    and pg_temp.call_then(array[friends_setup, a_link, a_closes], b_accepts, links_of_a) = 'invalid|none'
+    and pg_temp.call_then(array[friends_setup, a_link, b_accepts, a_closes], 'select 1::text', links_of_a) = '1|FRNDXXX2 used'
+    and pg_temp.call_then(array[friends_setup, a_link, $q$delete from public.friend_profiles where user_id = 'selftest_a'$q$],
+      b_accepts, links_of_a) = 'invalid|none'
+    and pg_temp.call_then(array[friends_setup, a_link, format(a_has_many, 150)], b_accepts, links_of_a) = 'full|FRNDXXX2'
+    and pg_temp.call_then(array[friends_setup, a_link, format(a_has_many, 149)], b_accepts,
+      $q$select public.friend_count('selftest_a')::text$q$) = 'made|150');
+
+  insert into rls_results values (253, 'a link is made by someone in Friends who is not closed to new friends, 20 in a day, with a code nobody holds',
+    pg_temp.call_then(array[friends_setup], a_link, links_of_a) = 'made|FRNDXXX2'
+    and pg_temp.call_then(array[friends_setup, a_link], a_link, links_of_a) = 'code_taken|FRNDXXX2'
+    and pg_temp.call_then(array[friends_setup], format(make_link, 'selftest_a', 'FRNDBBB3'), links_of_a) = 'code_taken|none'
+    and pg_temp.call_then(array[friends_setup], format(make_link, 'selftest_f', 'FRNDXXX2'), links_of_a) = 'no_profile|none'
+    and pg_temp.call_then(array[friends_setup, a_closes], a_link, links_of_a) = 'closed|none'
+    and pg_temp.call_then(array[friends_setup, format(a_has_many, 150)], a_link, links_of_a) = 'full|none'
+    and pg_temp.call_then(array[friends_setup, format(a_sent_many, 20)], a_link, 'select 1') = 'limit|1'
+    and pg_temp.call_then(array[friends_setup, format(a_sent_many, 19)], a_link, 'select 1') = 'made|1'
+    and pg_temp.call_then(array[friends_setup, format(a_sent_many, 20),
+        $q$update public.friend_links set created_at = now() - interval '24 hours'$q$], a_link, 'select 1') = 'made|1'
+    -- What is past its 30 days goes when the next is made, whoever made it.
+    and pg_temp.call_then(array[friends_setup, a_link, links_old], format(make_link, 'selftest_c', 'FRNDXXX3'), links_of_a)
+      = 'made|none'
+    and pg_temp.call_then(array[friends_setup], $q$select public.make_friend_link('selftest_a', null)$q$, 'select 1') = '22023'
+    and pg_temp.call_then(array[friends_setup], format(make_link, 'selftest_a', 'frndxxx2'), 'select 1') = '23514');
 
   -- Leave nothing behind: the fixtures go, and with them (cascade) their entries, affirmations, Scholar's rows, talks, journeys
   -- and ticks.

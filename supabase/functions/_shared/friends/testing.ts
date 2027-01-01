@@ -63,6 +63,13 @@ export function seedAsked(world: World, from: string, to: string, fields: Row = 
   return request;
 }
 
+// A link sent an hour ago that nobody has accepted, unless the fields say otherwise.
+export function seedLink(world: World, userId: string, fields: Row = {}): Row {
+  const link: Row = { code: seedCode(), user_id: userId, created_at: daysAgo(1 / 24), used_by: null, ...fields };
+  world.friendLinks.push(link);
+  return link;
+}
+
 export function seedPhone(world: World, userId: string): string {
   const token = `ExponentPushToken[phone-${userId}]`;
   world.pushTokens.push({

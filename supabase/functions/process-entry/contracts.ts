@@ -894,7 +894,9 @@ export interface RegisterPushError {
 // name in groups). `status`: whether Friends is open, whether the person is in it, and how many people wait for their answer.
 // `home`: everything the Friends view shows. `preview` and `ask` by a code answer INVITE_INVALID for a code nobody has, a block
 // either way and a barred person alike, so a block is never told; `ask` by a person's id is for a member of a group both are in
-// (NOT_FOUND otherwise). When the other had asked first, `ask` makes them friends. `made`: this very request made the two
+// (NOT_FOUND otherwise). When the other had asked first, `ask` makes them friends. `invite-link` makes a link of its own for each share
+// (2026-12-31): sending it is the sender's yes, so `ask` with its code makes the two friends at once, for the first person alone, within
+// 30 days; a used one is INVITE_INVALID to anyone else. `invited` in a preview: the code is a link's. `made`: this very request made the two
 // friends (the app sends its one event then); false when they were friends already. `answer`: NOT_FOUND when no request waits.
 // FRIENDS_CLOSED: reports closed the person's way to new friends. FRIENDS_FULL: one of the two has all the friends allowed.
 // RATE_LIMITED: too many requests wait. `remove`, `block` and `report` answer the same whatever was found, and are never told.
@@ -915,6 +917,7 @@ export type FriendsRequest =
   | { action: "set-profile"; displayName: string }
   | { action: "refresh-picture" }
   | { action: "new-code" }
+  | { action: "invite-link" }
   | { action: "preview"; code: string }
   | { action: "ask"; code: string }
   | { action: "ask"; userId: string }
@@ -1025,6 +1028,7 @@ export interface FriendPreviewResponse {
   displayName: string;
   pictureUrl: string | null;
   state: FriendPreviewState;
+  invited: boolean;
 }
 export type FriendAskResponse = { state: "asked" } | { state: "friends"; made: boolean };
 export type FriendAnswerResponse = { state: "friends"; made: boolean } | { state: "passed" };

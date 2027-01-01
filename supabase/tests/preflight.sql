@@ -554,6 +554,28 @@ from (
                || case when has_table_privilege('service_role', 'public.bible_days', 'select')
                         and has_table_privilege('service_role', 'public.bible_days', 'delete')
                        then 'yes' else 'NO' end
+        end),
+    -- 2026-12-31: a link accepted once, the server's alone. Catalog reads only.
+    (37, 'links to friends (2026-12-31)',
+        case
+          when to_regclass('public.friend_links') is null then 'absent'
+          else 'exists, row level security '
+               || case when (select relrowsecurity from pg_class where oid = to_regclass('public.friend_links'))
+                       then 'on' else 'OFF' end
+               || ', the app or a visitor may touch it: '
+               || case when exists (select 1 from pg_class c cross join lateral aclexplode(c.relacl) x
+                                     where c.oid = to_regclass('public.friend_links')
+                                       and x.grantee::regrole::text in ('-', 'anon', 'authenticated'))
+                       then 'YES' else 'no' end
+               || ', only the server makes one: '
+               || case when exists (select 1 from pg_proc p
+                                     where p.pronamespace = 'public'::regnamespace and p.proname = 'make_friend_link'
+                                       and has_function_privilege('service_role', p.oid, 'execute')
+                                       and not has_function_privilege('authenticated', p.oid, 'execute')
+                                       and not has_function_privilege('anon', p.oid, 'execute')) then 'yes' else 'NO' end
+               || ', closing a person ends their links: '
+               || case when exists (select 1 from pg_trigger t where t.tgrelid = to_regclass('public.users_profile')
+                                       and t.tgname = 'friend_links_close') then 'yes' else 'NO' end
         end)
 ) as checks (position, item, found)
 order by position;

@@ -981,7 +981,11 @@ function isFriendsHome(value: unknown): value is FriendsHomeResponse {
 
 const FRIEND_STATES: readonly unknown[] = ["self", "friends", "waiting", "none"];
 const isFriendPreview = (value: unknown): value is FriendPreviewResponse =>
-  isRecord(value) && isString(value.displayName) && isPicture(value.pictureUrl) && FRIEND_STATES.includes(value.state);
+  isRecord(value) &&
+  isString(value.displayName) &&
+  isPicture(value.pictureUrl) &&
+  FRIEND_STATES.includes(value.state) &&
+  typeof value.invited === "boolean";
 
 const nowFriends = (value: Record<string, unknown>): boolean => value.state === "friends" && typeof value.made === "boolean";
 const isFriendAsked = (value: unknown): value is FriendAskResponse =>
@@ -1001,7 +1005,7 @@ export function friends(request: FriendsAsking<"status">): Promise<FunctionResul
 export function friends(request: FriendsAsking<"home">): Promise<FunctionResult<FriendsHomeResponse>>;
 export function friends(request: FriendsAsking<"set-profile">): Promise<FunctionResult<FriendSetProfileResponse>>;
 export function friends(request: FriendsAsking<"refresh-picture">): Promise<FunctionResult<FriendPictureResponse>>;
-export function friends(request: FriendsAsking<"new-code">): Promise<FunctionResult<FriendCodeResponse>>;
+export function friends(request: FriendsAsking<"new-code" | "invite-link">): Promise<FunctionResult<FriendCodeResponse>>;
 export function friends(request: FriendsAsking<"preview">): Promise<FunctionResult<FriendPreviewResponse>>;
 export function friends(request: FriendsAsking<"ask">): Promise<FunctionResult<FriendAskResponse>>;
 export function friends(request: FriendsAsking<"answer">): Promise<FunctionResult<FriendAnswerResponse>>;
@@ -1038,6 +1042,7 @@ export async function friends(request: FriendsRequest): Promise<FunctionResult<u
       case "refresh-picture":
         return isFriendPicture(value);
       case "new-code":
+      case "invite-link":
         return isFriendCode(value);
       case "preview":
         return isFriendPreview(value);

@@ -5,7 +5,7 @@ import { createAdmin } from "../_shared/admin.ts";
 import { readAuthConfig, verifyClerkRequest } from "../_shared/auth.ts";
 import { bookById, type UsfmBookId } from "../_shared/bible/books.ts";
 import { AppError } from "../_shared/errors.ts";
-import { FRIENDS, friendsEnabled, PRAYERS, REQUEST_MS } from "../_shared/friends/constants.ts";
+import { FRIENDS, friendsEnabled, LINK_MS, PRAYERS, REQUEST_MS } from "../_shared/friends/constants.ts";
 import { type FriendPush, pushToFriends } from "../_shared/friends/push.ts";
 import { makeInviteCode, normalizeCode } from "../_shared/groups/code.ts";
 import { hasLink } from "../_shared/groups/links.ts";
@@ -41,10 +41,11 @@ import { type FriendRpc, refusalFor } from "./words.ts";
 // log line. Every action but `status` first passes the switch (FRIENDS_OFF), then the bar (BARRED): a person barred from the groups
 // is out of Friends too, whichever path barred them.
 //
-// Two people are friends when one asks and the other says yes. Whom a person may ask, the limits, the 30 days, what a block, a
+// Two people are friends when one asks and the other says yes. Sending a link (`invite-link`, 2026-12-31) is the sender's yes: the first
+// person who accepts it, by `ask` with its code, is their friend at once, and for anyone else a used link is a code nobody has. Whom a person may ask, the limits, the 30 days, what a block, a
 // bar or a report ends and what reports lead to are the database's (the migration's functions, one word each), with both people's
 // rows locked: this function reads, checks a name's words, and turns a word into an answer. The app reads nothing of friends any
-// other way: the four tables are closed to it.
+// other way: the tables are closed to it.
 //
 // A name for friends passes the two checks every group's words pass (_shared/groups/request.ts): a heavy one answers
 // { heavy, helpKind } to its writer alone and is kept nowhere; a refused one is kept nowhere either. Nothing here says that a person
@@ -73,6 +74,7 @@ const ACTIONS: readonly GroupAction[] = [
   "set-profile",
   "refresh-picture",
   "new-code",
+  "invite-link",
   "preview",
   "ask",
   "answer",
@@ -124,6 +126,23 @@ async function readProfile(
   );
   if (error) throw new AppError("INTERNAL", "db:read_friend_profile");
   return (data as Profile | null) ?? null;
+}
+
+// Whose code it is. A link's comes first, while its 30 days last: `link` says that it is one, and whether somebody accepted it.
+type Found = { person: Profile; link: { used: boolean } | null };
+async function readCode(admin: SupabaseClient, context: GroupContext, code: string): Promise<Found | null> {
+  const { data, error } = await timedDb(
+    context,
+    () =>
+      admin.from("friend_links").select("user_id, used_by").eq("code", code)
+        .gt("created_at", windowStart(LINK_MS)).maybeSingle(),
+  );
+  if (error) throw new AppError("INTERNAL", "db:read_friend_link");
+  const link = data as { user_id: string; used_by: string | null } | null;
+  const person = link === null
+    ? await readProfile(admin, context, "code", code)
+    : await readProfile(admin, context, "user_id", link.user_id);
+  return person === null ? null : { person, link: link === null ? null : { used: link.used_by !== null } };
 }
 
 // A friendship is one row, the two ids in byte order; a Clerk id is ASCII, so the comparison here is the database's.
@@ -272,7 +291,7 @@ async function refreshPicture(admin: SupabaseClient, context: GroupContext, me: 
   return ok({ pictureUrl: picture.url });
 }
 
-// A new code: the old one, and every link that carries it, stops working at once.
+// A new code: the old one, and every link the person sent that nobody has accepted, stops working at once.
 async function newCode(
   admin: SupabaseClient,
   context: GroupContext,
@@ -280,6 +299,11 @@ async function newCode(
   makeCode: () => string,
 ): Promise<Response> {
   await refuseClosed(admin, context, me);
+  const { error: linksError } = await timedDb(
+    context,
+    () => admin.from("friend_links").delete().eq("user_id", me).is("used_by", null),
+  );
+  if (linksError) throw new AppError("INTERNAL", "db:end_friend_links");
   for (let draw = 1;; draw += 1) {
     const code = makeCode();
     const { data, error } = await timedDb(
@@ -290,6 +314,22 @@ async function newCode(
     if (error) throw new AppError("INTERNAL", "db:new_friend_code");
     if (!Array.isArray(data) || data.length === 0) throw new AppError("NOT_FOUND", "not_in_friends");
     return ok({ code });
+  }
+}
+
+// A link of its own for each share. Its code is drawn here, and again when another holds it.
+async function inviteLink(
+  admin: SupabaseClient,
+  context: GroupContext,
+  me: string,
+  makeCode: () => string,
+): Promise<Response> {
+  await refuseClosed(admin, context, me);
+  for (let draw = 1;; draw += 1) {
+    const code = makeCode();
+    const said = await word(admin, context, "make_friend_link", { p_user: me, p_code: code });
+    if (said === "made") return ok({ code });
+    if (said !== "code_taken" || draw >= FRIENDS.codeDraws) throw refusalFor("invite-link", said);
   }
 }
 
@@ -321,23 +361,25 @@ async function leave(admin: SupabaseClient, context: GroupContext, me: string): 
 
 // ---- asking and answering ---------------------------------------------------------------------------------------------------
 // Whose code it is, before asking: their name and picture, and what is between the two. A code nobody has, a block either way and a
-// barred person (whose row is gone) all answer INVITE_INVALID, with one reason in the log too.
+// barred person (whose row is gone) all answer INVITE_INVALID, with one reason in the log too, and so does a link another person has
+// accepted. `invited`: it is a link, so accepting it makes the two friends, whatever this person had asked before.
 async function preview(admin: SupabaseClient, context: GroupContext, me: string, body: Body): Promise<Response> {
   const code = codeField(body);
   await refuseClosed(admin, context, me);
-  const theirs = await readProfile(admin, context, "code", code);
-  if (theirs === null) throw new AppError("INVITE_INVALID", "code");
-  const { user_id: other, display_name: displayName, picture_url: pictureUrl } = theirs;
+  const found = await readCode(admin, context, code);
+  if (found === null) throw new AppError("INVITE_INVALID", "code");
+  const { link, person: { user_id: other, display_name: displayName, picture_url: pictureUrl } } = found;
   let state: FriendPreviewState = "self";
   if (other !== me) {
     if (await blockedEitherWay(admin, context, me, other)) throw new AppError("INVITE_INVALID", "code");
     state = await areFriends(admin, context, me, other)
       ? "friends"
-      : await hasAsked(admin, context, me, other)
+      : link === null && await hasAsked(admin, context, me, other)
       ? "waiting"
       : "none";
+    if (link?.used && state === "none") throw new AppError("INVITE_INVALID", "code");
   }
-  return ok({ displayName, pictureUrl, state });
+  return ok({ displayName, pictureUrl, state, invited: link !== null });
 }
 
 const pushLater = (admin: SupabaseClient, context: GroupContext, push: FriendPush) =>
@@ -349,7 +391,7 @@ async function ask(admin: SupabaseClient, context: GroupContext, me: string, bod
   const member = body.userId === undefined ? null : userIdField(body, "userId");
   await refuseClosed(admin, context, me);
   // Whom the push goes to; ask_friend looks the code up again itself, with the two rows locked.
-  const to = member ?? (await readProfile(admin, context, "code", code as string))?.user_id ?? null;
+  const to = member ?? (await readCode(admin, context, code as string))?.person.user_id ?? null;
   if (to === null) throw new AppError("INVITE_INVALID", "code");
   const said = await word(admin, context, "ask_friend", { p_user: me, p_code: code, p_to: member });
   switch (said) {
@@ -699,6 +741,8 @@ async function run(req: Request, context: GroupContext, makeCode: () => string):
       return await refreshPicture(admin, context, me);
     case "new-code":
       return await newCode(admin, context, me, makeCode);
+    case "invite-link":
+      return await inviteLink(admin, context, me, makeCode);
     case "preview":
       return await preview(admin, context, me, body);
     case "ask":

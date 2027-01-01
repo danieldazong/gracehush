@@ -196,6 +196,43 @@ export type Database = {
           },
         ]
       }
+      friend_links: {
+        Row: {
+          code: string
+          created_at: string
+          used_by: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          code: string
+          created_at?: string
+          used_by?: string | null
+          user_id: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          used_by?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "friend_links_used_by_fkey"
+            columns: ["used_by"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+          {
+            foreignKeyName: "friend_links_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "friend_profiles"
+            referencedColumns: ["user_id"]
+          },
+        ]
+      }
       friend_profiles: {
         Row: {
           code: string
@@ -1818,6 +1855,10 @@ export type Database = {
         Returns: string
       }
       lock_friend_pair: { Args: { p_a: string; p_b: string }; Returns: number }
+      make_friend_link: {
+        Args: { p_code: string; p_user: string }
+        Returns: string
+      }
       pray_for_request: {
         Args: { p_day: string; p_request: string; p_user: string }
         Returns: string

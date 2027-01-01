@@ -131,6 +131,8 @@ export type GroupAction =
   | "remove"
   | "hand-over"
   | "new-code"
+  // 2026-12-31: a link that makes two people friends when it is accepted. Never its code.
+  | "invite-link"
   | "rename"
   | "delete"
   | "set-name"

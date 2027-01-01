@@ -1,5 +1,13 @@
 import { FRIENDS } from "../_shared/friends/constants.ts";
-import { befriend, daysAgo, seedAsked, seedFriend, seedPhone, withFriendsOn } from "../_shared/friends/testing.ts";
+import {
+  befriend,
+  daysAgo,
+  seedAsked,
+  seedFriend,
+  seedLink,
+  seedPhone,
+  withFriendsOn,
+} from "../_shared/friends/testing.ts";
 import {
   hoursAgo,
   logLines,
@@ -74,6 +82,7 @@ const EVERY: Row[] = [
   { action: "set-profile", displayName: "Dana R." },
   { action: "refresh-picture" },
   { action: "new-code" },
+  { action: "invite-link" },
   { action: "preview", code: "FRNDAAA2" },
   { action: "ask", code: "FRNDAAA2" },
   { action: "ask", userId: ANNA },
@@ -327,7 +336,12 @@ Deno.test(
   flow(async (world) => {
     seedFriend(world, ANNA, { display_name: "Anna", picture_url: "https://img.clerk.com/anna", code: "FRNDANN2" });
     const look = async (code = "FRNDANN2", sub = ME) => await answered(world, { action: "preview", code }, sub);
-    assertEquals(await look(), { displayName: "Anna", pictureUrl: "https://img.clerk.com/anna", state: "none" });
+    assertEquals(await look(), {
+      displayName: "Anna",
+      pictureUrl: "https://img.clerk.com/anna",
+      state: "none",
+      invited: false,
+    });
     seedFriend(world, ME, { code: "FRNDMEM2" });
     assertEquals((await look(" frndann2 ")).state, "none", "as a person types it");
     assertEquals((await look("FRNDMEM2")).state, "self");
@@ -470,6 +484,118 @@ Deno.test(
     seedAsked(world, ANNA, ME);
     assertEquals(await refused(world, { action: "answer", userId: ANNA, accept: true }), [409, "FRIENDS_FULL"]);
     assertEquals([world.friendships.length, (await pushed(world)).length], [FRIENDS.friends, 0]);
+  }),
+);
+
+// ---- a link, accepted once (2026-12-31) -------------------------------------------------------------------------------------
+Deno.test(
+  "a link: each share makes one of its own; whoever accepts first is a friend at once and the sender is told, with nothing to answer",
+  flow(async (world) => {
+    seedFriend(world, ANNA, { display_name: "Anna", code: "FRNDANN2" });
+    seedFriend(world, ME, { display_name: "Dana R." });
+    const phone = seedPhone(world, ANNA);
+    const first = (await answered(world, { action: "invite-link" }, ANNA)).code;
+    const second = (await answered(world, { action: "invite-link" }, ANNA)).code;
+    assertEquals(new Set([first, second, "FRNDANN2"]).size, 3, "never the person's own code");
+    assertEquals(await answered(world, { action: "preview", code: first }), {
+      displayName: "Anna",
+      pictureUrl: null,
+      state: "none",
+      invited: true,
+    });
+    assertEquals([pairs(world), asked(world)], [[], []], "looking makes nobody friends");
+    assertEquals(await answered(world, { action: "ask", code: first }), { state: "friends", made: true });
+    assertEquals([pairs(world), asked(world)], [[[ANNA, ME, ANNA]], []]);
+    assertEquals((await pushed(world)).map((note) => [note.to, note.body, note.data]), [
+      [phone, "Dana R. is now your friend.", { kind: "friend_accepted" }],
+    ]);
+    const theirs = (await answered(world, { action: "home" }, ANNA)) as unknown as FriendsHomeResponse;
+    assertEquals([theirs.friends.map((one) => one.userId), theirs.requests, theirs.waiting], [[ME], [], 0]);
+    assertEquals(theirs.inbox.items.map((line) => [line.kind, line.userId]), [["friend", ME]]);
+    // The answer was lost, or the link is opened again.
+    assertEquals(await answered(world, { action: "ask", code: first }), { state: "friends", made: false });
+    assertEquals((await answered(world, { action: "preview", code: first })).state, "friends");
+    assertEquals((await pushed(world)).length, 1);
+  }),
+);
+
+Deno.test(
+  "a link that was used, is past its 30 days or was ended is a code nobody has; a friend removed cannot come back by it",
+  flow(async (world) => {
+    seedFriend(world, ME);
+    seedFriend(world, ANNA);
+    seedFriend(world, BEN);
+    seedLink(world, ANNA, { code: "FRNDXXX2", used_by: BEN });
+    seedLink(world, ANNA, { code: "FRNDXXX3", used_by: ME });
+    seedLink(world, ANNA, { code: "FRNDXXX4", created_at: daysAgo(30) });
+    seedLink(world, ANNA, { code: "FRNDXXX5" });
+    await answered(world, { action: "new-code" }, ANNA);
+    assertEquals(
+      world.friendLinks.map((row) => row.code),
+      ["FRNDXXX2", "FRNDXXX3"],
+      "a new code ends the unused",
+    );
+    for (const code of ["FRNDXXX2", "FRNDXXX3", "FRNDXXX4", "FRNDXXX5"]) {
+      for (const action of ["preview", "ask"]) {
+        assertEquals(await refused(world, { action, code }), [404, "INVITE_INVALID"], `${action} ${code}`);
+      }
+    }
+    assertEquals([pairs(world), asked(world), (await pushed(world)).length], [[], [], 0]);
+  }),
+);
+
+Deno.test(
+  "a link: one's own is one's own, a block closes it, it needs a name for friends, and a request already waiting ends with it",
+  flow(async (world) => {
+    seedFriend(world, ANNA, { code: "FRNDANN2" });
+    seedLink(world, ANNA, { code: "FRNDXXX2" });
+    assertEquals((await answered(world, { action: "preview", code: "FRNDXXX2" }, ANNA)).state, "self");
+    assertEquals(await refused(world, { action: "ask", code: "FRNDXXX2" }), [400, "INVALID_REQUEST"], "no name yet");
+    seedFriend(world, ME);
+    world.userBlocks.push({ blocker_id: ANNA, blocked_id: ME, blocked_name: "x", created_at: world.now() });
+    assertEquals(await refused(world, { action: "preview", code: "FRNDXXX2" }), [404, "INVITE_INVALID"]);
+    assertEquals(await refused(world, { action: "ask", code: "FRNDXXX2" }), [404, "INVITE_INVALID"]);
+    world.userBlocks.length = 0;
+    seedAsked(world, ME, ANNA);
+    assertEquals(
+      (await answered(world, { action: "preview", code: "FRNDXXX2" })).state,
+      "none",
+      "there is a yes to give",
+    );
+    assertEquals((await answered(world, { action: "preview", code: "FRNDANN2" })).state, "waiting");
+    assertEquals(await answered(world, { action: "ask", code: "FRNDXXX2" }), { state: "friends", made: true });
+    assertEquals(asked(world), []);
+  }),
+);
+
+Deno.test(
+  "a link is made only by someone in Friends, not closed by reports, with room for a friend, twenty in a day, and with a code nobody holds",
+  flow(async (world) => {
+    const make = { action: "invite-link" };
+    assertEquals(await refused(world, make), [404, "NOT_FOUND"]);
+    seedFriend(world, ME, { code: "FRNDMEM2" });
+    const me = world.users.find((row) => row.id === ME)!;
+    me.friends_closed_at = world.now();
+    assertEquals(await refused(world, make), [403, "FRIENDS_CLOSED"]);
+    me.friends_closed_at = null;
+    for (let n = 0; n < FRIENDS.linksPerDay - 1; n += 1) seedLink(world, ME, n % 2 ? {} : { used_by: ANNA });
+    seedLink(world, ME, { created_at: daysAgo(2) });
+    const codes = ["FRNDMEM2", "FRNDNEW2"];
+    const draws = makeHandler({ makeCode: () => codes.shift() ?? "FRNDMEM2" });
+    assertEquals(
+      await json(await post(world, draws, make, { sub: ME })),
+      { code: "FRNDNEW2" },
+      "a taken code is drawn again",
+    );
+    assertEquals(await refused(world, make), [429, "RATE_LIMITED"]);
+    world.friendLinks.length = 0;
+    assertEquals(await failure(await post(world, draws, make, { sub: ME })), [500, "INTERNAL"], "never a free one");
+    for (let n = 0; n < FRIENDS.friends; n += 1) {
+      seedFriend(world, `user_many_${n}`);
+      befriend(world, ME, `user_many_${n}`);
+    }
+    assertEquals(await refused(world, make), [409, "FRIENDS_FULL"]);
+    assertEquals(world.friendLinks.length, 0);
   }),
 );
 
@@ -689,6 +815,14 @@ Deno.test("numbers: the server's are the migration's", () => {
   assertEquals(times("interval '") - times("interval '7 days'"), times(`interval '${FRIENDS.requestDays} days'`));
   assertEquals(times(`limit ${FRIENDS.requestsShown})`), 1);
   assert(sql.includes(`char_length(display_name) between 1 and ${FRIENDS.nameMax}`));
+  // The links' migration, which writes ask_friend again.
+  const links = Deno.readTextFileSync(new URL("../../migrations/20261231210000_friend_links.sql", import.meta.url));
+  const said = (text: string) => links.split(text).length - 1;
+  assertEquals(said(">= 1"), said(`>= ${FRIENDS.friends}`));
+  assertEquals(said(`>= ${FRIENDS.requests} then return 'limit'`), 1);
+  assertEquals(said(`>= ${FRIENDS.linksPerDay} then\n    return 'limit'`), 1);
+  assertEquals(FRIENDS.linkDays, FRIENDS.requestDays);
+  assertEquals(said("interval '") - said("interval '24 hours'"), said(`interval '${FRIENDS.linkDays} days'`));
 });
 
 Deno.test("words: each refusal has its code, and a word nobody knows is an error of ours", () => {
