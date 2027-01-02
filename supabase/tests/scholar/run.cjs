@@ -2210,33 +2210,66 @@ async function talkChecks() {
     assert.deepEqual(events(w, "scholar_talk_ended"), [], "a talk that ended heavy is not tracked");
   }, { permission: true });
 
-  await test("talk: a connection that never comes ends after 20 seconds; a dropped one ends with no second close", async (w) => {
+  // Since 2027-01-02: ElevenLabs refused every talk that day, its agent leaving 0.3 s after the talk was live, and the page said "The
+  // talk was interrupted". A talk in which Scholar was never heard could not start.
+  await test("talk: a connection that never comes, or goes before Scholar is heard, is a talk that could not start; one that goes later was interrupted", async (w) => {
     paid(w);
     allowTalk(w);
     const talk = talkOf(w);
     const controls = fakeControls(talk);
+    const now = () => [talk.getTalkState().phase, talk.getTalkState().failure?.code ?? null, talk.getTalkState().endedBy];
+    const never = ["failed", "NEVER_BEGAN", null];
+    const passed = [];
+    talk.subscribeTalk(() => passed.push(`${talk.getTalkState().phase} ${talk.getTalkState().endedBy}`));
     await talk.beginTalk({ conversationId: CONV, entryId: null });
     await settle(3);
     await advance(19_000);
     assert.equal(talk.getTalkState().phase, "connecting");
     await advance(1_500);
-    assert.equal(talk.getTalkState().phase, "ended");
-    assert.equal(talk.getTalkState().endedBy, "dropped");
+    assert.deepEqual(now(), never, "20 seconds with no connection");
     assert.equal(controls.ends, 1);
     assert.deepEqual(events(w, "scholar_talk_ended"), [], "a talk that never went live is not tracked");
     await talk.talkClosing();
+    assert.equal(calls(w, "scholar-voice-end").length, 1, "the server is told it is over all the same");
     talk.resetTalk();
     await liveTalk(w, talk);
     talk.talkEvent({ type: "disconnected" });
     await settle(5);
-    assert.equal(talk.getTalkState().endedBy, "dropped");
+    assert.deepEqual(now(), never, "live, and gone before a word");
     assert.equal(controls.ends, 1, "a connection that is already gone is not closed again");
+    assert.ok(!passed.some((state) => state.includes("dropped")), `nothing on the way says interrupted: ${passed.join(", ")}`);
+    talk.resetTalk();
+    await liveTalk(w, talk);
+    talk.talkEvent({ type: "mode", mode: "speaking" });
+    talk.talkEvent({ type: "disconnected" });
+    await settle(5);
+    assert.deepEqual(now(), ["ended", null, "dropped"], "Scholar was heard");
     talk.resetTalk();
     await liveTalk(w, talk);
     talk.talkEvent({ type: "error" });
     await settle(5);
-    assert.equal(talk.getTalkState().endedBy, "dropped");
+    assert.deepEqual(now(), never, "the talk before this one does not count as heard");
     assert.equal(controls.ends, 2, "after an error the connection is closed");
+    await talk.talkClosing();
+  }, { permission: true });
+
+  await test("talk: in a heavy conversation a talk that goes before Scholar is heard ends as it always did, its help line with it", async (w) => {
+    paid(w);
+    allowTalk(w);
+    seedConversation(w, {
+      heavy: true,
+      messages: [
+        userRow(1, "HEAVY words", { is_heavy: true }),
+        answerRow(2, 1, { is_heavy: true, content: { blocks: [{ type: "text", text: "An answer." }], help: "abuse" } }),
+      ],
+    });
+    const talk = talkOf(w);
+    fakeControls(talk);
+    await liveTalk(w, talk);
+    talk.talkEvent({ type: "disconnected" });
+    await settle(5);
+    const state = talk.getTalkState();
+    assert.deepEqual([state.phase, state.failure, state.endedBy, state.heavy, state.help], ["ended", null, "dropped", true, "abuse"]);
     await talk.talkClosing();
   }, { permission: true });
 
@@ -3589,7 +3622,7 @@ function talkSourceChecks() {
     const shownStatuses = [...label.matchAll(/talk\.status\.(\w+)/g)].map((match) => match[1]).sort();
     assert.deepEqual(shownStatuses, ["connecting", "ending", "held", "muted"], "listening, thinking and speaking are not drawn");
     assert.match(label, /return null;/);
-    assert.match(screen, /useAnnounce\(ended \?\? status\);/, "iOS still hears every status");
+    assert.match(screen, /useAnnounce\(failed\?\.text \?\? ended \?\? status\);/, "iOS hears every status, and why there is no talk");
     assert.match(screen, /Platform\.OS === "android" \? \(\s+<Text accessibilityLiveRegion="polite" style=\{styles\.spoken\}>\s+\{talk\.a11y\.status\(status\)\}/, "and so does Android");
     assert.match(screen, /accessibilityRole="switch"\s+accessibilityLabel=\{talk\.captions\}/);
     assert.match(screen, /accessibilityState=\{\{ checked: captions\.on \}\}/);

@@ -5,7 +5,7 @@ import {
   useRawConversation,
 } from "@elevenlabs/react-native";
 import type { SymbolViewProps } from "expo-symbols";
-import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -32,6 +32,7 @@ import {
   setTalkHeld,
   setTalkMuted,
   subscribeTalk,
+  type TalkEvent,
   talkEvent,
   talkMicLevel,
   type TalkState,
@@ -60,6 +61,8 @@ const talk = copy.scholar.talk;
 const ORB_MAX = 200;
 const ORB_HEAVY_MAX = 176;
 
+type TalkTryProps = RootStackScreenProps<"ScholarTalk"> & { onRetry: () => void };
+
 // Scholar's live talk (step 39): a full-screen page over the conversation it belongs to. ElevenLabs hears the person and speaks
 // Scholar's answers; every answer is written and screened by our server, and saved as the conversation's messages, which the
 // Conversation screen shows when this page closes. Only this file imports the ElevenLabs package, and the navigator loads it
@@ -73,15 +76,43 @@ const ORB_HEAVY_MAX = 176;
 // of each character Scholar says (the audio's alignment), which the talk service sets in time with the voice. Our server's
 // invisible holding pad is taken out there. They are drawn, never kept, and the saved messages stay the talk's record. ElevenLabs'
 // own text of Scholar's message is still never read: it holds that pad.
+//
+// Try again begins a new try with an ElevenLabs provider of its own (2027-01-02): a provider ignores a start, without a word, while an
+// earlier connection of its own is still on its way.
 export function ScholarTalkScreen(props: RootStackScreenProps<"ScholarTalk">) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <TalkTry
+      key={attempt}
+      {...props}
+      onRetry={() => {
+        resetTalk();
+        setAttempt((tried) => tried + 1);
+      }}
+    />
+  );
+}
+
+function TalkTry(props: TalkTryProps) {
+  // A connection can still speak after its try has gone (one that opens late is closed then): that is not about the talk now on.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
+  const tell = (event: TalkEvent) => {
+    if (!gone.current) talkEvent(event);
+  };
   return (
     <ConversationProvider
-      onConnect={() => talkEvent({ type: "connected" })}
-      onDisconnect={() => talkEvent({ type: "disconnected" })}
-      onModeChange={({ mode }) => talkEvent({ type: "mode", mode: mode === "speaking" ? "speaking" : "listening" })}
+      onConnect={() => tell({ type: "connected" })}
+      onDisconnect={() => tell({ type: "disconnected" })}
+      onModeChange={({ mode }) => tell({ type: "mode", mode: mode === "speaking" ? "speaking" : "listening" })}
       onMessage={({ role, message }) => {
         if (role !== "user") return;
-        talkEvent({ type: "user_spoke" });
+        tell({ type: "user_spoke" });
         captionsPersonWords(message, true);
       }}
       onIncomingEvent={(event: unknown) => {
@@ -90,7 +121,7 @@ export function ScholarTalkScreen(props: RootStackScreenProps<"ScholarTalk">) {
       }}
       onAudioAlignment={(alignment) => captionsScholarAlignment(alignment)}
       onInterruption={() => captionsInterrupt()}
-      onError={() => talkEvent({ type: "error" })}
+      onError={() => tell({ type: "error" })}
     >
       <TalkBody {...props} />
     </ConversationProvider>
@@ -132,6 +163,7 @@ function failureView(failure: NonNullable<TalkState["failure"]>): { text: string
     case "OFFLINE":
     case "NETWORK":
       return { text: notices.offline, retry: true };
+    // NEVER_BEGAN among them: Scholar was never heard.
     default:
       return { text: talk.failed.start, retry: true };
   }
@@ -139,7 +171,7 @@ function failureView(failure: NonNullable<TalkState["failure"]>): { text: string
 
 // What a screen reader hears of the talk's state. The screen shows only labelText.
 function statusText(state: TalkState): string {
-  if (state.phase === "ending") return talk.status.ending;
+  if (state.phase === "ending" && state.endedBy !== null) return talk.status.ending;
   if (state.phase !== "live") return talk.status.connecting;
   if (state.held) return talk.status.held;
   if (state.muted) return talk.status.muted;
@@ -148,9 +180,10 @@ function statusText(state: TalkState): string {
 }
 
 // The one line under the orb (2026-11-16): only what the person cannot see elsewhere. Listening, thinking and speaking are the
-// orb's and the captions' to show, and a screen reader still hears them (statusText).
+// orb's and the captions' to show, and a screen reader still hears them (statusText). A talk that never began has no end to speak of
+// (endedBy null): the page goes from "Connecting…" to why there is no talk.
 function labelText(state: TalkState): string | null {
-  if (state.phase === "ending") return talk.status.ending;
+  if (state.phase === "ending" && state.endedBy !== null) return talk.status.ending;
   if (state.phase !== "live") return talk.status.connecting;
   if (state.held) return talk.status.held;
   if (state.muted) return talk.status.muted;
@@ -279,7 +312,7 @@ function ControlButton({ label, icon, onPress, large = false, filled = false, se
   );
 }
 
-function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
+function TalkBody({ navigation, route, onRetry }: TalkTryProps) {
   const colors = useColors();
   const { conversationId, entryId } = route.params;
   const state = useSyncExternalStore(subscribeTalk, getTalkState);
@@ -347,6 +380,7 @@ function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
   useEffect(() => {
     if (needsPro) navigation.replace("Paywall", { source: "scholar", reason: "talk" });
   }, [needsPro, navigation]);
+  const failed = failure !== null && !needsPro ? failureView(failure) : null;
 
   // The orb's two audio tracks, from the LiveKit room behind the conversation.
   const conversation = useRawConversation();
@@ -364,7 +398,7 @@ function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
   const voiceName = state.voice === null ? null : copy.scholarVoice.voices[state.voice].name;
   const orbSize = Math.min(state.heavy ? ORB_HEAVY_MAX : ORB_MAX, Math.round(width * 0.56));
   const showControls = failure === null && ended === null;
-  useAnnounce(ended ?? status);
+  useAnnounce(failed?.text ?? ended ?? status);
 
   function leave() {
     if (isActive(getTalkState().phase)) void endTalk("person");
@@ -374,24 +408,15 @@ function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
   // Under the orb: what is happening, or why there is no talk, and what the person can do about it.
   let message: ReactNode;
   let actions: ReactNode = null;
-  if (failure !== null && !needsPro) {
-    const view = failureView(failure);
+  if (failed !== null) {
     message = (
       <Text accessibilityLiveRegion="polite" className="text-center text-section text-plum-deep">
-        {view.text}
+        {failed.text}
       </Text>
     );
     actions = (
       <View className="w-full max-w-[320px] gap-2">
-        {view.retry ? (
-          <PrimaryButton
-            label={talk.failed.retry}
-            onPress={() => {
-              resetTalk();
-              void beginTalk({ conversationId, entryId: entryId ?? null });
-            }}
-          />
-        ) : null}
+        {failed.retry ? <PrimaryButton label={talk.failed.retry} onPress={onRetry} /> : null}
         <PrimaryButton label={talk.failed.close} tone="ghost" onPress={() => navigation.goBack()} />
       </View>
     );

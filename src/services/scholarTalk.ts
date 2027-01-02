@@ -74,7 +74,8 @@ export type TalkState = {
   secondsLeft: number | null;
   capReached: boolean;
   endedBy: TalkEndedBy | null;
-  // Why the talk could not start: the server's code (or the repository's), and a 402's numbers.
+  // Why the talk could not start: the server's code (or the repository's) and a 402's numbers, or NEVER_BEGAN, a connection that
+  // never came or that went before Scholar was heard.
   failure: { code: string; usage: ScholarUsage | null } | null;
   last: LastTalk | null;
 };
@@ -143,6 +144,8 @@ let humming = false;
 let humTimer: ReturnType<typeof setTimeout> | null = null;
 // How many sounds this talk's pauses have had: the first is the "mm", then a line and the "mm" in turn.
 let soundsPlayed = 0;
+// Whether Scholar has been heard in this talk. Its greeting is the first thing said, so a talk without it never began.
+let scholarHeard = false;
 // The goodbye (scholar-v5): when Scholar's last answer ended, and when the person's microphone last heard a voice. A voice heard
 // this long or more after the answer's end may be the person speaking again (before that it can be the room settling).
 let answerEndedAt = 0;
@@ -246,6 +249,7 @@ export async function beginTalk(input: {
   const gen = ++generation;
   clearTimers();
   resetHumCount();
+  scholarHeard = false;
   pending = null;
   startedAt = null;
   talkSeconds = null;
@@ -335,6 +339,7 @@ export function talkEvent(event: TalkEvent): void {
       }
       return;
     case "mode":
+      if (event.mode === "speaking") scholarHeard = true;
       if (state.phase !== "live") return;
       if (event.mode === "speaking") {
         set({ mode: "speaking" });
@@ -458,9 +463,12 @@ async function finish(reason: TalkEndedBy, closed = false): Promise<void> {
   clearTimers();
   const { talkId, heavy, voice, conversationId } = state;
   const seconds = startedAt === null ? 0 : (Date.now() - startedAt) / 1_000;
+  // A connection that never came, or went before Scholar was heard, interrupted nothing (2027-01-02): the page says the talk could not
+  // start and offers another try, as for a start the server refused. A heavy talk keeps the page the readers approved.
+  const neverBegan = reason === "dropped" && !scholarHeard && !heavy;
   startedAt = null;
   pending = null;
-  set({ phase: "ending", endedBy: reason, mode: "listening", muted: false, held: false });
+  set({ phase: "ending", endedBy: neverBegan ? null : reason, mode: "listening", muted: false, held: false });
   if (!closed && phase !== "starting" && controls !== null) {
     try {
       await controls.end();
@@ -483,7 +491,7 @@ async function finish(reason: TalkEndedBy, closed = false): Promise<void> {
     requestedId === null || conversationId === null
       ? null
       : { requestedId, conversationId, limits: heavy ? null : monthLimits, seq };
-  set({ phase: "ended", last });
+  set(neverBegan ? { phase: "failed", failure: { code: "NEVER_BEGAN", usage: null }, last } : { phase: "ended", last });
   if (talkId !== null) closing = closeOnServer(talkId, last);
 }
 

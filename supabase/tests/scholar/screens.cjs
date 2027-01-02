@@ -2,7 +2,8 @@
 // tab's header and no longer on the tab; a microphone beside it starts the live talk, as the hero's button does; and the line that says
 // who Scholar is for opens a conversation instead of closing the tab. The app's real screens, drawn in Node into a plain tree
 // (../bible-marks/screens.cjs) over the fake Supabase, pressing their own buttons. run.cjs beside this holds the hooks and the rules
-// behind them. A finger's own movement and the look are the phone's to show: here a row is told that it was swiped.
+// behind them. A finger's own movement and the look are the phone's to show: here a row is told that it was swiped. Since 2027-01-02 the
+// live talk's page too, over the real talk service, with ElevenLabs' package as it behaves (`elevenLabs`).
 //
 //   node --no-warnings supabase/tests/scholar/screens.cjs          (from the repo root; needs Node 22.5 or newer)
 //   GRACEHUSH_REPO=<a copy of the repo> node --no-warnings supabase/tests/scholar/screens.cjs
@@ -51,7 +52,42 @@ function swipeable(w, rig) {
   };
 }
 
-async function test(name, run, { voice = true, tier = "pro", seed } = {}) {
+// ElevenLabs' package as the talk's page meets it (read in @elevenlabs/react 1.22.0): each provider holds one connection, a start is
+// ignored without a word while an earlier one of the same provider is still on its way or open, and what a connection says goes to the
+// callbacks its provider was given, also after the provider has gone. rig.providers: each one drawn, oldest first.
+function elevenLabs(w, rig) {
+  rig.providers = [];
+  let drawn = null;
+  return {
+    __esModule: true,
+    ConversationProvider: ({ children, ...callbacks }) => {
+      const [provider] = w.use("react").useState(() => {
+        const made = { starts: 0, busy: false };
+        rig.providers.push(made);
+        return made;
+      });
+      Object.assign(provider, callbacks);
+      drawn = provider;
+      return children;
+    },
+    useConversationControls: () => {
+      const provider = drawn;
+      return {
+        startSession: () => {
+          if (provider.busy) return;
+          provider.busy = true;
+          provider.starts += 1;
+        },
+        endSession: () => undefined,
+        sendUserMessage: () => undefined,
+      };
+    },
+    useConversationInput: () => ({ setMuted: () => undefined }),
+    useRawConversation: () => null,
+  };
+}
+
+async function test(name, run, { voice = true, tier = "pro", seed, counted = false } = {}) {
   if (process.env.ONLY !== undefined && !process.env.ONLY.split("|").some((part) => name.includes(part))) return;
   W.installClock();
   W.installVirtualDate();
@@ -67,6 +103,7 @@ async function test(name, run, { voice = true, tier = "pro", seed } = {}) {
     NativeModules: voice ? { WebRTCModule: {}, LivekitReactNativeModule: {} } : {},
   });
   const gesture = { __esModule: true };
+  const eleven = { __esModule: true };
   const fakes = {
     ...rig.fakes,
     "@/constants/images": { images: {}, scholarScenes: [1, 2] },
@@ -84,11 +121,20 @@ async function test(name, run, { voice = true, tier = "pro", seed } = {}) {
     "@/services/scholarTalk": { __esModule: true, getTalkState: () => IDLE, resetTalk: () => undefined, subscribeTalk: () => () => undefined },
     "./ConversationComposer": host("ConversationComposer"),
     "../journal/AiPermissionSheet": host("AiPermissionSheet"),
+    // The live talk's page: its connection, its sound and its moving parts.
+    "@elevenlabs/react-native": eleven,
+    "@/services/voiceSession": { __esModule: true, installVoiceSession: () => undefined },
+    "@/components/scholar/VoiceOrb": host("VoiceOrb"),
+    "@/components/scholar/TalkCaptions": host("TalkCaptions"),
+    "@/components/scholar/voiceLevels": { __esModule: true, subscribeMicLevel: () => () => undefined },
   };
+  // The talk's own checks run over the real service.
+  if (counted) delete fakes["@/services/scholarTalk"];
   const w = W.makeLiveWorld({ fakes });
   w.rig = rig;
   drawWith(w, rig);
   gesture.default = swipeable(w, rig);
+  Object.assign(eleven, elevenLabs(w, rig));
   const opened = [];
   try {
     await w.signIn();
@@ -109,10 +155,15 @@ async function test(name, run, { voice = true, tier = "pro", seed } = {}) {
       tab: () => open("@/screens/scholar/ScholarScreen", "ScholarScreen"),
       history: () => open("@/screens/scholar/ScholarHistoryScreen", "ScholarHistoryScreen"),
       conversation: (params) => open("@/screens/scholar/ConversationScreen", "ConversationScreen", { route: { params } }),
+      talk: () =>
+        open("@/screens/scholar/ScholarTalkScreen", "ScholarTalkScreen", {
+          route: { params: { conversationId: id(1) } },
+          navigation: { ...rig.navigation, addListener: () => () => undefined },
+        }),
     });
     await W.settle(2);
     assert.deepEqual(w.server.state.violations, [], "the app sent something the database refuses");
-    assert.deepEqual([w.hapticsCalls, w.analyticsCalls], [[], []], "nothing here buzzes or is counted");
+    assert.deepEqual([w.hapticsCalls, counted ? [] : w.analyticsCalls], [[], []], "nothing here buzzes or is counted");
     for (const line of w.logs) assert.ok(!/user_a|tokA|Finding|heavy|0000-4000/.test(line), `the development log holds ${line.slice(0, 80)}`);
     passed += 1;
   } catch (error) {
@@ -151,7 +202,79 @@ const redOf = (nodes, title) => {
   return inside(nodes, row).find((node) => node.type === "Pressable" && node.props.accessibilityLabel === "Delete");
 };
 
+// An account that may talk: both permissions given, and its conversation (a heavy one with a help line, when asked).
+const mayTalk = (heavy = false) => (w) => {
+  const at = new Date(W.clock.now).toISOString();
+  const prefs = w.use("@/store/profilePrefsStore").useProfilePrefsStore.getState();
+  prefs.setAiPermission("user_a", at);
+  prefs.setVoicePermission("user_a", at);
+  const made = W.stamp(W.clock.now - HOUR);
+  w.server.state.scholarConversations.push({ id: id(1), user_id: "user_a", entry_id: null, title: null, is_heavy: heavy, last_message_at: made, created_at: made });
+};
+const buttonsOf = (nodes) => nodes.filter((node) => node.type === "PrimaryButton").map((node) => node.props.label);
+const pressButton = (nodes, label) => nodes.find((node) => node.type === "PrimaryButton" && node.props.label === label).props.onPress();
+
 (async () => {
+  // ================================================================ the live talk's page (2027-01-02)
+  await test("talk page: a talk ElevenLabs leaves before Scholar is heard could not start; Try again begins another with a connection of its own", async ({ w, rig, talk, copy }) => {
+    const words = copy.scholar.talk;
+    const page = talk();
+    const state = () => w.use("@/services/scholarTalk").getTalkState().phase;
+    await page.shown(() => rig.providers[0]?.starts === 1, "the first connection");
+    assert.ok(textOf(page.draw()).includes(words.status.connecting));
+    const [first] = rig.providers;
+    first.onConnect();
+    first.onDisconnect();
+    const nodes = await page.shown((all) => textOf(all).includes(words.failed.start), "it could not start");
+    assert.ok(!textOf(nodes).includes(words.ended.dropped), "nothing was interrupted");
+    assert.deepEqual(buttonsOf(nodes), ["Try again", "Close"]);
+    assert.ok(rig.said.includes(words.failed.start) && !rig.said.includes(words.ended.dropped), `a screen reader hears it: ${rig.said.join(" | ")}`);
+
+    // The first provider may still hold its connection, and would ignore a second start.
+    pressButton(nodes, "Try again");
+    await page.shown(() => rig.providers.at(-1).starts === 1 && state() === "connecting", "the second try connects");
+    assert.deepEqual(rig.providers.map((provider) => provider.starts), [1, 1]);
+    // What the first connection still says is not about this talk.
+    first.onDisconnect();
+    first.onError();
+    await W.settle(3);
+    assert.equal(state(), "connecting");
+
+    const second = rig.providers[1];
+    second.onConnect();
+    second.onModeChange({ mode: "speaking" });
+    const live = await page.still();
+    assert.deepEqual(buttonsOf(live), []);
+    assert.ok(labelsOf(live, "Pressable").includes("End talk"));
+    second.onDisconnect();
+    const over = await page.shown((all) => textOf(all).includes(words.ended.dropped), "interrupted, once Scholar was heard");
+    assert.deepEqual(buttonsOf(over), ["Back to conversation"]);
+  }, { seed: mayTalk(), counted: true });
+
+  await test("talk page: a connection that never comes keeps saying it connects, then that it could not start; Close goes back", async ({ rig, talk, copy }) => {
+    const words = copy.scholar.talk;
+    const page = talk();
+    await page.shown(() => rig.providers[0]?.starts === 1, "the connection asked for");
+    await W.advance(19_000);
+    assert.ok(textOf(page.draw()).includes(words.status.connecting));
+    await W.advance(1_500);
+    const nodes = await page.shown((all) => textOf(all).includes(words.failed.start), "it could not start");
+    assert.ok(!rig.said.includes(words.status.ending) && !rig.said.includes(words.ended.dropped), rig.said.join(" | "));
+    pressButton(nodes, "Close");
+    assert.deepEqual(rig.navigated, [["back"]]);
+  }, { seed: mayTalk(), counted: true });
+
+  await test("talk page: in a heavy conversation it stays as the readers approved it, with its help line and no Try again", async ({ rig, talk, copy }) => {
+    const words = copy.scholar.talk;
+    const page = talk();
+    await page.shown(() => rig.providers[0]?.starts === 1, "the connection");
+    rig.providers[0].onConnect();
+    rig.providers[0].onDisconnect();
+    const nodes = await page.shown((all) => textOf(all).includes(words.ended.dropped), "as before");
+    assert.deepEqual(buttonsOf(nodes), ["Back to conversation"]);
+    assert.equal(nodes.filter((node) => node.type === "HelpLine").length, 1);
+  }, { seed: mayTalk(true), counted: true });
+
   // ================================================================ the tab
   await test("the tab shows no conversation and asks the server for none; it ends with the AI reminder alone", async ({ w, tab, copy }) => {
     const nodes = await tab().still();
