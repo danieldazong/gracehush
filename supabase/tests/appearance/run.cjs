@@ -262,7 +262,7 @@ const THEMED = "linen-deep|linen|card|blush|petal|ink|mauve|plum";
     screen.close();
   });
 
-  await test("Profile's Appearance: its sheet has a title, the three pages and one line about Automatic, over a Profile that is not veiled and so is its own preview; Profile's row says the choice and opens it; the Bible's settings hold the same pages", async (w) => {
+  await test("Profile's Appearance: its sheet has a title, the three pages and one line about Automatic, over a Profile that is not veiled and so is its own preview; Profile's row says the choice and opens it, and it is the one place of the choice: the Bible's settings hold none of it", async (w) => {
     const { AppearanceSheet } = w.use("@/components/profile/AppearanceSheet");
     let closed = 0;
     const screen = openScreen(w, AppearanceSheet, { visible: true, onClose: () => void (closed += 1) });
@@ -283,10 +283,10 @@ const THEMED = "linen-deep|linen|card|blush|petal|ink|mauve|plum";
     assert.match(profile, /<AppearanceSheet visible=\{appearanceOpen\} onClose=\{\(\) => setAppearanceOpen\(false\)\} \/>/);
     const { copy } = w.use("@/constants/copy");
     assert.deepEqual(copy.appearance.choices, { light: "Light", dark: "Dark", system: "Automatic" });
-    // The Bible's gear holds the same three pages, and no theme of its own any more.
+    // The Bible's gear held the same three pages on 2027-01-01 alone (the lead, the next day: Profile does that already), and a theme
+    // of its own before.
     const reader = read("src/components/bible/ReaderSettings.tsx");
-    assert.match(reader, /<AppearanceCards \/>/);
-    assert.ok(!/ThemeCard|setTheme|ReaderTheme/.test(reader) && !/theme/.test(read("src/store/readerStore.ts").replace(/^\s*\/\/.*$/gm, "")), "the page's own theme is gone");
+    assert.ok(!/Appearance|ThemeCard|setTheme|ReaderTheme/.test(reader.replace(/^\s*\/\/.*$/gm, "")) && !/theme/.test(read("src/store/readerStore.ts").replace(/^\s*\/\/.*$/gm, "")), "the page's own theme is gone");
   });
 
   await test("no screen decides its colours by itself: the choice is read in four places, the phone's own setting in one, the clock is turned at the app's root alone, and a keyboard and a wheel follow the theme", async () => {

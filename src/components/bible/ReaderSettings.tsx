@@ -2,7 +2,6 @@ import type { SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
 import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
-import { AppearanceCards } from "@/components/AppearanceCards";
 import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { READER_TEXT_SIZES } from "@/constants/app";
@@ -67,11 +66,11 @@ export function ReaderSettingsButton({ translation }: { translation: BibleTransl
 type ReaderSettingsSheetProps = { visible: boolean; translation: BibleTranslation | null; onClose: () => void };
 
 // The reader's settings (redrawn 2026-12-28, the owner: the first sheet was a form). The page stays in view behind the sheet
-// with no veil over it, and follows each choice at once, so the page itself is the preview. Four groups, each a thing to look at
-// more than to read: the theme as small pages to choose between (the whole app's since 2027-01-01, AppearanceCards); the text in one card, its size as two letters with the
-// steps between them and its spacing as three pictures of lines; Jesus' words as a switch beside red letters; and, since
-// 2026-12-29 (the lead), the music under the voice when the Bible is read aloud, as four pictures: a reflection's three sounds, or
-// none. Each choice is kept on the phone the moment it is made (store/readerStore.ts). Where the page's translation marks no words
+// with no veil over it, and follows each choice at once, so the page itself is the preview. Three groups, each a thing to look at
+// more than to read: the text in one card, its size as two letters with the steps between them and its spacing as three pictures of
+// lines; Jesus' words as a switch beside red letters; and, since 2026-12-29 (the lead), the music under the voice when the Bible is
+// read aloud, as four pictures: a reflection's three sounds, or none. Light or dark is not here (2027-01-02, the lead): it is the
+// whole app's, chosen in Profile. Each choice is kept on the phone the moment it is made (store/readerStore.ts). Where the page's translation marks no words
 // of Jesus (the ASV), a line under the switch says so; the switch stays, because it is for the other translations too.
 function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSheetProps) {
   const colors = useColors();
@@ -96,11 +95,7 @@ function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSh
         {words.title}
       </Text>
 
-      <View className="mt-5">
-        <AppearanceCards />
-      </View>
-
-      <View className="mt-3 rounded-card border border-petal bg-card" style={shadows.card}>
+      <View className="mt-5 rounded-card border border-petal bg-card" style={shadows.card}>
         <View className="flex-row items-center px-1.5 py-1.5">
           <SizeStep label={words.smaller} letter="small" value={textSize} disabled={sizeAt <= 0} onPress={() => stepTextSize(-1)} />
           {/* The sizes there are, with the one chosen: a picture of what the two letters say aloud. */}

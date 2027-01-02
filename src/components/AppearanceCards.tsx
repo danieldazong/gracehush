@@ -13,7 +13,7 @@ const check = { android: "check", ios: "checkmark" } satisfies SymbolViewProps["
 // The app's theme as three small pages to choose between (2027-01-01, the lead): light, dark, and the phone's own setting, drawn
 // as half of each. A thing to look at, not a form (the owner, 2026-12-28, of the reader's first sheet). Each page is drawn in its
 // own theme whatever the app is in. The choice is kept the moment it is made and the whole app follows at once, so a sheet with no
-// veil behind it has the app itself as its preview. In Profile's Appearance sheet and in the Bible's settings.
+// veil behind it has the app itself as its preview. In Profile's Appearance sheet, its one place (2027-01-02, the lead).
 export function AppearanceCards() {
   const appearance = useAppearanceStore((state) => state.appearance);
   const setAppearance = useAppearanceStore((state) => state.setAppearance);

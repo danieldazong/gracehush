@@ -1509,7 +1509,7 @@ const clockOf = (nodes) => nodes.filter((node) => node.type === "StatusBar").map
 const JESUS = (code) => JSON.parse(fs.readFileSync(path.join(REPO, "src", "constants", "wordsOfJesus", `${code}.json`), "utf8")).books;
 
 async function readerChecks() {
-  await test("a gear before the translation opens the reader's settings; the page follows each at once and keeps it: light or dark is the whole app's choice, made here too, and the page is black under it with the theme's own classes; a size and a spacing are the words' own", async (w) => {
+  await test("a gear before the translation opens the reader's settings; the page follows each at once and keeps it; light or dark is not among them (the whole app's, chosen in Profile alone since 2027-01-02, the lead), and the page is black under it with the theme's own classes; a size and a spacing are the words' own", async (w) => {
     bible(w).getState().setLast({ bookId: "JHN", chapter: 3 });
     const tab = openTab(w);
     let nodes = await tab.shown(reads("JHN 3"), "John 3");
@@ -1522,19 +1522,18 @@ async function readerChecks() {
     const sheet = () => inside(tab.draw(), tab.draw().find((node) => node.type === "BottomSheet"));
     // The page stays in view behind the sheet, undimmed: it is the preview of what is chosen.
     assert.equal(nodes.find((node) => node.type === "BottomSheet").props.scrim, false);
-    for (const line of ["Reading settings", "Light", "Dark", "Automatic", "Compact", "Normal", "Relaxed", "Jesus’ words in red"]) assert.ok(textOf(sheet()).includes(line), line);
-    // Three pages to choose between (the app's theme, 2027-01-01), and three spacings: each one choice among its own.
+    for (const line of ["Reading settings", "Compact", "Normal", "Relaxed", "Jesus’ words in red"]) assert.ok(textOf(sheet()).includes(line), line);
+    const said = [...textOf(sheet()), ...labelsOf(sheet())];
+    assert.deepEqual(["Appearance", "Light", "Dark", "Automatic"].filter((word) => said.includes(word)), [], "one place for the theme");
+    // Three spacings and the sounds: each one choice among its own.
     const groups = () => sheet().filter((node) => node.props?.accessibilityRole === "radiogroup").map((group) => [group.props.accessibilityLabel, inside(tab.draw(), group).filter((node) => node.props?.accessibilityRole === "radio").map((node) => `${node.props.accessibilityLabel}${node.props.accessibilityState.checked ? " ✓" : ""}`)]);
-    assert.deepEqual(groups(), [["Appearance", ["Light ✓", "Dark", "Automatic"]], ["Line spacing", ["Compact", "Normal ✓", "Relaxed"]], ["Background music", ["Background music, Gentle Piano ✓", "Background music, Soft Rain", "Background music, Morning Birds", "Background music, Off"]]]);
+    assert.deepEqual(groups(), [["Line spacing", ["Compact", "Normal ✓", "Relaxed"]], ["Background music", ["Background music, Gentle Piano ✓", "Background music, Soft Rain", "Background music, Morning Birds", "Background music, Off"]]]);
     const size = () => [only(tab.draw(), "Smaller text"), only(tab.draw(), "Larger text")].map((node) => node.props.accessibilityValue.text);
     assert.deepEqual(size(), ["17 pt", "17 pt"]);
     // The steps of the size, drawn: seven, the third reached.
     const steps = () => sheet().filter((node) => node.type === "View" && /\bsize-(1\.5|2\.5) rounded-full\b/.test(node.props.className ?? "")).map((node) => (/\bsize-2\.5\b/.test(node.props.className) ? "●" : /\bbg-plum\b/.test(node.props.className) ? "•" : "·")).join("");
     assert.equal(steps(), "••●····");
-    // Dark: the choice is the whole app's, kept by the theme's own store, and no longer a look of the page's own.
-    nodes = await tab.press("Dark");
-    assert.equal(theme(w).getState().appearance, "dark");
-    assert.deepEqual(groups()[0], ["Appearance", ["Light", "Dark ✓", "Automatic"]]);
+    // The app goes dark, wherever that was chosen: no look of the page's own.
     goDark(w);
     nodes = await tab.still();
     // The same classes, which the theme turns dark by themselves; the clock and the tab bar are the app's to turn, not this screen's.
@@ -1564,7 +1563,7 @@ async function readerChecks() {
     assert.deepEqual([reader(w).getState().textSize, only(nodes, "Smaller text").props.disabled, size()[0], steps()], [13, true, "13 pt", "●······"]);
     // The spacing.
     nodes = await tab.press("Relaxed");
-    assert.deepEqual([reader(w).getState().spacing, flat(wordsOfVerse(nodes, 1).props.style), groups()[1][1]], ["relaxed", { fontSize: 13, lineHeight: 23 }, ["Compact", "Normal", "Relaxed ✓"]]);
+    assert.deepEqual([reader(w).getState().spacing, flat(wordsOfVerse(nodes, 1).props.style), groups()[0][1]], ["relaxed", { fontSize: 13, lineHeight: 23 }, ["Compact", "Normal", "Relaxed ✓"]]);
     nodes = await tab.press("Compact");
     assert.deepEqual(flat(wordsOfVerse(nodes, 1).props.style), { fontSize: 13, lineHeight: 18 });
     // Jesus' words.

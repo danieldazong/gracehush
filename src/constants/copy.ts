@@ -239,7 +239,7 @@ export const copy = {
     yesterday: "Yesterday",
     defaultDevotionalTitle: "Your devotional",
   },
-  // The app's theme (2027-01-01, the lead): the whole app light or dark, chosen in Profile and in the Bible's settings, as three
+  // The app's theme (2027-01-01, the lead): the whole app light or dark, chosen in Profile and nowhere else (2027-01-02), as three
   // small pages. "Automatic" is an iPhone's own word for following the phone's setting.
   appearance: {
     title: "Appearance",

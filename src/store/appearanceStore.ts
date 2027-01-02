@@ -8,7 +8,7 @@ export type Appearance = "light" | "dark" | "system";
 // The theme the app draws now.
 export type Scheme = "light" | "dark";
 
-// The app's theme (2027-01-01, the lead): the whole app light or dark, chosen in Profile and in the Bible's settings. `appearance`
+// The app's theme (2027-01-01, the lead): the whole app light or dark, chosen in Profile (Appearance). `appearance`
 // is the choice, kept on the phone; `scheme` is what is drawn now (the choice, or under "system" the phone's own setting), worked
 // out by services/appearance.ts and never saved. It is how the phone shows the app and says nothing about the person, so it is
 // kept on the phone alone and stays at sign-out, like the reader's settings.
