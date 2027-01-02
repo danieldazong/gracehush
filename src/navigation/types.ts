@@ -90,9 +90,9 @@ export type RootStackParamList = {
   NowPlaying: { entryId: string };
   // Scholar (step 38). An existing conversation by its id, or a new one: from a reflection (`entryId`, which first looks for
   // that reflection's conversation), from a starter (sent once the AI permission is given), or from the ask bar (`compose`:
-  // the keyboard up, or Speak mode with nothing recorded until the mic is tapped), or from the hero's button (`compose: "talk"`:
-  // the live talk's own order, once the AI permission is given). `prefill` (prompt 43, a verse's "Ask Scholar about this") is
-  // put in a new conversation's composer, not sent.
+  // the keyboard up, or Speak mode with nothing recorded until the mic is tapped), or from the hero's button and the header's
+  // microphone (`compose: "talk"`: the live talk's own order, once the AI permission is given). `prefill` (prompt 43, a verse's
+  // "Ask Scholar about this") is put in a new conversation's composer, not sent.
   Conversation: {
     conversationId?: string;
     entryId?: string;
@@ -100,8 +100,8 @@ export type RootStackParamList = {
     compose?: "type" | "speak" | "talk";
     prefill?: string;
   };
-  // Every conversation, newest first, grouped by day and searchable by title (2026-11-16): the Scholar tab shows only the
-  // latest few and opens this from "See all".
+  // Every conversation, newest first, grouped by day and searchable by title (2026-11-16): the Scholar tab shows none of them and
+  // opens this from the clock in its header (2027-01-01).
   ScholarHistory: undefined;
   // Every entry, newest first, grouped by day, with the filter and a search kept on this phone (2026-12-18): Today shows only
   // the newest three and opens this from "See all".

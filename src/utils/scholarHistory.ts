@@ -2,7 +2,7 @@ import { copy } from "@/constants/copy";
 import { calendarDaysBetween, formatClock, formatMonthYear, formatShortDate } from "@/utils/format";
 import type { ScholarConversation } from "@/types";
 
-// The Conversations screen's pure parts (2026-11-16): how a title search becomes the pattern the server matches, how the
+// The History screen's pure parts (2026-11-16): how a title search becomes the pattern the server matches, how the
 // loaded conversations are grouped under Today, Yesterday, Previous 7 days and a heading for each older month, and how a
 // refreshed first page is merged into the pages already loaded, so coming back to the list neither jumps nor keeps a
 // conversation that was deleted meanwhile. No React and no I/O.
@@ -18,9 +18,19 @@ export function likePattern(query: string): string | null {
   return `%${words.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
 
+// A row also knows whether it is the first or the last of its group: each group is one card, and the card's corners are drawn by the
+// rows, because the list is virtualised by the row.
 export type HistoryItem =
   | { kind: "header"; key: string; title: string }
-  | { kind: "row"; key: string; conversation: ScholarConversation; time: string; label: string };
+  | {
+      kind: "row";
+      key: string;
+      conversation: ScholarConversation;
+      time: string;
+      label: string;
+      first: boolean;
+      last: boolean;
+    };
 
 export type Bucket = { key: string; title: string; daysAgo: number };
 
@@ -36,15 +46,12 @@ export function bucketOf(iso: string, now: Date): Bucket {
   return { key: `month-${date.getFullYear()}-${month}`, title: formatMonthYear(iso), daysAgo };
 }
 
-// The time on a row: the heading already says the day for Today and Yesterday, so a row shows the clock alone; under
-// "Previous 7 days" the weekday and the clock; under a month the date and the clock (the heading carries the year).
+// The time at the end of a row, as short as the heading over it allows (2027-01-01): the clock under Today and Yesterday, the day of the
+// week under "Previous 7 days", the date under a month (the heading carries the year). A screen reader hears the day and the clock.
 function rowTime(iso: string, bucket: Bucket): string {
-  const clock = formatClock(iso);
-  if (bucket.key === "today" || bucket.key === "yesterday") return clock;
-  if (bucket.key === "week") {
-    return `${new Date(iso).toLocaleDateString("en-US", { weekday: "short" })}, ${clock}`;
-  }
-  return `${formatShortDate(iso)}, ${clock}`;
+  if (bucket.key === "today" || bucket.key === "yesterday") return formatClock(iso);
+  if (bucket.key === "week") return new Date(iso).toLocaleDateString("en-US", { weekday: "long" });
+  return formatShortDate(iso);
 }
 
 // The conversations (newest first, as the server gives them) as one flat list of headings and rows, so a single virtualised
@@ -55,13 +62,11 @@ export function groupConversations(
   fullDay: (iso: string) => string,
 ): HistoryItem[] {
   const items: HistoryItem[] = [];
-  let current: string | null = null;
-  for (const conversation of conversations) {
-    const bucket = bucketOf(conversation.lastMessageAt, now);
-    if (bucket.key !== current) {
-      current = bucket.key;
-      items.push({ kind: "header", key: `header-${bucket.key}`, title: bucket.title });
-    }
+  const buckets = conversations.map((conversation) => bucketOf(conversation.lastMessageAt, now));
+  for (const [index, conversation] of conversations.entries()) {
+    const bucket = buckets[index];
+    const first = buckets[index - 1]?.key !== bucket.key;
+    if (first) items.push({ kind: "header", key: `header-${bucket.key}`, title: bucket.title });
     const title = conversation.title ?? copy.scholar.untitled;
     items.push({
       kind: "row",
@@ -69,6 +74,8 @@ export function groupConversations(
       conversation,
       time: rowTime(conversation.lastMessageAt, bucket),
       label: copy.scholar.a11y.conversation(title, fullDay(conversation.lastMessageAt)),
+      first,
+      last: buckets[index + 1]?.key !== bucket.key,
     });
   }
   return items;

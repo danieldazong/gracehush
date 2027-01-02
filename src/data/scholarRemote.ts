@@ -49,7 +49,7 @@ function messageTimes(row: MessageRow): MessageRow {
   return { ...row, created_at: normalizeTimestamp(row.created_at) };
 }
 
-// One page of conversations, newest first, for the Scholar tab (a few) and the Conversations screen (30 at a time). `cursor` is
+// One page of conversations, newest first, for the History screen (30 at a time). `cursor` is
 // the last row's `last_message_at` of the page before, as the server wrote it (PostgREST compares microseconds, so a time cut
 // to milliseconds would skip a row); `pattern` is an ILIKE pattern for a search by title (utils/scholarHistory.ts). One row more
 // than the page is asked for, to know whether another page follows: `nextCursor` is null when none does.

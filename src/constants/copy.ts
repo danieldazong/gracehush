@@ -430,7 +430,7 @@ export const copy = {
       filterOn: "Filter · 1",
     },
     // The Your Entries screen (2026-12-18), behind Today's "See all": every entry, under its day, searched on this phone. The
-    // headings are the Conversations screen's.
+    // headings are the History screen's (Scholar's).
     entries: {
       title: "Your Entries",
       back: "Back",
@@ -2584,21 +2584,27 @@ export const copy = {
   // come from the server's `usage` (2026-11-18), so no limit is written here, and a help line under an answer is
   // copy.reflection.help's (HelpLine).
   scholar: {
-    groups: { starters: "Start with a question", recent: "Recent conversations" },
-    // The Conversations screen behind the tab's "See all" (2026-11-16): every conversation, grouped by day, searchable by title.
+    groups: { starters: "Start with a question" },
+    // The History screen behind the clock in the tab's header (2026-11-16, in its own place since 2027-01-01): every conversation,
+    // grouped by day, searchable by title.
     history: {
-      title: "Conversations",
-      seeAll: "See all",
+      title: "History",
       search: "Search conversations",
       clearSearch: "Clear search",
       sections: { today: "Today", yesterday: "Yesterday", week: "Previous 7 days" },
-      empty: { title: "No conversations yet", body: "Your conversations with Scholar will be kept here." },
+      empty: {
+        title: "No conversations yet",
+        body: "Your conversations with Scholar will be kept here.",
+        start: "Start a conversation",
+      },
       noResults: (query: string) => `No conversations match “${query}”.`,
       loadingMore: "Loading more conversations",
       moreFailed: "We couldn’t load more conversations.",
+      // On the red button a row shows when it is swiped to the left.
+      swipeDelete: "Delete",
       deleted: "Conversation deleted",
       a11y: {
-        seeAll: "See all conversations",
+        openHint: "Opens your conversations with Scholar",
         back: "Back",
         rowHint: "Opens the conversation",
         deleteAction: "Delete conversation",
@@ -2606,15 +2612,16 @@ export const copy = {
       },
     },
     // The tab's hero card (2026-11-16; reworded the same day, because "Ask Scholar" and "Ask a question" beside the ask bar said
-    // "ask" three times): the small name label, the pitch in the person's own terms, what Scholar is and does (and that it is AI),
-    // and one button that leads to the live talk, the one thing the ask bar under it cannot do. A free account sees "Pro" on the
+    // "ask" three times): the small name label, the headline, what Scholar is and does (and that it is AI), and one button that
+    // leads to the live talk, the one thing the ask bar under it cannot do. A free account sees "Pro" on the
     // button, because talking is a Pro gate and says so before the Paywall does. The line under the card says what is true of
     // every passage card (the server reads the Bible itself, in any translation and in a heavy moment).
     hero: {
       eyebrow: "Scholar",
-      // One line: the text column is about 189 wide on a 375-wide phone and 198 on a 390-wide one, and this is 180 at 24pt
-      // (the first wording, "Find words for hard days.", is 286 and wrapped to two lines).
-      title: "Hard days, held.",
+      // The lead's headline (2027-01-01; "Hard days, held." on one line until then), on two lines, broken here: the text column is
+      // about 189 wide on a 375-wide phone and 224 on a 430-wide one, and at 24pt the lines are 151 and 172 wide. Left to itself it
+      // would break after "about" on the widest phones, and leave "the Bible" alone under it.
+      title: "Ask anything\nabout the Bible",
       caption: "AI Bible companion. Explains Scripture and prays with you.",
       cta: "Talk it through",
       pro: "Pro",
@@ -2638,7 +2645,8 @@ export const copy = {
     // Under the composer, always on screen, and the AI reminder in the list: at the start of every conversation and again three
     // hours or more after the last one (2026-11-11, the public page and New York's companion law).
     aiLine: "Scholar is AI and can be wrong. It isn’t a pastor or counselor.",
-    // Under it on the Scholar tab (2026-12-27): what California's companion chatbot law (SB 243) asks an app to say.
+    // Under the reminder that opens a conversation, never in a heavy one (2027-01-01; under aiLine on the Scholar tab from 2026-12-27
+    // until then): what California's companion chatbot law (SB 243) asks an app to say. It leaves the app only on the lawyer's word.
     adultsLine: "Scholar is for adults. AI companions may not be suitable for some minors.",
     chips: {
       after: ["Explain it more simply", "Help me pray about this", "Show me a passage"],
@@ -2809,6 +2817,8 @@ export const copy = {
       conversation: (title: string, day: string) => `${title}, ${day}`,
       askBar: "Ask Scholar",
       askBarSpeak: "Speak to Scholar",
+      // The header's microphone once the plan keeps the talk for Pro (otherwise talk.button).
+      talkPro: "Talk with Scholar, Pro",
       listen: "Listen to this answer",
       stop: "Stop listening",
       share: "Share this answer",

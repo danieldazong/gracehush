@@ -11,7 +11,8 @@ import { quoteVerse } from "@/utils/format";
 export type FailureKind = "generic" | "limit" | "none";
 
 export type ConversationRow =
-  | { kind: "reminder"; key: string }
+  // `opens`: the one at the start of the conversation, which also says who Scholar is for (2027-01-01).
+  | { kind: "reminder"; key: string; opens: boolean }
   | { kind: "user"; key: string; message: ScholarMessage; failure: FailureKind | null }
   | { kind: "waiting"; key: string }
   | { kind: "answer"; key: string; message: ScholarMessage; newest: boolean };
@@ -68,7 +69,7 @@ export function orderMessages(messages: ScholarMessage[]): ScholarMessage[] {
 // three hours or more after the last reminder; each message and its answer; the waiting row under the message whose answer is on
 // its way (`waitingFor`). A failed spoken message that has no words is not drawn: there is nothing of it to show.
 export function buildConversationRows(messages: ScholarMessage[], waitingFor: string | null): ConversationRow[] {
-  const rows: ConversationRow[] = [{ kind: "reminder", key: "reminder-0" }];
+  const rows: ConversationRow[] = [{ kind: "reminder", key: "reminder-0", opens: true }];
   let remindedAt: number | null = null;
   let newestAnswer = -1;
   for (const message of orderMessages(messages)) {
@@ -80,7 +81,7 @@ export function buildConversationRows(messages: ScholarMessage[], waitingFor: st
       if (remindedAt === null) {
         remindedAt = sent;
       } else if (sent - remindedAt >= SCHOLAR_AI_REMINDER_MS) {
-        rows.push({ kind: "reminder", key: `reminder-${message.id}` });
+        rows.push({ kind: "reminder", key: `reminder-${message.id}`, opens: false });
         remindedAt = sent;
       }
       const failure = message.status === "failed" && message.id !== waitingFor ? failureOf(message) : null;

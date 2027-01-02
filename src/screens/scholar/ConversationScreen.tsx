@@ -385,12 +385,27 @@ export function ConversationScreen({ navigation, route }: RootStackScreenProps<"
       : null;
   const chipsNew = chat.entry !== null || params.entryId !== undefined ? copy.scholar.chips.reflection : Object.values(copy.scholar.starters);
 
+  // Who Scholar is for, under the reminder that opens the conversation (2027-01-01; on the Scholar tab until then). Never in a heavy
+  // one, whose first lines stay as they were; opened from a reflection, it waits until that one is read and known not to be heavy.
+  const showAdults = !chat.heavy && (params.entryId === undefined || chat.entry !== null);
+
   function renderRow({ item }: { item: ConversationRow }) {
     if (item.kind === "reminder") {
       return (
-        <View className="flex-row items-start justify-center gap-1.5 px-2">
-          <Icon name={icons.info} size={14} color={colors.mauve} />
-          <Text className="shrink text-center text-body-sm text-mauve">{copy.scholar.aiLine}</Text>
+        <View className="gap-1 px-2">
+          <View className="flex-row items-start justify-center gap-1.5">
+            <Icon name={icons.info} size={14} color={colors.mauve} />
+            <Text className="shrink text-center text-body-sm text-mauve">{copy.scholar.aiLine}</Text>
+          </View>
+          {item.opens && showAdults ? (
+            <Text
+              lineBreakStrategyIOS="push-out"
+              textBreakStrategy="balanced"
+              className="text-center text-body-sm text-mauve"
+            >
+              {copy.scholar.adultsLine}
+            </Text>
+          ) : null}
         </View>
       );
     }

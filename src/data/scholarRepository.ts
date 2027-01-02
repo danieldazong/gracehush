@@ -86,9 +86,8 @@ export function canReachScholar(): boolean {
   return isMock() || selectCanSend(useOfflineStore.getState());
 }
 
-// One page of conversations, newest first: the Scholar tab asks for a few, the Conversations screen for 30 at a time with a
-// cursor (the last page's `nextCursor`) and, when the person searches, the words to match in a title. `nextCursor` is null on
-// the last page.
+// One page of conversations, newest first: the History screen asks for 30 at a time with a cursor (the last page's `nextCursor`) and,
+// when the person searches, the words to match in a title. `nextCursor` is null on the last page.
 export type ConversationPage = { conversations: ScholarConversation[]; nextCursor: string | null };
 
 export async function listConversations(options: {

@@ -29,7 +29,6 @@ import { ReadingPlanPreviewScreen } from "@/screens/reading/ReadingPlanPreviewSc
 import { ReadingPlanScreen } from "@/screens/reading/ReadingPlanScreen";
 import { ReadingPlanStartScreen } from "@/screens/reading/ReadingPlanStartScreen";
 import { ConversationScreen } from "@/screens/scholar/ConversationScreen";
-import { ScholarHistoryScreen } from "@/screens/scholar/ScholarHistoryScreen";
 import { EntriesScreen } from "@/screens/journal/EntriesScreen";
 import { NewEntryScreen } from "@/screens/journal/NewEntryScreen";
 import { NowPlayingScreen } from "@/screens/journal/NowPlayingScreen";
@@ -68,6 +67,14 @@ function loadTalkScreen() {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return (require("@/screens/scholar/ScholarTalkScreen") as typeof import("@/screens/scholar/ScholarTalkScreen"))
     .ScholarTalkScreen;
+}
+
+// Scholar's History is the one screen with the gesture library (a row's swipe), which brings Reanimated with it: loaded when the route
+// first opens, so the app's start does not pay for them (2027-01-01).
+function loadHistoryScreen() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return (require("@/screens/scholar/ScholarHistoryScreen") as typeof import("@/screens/scholar/ScholarHistoryScreen"))
+    .ScholarHistoryScreen;
 }
 
 // A screen shown as a modal is presented outside the app's root view on iOS, so a SafeAreaView in it cannot find the root
@@ -133,7 +140,7 @@ export function RootNavigator() {
           />
           <Stack.Screen name="Reflection" component={ReflectionScreen} />
           <Stack.Screen name="Conversation" component={ConversationScreen} />
-          <Stack.Screen name="ScholarHistory" component={ScholarHistoryScreen} />
+          <Stack.Screen name="ScholarHistory" getComponent={loadHistoryScreen} />
           <Stack.Screen name="Entries" component={EntriesScreen} />
           <Stack.Screen name="BibleSearch" component={BibleSearchScreen} />
           <Stack.Screen name="BibleMarks" component={BibleMarksScreen} />

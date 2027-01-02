@@ -501,7 +501,7 @@ async function dataChecks() {
   });
 }
 
-// ================================================================== the Conversations screen (2026-11-16)
+// ================================================================== the History screen (2026-11-16; drawn in screens.cjs since 2027-01-01)
 // `count` conversations on the server, number 0 the newest and each `step` ms older than the one before it.
 function seedMany(w, count, { title = (i) => `Conversation ${i}`, step = 60_000, heavyAt = [] } = {}) {
   for (let i = 0; i < count; i += 1) {
@@ -729,10 +729,15 @@ async function historyChecks() {
     const rows = Object.fromEntries(items.filter((item) => item.kind === "row").map((item) => [item.key, item]));
     assert.equal(rows.today.time, "9:15 AM", "under Today the heading says the day, so a row shows the clock");
     assert.equal(rows.yesterday.time, "8:05 PM");
-    assert.equal(rows.fri.time, "Fri, 3:50 PM", "under the week, the weekday and the clock");
-    assert.equal(rows.sevenDays.time, "Mon, 7:00 AM");
-    assert.equal(rows.eightDays.time, "Nov 8, 7:00 AM", "under a month, the date and the clock");
-    assert.equal(rows.lastYear.time, "Dec 31, 11:30 PM");
+    assert.equal(rows.fri.time, "Friday", "under the week, the day of the week");
+    assert.equal(rows.sevenDays.time, "Monday");
+    assert.equal(rows.eightDays.time, "Nov 8", "under a month, the date (the heading carries the year)");
+    assert.equal(rows.lastYear.time, "Dec 31");
+    // Each group is one card, drawn by its rows: the first has the card's top, the last its foot, one alone has both.
+    assert.deepEqual(
+      items.filter((item) => item.kind === "row").map((item) => `${item.key} ${item.first ? "first" : ""} ${item.last ? "last" : ""}`.replace(/ +/g, " ").trim()),
+      ["future first", "today last", "yesterday first last", "fri first", "fri2", "sevenDays last", "eightDays first last", "october first last", "lastYear first last"],
+    );
     assert.equal(rows.today.label, "today, day:2026-11-16T09:15:00.000Z", "a screen reader hears the title and the full day");
     assert.equal(rows.october.label, "A conversation with Scholar, day:2026-10-21T07:15:00.000Z", "no title is the plain name");
     assert.deepEqual(h.groupConversations([], now, (iso) => iso), []);
@@ -757,27 +762,7 @@ async function historyChecks() {
       assert.ok(!/confidential|private|guarantee|encrypted|delete.*automatic/i.test(s), `a claim the app cannot make: ${s}`);
     }
     assert.equal(copy.scholar.history.noResults("peace"), "No conversations match “peace”.");
-    assert.equal(copy.scholar.history.title, "Conversations");
-    assert.equal(copy.scholar.history.seeAll, "See all");
-  });
-
-  await test("tab: the Scholar tab asks for the three latest and knows whether more exist", async (w) => {
-    seedMany(w, 5);
-    const { useScholarHome } = w.use("@/hooks/useScholarHome");
-    const handle = w.renderHook(useScholarHome);
-    const current = await until(handle, (c) => c.state.phase === "ready", "the tab's list");
-    assert.deepEqual(current.state.conversations.map((c) => c.id), [mid(1000), mid(1001), mid(1002)], "the three newest");
-    assert.equal(current.state.hasMore, true, "two more are behind See all");
-    assert.equal(listRequests(w)[0].get("limit"), "4", "one more than shown, to know whether more follow");
-  });
-
-  await test("tab: exactly three conversations leave no See all", async (w) => {
-    seedMany(w, 3);
-    const { useScholarHome } = w.use("@/hooks/useScholarHome");
-    const handle = w.renderHook(useScholarHome);
-    const current = await until(handle, (c) => c.state.phase === "ready", "the tab's list");
-    assert.equal(current.state.conversations.length, 3);
-    assert.equal(current.state.hasMore, false);
+    assert.equal(copy.scholar.history.title, "History");
   });
 
   await test("history: the mock data pages and searches like the server, without a request", async (w) => {
@@ -1412,6 +1397,7 @@ async function rowChecks() {
       "a failed spoken message with no words is not drawn",
     );
     assert.equal(rows.find((row) => row.kind === "answer" && row.message.id === "a4").newest, true);
+    assert.deepEqual(rows.filter((row) => row.kind === "reminder").map((row) => row.opens), [true, false], "only the first one opens the conversation");
   });
 }
 
@@ -3663,32 +3649,13 @@ async function talkCopyChecks() {
   });
 }
 
-// What plain Node cannot draw on the Conversations screen and the tab's "See all".
+// What the drawn screens (screens.cjs) cannot show of the History screen and its list.
 function historySourceChecks() {
-  sourceCheck("history: the tab shows the latest three with See all only when more follow, and the Conversations screen is a route above the tabs", () => {
-    const tab = read("src/screens/scholar/ScholarScreen.tsx");
-    assert.match(tab, /\{state\.hasMore \? \(\s*<Pressable/, "See all only when more conversations follow");
-    assert.match(tab, /navigation\.navigate\("ScholarHistory"\)/, "See all opens the Conversations screen");
-    assert.match(tab, /accessibilityLabel=\{copy\.scholar\.history\.a11y\.seeAll\}/, "and says what it opens");
-    const home = read("src/hooks/useScholarHome.ts");
-    assert.match(home, /listConversations\(\{ limit: SCHOLAR_HOME_RECENTS \}\)/, "the tab asks for the latest few only");
-    assert.match(home, /hasMore: result\.data\.nextCursor !== null/, "more exist when the server says another page follows");
+  sourceCheck("history: the list is virtualised with sticky headings, loads on scroll, searches by title and asks before it deletes", () => {
     const app = read("src/constants/app.ts");
-    assert.match(app, /SCHOLAR_HOME_RECENTS = 3;/);
     assert.match(app, /SCHOLAR_HISTORY_PAGE = 30;/);
     assert.match(app, /SCHOLAR_SEARCH_DEBOUNCE_MS = 350;/);
-    assert.ok(!/SCHOLAR_RECENTS_LIMIT/.test(read("src/constants/app.ts") + read("src/data/scholarRemote.ts")), "the old fixed limit is gone");
     assert.match(read("src/navigation/types.ts"), /ScholarHistory: undefined;/);
-    assert.match(read("src/navigation/RootNavigator.tsx"), /<Stack\.Screen name="ScholarHistory" component=\{ScholarHistoryScreen\} \/>/);
-  });
-
-  sourceCheck("tab: under the AI reminder the last line of the Scholar tab says who Scholar is for (2026-12-27)", () => {
-    const tab = read("src/screens/scholar/ScholarScreen.tsx");
-    assert.match(tab, /\{copy\.scholar\.aiLine\}<\/Text>\s*<Text className="px-4 text-center text-body-sm text-mauve">\{copy\.scholar\.adultsLine\}<\/Text>\s*<\/View>\s*<\/ScrollView>/);
-    assert.ok(read("src/constants/copy.ts").includes('adultsLine: "Scholar is for adults. AI companions may not be suitable for some minors."'));
-  });
-
-  sourceCheck("history: the list is virtualised with sticky headings, loads on scroll, searches by title and asks before it deletes", () => {
     const screen = read("src/screens/scholar/ScholarHistoryScreen.tsx");
     assert.match(screen, /<FlatList/, "a virtualised list, so a hundred conversations cost no more than thirty");
     assert.match(screen, /stickyHeaderIndices=\{headerIndices\}/, "the group headings stick");
@@ -3698,17 +3665,10 @@ function historySourceChecks() {
     assert.match(screen, /keyboardDismissMode="on-drag"/);
     assert.match(screen, /autoCorrect=\{false\}/, "a search is not autocorrected");
     assert.match(screen, /keyboardAppearance="light"/);
-    assert.match(screen, /onLongPress=\{\(\) => onMenu\(item\.conversation\)\}/, "a long press offers the delete");
-    assert.match(screen, /accessibilityActions=\{\[\{ name: "delete"/, "a screen reader gets the same action");
     assert.match(screen, /<BottomSheet visible=\{menuOpen\} onClose=\{\(\) => setMenuOpen\(false\)\} onDismiss=\{runAfterMenu\} closeButton>/, "the sheet hands over to the dialog once it has gone, and has an X");
     assert.match(screen, /if \(Platform\.OS === "ios"\) setTimeout\(runAfterMenu, MODAL_HANDOFF_FALLBACK_MS\);\s+else runAfterMenu\(\);/);
-    assert.match(screen, /tone="destructive"/, "the confirmation is the destructive one");
-    assert.match(screen, /const empty =\s+state\.phase === "ready" \?/, "the empty states belong to a loaded list");
-    assert.match(screen, /copy\.scholar\.history\.noResults\(applied\)/, "no results says what was searched for");
-    assert.match(screen, /item\.conversation\.title \?\? copy\.scholar\.untitled/, "a conversation with no title has the plain name");
-    assert.ok(!/scholarRepository/.test(screen), "the screen never calls the repository: its hook does");
+    assert.ok(!/scholarRepository|scholarRemote/.test(screen), "the screen never calls the repository: its hook does");
     assert.ok(!/haptics|track\(|console\./.test(screen), "no haptic, event or log line");
-    assert.ok(!/useScholarHome|scholarRemote/.test(screen));
     const hook = read("src/hooks/useScholarHistory.ts");
     assert.match(hook, /setTimeout\(\(\) => setApplied\(words\), SCHOLAR_SEARCH_DEBOUNCE_MS\)/, "the search waits for the typing to pause");
     assert.match(hook, /if \(id !== request\.current\) return;/, "a response that lost its turn is dropped");
@@ -3741,7 +3701,7 @@ function heroSourceChecks() {
     assert.ok(!/haptics|track\(|console\./.test(hero), "no haptic, event or log line");
     const tab = read("src/screens/scholar/ScholarScreen.tsx");
     assert.match(tab, /const notPro = known && tier !== "pro";/, "only a plan RevenueCat has reported counts");
-    assert.match(tab, /useScholarHome\(notPro\)/, "the tab reads the free conversation only for an account that is not Pro");
+    assert.match(tab, /useFreeConversation\(notPro\)/, "the tab reads the free conversation only for an account that is not Pro");
     assert.match(tab, /const unclaimed = notPro && freeConversation === null;/, "an account whose free conversation is unclaimed");
     assert.match(
       tab,
@@ -3749,7 +3709,9 @@ function heroSourceChecks() {
       "only a free account that has had its free conversation is sent to the plans",
     );
     assert.match(tab, /const showPro = notPro && !unclaimed;/, "no Pro mark while the free conversation waits: it is free");
-    assert.match(tab, /<ScholarHero onTalk=\{voiceSupported\(\) \? talk : null\} showPro=\{showPro\} \/>/, "the button only where a talk can run");
+    assert.match(tab, /const onTalk = voiceSupported\(\) \? talk : null;/, "the buttons only where a talk can run");
+    assert.match(tab, /<ScholarHero onTalk=\{onTalk\} showPro=\{showPro\} \/>/);
+    assert.match(tab, /<ScholarTools onHistory=\{openHistory\} onTalk=\{onTalk\} showPro=\{showPro\} \/>/, "the header's microphone is the same talk");
     assert.match(
       tab,
       /function talk\(\) \{\s+if \(!free\) \{\s+open\(\{ compose: "talk" \}\);\s+return;\s+\}\s+if \(opening\.current\) return;\s+opening\.current = true;\s+navigation\.navigate\("Paywall", \{ source: "scholar", reason: "talk" \}\);/,
@@ -3770,18 +3732,21 @@ function heroSourceChecks() {
 }
 
 async function heroCopyChecks() {
-  await test("hero: the tab says ask once, the hero's words are its own, and every claim is one the app keeps", async (w) => {
+  await test("hero: the headline is the lead's, the rest of the card does not say ask again, and every claim is one the app keeps", async (w) => {
     const { copy } = w.use("@/constants/copy");
     const hero = copy.scholar.hero;
-    for (const key of ["eyebrow", "title", "caption", "cta", "pro", "ctaFreeLabel", "ctaFreeHint"]) {
+    assert.equal(hero.title.replace("\n", " "), "Ask anything about the Bible", "the lead's headline, word for word (2027-01-01)");
+    for (const key of ["eyebrow", "caption", "cta", "pro", "ctaFreeLabel", "ctaFreeHint"]) {
       assert.equal(typeof hero[key], "string", `hero.${key}`);
-      assert.ok(!/\bask/i.test(hero[key]), `the hero does not say ask (the ask bar does): ${hero[key]}`);
+      assert.ok(!/\bask/i.test(hero[key]), `only the headline says ask on the card: ${hero[key]}`);
     }
     assert.ok(/\bask/i.test(copy.scholar.askBar), "the ask bar is where asking is said");
     assert.ok(copy.scholar.askBar !== hero.cta && !copy.scholar.askBar.includes("Scholar"), "and it says what to type, not the name again");
     assert.ok(!/\bask/i.test(copy.scholar.groups.starters), "the starters' heading does not say ask either");
     assert.equal(hero.cta, "Talk it through", "the product's own words for the talk (the reflection row says it too)");
-    assert.ok(hero.title.length <= 16, `the heading stays on one line (180pt at 24pt fits the text column; a longer one wraps): ${hero.title}`);
+    const lines = hero.title.split("\n");
+    assert.equal(lines.length, 2, "the headline is broken in one place, the same on every phone");
+    for (const line of lines) assert.ok(line.length <= 16, `each line fits the text column (16 letters are about 185 wide at 24pt, the column 189 on a 375-wide phone): ${line}`);
     assert.match(hero.ctaFreeLabel, new RegExp(`^${hero.cta}, ${hero.pro}$`), "a screen reader hears the button's name and its plan");
     assert.match(hero.caption, /^AI /, "the card says what Scholar is, AI included");
     assert.ok(!/(?:guarantee|heal|fix|cure|always)/i.test(`${hero.title} ${hero.caption}`), "no outcome is promised");
@@ -4450,22 +4415,27 @@ async function freeChecks() {
 
   await test("free tab: the Scholar tab reads the free conversation only for an account that is not Pro", async (w) => {
     w.server.state.serverPlans.user_a = "free";
-    const { useScholarHome } = w.use("@/hooks/useScholarHome");
-    let handle = w.renderHook(useScholarHome, true);
-    let current = await until(handle, (c) => c.free !== undefined, "the free conversation read");
-    assert.equal(current.free, null, "unclaimed");
+    const { useFreeConversation } = w.use("@/hooks/useFreeConversation");
+    let handle = w.renderHook(useFreeConversation, true);
+    assert.equal(await until(handle, (free) => free !== undefined, "the free conversation read"), null, "unclaimed");
     handle.unmount();
     await repo(w).sendTurn(text(QUESTION));
-    handle = w.renderHook(useScholarHome, true);
-    current = await until(handle, (c) => c.free != null, "claimed");
-    assert.deepEqual(current.free, { conversationId: CONV, messages: 1 });
-    handle.unmount();
+    handle = w.renderHook(useFreeConversation, true);
+    assert.deepEqual(await until(handle, (free) => free != null, "claimed"), { conversationId: CONV, messages: 1 });
+    // Read again each time the tab comes back to the front.
     const before = freeReads(w);
-    handle = w.renderHook(useScholarHome, false);
-    current = await until(handle, (c) => c.state.phase === "ready", "the list");
+    w.setFocused(false);
+    handle.rerender();
+    w.setFocused(true);
+    handle.rerender();
     await settle(4);
-    assert.equal(handle.result.current.free, undefined, "Pro reads nothing of it");
-    assert.equal(freeReads(w), before);
+    assert.equal(freeReads(w), before + 1);
+    handle.unmount();
+    handle = w.renderHook(useFreeConversation, false);
+    await settle(4);
+    assert.equal(handle.result.current, undefined, "Pro reads nothing of it");
+    assert.equal(freeReads(w), before + 1);
+    assert.equal(listRequests(w).length, 0, "and the tab asks for no list of conversations");
     handle.unmount();
   });
 

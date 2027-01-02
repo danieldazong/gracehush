@@ -6,7 +6,7 @@ import { deleteConversation, listConversations } from "@/data/scholarRepository"
 import type { ScholarConversation } from "@/types";
 import { appendPage, mergeFirstPage } from "@/utils/scholarHistory";
 
-// What the Conversations screen loads (2026-11-16): every conversation, newest first, 30 at a time as the list is scrolled, and
+// What the History screen loads (2026-11-16): every conversation, newest first, 30 at a time as the list is scrolled, and
 // the ones whose title holds the words typed in the search (matched on the server, so all of them are searched and not only
 // what has loaded; the search waits for the typing to pause). The first load shows a skeleton; coming back to the screen reads
 // the first page again and merges it into the pages already loaded, so the list neither jumps nor keeps a conversation that was

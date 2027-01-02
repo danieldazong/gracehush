@@ -79,7 +79,7 @@ export function EntriesScreen({ navigation }: RootStackScreenProps<"Entries">) {
   const { allowed: aiAllowed } = useAiPermission();
   const focused = useIsFocused();
 
-  // The search applies once the typing has paused, as on the Conversations screen.
+  // The search applies once the typing has paused, as on Scholar's History screen.
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   useEffect(() => {

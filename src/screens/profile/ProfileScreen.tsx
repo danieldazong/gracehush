@@ -633,7 +633,7 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
-      {/* The back chevron and the title, as the Conversations screen draws them; no picture here, this is where it leads. */}
+      {/* The back chevron and the title, as Scholar's History screen draws them; no picture here, this is where it leads. */}
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"

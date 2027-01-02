@@ -67,7 +67,7 @@ export const ENTRIES_PAGE_SIZE = 30;
 export const ENTRY_CACHE_LIMIT = 200;
 // Today and Your Entries (2026-12-18): Today shows its TODAY_RECENT_ENTRIES newest entries and a "See all" row under them;
 // Your Entries lists them all, ENTRIES_PAGE_SIZE at a time, and searches them on this phone once the typing has paused this
-// long (the Conversations screen's pause).
+// long (the History screen's pause).
 export const TODAY_RECENT_ENTRIES = 3;
 export const ENTRIES_SEARCH_DEBOUNCE_MS = 350;
 // Prayers (step 29): the most prayers the screen asks the server for at once, newest first. The cache keeps every prayer
@@ -214,8 +214,7 @@ export const SCHOLAR_SPOKEN_WARNING_MS = 105_000;
 export const SCHOLAR_TURN_TIMEOUT_MS = 45_000; // above the server's 40 s for a typed message
 export const SCHOLAR_SPOKEN_TURN_TIMEOUT_MS = 60_000; // above its 50 s for a spoken one
 export const SCHOLAR_SPEAK_TIMEOUT_MS = 20_000;
-export const SCHOLAR_HOME_RECENTS = 3; // conversations the Scholar tab shows; the rest are behind "See all"
-export const SCHOLAR_HISTORY_PAGE = 30; // conversations the Conversations screen loads at a time
+export const SCHOLAR_HISTORY_PAGE = 30; // conversations the History screen loads at a time
 export const SCHOLAR_SEARCH_DEBOUNCE_MS = 350; // a title search waits for the typing to pause this long
 export const SCHOLAR_MESSAGES_LIMIT = 200; // messages read when a conversation opens
 export const SCHOLAR_PENDING_MS = 60_000; // an unanswered message younger than this is still being answered

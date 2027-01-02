@@ -27,8 +27,8 @@ type ScholarHeroProps = {
   showPro: boolean;
 };
 
-// The Scholar tab's hero card (2026-11-16, reworded the same day): a flat plum-deep card with the name as a small label, the
-// pitch in the person's own terms, what Scholar is and does, and one white button to the live talk. It does not repeat the ask
+// The Scholar tab's hero card (2026-11-16; its headline is the lead's since 2027-01-01): a flat plum-deep card with the name as a
+// small label, the headline on two lines, what Scholar is and does, and one white button to the live talk. It does not repeat the ask
 // bar: the bar is the way to ask, and the hero's job is to say what is here and to show the thing worth paying for. The painted
 // scene fills the card's right 60% and melts into the plum on its left, so the text sits on plain plum and the person looks out
 // from the right. The scene is decorative; the title and the button carry the meaning. Flat, with no shadow: the plum carries

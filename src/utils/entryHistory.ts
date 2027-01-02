@@ -3,7 +3,7 @@ import { bucketOf } from "@/utils/scholarHistory";
 
 // The Your Entries screen's pure parts (2026-12-18): how a search finds entries in what the phone holds (the words typed never
 // leave it), and how the entries are grouped under Today, Yesterday, Previous 7 days and a heading for each older month, the
-// Conversations screen's headings. No React and no I/O.
+// headings of Scholar's History. No React and no I/O.
 
 export type EntryHistoryItem<T extends JournalEntry> =
   | { kind: "header"; key: string; title: string }
