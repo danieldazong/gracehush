@@ -25,8 +25,9 @@ import { findConversation } from "../scholar-turn/lifecycle.ts";
 // 2026-11-20), so the app never counts for itself.
 //
 // What a talk costs the person is decided in _shared/voice/allowance.ts: its time from the start to this call (which is later
-// than its last turn), never more than its own cap, and nothing in a heavy conversation. A talk nobody ended (the app was closed,
-// the connection was lost) is closed at its last turn by the next start, so this call is not what the count depends on.
+// than its last turn), never more than its own cap, and nothing in a heavy conversation or for a talk that never began (it ended
+// within a minute, before a turn of the person's). A talk nobody ended (the app was closed, the connection was lost) is closed at its
+// last turn by the next start, so this call is not what the count depends on.
 //
 // Ending always works: it reads neither switch, and it needs no voice secret. Another person's talk and one that does not exist
 // are the same NOT_FOUND. Calling it twice changes nothing. After the response the finished talks of our agents are deleted at

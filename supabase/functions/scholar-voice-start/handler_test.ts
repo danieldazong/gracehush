@@ -515,6 +515,31 @@ Deno.test(
   }),
 );
 
+Deno.test(
+  "start: tries that never began take nothing from the month nor from a free account's 3 minutes, and still count as starts",
+  flow(async (world) => {
+    const earlier = new Date(Date.now() - 2 * 60_000).toISOString();
+    for (let index = 0; index < 12; index += 1) {
+      seedSession(world, { started_at: earlier, last_turn_at: null, seconds: 15 });
+    }
+    const body = await ok(await send(world, start()));
+    assertEquals(body.limits, { talkSeconds: 600, monthSecondsLeft: 3_600, resetsAt: monthEnd() });
+    assertEquals(world.voiceSessions.at(-1)?.cap_seconds, 600);
+    assertEquals(lastLog(world).limitUsed, 0);
+
+    setPlan(world, "free");
+    const free = await ok(await send(world, start()));
+    assertEquals(free.limits, { talkSeconds: 180, monthSecondsLeft: null, resetsAt: monthEnd() });
+    assertEquals(lastLog(world).limitUsed, 0);
+
+    // Twenty a day, whatever became of them: each one asked ElevenLabs for a token.
+    while (world.voiceSessions.length < 20) {
+      seedSession(world, { started_at: earlier, last_turn_at: null, seconds: 15 });
+    }
+    await refused(await send(world, start()), 429, "RATE_LIMITED");
+  }),
+);
+
 // ---- A heavy conversation ---------------------------------------------------------------------------------------------------------
 
 Deno.test(

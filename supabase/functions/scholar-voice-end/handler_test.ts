@@ -204,6 +204,42 @@ Deno.test(
 );
 
 Deno.test(
+  "end: a talk that never began (no turn, under a minute) takes nothing from the person, and its real length is still written",
+  flow(async (world) => {
+    // Three tries a quarter of an hour ago, and this one, given up after 15 seconds.
+    for (const seconds of [7, 15, 21]) {
+      seedTalk(world, {
+        id: crypto.randomUUID(),
+        started_at: ago(900),
+        last_turn_at: null,
+        ended_at: ago(900 - seconds),
+        seconds,
+        turns: 0,
+      });
+    }
+    const never = seedTalk(world, { started_at: ago(15), last_turn_at: null, seconds: 0, turns: 0 });
+    const body = await ok(await send(world, { talkId: TALK }));
+    between(never.seconds, 15, 18);
+    assert(never.ended_at !== null, "ended");
+    assertEquals(body.limits, { talkSeconds: 600, monthSecondsLeft: 3_600, resetsAt: monthEnd() });
+    assertEquals(lastLog(world).limitUsed, 0);
+
+    // A free account's free conversation keeps its whole 3 minutes.
+    (world.users.find((row) => row.id === USER) as Row).subscription_tier = "free";
+    const unspoken = { last_turn_at: null, seconds: 0, turns: 0, cap_seconds: 180 };
+    const again = seedTalk(world, { ...unspoken, id: crypto.randomUUID(), started_at: ago(20) });
+    const free = await ok(await send(world, { talkId: again.id }));
+    assertEquals(free.limits, { talkSeconds: 180, monthSecondsLeft: null, resetsAt: monthEnd() });
+
+    // A whole minute in which nobody spoke was a talk: ElevenLabs was there and listened.
+    const silent = seedTalk(world, { ...unspoken, id: crypto.randomUUID(), started_at: ago(75) });
+    const after = await ok(await send(world, { talkId: silent.id }));
+    between(silent.seconds, 75, 78);
+    assertEquals(after.limits.talkSeconds, 180 - Number(silent.seconds));
+  }),
+);
+
+Deno.test(
   "end: calling it twice changes nothing, and a talk a newer start already closed keeps the end it was given",
   flow(async (world) => {
     const talk = seedTalk(world);

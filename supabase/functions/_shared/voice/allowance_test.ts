@@ -40,6 +40,7 @@ Deno.test("allowance: the numbers of decisions 21 to 25", () => {
     monthSeconds: 3_600,
     talkSeconds: 600,
     minTalkSeconds: 30,
+    unspokenSeconds: 60,
     backstopSeconds: 1_800,
     maxTurns: 80,
     startsPerDay: 20,
@@ -64,25 +65,40 @@ Deno.test("allowance: a talk's elapsed time is whole seconds, never negative and
 });
 
 Deno.test("allowance: a talk costs its time up to its cap, and nothing in a heavy conversation", () => {
-  assertEquals(billableSeconds({ seconds: 240, cap_seconds: 600, is_heavy: false }), 240);
+  assertEquals(billableSeconds({ seconds: 240, cap_seconds: 600, turns: 3, is_heavy: false }), 240);
   // A few seconds past the cap, while Scholar finished a sentence, cost the cap.
-  assertEquals(billableSeconds({ seconds: 618, cap_seconds: 600, is_heavy: false }), 600);
-  assertEquals(billableSeconds({ seconds: 95, cap_seconds: 90, is_heavy: false }), 90);
+  assertEquals(billableSeconds({ seconds: 618, cap_seconds: 600, turns: 3, is_heavy: false }), 600);
+  assertEquals(billableSeconds({ seconds: 95, cap_seconds: 90, turns: 3, is_heavy: false }), 90);
   // A talk that became heavy, and one that started heavy (no cap), cost nothing however long they ran.
-  assertEquals(billableSeconds({ seconds: 1_500, cap_seconds: 600, is_heavy: true }), 0);
-  assertEquals(billableSeconds({ seconds: 1_900, cap_seconds: null, is_heavy: true }), 0);
-  assertEquals(billableSeconds({ seconds: 120, cap_seconds: null, is_heavy: false }), 120);
-  assertEquals(billableSeconds({ seconds: -3, cap_seconds: 600, is_heavy: false }), 0);
+  assertEquals(billableSeconds({ seconds: 1_500, cap_seconds: 600, turns: 3, is_heavy: true }), 0);
+  assertEquals(billableSeconds({ seconds: 1_900, cap_seconds: null, turns: 3, is_heavy: true }), 0);
+  assertEquals(billableSeconds({ seconds: 120, cap_seconds: null, turns: 3, is_heavy: false }), 120);
+  assertEquals(billableSeconds({ seconds: -3, cap_seconds: 600, turns: 3, is_heavy: false }), 0);
+});
+
+Deno.test("allowance: a talk that ended within a minute, before the person had a turn, costs nothing", () => {
+  // It never connected, or ElevenLabs left it at once (2027-01-02): 7 to 15 seconds a try.
+  const never = { seconds: 15, cap_seconds: 600, turns: 0, is_heavy: false };
+  assertEquals(billableSeconds(never), 0);
+  assertEquals(billableSeconds({ ...never, seconds: 59 }), 0);
+  // One turn, or a whole minute without one, and its time counts from the start, up to its cap.
+  assertEquals(billableSeconds({ ...never, turns: 1 }), 15);
+  assertEquals(billableSeconds({ ...never, seconds: 60 }), 60);
+  assertEquals(billableSeconds({ ...never, seconds: 700 }), 600);
+  // Twelve tries in a row used up a free account's three minutes.
+  assertEquals(freeTalkLeft(monthSecondsUsed(Array.from({ length: 12 }, () => never))), 180);
+  // The day's time in heavy conversations stays the real time: it stands in front of cost, and takes nothing from the person.
+  assertEquals(heavySecondsUsed([{ ...never, is_heavy: true }]), 15);
 });
 
 Deno.test("allowance: the month counts every clear talk, and the day's heavy time counts only heavy ones", () => {
   const sessions = [
-    { seconds: 600, cap_seconds: 600, is_heavy: false },
-    { seconds: 612, cap_seconds: 600, is_heavy: false },
-    { seconds: 1_400, cap_seconds: 600, is_heavy: true },
-    { seconds: 300, cap_seconds: null, is_heavy: true },
-    { seconds: 45, cap_seconds: 300, is_heavy: false },
-    { seconds: 0, cap_seconds: 600, is_heavy: false },
+    { seconds: 600, cap_seconds: 600, turns: 3, is_heavy: false },
+    { seconds: 612, cap_seconds: 600, turns: 3, is_heavy: false },
+    { seconds: 1_400, cap_seconds: 600, turns: 3, is_heavy: true },
+    { seconds: 300, cap_seconds: null, turns: 3, is_heavy: true },
+    { seconds: 45, cap_seconds: 300, turns: 3, is_heavy: false },
+    { seconds: 0, cap_seconds: 600, turns: 3, is_heavy: false },
   ];
   assertEquals(monthSecondsUsed(sessions), 600 + 600 + 45);
   assertEquals(heavySecondsUsed(sessions), 1_400 + 300);

@@ -17,7 +17,7 @@ import { VOICE_LIMITS, VOICE_SESSION_MAX_SECONDS, VOICE_SESSION_TTL_MS } from ".
 type Tier = LimitProfile["tier"];
 
 // The part of a session's row the sums read.
-export type TalkTime = { seconds: number; cap_seconds: number | null; is_heavy: boolean };
+export type TalkTime = { seconds: number; cap_seconds: number | null; turns: number; is_heavy: boolean };
 
 // Whole seconds from a talk's start to `until`, within the table's range. A start that cannot be read counts as no time.
 export function elapsedSeconds(startedAt: string, until: number): number {
@@ -26,11 +26,13 @@ export function elapsedSeconds(startedAt: string, until: number): number {
   return Math.min(VOICE_SESSION_MAX_SECONDS, Math.max(0, Math.floor((until - start) / 1000)));
 }
 
-// What a talk costs the person: nothing in a heavy conversation, otherwise its time and never more than its own cap (a talk that
-// ran a few seconds past its cap, while Scholar finished a sentence, costs the cap).
+// What a talk costs the person: nothing in a heavy conversation, nothing when it never began (it ended within unspokenSeconds,
+// before a turn of theirs), otherwise its time and never more than its own cap (a talk that ran a few seconds past its cap, while
+// Scholar finished a sentence, costs the cap).
 export function billableSeconds(session: TalkTime): number {
   if (session.is_heavy) return 0;
   const seconds = Math.max(0, session.seconds);
+  if (session.turns === 0 && seconds < VOICE_LIMITS.unspokenSeconds) return 0;
   return session.cap_seconds === null ? seconds : Math.min(seconds, session.cap_seconds);
 }
 

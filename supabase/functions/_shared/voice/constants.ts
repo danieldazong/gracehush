@@ -6,11 +6,13 @@
 // conversation (_shared/scholar/constants.ts); less than minTalkSeconds left counts as used up. A talk has its own limits in place of the day's messages: maxTurns a talk and
 // startsPerDay talks a day. A heavy conversation's talk is never counted and never cut, up to two backstops that stand in front
 // of cost for everyone: ElevenLabs ends any talk at backstopSeconds (the agent's own limit), and one account can start heavy talks
-// for at most heavySecondsPerDay in a day.
+// for at most heavySecondsPerDay in a day. A talk that ended within unspokenSeconds, before a turn of the person's, costs them nothing
+// (2027-01-02): it never connected, or ElevenLabs left it at once.
 export const VOICE_LIMITS = {
   monthSeconds: 3_600,
   talkSeconds: 600,
   minTalkSeconds: 30,
+  unspokenSeconds: 60,
   backstopSeconds: 1_800,
   maxTurns: 80,
   startsPerDay: 20,
