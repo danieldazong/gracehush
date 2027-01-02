@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 import { haptics } from "@/services/haptics";
 import type { AcquisitionSource } from "@/types";
 
@@ -66,6 +66,8 @@ const CHECK: SymbolViewProps["name"] = { android: "check_circle", ios: "checkmar
 const ICON = 28;
 
 function TileIcon({ answer }: { answer: Answer }) {
+  const colors = useColors();
+  const dark = useDark();
   const logo = LOGOS[answer];
   if (logo !== undefined) {
     return <Image source={logo} contentFit="contain" style={styles.logo} accessible={false} />;
@@ -74,7 +76,7 @@ function TileIcon({ answer }: { answer: Answer }) {
   return (
     <View className="size-7 items-center justify-center rounded-full border border-petal bg-card">
       {glyph === undefined ? (
-        <Image source={images.sourceChurch} contentFit="contain" style={styles.church} accessible={false} />
+        <Image source={dark ? images.sourceChurchDark : images.sourceChurch} contentFit="contain" style={styles.church} accessible={false} />
       ) : (
         <Icon name={glyph} size={16} color={colors.plum} />
       )}
@@ -89,6 +91,7 @@ type TileProps = {
 };
 
 function Tile({ answer, selected, onPress }: TileProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="radio"
@@ -162,6 +165,7 @@ type ShareAnswerProps = {
 // it makes sense, because the answer above reaches the team only with a yes. Off until the person turns it on, and nothing is taken
 // before Continue (OnboardingScreen); Profile's switch changes it later. The whole row is the switch, which ticks as Profile's does.
 export function ShareAnswer({ on, onChange }: ShareAnswerProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="switch"
@@ -181,8 +185,8 @@ export function ShareAnswer({ on, onChange }: ShareAnswerProps) {
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Switch
             value={on}
-            trackColor={{ false: colors.petal, true: colors.plum }}
-            thumbColor={colors.card}
+            trackColor={{ false: colors.petal, true: colors.plumFill }}
+            thumbColor={colors.white}
             ios_backgroundColor={colors.petal}
           />
         </View>

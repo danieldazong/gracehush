@@ -3,8 +3,9 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 
 import { BottomSheet } from "@/components/BottomSheet";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
 import { encourage } from "@/data/groupRepository";
+import { useColors } from "@/hooks/useColors";
 import type { GroupEncouragementLine, GroupMember } from "@/types";
 
 const words = copy.groups;
@@ -25,6 +26,7 @@ type EncourageSheetProps = {
 // group reads again. No haptic, no sound.
 export function EncourageSheet({ visible, groupId, member, onAnswered, onClose }: EncourageSheetProps) {
   // A new member opens on the lines again, with no line from before.
+  const colors = useColors();
   const [shownFor, setShownFor] = useState<GroupMember | null>(member);
   const [sending, setSending] = useState<GroupEncouragementLine | null>(null);
   const [error, setError] = useState<string | null>(null);

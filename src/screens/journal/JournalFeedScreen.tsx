@@ -34,7 +34,7 @@ import { TodayHero } from "@/components/today/TodayHero";
 import { WordStack } from "@/components/today/WordStack";
 import { TODAY_RECENT_ENTRIES } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, layout } from "@/constants/theme";
+import { layout } from "@/constants/theme";
 import {
   getAffirmationForSlot,
   getGreeting,
@@ -47,6 +47,7 @@ import {
 } from "@/data/selectors";
 import { useAiPermission } from "@/hooks/useAiPermission";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { useDayVerse } from "@/hooks/useDayVerse";
 import { useEntryActions, type EntryNotice } from "@/hooks/useEntryActions";
 import { useJournalHome } from "@/hooks/useJournalHome";
@@ -182,6 +183,7 @@ function ItemSeparator() {
 }
 
 export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">) {
+  const colors = useColors();
   const { user } = useUser();
   const state = useJournalHome();
   const { allowed: aiAllowed } = useAiPermission();
@@ -430,7 +432,7 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <ScreenHeader title={copy.tabs.today} />
       <FlatList
         ref={listRef}
@@ -500,5 +502,5 @@ export function JournalFeedScreen({ navigation }: MainTabScreenProps<"Journal">)
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
 });

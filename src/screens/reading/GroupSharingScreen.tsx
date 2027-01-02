@@ -11,8 +11,8 @@ import { orderBanner } from "@/components/reading/ReadingPicture";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
 import { calendarPlanById } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { readSharing, setSharing } from "@/data/groupRepository";
+import { useColors } from "@/hooks/useColors";
 import { useMyGroups } from "@/hooks/useReadingGroups";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { haptics } from "@/services/haptics";
@@ -42,6 +42,7 @@ type LoadState = { kind: "loading" } | { kind: "ready" } | { kind: "offline" } |
 // offline) and each applies at once, as Profile's do, with the selection tick; a write that fails puts the switch back and says
 // so. When notifications are off for GraceHush, the Notifications row says so, with the way to Settings.
 export function GroupSharingScreen({ navigation, route }: RootStackScreenProps<"GroupSharing">) {
+  const colors = useColors();
   const { groupId } = route.params;
   const insets = useSafeAreaInsets();
   const canSend = useOfflineStore(selectCanSend);
@@ -195,7 +196,7 @@ export function GroupSharingScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 px-2">
         <Pressable
           accessibilityRole="button"
@@ -250,6 +251,7 @@ type SharingRowProps = {
 // One switch: an icon tile, a title, a line and the switch. The row is the switch's touch target (the native Switch alone is 31
 // tall), so the Switch is only a picture of the state, as on the reading reminder's row.
 function SharingRow({ icon, title, line, on, onToggle }: SharingRowProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="switch"
@@ -270,8 +272,8 @@ function SharingRow({ icon, title, line, on, onToggle }: SharingRowProps) {
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Switch
             value={on}
-            trackColor={{ false: colors.petal, true: colors.plum }}
-            thumbColor={colors.card}
+            trackColor={{ false: colors.petal, true: colors.plumFill }}
+            thumbColor={colors.white}
             ios_backgroundColor={colors.petal}
           />
         </View>
@@ -281,6 +283,6 @@ function SharingRow({ icon, title, line, on, onToggle }: SharingRowProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   pressed: { opacity: 0.7 },
 });

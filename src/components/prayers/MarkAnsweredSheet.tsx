@@ -10,8 +10,8 @@ import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { GRATITUDE_COUNTER_FROM, MAX_GRATITUDE_NOTE_LENGTH } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors, useDark } from "@/hooks/useColors";
 import type { Prayer, RepoResult } from "@/types";
 import { formatCalendarDate, getPrayerTitle } from "@/utils/format";
 import { isValidAnsweredDate, parseCalendarDate, toCalendarDate } from "@/utils/prayerDates";
@@ -43,6 +43,8 @@ export function MarkAnsweredSheet({
   onClose,
   onSubmit,
 }: MarkAnsweredSheetProps) {
+  const dark = useDark();
+  const colors = useColors();
   const marking = mode === "mark";
   const startingNote = marking ? "" : (prayer.answeredNote ?? "");
   const [days] = useState(() => {
@@ -149,7 +151,7 @@ export function MarkAnsweredSheet({
           </Pressable>
         </View>
 
-        <View className="max-w-full flex-row items-center gap-2 self-start rounded-full border border-petal bg-white/70 px-3 py-2">
+        <View className="max-w-full flex-row items-center gap-2 self-start rounded-full border border-petal bg-card-70 px-3 py-2">
           <Icon name={icons.prayer} size={16} color={colors.plum} />
           <Text
             numberOfLines={1}
@@ -184,7 +186,7 @@ export function MarkAnsweredSheet({
                 value={pickerValue}
                 mode="date"
                 display="spinner"
-                themeVariant="light"
+                themeVariant={dark ? "dark" : "light"}
                 minimumDate={days.earliest}
                 maximumDate={days.latest}
                 onValueChange={(_event, date) => chooseDay(date)}
@@ -208,7 +210,7 @@ export function MarkAnsweredSheet({
             multiline
             textAlignVertical="top"
             maxLength={MAX_GRATITUDE_NOTE_LENGTH}
-            keyboardAppearance="light"
+            keyboardAppearance={dark ? "dark" : "light"}
             editable={!saving}
           />
           {note.length >= GRATITUDE_COUNTER_FROM ? (

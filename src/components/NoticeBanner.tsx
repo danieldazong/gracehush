@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const icons = {
   info: { android: "info", ios: "info.circle" },
@@ -21,13 +21,14 @@ type NoticeBannerProps = {
 // A calm line that stays until the person dismisses it or pulls to refresh, never on a timer (step 24). A polite live
 // region, so a screen reader says it when it appears. The same blush card as the offline banner.
 export function NoticeBanner({ message, icon = "saved", onDismiss }: NoticeBannerProps) {
+  const colors = useColors();
   return (
     <View accessibilityLiveRegion="polite" className="card card--blush flex-row items-center gap-3">
       <View className="size-8 items-center justify-center rounded-full bg-petal">
         <Icon name={icons[icon]} size={19} color={colors.plumDeep} />
       </View>
       <View className="flex-1 items-start">
-        <Text className="text-body-sm text-ink/80">{message}</Text>
+        <Text className="text-body-sm text-ink-80">{message}</Text>
       </View>
       <Pressable
         accessibilityRole="button"

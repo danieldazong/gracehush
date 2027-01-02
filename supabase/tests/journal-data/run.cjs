@@ -3580,7 +3580,8 @@ async function todayChecks() {
     // the wash is what the deck's motion uses: the top card clear, the cards behind washed by depth, the fourth unseen
     has(stack, "outputRange: [VEILS[2], VEILS[1], VEILS[0]],", "a card clears to its painting as it comes to the front");
     has(stack, "veil: VEILS[k],", "and under Reduce Motion each card keeps its depth's wash");
-    has(stack, "backgroundColor: colors.linen }", "a linen wash, never a darker shade");
+    has(stack, "{ backgroundColor: colors.linen, opacity: motion.veil }", "a wash in the page's own colour (linen, or the dark theme's black), never a darker shade");
+    has(stack, "  const colors = useColors();", "the page's colour in the theme the app is in");
     lacks(stack, "colors.plumDeep", "no plum shade over the cards behind (dark on the top card's dark edge)");
     // each card casts a soft shadow from its own layer, with its corners, so it moves, scales and fades with its card
     has(stack, "lift: { borderRadius: radii.hero, ...shadows.deckCard },", "each card's shadow, with the card's corners");

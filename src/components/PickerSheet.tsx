@@ -4,7 +4,8 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
-import { colors, radii, spacing } from "@/constants/theme";
+import { radii, spacing } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const { done } = copy.onboarding.rhythm;
 
@@ -21,13 +22,14 @@ type PickerSheetProps = {
 // iOS only: the bottom sheet under a time or a date wheel (Expo UI's spinner: the community iOS picker never reports changes under
 // the new architecture), with a Done button. It is a screen-level Modal, so it is never opened from inside another Modal.
 export function PickerSheet({ visible, onClose, children }: PickerSheetProps) {
+  const colors = useColors();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       {/* A Modal is presented outside the app's root view on iOS, so a SafeAreaView in it needs a provider of its own. */}
       <SafeAreaProvider>
-        <View className="flex-1 justify-end bg-ink/40">
+        <View className="flex-1 justify-end bg-veil">
           <Pressable accessibilityRole="button" accessibilityLabel={done} className="flex-1" onPress={onClose} />
-          <SafeAreaView edges={["bottom"]} style={styles.sheet}>
+          <SafeAreaView edges={["bottom"]} style={[styles.sheet, { backgroundColor: colors.blush }]}>
             {visible ? children : null}
             <PrimaryButton label={done} onPress={onClose} />
           </SafeAreaView>
@@ -39,7 +41,6 @@ export function PickerSheet({ visible, onClose, children }: PickerSheetProps) {
 
 const styles = StyleSheet.create({
   sheet: {
-    backgroundColor: colors.blush,
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
     paddingHorizontal: spacing.screen,

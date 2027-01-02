@@ -2,7 +2,8 @@ import { BlurView } from "expo-blur";
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
 import { Platform, StyleSheet, View } from "react-native";
 
-import { colors, radii } from "@/constants/theme";
+import { radii } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 
 // The floating tab bar's material (step 08b follow-up). One component draws what the platform can: Apple's Liquid
 // Glass on iOS 26 (the system refracts what scrolls under it, tinted), a frosted blur under the tint on older iOS,
@@ -39,14 +40,16 @@ const LIQUID_GLASS = detectLiquidGlass();
 
 type GlassSurfaceProps = {
   material: GlassMaterial;
-  // "dark" over a black page (the Bible reader's dark theme, 2026-12-28): dark glass, where the light one was a grey smear.
+  // Dark glass over a black page, where the light one was a grey smear (2026-12-28). Left out, it is the theme's (2027-01-01).
   tone?: "light" | "dark";
 };
 
 // The dark bar's fill over its blur, and the dark lens's: a little light in a dark pane.
 const DARK_LENS_TINT_ALPHA = 0.14;
 
-export function GlassSurface({ material, tone = "light" }: GlassSurfaceProps) {
+export function GlassSurface({ material, tone }: GlassSurfaceProps) {
+  const ofTheme = useDark();
+  const dark = tone === undefined ? ofTheme : tone === "dark";
   return (
     <View
       pointerEvents="none"
@@ -54,12 +57,13 @@ export function GlassSurface({ material, tone = "light" }: GlassSurfaceProps) {
       importantForAccessibility="no-hide-descendants"
       style={StyleSheet.absoluteFill}
     >
-      <Material material={material} dark={tone === "dark"} />
+      <Material material={material} dark={dark} />
     </View>
   );
 }
 
 function Material({ material, dark }: { material: GlassMaterial; dark: boolean }) {
+  const colors = useColors();
   if (LIQUID_GLASS) {
     return material === "bar" ? (
       <GlassView
@@ -73,7 +77,7 @@ function Material({ material, dark }: { material: GlassMaterial; dark: boolean }
       <GlassView
         style={styles.glass}
         glassEffectStyle="clear"
-        tintColor={dark ? withAlpha(colors.card, DARK_LENS_TINT_ALPHA) : withAlpha(colors.plumDeep, LENS_TINT_ALPHA)}
+        tintColor={dark ? withAlpha(colors.white, DARK_LENS_TINT_ALPHA) : withAlpha(colors.plumDeep, LENS_TINT_ALPHA)}
         colorScheme={dark ? "dark" : "light"}
       />
     );

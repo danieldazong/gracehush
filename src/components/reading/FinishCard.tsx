@@ -6,7 +6,7 @@ import { Icon } from "@/components/Icon";
 import { HeroPill, ReadingHeroFrame } from "@/components/reading/ReadingHeroFrame";
 import { ReadingPicture } from "@/components/reading/ReadingPicture";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useGroupThoughts } from "@/hooks/useReadingGroups";
 import type { JourneyView } from "@/hooks/useReadingPlans";
 import { selectGroupsOpen, useGroupStore } from "@/store/groupStore";
@@ -71,6 +71,7 @@ export function FinishCard({
   onOpenGroup,
   onShare,
 }: FinishCardProps) {
+  const colors = useColors();
   const groupsOpen = useGroupStore(selectGroupsOpen);
   const groupId = groupsOpen && onOpenGroup !== undefined ? view.journey.groupId : null;
   const thoughts = useGroupThoughts(groupId);
@@ -132,7 +133,7 @@ export function FinishCard({
               >
                 <View className="size-11 items-center justify-center">
                   <View className="size-8 items-center justify-center rounded-full bg-plum-deep/60">
-                    <Icon name={icons.close} size={16} color={colors.card} />
+                    <Icon name={icons.close} size={16} color={colors.white} />
                   </View>
                 </View>
               </Pressable>
@@ -229,6 +230,7 @@ function TextAction({ label, hint, dark, onPress }: { label: string; hint?: stri
 // fit) and its label, said as one element ("181 days read"). Hairlines part the columns on a white card.
 // A group journey's third tile is the person's own posts in the group (Decision 21), while that count is known.
 function Glance({ glance, onBlush, thoughts }: { glance: JourneyGlance; onBlush: boolean; thoughts: number | null }) {
+  const colors = useColors();
   const tiles = [
     { key: "days", icon: icons.days, value: glance.days, label: words.labels.days },
     { key: "books", icon: icons.books, value: glance.books, label: words.labels.books },
@@ -288,6 +290,7 @@ export function EarlierJourneysRow({
   icon?: SymbolViewProps["name"];
   hint?: string;
 }) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"

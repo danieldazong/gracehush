@@ -14,7 +14,8 @@ import { ScholarTools } from "@/components/scholar/ScholarTools";
 import { STARTER_CARD_WIDTH, StarterCard } from "@/components/scholar/StarterCard";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors, gradients, layout } from "@/constants/theme";
+import { layout } from "@/constants/theme";
+import { useColors, useDark, useGradients } from "@/hooks/useColors";
 import { useEntitlement } from "@/hooks/useEntitlement";
 import { useFreeConversation } from "@/hooks/useFreeConversation";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
@@ -26,11 +27,17 @@ type Starter = NonNullable<RootStackParamList["Conversation"]["starter"]>;
 
 const offlineIcon = { android: "cloud_off", ios: "icloud.slash" } satisfies SymbolViewProps["name"];
 
-// The starters' own drawn icons (images.ts), not stock symbols: an open book, a worried person and a sunrise.
+// The starters' own drawn icons (images.ts), not stock symbols: an open book, a worried person and a sunrise. Their colours are
+// drawn in, so the dark theme has its own drawings, with lighter lines.
 const starterIcons: Record<Starter, number> = {
   verse: images.iconOpenBook,
   anxious: images.iconAnxious,
   pray: images.iconSunrise,
+};
+const starterIconsDark: Record<Starter, number> = {
+  verse: images.iconOpenBookDark,
+  anxious: images.iconAnxiousDark,
+  pray: images.iconSunriseDark,
 };
 
 const STARTERS: Starter[] = ["verse", "anxious", "pray"];
@@ -41,6 +48,9 @@ const STARTER_GAP = 12;
 // beside it starts the live talk, as the hero's button does (a free account goes to the Paywall, as with the Talk button). The ask bar
 // is the one way to type a question.
 export function ScholarScreen() {
+  const colors = useColors();
+  const gradients = useGradients();
+  const dark = useDark();
   const navigation = useNavigation<MainTabScreenProps<"Scholar">["navigation"]>();
   const online = useOfflineStore(selectIsOnline);
   const { tier, known } = useEntitlement();
@@ -97,7 +107,7 @@ export function ScholarScreen() {
   const fadeHeight = barClearance + layout.dockOffset + layout.askBarHeight + 28;
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <ScreenHeader
         title={copy.tabs.scholar}
         tools={<ScholarTools onHistory={openHistory} onTalk={onTalk} showPro={showPro} />}
@@ -117,7 +127,7 @@ export function ScholarScreen() {
               importantForAccessibility="no-hide-descendants"
               className="h-[19px] justify-center"
             >
-              <Image source={images.iconCheckBadge} contentFit="contain" style={styles.proofBadge} />
+              <Image source={dark ? images.iconCheckBadgeDark : images.iconCheckBadge} contentFit="contain" style={styles.proofBadge} />
             </View>
             <Text className="flex-1 text-body-sm text-mauve">{copy.scholar.hero.proof}</Text>
           </View>
@@ -150,7 +160,7 @@ export function ScholarScreen() {
             {STARTERS.map((starter) => (
               <StarterCard
                 key={starter}
-                icon={starterIcons[starter]}
+                icon={(dark ? starterIconsDark : starterIcons)[starter]}
                 title={copy.scholar.starters[starter]}
                 onPress={() => open({ starter })}
               />
@@ -178,7 +188,7 @@ export function ScholarScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   askBar: { position: "absolute" },
   fade: { position: "absolute", left: 0, right: 0, bottom: 0 },
   proofBadge: { width: 16, height: 16 },

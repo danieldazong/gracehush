@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const text = copy.deleteReflection;
 const trash = { android: "delete", ios: "trash" } satisfies SymbolViewProps["name"];
@@ -18,6 +18,7 @@ type DeleteReflectionLinkProps = {
 // asks before deleting (the shared dialog). Reflection's ready view has it, and since 2026-11-01 the crisis view too: one
 // component, so the two are the same link.
 export function DeleteReflectionLink({ onPress, offline }: DeleteReflectionLinkProps) {
+  const colors = useColors();
   return (
     <View className="items-center">
       <Pressable

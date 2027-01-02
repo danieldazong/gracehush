@@ -33,9 +33,10 @@ import { VoicePermissionStep } from "@/components/scholar/VoicePermissionStep";
 import { VoiceRows } from "@/components/scholar/VoiceRows";
 import { MODAL_HANDOFF_FALLBACK_MS, PRIVACY_POLICY_URL, SCHOLAR_TALK_LOW_S, SUPPORT_EMAIL } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, layout, shadows } from "@/constants/theme";
+import { layout, shadows } from "@/constants/theme";
 import { useAiPermission, useAiWordingNote, useScholarVoice, useVoicePermission } from "@/hooks/useAiPermission";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { useConversation, type ConversationNotice as NoticeKind } from "@/hooks/useConversation";
 import { useEntitlement } from "@/hooks/useEntitlement";
 import { useShareSheet } from "@/hooks/useShareSheet";
@@ -125,6 +126,7 @@ function answerShareMessage(message: ScholarMessage): string | null {
 // Until the account has allowed Google's AI, the permission sheet covers it and nothing is sent. Leaving stops Scholar's voice
 // and deletes the parts read aloud.
 export function ConversationScreen({ navigation, route }: RootStackScreenProps<"Conversation">) {
+  const colors = useColors();
   const params = route.params;
   const chat = useConversation(params);
   const { allowed, setAllowed } = useAiPermission();
@@ -662,7 +664,7 @@ export function ConversationScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         {/* Under the permission sheet nothing here can be reached by a screen reader until the person has answered. */}
         <View
@@ -783,7 +785,7 @@ export function ConversationScreen({ navigation, route }: RootStackScreenProps<"
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   flex: { flex: 1 },
   list: { paddingTop: 16, paddingBottom: 16 },
   gap: { height: 20 },

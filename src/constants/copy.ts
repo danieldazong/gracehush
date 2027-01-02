@@ -239,6 +239,17 @@ export const copy = {
     yesterday: "Yesterday",
     defaultDevotionalTitle: "Your devotional",
   },
+  // The app's theme (2027-01-01, the lead): the whole app light or dark, chosen in Profile and in the Bible's settings, as three
+  // small pages. "Automatic" is an iPhone's own word for following the phone's setting.
+  appearance: {
+    title: "Appearance",
+    // The letters a theme's small page is drawn with.
+    sample: "Aa",
+    choices: { light: "Light", dark: "Dark", system: "Automatic" },
+    note: "Automatic follows your phone’s setting.",
+    // Said for the third page, whose picture is half of each.
+    systemHint: "Follows your phone’s setting",
+  },
   tabs: {
     // The first tab (route "Journal"): it opens on the hero, the day's word and the history. Called Today from 2026-11-16, and Home
     // since 2026-12-29 (the lead); the code and the rules go on calling the screen Today. A line that names it says "Home", or "your
@@ -1197,11 +1208,9 @@ export const copy = {
     // The reader's settings (2026-12-28, the lead), behind the gear in the header of a chapter and of a reading plan's day.
     settings: {
       title: "Reading settings",
-      // The letters a theme's small page and the size's two ends are drawn with.
+      // The letters Jesus' words are shown with, and the size's two ends.
       sample: "Aa",
       letter: "A",
-      theme: "Theme",
-      themes: { light: "Light", dark: "Dark" },
       smaller: "Smaller text",
       larger: "Larger text",
       sizeValue: (size: number) => `${size} pt`,

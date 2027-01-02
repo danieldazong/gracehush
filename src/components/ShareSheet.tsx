@@ -8,7 +8,7 @@ import { Icon } from "@/components/Icon";
 import { MODAL_HANDOFF_FALLBACK_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { openSystemShare, shareToApp } from "@/services/externalLinks";
 
 const icons = {
@@ -40,6 +40,7 @@ type Tile = {
 // the share menu while another sheet is leaving, so on iOS it waits for the dismissal (or the fallback timer, once); Android
 // goes on at once. No haptic, no event, nothing logged.
 export function ShareSheet({ text, whatsApp, onClose }: ShareSheetProps) {
+  const colors = useColors();
   const after = useRef<(() => void) | null>(null);
 
   function runAfter() {

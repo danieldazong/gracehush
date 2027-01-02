@@ -5,9 +5,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { TranslationSheet } from "@/components/bible/TranslationSheet";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { updateProfile } from "@/data/journalRepository";
-import { useReaderLook } from "@/hooks/useReaderLook";
+import { useColors } from "@/hooks/useColors";
 import { track } from "@/services/analytics";
 import { useBibleStore } from "@/store/bibleStore";
 import type { BibleTranslation } from "@/types";
@@ -27,10 +26,9 @@ type TranslationChipProps = {
 // the server offers a choice. It opens the sheet that chooses another. A new choice is kept on the phone at once and sent when it can be
 // (offline, later); the page reads its words again in it.
 export function TranslationChip({ shown, chosen, onChosen }: TranslationChipProps) {
+  const colors = useColors();
   const offered = useBibleStore((state) => state.offered);
   const [choosing, setChoosing] = useState(false);
-  // It stands on the reader's page: on the black one it is glass with white words, not a white pill.
-  const { dark } = useReaderLook();
   if (offered.length <= 1) return null;
 
   function choose(next: BibleTranslation) {
@@ -50,11 +48,9 @@ export function TranslationChip({ shown, chosen, onChosen }: TranslationChipProp
         onPress={() => setChoosing(true)}
         style={({ pressed }) => pressed && styles.pressed}
       >
-        <View
-          className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1 rounded-full border px-3 ${dark ? "border-white/25 bg-white/10" : "border-petal bg-card"}`}
-        >
-          <Text className={`text-label-md ${dark ? "text-white" : "text-plum"}`}>{shown}</Text>
-          <Icon name={down} size={14} color={dark ? colors.card : colors.plum} />
+        <View className="min-h-11 min-w-11 flex-row items-center justify-center gap-1 rounded-full border border-petal bg-card px-3">
+          <Text className="text-label-md text-plum">{shown}</Text>
+          <Icon name={down} size={14} color={colors.plum} />
         </View>
       </Pressable>
       <TranslationSheet

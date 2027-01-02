@@ -4,7 +4,7 @@ import { type LayoutChangeEvent, Pressable, type ScrollViewInstance, StyleSheet,
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, layout, markClasses } from "@/constants/theme";
+import { layout, lightColors, markClasses } from "@/constants/theme";
 import type { ChapterMarks } from "@/hooks/useChapterMarks";
 import { useReaderLook } from "@/hooks/useReaderLook";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
@@ -84,10 +84,11 @@ export function ChapterBlocks({ blocks, highlight, marks, selected, onVerse, scr
         const saved = (mark?.savedAt ?? null) !== null;
         const chosen = selected !== null && block.number >= selected.first && block.number <= selected.last;
         const background = color !== null ? markClasses[color] : inPassage ? "bg-blush" : null;
-        // On a pale colour the verse reads as on the light page, whatever the theme.
+        // On a pale colour the verse reads as on the light page, whatever the theme: the pane is an island that keeps the light
+        // theme's colours (`keep-light`), and what is coloured by hand here takes them from the light list.
         const onColor = background !== null;
         const parts = ofJesus === null ? null : verseParts(block.text, ofJesus[block.number]);
-        const red = onColor ? colors.wordsOfJesus : look.ofJesus;
+        const red = onColor ? lightColors.wordsOfJesus : look.ofJesus;
         return (
           <Pressable
             key={`v${block.number}`}
@@ -106,12 +107,17 @@ export function ChapterBlocks({ blocks, highlight, marks, selected, onVerse, scr
             }
             style={({ pressed }) => pressed && styles.pressed}
           >
-            <View className={`${background === null ? "" : `-mx-2 rounded px-2 ${background}`} ${block.poetic ? "pl-3" : ""} py-0.5`}>
+            {/* A verse that gains or loses its colour is a new view (the key): an island carries colours of its own, and the styling
+                library starts such a view again when they come or go. */}
+            <View
+              key={background === null ? "plain" : "pane"}
+              className={`${background === null ? "" : `keep-light -mx-2 rounded px-2 ${background}`} ${block.poetic ? "pl-3" : ""} py-0.5`}
+            >
               {/* A plain line under a selected verse, never a dotted one: React Native draws that itself on the iPhone, and through
                   words with a line height. */}
               <Text
                 className={`font-dm ${onColor ? "text-ink" : look.verse}`}
-                style={[look.text, chosen && { textDecorationColor: onColor ? colors.plum : look.selected, textDecorationLine: "underline" }]}
+                style={[look.text, chosen && { textDecorationColor: onColor ? lightColors.plum : look.selected, textDecorationLine: "underline" }]}
               >
                 <Text
                   className={`font-dm-semibold ${color !== null ? "text-plum" : inPassage ? "text-rosewood" : look.number}`}

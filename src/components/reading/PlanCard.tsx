@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import { type CoverPlan, PlanCover } from "@/components/reading/PlanCover";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const bookmark = { android: "bookmark_added", ios: "bookmark.fill" } satisfies SymbolViewProps["name"];
 // A card on a shelf: two and the start of a third on a 390-wide phone, so the row reads as one to swipe.
@@ -25,6 +25,7 @@ type PlanCardProps = {
 // A plan to choose (prompt 54; its cover since 2026-12-23), on a shelf or in two columns: the cover, its title in full (it wraps)
 // and one line, with a small bookmark before it once the plan is saved, so the cover stays clear. One button.
 export function PlanCard({ plan, title, line, saved = false, width, onPress }: PlanCardProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"

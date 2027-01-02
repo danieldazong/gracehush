@@ -16,9 +16,9 @@ import { Icon } from "@/components/Icon";
 import { Waveform } from "@/components/Waveform";
 import { SCHOLAR_MAX_MESSAGE_LENGTH, SCHOLAR_MAX_SPOKEN_MS, SCHOLAR_SPOKEN_WARNING_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { chatRecordingId } from "@/data/scholarRepository";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors, useDark } from "@/hooks/useColors";
 import type { SpokenSend, SpokenTake } from "@/hooks/useConversation";
 import { useRecorder } from "@/hooks/useRecorder";
 import { haptics } from "@/services/haptics";
@@ -61,6 +61,8 @@ export function ConversationComposer({
   onTalk = null,
   initialText = "",
 }: ConversationComposerProps) {
+  const dark = useDark();
+  const colors = useColors();
   const [mode, setMode] = useState(initialMode);
   const [text, setText] = useState(initialText);
   // Each take is a message: its id names the file (recordings/chat-{id}.m4a) and the request. A sent take gets a new one.
@@ -91,7 +93,7 @@ export function ConversationComposer({
               maxLength={SCHOLAR_MAX_MESSAGE_LENGTH}
               placeholder={copy.scholar.input}
               placeholderTextColor={colors.mauve}
-              keyboardAppearance="light"
+              keyboardAppearance={dark ? "dark" : "light"}
               underlineColorAndroid="transparent"
             />
             {hasText ? (
@@ -122,7 +124,7 @@ export function ConversationComposer({
                 style={({ pressed }) => [busy && styles.disabled, pressed && styles.pressed]}
               >
                 <View className="size-11 items-center justify-center rounded-full bg-plum">
-                  <Icon name={icons.send} size={20} color={colors.card} />
+                  <Icon name={icons.send} size={20} color={colors.white} />
                 </View>
               </Pressable>
             </View>
@@ -150,6 +152,7 @@ export function ConversationComposer({
 
 // The live-talk button, one shape in both rows so they cannot drift: a 44 plum circle with a white waveform.
 function TalkButton({ onPress, disabled }: { onPress: () => void; disabled: boolean }) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
@@ -161,7 +164,7 @@ function TalkButton({ onPress, disabled }: { onPress: () => void; disabled: bool
       style={({ pressed }) => [disabled && styles.disabled, pressed && styles.pressed]}
     >
       <View className="size-11 items-center justify-center rounded-full bg-plum">
-        <Icon name={icons.talk} size={20} color={colors.card} />
+        <Icon name={icons.talk} size={20} color={colors.white} />
       </View>
     </Pressable>
   );
@@ -181,6 +184,7 @@ type SpeakRowProps = {
 // One take, from the first tap to its send. The recorder is New Entry's as it is; the take stops at two minutes here (the
 // recorder's own limit is New Entry's five), with a warning at 1:45. A take under a second is thrown away.
 function SpeakRow({ takeId, busy, onType, onSent, onSendSpoken, onTalk }: SpeakRowProps) {
+  const colors = useColors();
   const recorder = useRecorder(chatRecordingId(takeId));
   const { state, durationMs, levels, error, stop, start, discard, recording: kept } = recorder;
   const recording = state === "recording";
@@ -302,9 +306,9 @@ function SpeakRow({ takeId, busy, onType, onSent, onSendSpoken, onTalk }: SpeakR
           >
             <View className="size-12 items-center justify-center rounded-full bg-plum">
               {sending ? (
-                <ActivityIndicator size="small" color={colors.card} />
+                <ActivityIndicator size="small" color={colors.white} />
               ) : (
-                <Icon name={icons.send} size={22} color={colors.card} />
+                <Icon name={icons.send} size={22} color={colors.white} />
               )}
             </View>
           </Pressable>
@@ -351,7 +355,7 @@ function SpeakRow({ takeId, busy, onType, onSent, onSendSpoken, onTalk }: SpeakR
           style={({ pressed }) => [(busy || requesting) && styles.disabled, pressed && styles.pressed]}
         >
           <View className="size-12 items-center justify-center rounded-full bg-plum">
-            <Icon name={icons.mic} size={22} color={colors.card} />
+            <Icon name={icons.mic} size={22} color={colors.white} />
           </View>
         </Pressable>
       </View>

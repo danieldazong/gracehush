@@ -20,6 +20,7 @@ import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
 import { plansIcon } from "@/constants/icons";
 import { colors, layout, shadows } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import type { MainTabParamList } from "@/navigation/types";
 import { haptics } from "@/services/haptics";
@@ -93,8 +94,8 @@ const tabs: Record<keyof MainTabParamList, TabConfig> = {
   },
 };
 
-// A tab that is not the one in front, over a black page: white at 70%, as its word is.
-const NIGHT_QUIET = `${colors.card}B3`;
+// A tab that is not the one in front, in the dark theme: white at 70%, as its word is.
+const NIGHT_QUIET = `${colors.white}B3`;
 
 // Where the lens sits over a tab: the capsule's padding and the lens's own inset, then one tab width for every tab
 // before it.
@@ -106,7 +107,7 @@ type TabItemProps = TabConfig & {
   width: number;
   accessibilityLabel: string;
   focused: boolean;
-  // Over a black page: white in place of mauve and plum.
+  // In the dark theme: white in place of mauve and plum.
   dark: boolean;
   onPress: () => void;
   onLongPress: () => void;
@@ -127,6 +128,7 @@ function TabItem({
   onPress,
   onLongPress,
 }: TabItemProps) {
+  const colors = useColors();
   const reduceMotion = useReduceMotion();
   const { fontScale } = useWindowDimensions();
   const [progress] = useState(() => new Animated.Value(focused ? 1 : 0));
@@ -196,7 +198,7 @@ function TabItem({
           </Animated.View>
         </View>
         <Animated.View style={[styles.filledIcon, filledIconStyle]}>
-          <Icon name={activeIcon} size={ACTIVE_ICON_SIZE} color={dark ? colors.card : colors.plum} />
+          <Icon name={activeIcon} size={ACTIVE_ICON_SIZE} color={dark ? colors.white : colors.plum} />
         </Animated.View>
       </View>
     </Pressable>
@@ -210,6 +212,9 @@ function TabItem({
 // actions stand where the bar was.
 export function GracehushTabBar({ state, descriptors, navigation, insets }: BottomTabBarProps) {
   const reduceMotion = useReduceMotion();
+  // In the dark theme (2027-01-01) the bar is dark glass with white icons and words, on every tab: on light glass over black it
+  // was a grey smear nobody could read (2026-12-28, when only the Bible's page was dark).
+  const dark = useDark();
   const { width: windowWidth } = useWindowDimensions();
   // The capsule spans the content width, like the cards (20 from each edge, 16 on a narrow screen), and the tabs
   // share what is left inside its padding.
@@ -274,9 +279,6 @@ export function GracehushTabBar({ state, descriptors, navigation, insets }: Bott
   const focusedOptions = descriptors[state.routes[state.index].key]?.options;
   const asked = StyleSheet.flatten(focusedOptions?.tabBarStyle as ViewStyle | undefined);
   if (asked?.display === "none") return null;
-  // The screen in front says when the page under the bar is black (the Bible reader's dark theme, 2026-12-28): the bar is then
-  // dark glass with white icons and words. On light glass over black it was a grey smear nobody could read.
-  const dark = asked?.backgroundColor === colors.night;
 
   // One absolute layer over the scenes, with the capsule centered in it and the dock beside the capsule. The layer
   // has no padding or border, so the dock's percentage offset resolves against the capsule's height (see the vendor

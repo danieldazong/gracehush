@@ -5,8 +5,9 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { Icon } from "@/components/Icon";
 import { MarqueeText } from "@/components/MarqueeText";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
 import { getDaysSince } from "@/data/selectors";
+import { useColors } from "@/hooks/useColors";
 import type { ListedEntry, ListedPrayer } from "@/types";
 import { formatEntryTimestamp, getPrayerName, getPrayerTitle } from "@/utils/format";
 
@@ -74,6 +75,7 @@ type PrayerCardProps =
 // Text sized to its measured width wraps, and only its first word shows (found on Android). The group takes
 // the free space of the row, and the button beside it drops under it when they do not both fit.
 function Reference({ reference }: { reference: string }) {
+  const colors = useColors();
   return (
     <View className="min-w-[120px] flex-1 flex-row items-center gap-1.5">
       <Icon name={icons.reference} size={16} color={colors.rosewood} />
@@ -99,6 +101,7 @@ function BottomSpot<P extends ListedPrayer>({
   onReflect,
   onRetry,
 }: BottomSpotProps<P>) {
+  const colors = useColors();
   const name = getPrayerName(prayer);
   const wording = entry ? card.entry : card;
   switch (prayer.stage) {
@@ -197,6 +200,7 @@ function wordsOf(prayer: ListedPrayer, spoken: string = card.spoken): string {
 
 function MenuButton<P extends ListedPrayer>({ prayer, onOpenMenu }: { prayer: P; onOpenMenu: (prayer: P) => void }) {
   // A prayer whose reflection is being written has no menu (utils/prayerMenu.ts).
+  const colors = useColors();
   if (prayer.stage === "reflecting") return null;
   return (
     <Pressable
@@ -258,6 +262,7 @@ function ActiveCard({
   onRetry,
   onMarkAnswered,
 }: ActiveCardProps) {
+  const colors = useColors();
   const name = nameOf(prayer);
   const words = wordsOf(prayer);
   const days = card.days(getDaysSince(prayer.createdAt, now));
@@ -271,7 +276,7 @@ function ActiveCard({
         {name}
       </MarqueeText>
     ) : (
-      <Text numberOfLines={3} className="text-body text-ink/80">
+      <Text numberOfLines={3} className="text-body text-ink-80">
         {words}
       </Text>
     );
@@ -289,7 +294,7 @@ function ActiveCard({
             </View>
           </View>
           {name !== null && words !== "" ? (
-            <Text numberOfLines={3} className="text-body text-ink/80">
+            <Text numberOfLines={3} className="text-body text-ink-80">
               {words}
             </Text>
           ) : null}
@@ -338,6 +343,7 @@ function AnsweredCard({
   onRetry,
   onAddNote,
 }: AnsweredCardProps) {
+  const colors = useColors();
   const name = nameOf(prayer);
   // A reflection tracked before 1.1 shows its title and note, as it always has; a prayer of the person's own shows its words.
   const words = prayer.own ? wordsOf(prayer) : "";
@@ -359,19 +365,19 @@ function AnsweredCard({
                 {name}
               </MarqueeText>
             ) : (
-              <Text numberOfLines={3} className="text-body text-ink/80">
+              <Text numberOfLines={3} className="text-body text-ink-80">
                 {words}
               </Text>
             )}
           </View>
           {name !== null && words !== "" ? (
-            <Text numberOfLines={3} className="text-body text-ink/80">
+            <Text numberOfLines={3} className="text-body text-ink-80">
               {words}
             </Text>
           ) : null}
           {note === "" ? null : (
             <View className="rounded border border-petal bg-linen p-2">
-              <Text className="font-fraunces-italic text-[15px] leading-[23px] text-ink/80">{card.note(note)}</Text>
+              <Text className="font-fraunces-italic text-[15px] leading-[23px] text-ink-80">{card.note(note)}</Text>
             </View>
           )}
         </View>
@@ -424,6 +430,7 @@ function EntryCard({
   onReflect,
   onRetry,
 }: EntryCardProps) {
+  const colors = useColors();
   const name = nameOf(prayer);
   const words = wordsOf(prayer, card.entry.spoken);
   const timestamp = formatEntryTimestamp(prayer.createdAt, now);
@@ -455,7 +462,7 @@ function EntryCard({
             </MarqueeText>
           ) : null}
           {words !== "" ? (
-            <Text numberOfLines={3} className="text-body text-ink/80">
+            <Text numberOfLines={3} className="text-body text-ink-80">
               {words}
             </Text>
           ) : null}

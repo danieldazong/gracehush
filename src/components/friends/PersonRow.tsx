@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MemberAvatar } from "@/components/groups/MemberAvatar";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const more = { android: "more_horiz", ios: "ellipsis" } satisfies SymbolViewProps["name"];
 
@@ -34,6 +34,7 @@ type PersonRowProps = {
 // "Asking to join" rows; at large text on a narrow phone the buttons wrap under each other. A screen reader hears the name and the
 // line as one, and each button with the name.
 export function PersonRow({ name, pictureUrl, line, actions = [], note, disabled = false, onMenu }: PersonRowProps) {
+  const colors = useColors();
   return (
     <View className="list-row py-2">
       <MemberAvatar name={name} pictureUrl={pictureUrl} size={40} />

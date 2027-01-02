@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MemberAvatar } from "@/components/groups/MemberAvatar";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { GroupThreadPost } from "@/types";
 import { formatEntryTimestamp } from "@/utils/format";
 
@@ -66,6 +66,7 @@ type PostRowProps = {
 };
 
 function PostRow({ post, writer, now, onHeart, onReply, onMenu }: PostRowProps) {
+  const colors = useColors();
   const time = formatEntryTimestamp(post.createdAt, now);
   // The name, the mark, the time and the words are read as one; the buttons follow.
   const spoken = [writer.name, writer.former ? words.group.former : null, time, post.body].filter(Boolean).join(", ");

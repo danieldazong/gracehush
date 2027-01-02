@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { lightColors, shadows } from "@/constants/theme";
 import type { PlanUsage } from "@/types";
 import { formatResetDay } from "@/utils/format";
 
@@ -55,10 +55,10 @@ function ProOffer({
   const action = trialEligible ? plan.upsell.actionTrial : plan.upsell.actionUpgrade;
 
   return (
-    <View className="mt-4 gap-3 rounded-input bg-plum p-4">
+    <View className="mt-4 gap-3 rounded-input bg-plum p-4 dark:bg-plum-deep">
       <View className="flex-row items-start gap-2">
         <View className="mt-0.5">
-          <Icon name={icons.sparkle} size={22} color={colors.blush} />
+          <Icon name={icons.sparkle} size={22} color={lightColors.blush} />
         </View>
         <View className="flex-1">
           {/* The chip drops under the title when the two do not fit (at 320dp with large text). */}
@@ -80,7 +80,8 @@ function ProOffer({
         onPress={onStartTrial}
         style={({ pressed }) => [styles.alignStart, pressed && styles.pressed]}
       >
-        <View className="min-h-11 items-center justify-center rounded-full bg-card px-5">
+        {/* A white pill on the plum card in both themes: its words keep the light theme's plum. */}
+        <View className="keep-light min-h-11 items-center justify-center rounded-full bg-card px-5">
           <Text className="font-dm-bold text-[11px] uppercase leading-[16px] tracking-[0.8px] text-plum">
             {action}
           </Text>

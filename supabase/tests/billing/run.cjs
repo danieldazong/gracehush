@@ -1121,8 +1121,11 @@ async function planTagChecks() {
     assert.match(tag, /32: \{ pill: "h-\[11px\] px-\[3\.5px\]", text: "text-\[6\.5px\] leading-\[9px\] tracking-\[0\.15px\]", hang: "-bottom-\[3px\]" \}/);
     assert.match(tag, /64: \{ pill: "h-\[16px\] px-\[5\.5px\]", text: "text-\[9px\] leading-\[14px\] tracking-\[0\.2px\]", hang: "-bottom-\[5px\]" \}/);
     assert.match(tag, /const look = tier === "free" \? LOOKS\.free : LOOKS\.paid;/);
-    assert.match(tag, /paid: \{\s*body: gradients\.planTagPro,\s*shine: gradients\.planTagShinePro,\s*rim: "border-rose",\s*text: "text-white",\s*lift: shadows\.planTagPro,/);
-    assert.match(tag, /free: \{\s*body: gradients\.planTagFree,\s*shine: gradients\.planTagShineFree,\s*rim: "border-rose\/75",\s*text: "text-plum",\s*lift: shadows\.planTagFree,/);
+    assert.match(tag, /paid: \{\s*body: "planTagPro",\s*shine: "planTagShinePro",\s*rim: "border-rose",\s*text: "text-white",\s*lift: shadows\.planTagPro,/);
+    assert.match(tag, /free: \{\s*body: "planTagFree",\s*shine: "planTagShineFree",\s*rim: "border-rose\/75",\s*text: "text-plum",\s*lift: shadows\.planTagFree,/);
+    // The gradients are the theme's (2027-01-01): the tag asks for them by name and draws the ones of the theme in front.
+    assert.match(tag, /const gradients = useGradients\(\);/);
+    assert.match(tag, /const body = gradients\[look\.body\];\s*const shine = gradients\[look\.shine\];/);
     assert.match(tag, /<View pointerEvents="none" className=\{`absolute \$\{hang\} rounded-full`\} style=\{look\.lift\}>\s*<View className=\{`\$\{pill\} justify-center overflow-hidden rounded-full border \$\{look\.rim\}`\}>/);
     assert.match(tag, /<Text allowFontScaling=\{false\} numberOfLines=\{1\} className=\{`font-dm-bold \$\{text\} \$\{look\.text\}`\}>\s*\{copy\.planTag\.label\[tier\]\}/);
     assert.ok(!/haptics|console\.|Pressable|#[0-9A-Fa-f]{3,8}\b/.test(tag), "no haptic, no log, nothing to press and no raw colour");

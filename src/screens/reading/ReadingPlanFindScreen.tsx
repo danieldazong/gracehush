@@ -10,7 +10,8 @@ import { PlanShelf } from "@/components/reading/PlanShelf";
 import { ReadingHeroFrame } from "@/components/reading/ReadingHeroFrame";
 import { copy } from "@/constants/copy";
 import { PLAN_GROUPS, type PlanGroup, SHORT_PLANS, type ShortPlan } from "@/constants/readingPlans";
-import { colors, layout } from "@/constants/theme";
+import { layout } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { planCardLine, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { planName } from "@/utils/planName";
@@ -28,6 +29,7 @@ type Filter = "all" | "saved" | PlanGroup;
 // group whole, two covers to a row; "Saved" is there while a plan is saved for later. A plan that runs says its day and opens its
 // own page. The titles are on the phone, so it works offline. Nothing counts people, rates or ranks.
 export function ReadingPlanFindScreen({ navigation, route }: RootStackScreenProps<"ReadingPlanFind">) {
+  const colors = useColors();
   const plans = useReadingPlans();
   const openPlan = useOpenPlan(plans.journeys);
   const [chosen, setChosen] = useState<Filter>(route.params?.saved === true ? "saved" : (route.params?.group ?? "all"));
@@ -65,7 +67,7 @@ export function ReadingPlanFindScreen({ navigation, route }: RootStackScreenProp
     ));
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"
@@ -137,7 +139,7 @@ export function ReadingPlanFindScreen({ navigation, route }: RootStackScreenProp
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   columns: { flexDirection: "row", flexWrap: "wrap", columnGap: CARD_GAP, rowGap: 20 },
   pressed: { opacity: 0.7 },
 });

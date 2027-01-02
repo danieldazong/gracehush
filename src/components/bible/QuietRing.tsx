@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Animated, Easing, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { PLAYER_UPDATE_MS } from "@/constants/audio";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { useReadingPlayerStore } from "@/store/readingPlayerStore";
 
@@ -14,15 +14,18 @@ const STROKE = 4;
 // behind its own half's edge, because the app has no SVG and Expo Go no Skia. It follows the player's reports, so it stops when the prayer is
 // paused. Under Reduce Motion the ring of the silence is whole and still. It says nothing to a screen reader: "Take a moment" stands under it.
 export function QuietRing({ ms, isNow }: { ms: number; isNow: boolean }) {
+  const colors = useColors();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.ring}>
-      <View style={[styles.whole, styles.circle, styles.track]} />
+      <View style={[styles.whole, styles.circle, { borderColor: colors.petal }]} />
       {isNow ? <Fill ms={ms} /> : null}
     </View>
   );
 }
 
 function Fill({ ms }: { ms: number }) {
+  const colors = useColors();
+  const fill = { borderColor: colors.plum };
   const reduceMotion = useReduceMotion();
   const heardMs = useReadingPlayerStore((state) => state.positionMs);
   const [progress] = useState(() => new Animated.Value(0));
@@ -56,14 +59,14 @@ function Fill({ ms }: { ms: number }) {
       <View style={styles.rightHalf}>
         <Animated.View style={[styles.wholeFromRight, turnFrom(0)]}>
           <View style={styles.rightHalf}>
-            <View style={[styles.wholeFromRight, styles.circle, styles.fill]} />
+            <View style={[styles.wholeFromRight, styles.circle, fill]} />
           </View>
         </Animated.View>
       </View>
       <View style={styles.leftHalf}>
         <Animated.View style={[styles.whole, turnFrom(0.5)]}>
           <View style={styles.leftHalf}>
-            <View style={[styles.whole, styles.circle, styles.fill]} />
+            <View style={[styles.whole, styles.circle, fill]} />
           </View>
         </Animated.View>
       </View>
@@ -82,6 +85,4 @@ const styles = StyleSheet.create({
   // One color all round, and clipped to itself: iOS then draws the border itself, smooth at every angle. A border of two colors, or one that is
   // not clipped, is a picture it turns pixel by pixel, with a jagged edge (seen on the iPhone, 2026-12-25).
   circle: { borderRadius: SIZE / 2, borderWidth: STROKE, overflow: "hidden" },
-  track: { borderColor: colors.petal },
-  fill: { borderColor: colors.plum },
 });

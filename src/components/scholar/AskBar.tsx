@@ -4,7 +4,8 @@ import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } fro
 import { GlassSurface } from "@/components/GlassSurface";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, layout, shadows } from "@/constants/theme";
+import { layout, shadows } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 
 const micIcon = { android: "mic", ios: "mic.fill" } satisfies SymbolViewProps["name"];
 
@@ -19,10 +20,17 @@ type AskBarProps = {
 // The Scholar tab's ask bar (step 38): pinned dockOffset above the floating tab bar in place of the dock, as wide as the cards,
 // on the tab bar's own glass, with the plum microphone at its end. Two buttons, never one grouped element.
 export function AskBar({ onAsk, onSpeak, style }: AskBarProps) {
+  const colors = useColors();
+  // The glass is the theme's, and its rim with it: a bright one on light glass, a faint one on dark.
+  const dark = useDark();
   return (
     <View style={[styles.bar, style]}>
       <GlassSurface material="bar" />
-      <View pointerEvents="none" className="absolute inset-0 rounded-full border border-white/80" style={shadows.glass} />
+      <View
+        pointerEvents="none"
+        className={dark ? "absolute inset-0 rounded-full border border-white/15" : "absolute inset-0 rounded-full border border-white/80"}
+        style={shadows.glass}
+      />
       <View className="flex-1 flex-row items-center pl-2 pr-1.5">
         <Pressable
           accessibilityRole="button"

@@ -5,7 +5,7 @@ import { Icon } from "@/components/Icon";
 import { PlanCover } from "@/components/reading/PlanCover";
 import { PlanProgress } from "@/components/reading/PlanProgress";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { JourneyView } from "@/hooks/useReadingPlans";
 import { journeyDates, planReadLine, planReadSpoken } from "@/utils/planName";
 
@@ -24,6 +24,7 @@ type JourneyRowProps = {
 // "3%": the lead, 2026-12-30). One button to the plan's screen, which says all of it to a screen reader. A finished journey's row (prompt 49, under Completed) says when it ran, then its days
 // read ("181 days read"), with no bar. A plan read with a group says so under its name.
 export function JourneyRow({ view, onOpen, groupName = null }: JourneyRowProps) {
+  const colors = useColors();
   const withGroup = groupName === null ? null : words.plan.withGroup(groupName);
   const day = !view.finished && view.today.kind === "day" ? words.numbers.dayOf(view.today.day, view.plan.totalDays) : null;
   const read = view.finished ? null : planReadLine(view);

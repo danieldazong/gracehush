@@ -5,7 +5,7 @@ import { Animated, Easing, StyleSheet, View } from "react-native";
 import { FadeIn } from "@/components/FadeIn";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 // Three dots in a pill beside Scholar's mark, where the answer will land (2026-11-15; it was a spinner and "Scholar is writing…").
@@ -35,6 +35,7 @@ function wave(value: Animated.Value, index: number) {
 }
 
 export function TypingIndicator() {
+  const colors = useColors();
   const reduceMotion = useReduceMotion();
   const [dots] = useState(() => Array.from({ length: DOT_COUNT }, () => new Animated.Value(0)));
 
@@ -61,6 +62,7 @@ export function TypingIndicator() {
               key={index}
               style={[
                 styles.dot,
+                { backgroundColor: colors.plum },
                 reduceMotion
                   ? { opacity: STILL_OPACITY }
                   : {
@@ -79,5 +81,5 @@ export function TypingIndicator() {
 // expo-image and Animated.View take a style, not a className (Style Exception Rules).
 const styles = StyleSheet.create({
   mark: { width: 28, height: 28 },
-  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.plum },
+  dot: { width: 7, height: 7, borderRadius: 3.5 },
 });

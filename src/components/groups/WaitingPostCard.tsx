@@ -5,7 +5,7 @@ import type { PostWriter } from "@/components/groups/GroupPostCard";
 import { MemberAvatar } from "@/components/groups/MemberAvatar";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { GroupWaitingPost } from "@/types";
 import { formatEntryTimestamp } from "@/utils/format";
 
@@ -85,6 +85,7 @@ type AnswerButtonProps = {
 };
 
 function AnswerButton({ label, spoken, strong, busy, disabled, onPress }: AnswerButtonProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
@@ -96,7 +97,7 @@ function AnswerButton({ label, spoken, strong, busy, disabled, onPress }: Answer
     >
       <View className="min-h-11 justify-center">
         <View className={strong ? "chip flex-row items-center gap-2 bg-plum" : "chip flex-row items-center gap-2 bg-blush"}>
-          {busy ? <ActivityIndicator size="small" color={strong ? colors.card : colors.plum} /> : null}
+          {busy ? <ActivityIndicator size="small" color={strong ? colors.white : colors.plum} /> : null}
           <Text className={strong ? "text-label-md text-white" : "text-label-md text-plum"}>{label}</Text>
         </View>
       </View>
@@ -117,6 +118,7 @@ export function OwnWaitingCard({
   onKeep,
   onMenu,
 }: Shared & { state: OwnWaiting; onKeep: () => void; onMenu: () => void }) {
+  const colors = useColors();
   const time = formatEntryTimestamp(post.createdAt, now);
   const reply = replyTo === null ? null : words.approval.replyTo(replyTo);
   const line = words.approval[state];

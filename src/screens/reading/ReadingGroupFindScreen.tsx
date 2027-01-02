@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/Skeleton";
 import { GROUP_SEARCH_MAX_LENGTH } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { calendarPlanById, PLAN_ARRANGEMENTS } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useFoundGroups, useMyGroups } from "@/hooks/useReadingGroups";
 import type { RootStackScreenProps } from "@/navigation/types";
 import type { FoundGroup, GroupFindArrangement } from "@/types";
@@ -28,6 +28,7 @@ const icons = {
 // One found group, as a plan's row is drawn (JourneyRow): the order's painting, the name, "{plan} · {n} members", "Led by
 // {name}" and the description on two lines; a group the person is in says "Open the group". Decision 3: nothing else.
 function FoundRow({ group, member, onOpen }: { group: FoundGroup; member: boolean; onOpen: (group: FoundGroup) => void }) {
+  const colors = useColors();
   const plan = calendarPlanById(group.planId);
   const members = copy.groups.group.memberCount(group.members);
   const line = plan === null ? members : words.planLine(planName(plan), members);
@@ -98,6 +99,8 @@ function SkeletonRows() {
 // not one of the haptic moments). Online only, and kept nowhere: the list lives while the screen does. A row opens the group's
 // page (Join by its id); a group the person is in opens the group itself.
 export function ReadingGroupFindScreen({ navigation }: RootStackScreenProps<"ReadingGroupFind">) {
+  const dark = useDark();
+  const colors = useColors();
   const [query, setQuery] = useState("");
   const [arrangement, setArrangement] = useState<GroupFindArrangement | null>(null);
   const { state, showMore, retry } = useFoundGroups(query, arrangement);
@@ -162,7 +165,7 @@ export function ReadingGroupFindScreen({ navigation }: RootStackScreenProps<"Rea
   }
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"
@@ -195,7 +198,7 @@ export function ReadingGroupFindScreen({ navigation }: RootStackScreenProps<"Rea
             autoCapitalize="none"
             autoCorrect={false}
             clearButtonMode="never"
-            keyboardAppearance="light"
+            keyboardAppearance={dark ? "dark" : "light"}
             underlineColorAndroid="transparent"
           />
           {query.length > 0 ? (
@@ -232,7 +235,7 @@ export function ReadingGroupFindScreen({ navigation }: RootStackScreenProps<"Rea
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   input: { minHeight: 44, paddingVertical: 10 },
   listContent: { flexGrow: 1, paddingTop: 4, paddingBottom: 24 },
   picture: { width: 64 },

@@ -11,7 +11,8 @@ import {
   type ScholarVoiceKey,
 } from "@/constants/scholarVoices";
 import { scholarVoicePreviews } from "@/constants/sounds";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { haptics } from "@/services/haptics";
 import {
   getPlayingSample,
@@ -52,6 +53,7 @@ export function VoiceRows({
   locked = false,
   onLocked,
 }: VoiceRowsProps) {
+  const colors = useColors();
   const playing = useSyncExternalStore(subscribeSample, getPlayingSample);
 
   // A preview belongs to these rows: it stops when they go.
@@ -100,9 +102,9 @@ export function VoiceRows({
                 {checked ? (
                   <View
                     className="items-center justify-center rounded-full bg-plum"
-                    style={styles.check}
+                    style={[styles.check, { borderColor: colors.card }]}
                   >
-                    <Icon name={icons.check} size={10} color={colors.card} />
+                    <Icon name={icons.check} size={10} color={colors.white} />
                   </View>
                 ) : null}
               </View>
@@ -191,6 +193,5 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderWidth: 2,
-    borderColor: colors.card,
   },
 });

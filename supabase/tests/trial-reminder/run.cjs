@@ -840,7 +840,7 @@ async function sourceChecks() {
     assert.ok(row.includes("accessibilityState={{ checked: value, disabled }}") || /accessibilityState=\{\{\s*checked: value,\s*disabled/.test(row));
     assert.ok(row.includes("accessibilityLabel={reminder.title}") && row.includes("accessibilityHint={reminder.detail}"));
     assert.ok(row.includes("accessibilityElementsHidden") && row.includes('importantForAccessibility="no-hide-descendants"') && row.includes('pointerEvents="none"'));
-    assert.ok(row.includes("<Switch") && row.includes("trackColor={{ false: colors.petal, true: colors.plum }}"));
+    assert.ok(row.includes("<Switch") && row.includes("trackColor={{ false: colors.petal, true: colors.plumFill }}"));
     assert.ok(/ios:\s*"bell"/.test(row) && /android:\s*"notifications"/.test(row), "the bell, as Profile's affirmations row");
     assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(row.replace(/\/\/.*$/gm, "")), "no raw colour");
     assert.ok(!row.includes("haptics"), "the haptic is the hook's, once per change");

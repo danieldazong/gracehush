@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { View, type AccessibilityActionEvent, type GestureResponderEvent } from "react-native";
 
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 type ProgressScrubberProps = {
   value: number;
@@ -39,7 +40,7 @@ export function ProgressScrubber({
   max,
   step,
   color,
-  trackColor = colors.petal,
+  trackColor,
   trackHeight,
   disabled = false,
   accessibilityLabel,
@@ -48,6 +49,7 @@ export function ProgressScrubber({
   onSeekChange,
   onSeekEnd,
 }: ProgressScrubberProps) {
+  const colors = useColors();
   const [width, setWidth] = useState(0);
   // The touch that is dragging. Read and written only in the handlers below, never while rendering.
   const grab = useRef<Grab | null>(null);
@@ -113,7 +115,7 @@ export function ProgressScrubber({
       <View
         pointerEvents="none"
         className="overflow-hidden rounded-full"
-        style={{ height: trackHeight, backgroundColor: trackColor }}
+        style={{ height: trackHeight, backgroundColor: trackColor ?? colors.petal }}
       >
         <View style={{ height: "100%", width: `${ratio * 100}%`, backgroundColor: color }} />
       </View>

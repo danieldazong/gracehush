@@ -16,7 +16,6 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { GROUP_ENCOURAGEMENT_SHOWN_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { mayBeFriend, personBlocked } from "@/data/friendRepository";
 import {
   answerJoinRequest,
@@ -25,6 +24,7 @@ import {
   readJoinRequests,
   type GroupOutcome,
 } from "@/data/groupRepository";
+import { useColors } from "@/hooks/useColors";
 import { useDiscoverableOpen, useGroupSpace } from "@/hooks/useReadingGroups";
 import { todayCalendar } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -65,6 +65,7 @@ function confirmed(confirm: Confirm, groupId: string): Promise<GroupOutcome<unkn
 // with Welcome and Decline, read when the page opens and on pull, and held here alone. The members are this session's memory
 // (data/groupRepository.ts); every action says it needs the internet. No haptic, no sound, and no event of its own.
 export function GroupMembersScreen({ navigation, route }: RootStackScreenProps<"GroupMembers">) {
+  const colors = useColors();
   const { groupId } = route.params;
   const { userId } = useAuth();
   const me = userId ?? null;
@@ -393,7 +394,7 @@ export function GroupMembersScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="border-b border-petal bg-linen">
         <View className="screen__content h-14 flex-row items-center">
           <Pressable
@@ -466,7 +467,7 @@ export function GroupMembersScreen({ navigation, route }: RootStackScreenProps<"
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   // Encourage keeps its own width under the member's name.
   start: { alignSelf: "flex-start" },
   pressed: { opacity: 0.6 },

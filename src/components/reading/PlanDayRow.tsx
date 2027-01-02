@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { PlanDay } from "@/types";
 import { dayPassages, dayTitle } from "@/utils/planCalendar";
 
@@ -23,6 +23,7 @@ type PlanDayRowProps = {
 // One day of a short plan (prompt 54): "Day 3", its title and its passages by their places in the Bible, which opens the day, before the
 // plan starts too (2026-12-26: a card that did nothing was taken for a button that failed). On the plan's own page a day read has a check.
 export function PlanDayRow({ day, read = false, onOpen }: PlanDayRowProps) {
+  const colors = useColors();
   const label = words.day(day.day);
   const title = dayTitle(day);
   const passages = dayPassages(day);

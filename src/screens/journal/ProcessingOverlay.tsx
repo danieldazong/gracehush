@@ -16,8 +16,9 @@ import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors, emotionColors, layout } from "@/constants/theme";
+import { layout } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors, useEmotionColors } from "@/hooks/useColors";
 import { usePulse } from "@/hooks/usePulse";
 
 const FADE_MS = 250;
@@ -39,6 +40,7 @@ type StepCardProps = {
 
 // One of the three steps. A screen reader gets a single label per card and never the pieces.
 function StepCard({ state, title, description }: StepCardProps) {
+  const emotionColors = useEmotionColors();
   const dotPulse = usePulse(0.4, state === "active");
   const status = processing.status[state];
 
@@ -46,7 +48,7 @@ function StepCard({ state, title, description }: StepCardProps) {
     state === "done"
       ? "border-petal bg-card"
       : state === "active"
-        ? "border-plum/30 bg-card"
+        ? "border-plum-30 bg-card"
         : "border-petal bg-linen-deep";
   const titleColor =
     state === "done" ? "text-ink" : state === "active" ? "text-plum" : "text-mauve";
@@ -123,6 +125,7 @@ type ProcessingOverlayProps = {
 // Done only when its thing is done, so there is no Close button and nothing to press: the screen leaves on its own. The
 // failure view (the phone could not save it, or the server refused it) is the one view with buttons.
 export function ProcessingOverlay({ entryKind, steps, failure, prayer = false }: ProcessingOverlayProps) {
+  const colors = useColors();
   const { width } = useWindowDimensions();
   const [opacity] = useState(() => new Animated.Value(0));
   const haloScale = usePulse(1.08, failure === null);
@@ -156,7 +159,7 @@ export function ProcessingOverlay({ entryKind, steps, failure, prayer = false }:
   const padding = width < layout.narrowBreakpoint ? layout.screenPaddingNarrow : layout.screenPadding;
 
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, styles.overlay, { opacity }]}>
+    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.linen, opacity }]}>
       <ScrollView
         contentContainerStyle={[styles.content, { paddingHorizontal: padding }]}
         showsVerticalScrollIndicator={false}
@@ -189,7 +192,7 @@ export function ProcessingOverlay({ entryKind, steps, failure, prayer = false }:
           <>
             <View className="items-center justify-center" style={styles.pulse}>
               <Animated.View style={[styles.halo, { transform: [{ scale: haloScale }] }]}>
-                <View className="flex-1 rounded-full bg-plum/15" />
+                <View className="flex-1 rounded-full bg-plum-15" />
               </Animated.View>
               <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
             </View>
@@ -202,7 +205,7 @@ export function ProcessingOverlay({ entryKind, steps, failure, prayer = false }:
             </Text>
             {prayer ? null : (
               <>
-                <Text className="mt-2 text-center text-body text-ink/80" style={styles.subtitle}>
+                <Text className="mt-2 text-center text-body text-ink-80" style={styles.subtitle}>
                   {processing.subtitle}
                 </Text>
 
@@ -238,7 +241,6 @@ export function ProcessingOverlay({ entryKind, steps, failure, prayer = false }:
 }
 
 const styles = StyleSheet.create({
-  overlay: { backgroundColor: colors.linen },
   content: {
     flexGrow: 1,
     justifyContent: "center",

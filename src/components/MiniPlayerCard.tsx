@@ -5,7 +5,8 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { lightColors, shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { usePlayback } from "@/hooks/usePlayback";
 import type { AmbientDefault, Devotional, PlaybackTrack } from "@/types";
 import { formatDuration, formatDurationSpoken } from "@/utils/format";
@@ -30,6 +31,7 @@ type AudioCardProps = {
 // A Pressable is accessible by default and groups its children into one element, which would hide the
 // buttons inside it from VoiceOver. The card takes touches but is not an element: the labels are on the controls.
 function AudioCard({ track, ambientDefault, onOpen }: AudioCardProps) {
+  const colors = useColors();
   const playback = usePlayback();
   const isFocused = useIsFocused();
   // Blocks a second press of the play button before Now Playing has covered this screen: it is a pause button by then,
@@ -83,7 +85,7 @@ function AudioCard({ track, ambientDefault, onOpen }: AudioCardProps) {
       onPress={open}
       style={({ pressed }) => pressed && styles.cardPressed}
     >
-      <View className="rounded-card bg-plum p-4" style={shadows.card}>
+      <View className="rounded-card bg-plum p-4 dark:bg-plum-deep" style={shadows.card}>
         <View className="flex-row items-center gap-3.5">
           <Pressable
             accessibilityRole="button"
@@ -95,12 +97,12 @@ function AudioCard({ track, ambientDefault, onOpen }: AudioCardProps) {
           >
             <View className="size-12 items-center justify-center rounded-full bg-rose">
               {isBuffering ? (
-                <ActivityIndicator size="small" color={colors.plumDeep} />
+                <ActivityIndicator size="small" color={lightColors.plumDeep} />
               ) : (
                 <Icon
                   name={isPlaying ? icons.pause : icons.play}
                   size={28}
-                  color={colors.plumDeep}
+                  color={lightColors.plumDeep}
                 />
               )}
             </View>
@@ -165,13 +167,13 @@ function AudioCard({ track, ambientDefault, onOpen }: AudioCardProps) {
 // when the audio lands (Realtime, or the next read of the entry).
 function PreparingAudioCard({ title }: { title: string }) {
   return (
-    <View className="flex-row items-center gap-3.5 rounded-card bg-plum p-4" style={shadows.card}>
+    <View className="flex-row items-center gap-3.5 rounded-card bg-plum p-4 dark:bg-plum-deep" style={shadows.card}>
       <View
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         className="size-12 items-center justify-center rounded-full bg-rose"
       >
-        <ActivityIndicator size="small" color={colors.plumDeep} />
+        <ActivityIndicator size="small" color={lightColors.plumDeep} />
       </View>
       <View className="flex-1">
         <Text className="text-section text-white" numberOfLines={2}>
@@ -188,9 +190,9 @@ function PreparingAudioCard({ title }: { title: string }) {
 // An entry whose voice could not be made (or has no measured length) still has its text.
 function NoAudioCard({ title }: { title: string }) {
   return (
-    <View className="flex-row items-center gap-3.5 rounded-card bg-plum p-4" style={shadows.card}>
+    <View className="flex-row items-center gap-3.5 rounded-card bg-plum p-4 dark:bg-plum-deep" style={shadows.card}>
       <View className="size-12 items-center justify-center rounded-full bg-rose">
-        <Icon name={icons.book} size={24} color={colors.plumDeep} />
+        <Icon name={icons.book} size={24} color={lightColors.plumDeep} />
       </View>
       <View className="flex-1">
         <Text className="text-section text-white" numberOfLines={2}>

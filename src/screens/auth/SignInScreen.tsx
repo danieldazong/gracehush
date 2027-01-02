@@ -20,9 +20,9 @@ import { WelcomeScenes } from "@/components/WelcomeScenes";
 import { Wordmark } from "@/components/Wordmark";
 import { copy } from "@/constants/copy";
 import { images, signInScenes } from "@/constants/images";
-import { colors } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { useAuthActions } from "@/hooks/useAuthActions";
+import { useColors, useDark } from "@/hooks/useColors";
 import type { RootStackParamList } from "@/navigation/types";
 import { useOnboardingStore } from "@/store/onboardingStore";
 
@@ -69,6 +69,7 @@ type AuthButtonProps = {
   label: string;
   icon: ReactNode;
   onPress: () => void;
+  // Apple's own button: black on a light ground and white on a dark one, as Apple asks (its logo is drawn to match).
   dark?: boolean;
   gap?: "gap-3" | "gap-2.5";
   pending?: boolean;
@@ -85,6 +86,10 @@ function AuthButton({
   pending = false,
   disabled = false,
 }: AuthButtonProps) {
+  const colors = useColors();
+  const darkTheme = useDark();
+  const black = dark && !darkTheme;
+  const white = dark && darkTheme;
   return (
     <Pressable
       accessibilityRole="button"
@@ -94,12 +99,12 @@ function AuthButton({
       onPress={onPress}
       style={({ pressed }) => [pressed && styles.pressed, disabled && !pending && styles.disabled]}
     >
-      <View className={dark ? `btn-ghost ${gap} border-black bg-black` : `btn-ghost ${gap}`}>
+      <View className={black ? `btn-ghost ${gap} border-black bg-black` : white ? `btn-ghost ${gap} border-white bg-white` : `btn-ghost ${gap}`}>
         {/* Decorative: the label already names the button. */}
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {pending ? <ActivityIndicator color={dark ? "white" : colors.plum} /> : icon}
+          {pending ? <ActivityIndicator color={black ? colors.white : white ? colors.night : colors.plum} /> : icon}
         </View>
-        <Text className={dark ? "btn-ghost__label text-white" : "btn-ghost__label"}>{label}</Text>
+        <Text className={black ? "btn-ghost__label text-white" : white ? "btn-ghost__label text-black" : "btn-ghost__label"}>{label}</Text>
       </View>
     </Pressable>
   );
@@ -108,6 +113,9 @@ function AuthButton({
 type SignInScreenProps = NativeStackScreenProps<RootStackParamList, "SignIn">;
 
 export function SignInScreen({ navigation }: SignInScreenProps) {
+  const colors = useColors();
+  // Apple's logo is white on its black button and black on its white one.
+  const darkTheme = useDark();
   const { continueWithApple, continueWithGoogle } = useAuthActions();
   const [pending, setPending] = useState<"apple" | "google" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,7 +153,7 @@ export function SignInScreen({ navigation }: SignInScreenProps) {
 
   return (
     // Every Sign In is a cover that runs under the status bar: the row over its scene applies the top inset itself.
-    <SafeAreaView edges={["bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <ScrollView contentContainerStyle={styles.coverContent} showsVerticalScrollIndicator={false}>
         {/* The cover (2026-11-01): the last page of the story the Welcome began, and since 2026-11-21 what a person who
             signed out or already has an account meets too, so every way into the app looks the same. The scene is full
@@ -180,7 +188,7 @@ export function SignInScreen({ navigation }: SignInScreenProps) {
               <AuthButton
                 dark
                 label={apple}
-                icon={<Image source={images.appleLogo} contentFit="contain" style={styles.logo} />}
+                icon={<Image source={images.appleLogo} contentFit="contain" tintColor={darkTheme ? colors.night : undefined} style={styles.logo} />}
                 pending={pending === "apple"}
                 disabled={busy}
                 onPress={() => signInWith("apple")}
@@ -272,7 +280,7 @@ export function SignInScreen({ navigation }: SignInScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   // The cover's content fills the viewport, so the scene (flex 1) takes what the text and the buttons leave.
   coverContent: { flexGrow: 1, paddingBottom: 24 },
   coverBody: { marginTop: -LOCKUP_OVERLAP },

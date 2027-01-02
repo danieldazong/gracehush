@@ -7,9 +7,8 @@ import { ProgressScrubber } from "@/components/ProgressScrubber";
 import { RoundButton, StepButton } from "@/components/reading/PlayerButtons";
 import { SKIP_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
-import { useReaderLook } from "@/hooks/useReaderLook";
+import { useColors } from "@/hooks/useColors";
 import {
   nextReading,
   previousReading,
@@ -43,17 +42,17 @@ type ReadingPlayerCardProps = {
 // it has been heard and its length, and the speed. A part on its way is "Preparing the audio…"; a part that cannot be had says why, with a way to try again when
 // trying can help. The card reads the reading player's store, so it and the lock screen always agree.
 export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardProps) {
+  const colors = useColors();
   const state = useReadingPlayerStore();
   const [dragMs, setDragMs] = useState<number | null>(null);
   const isThisDay = state.planId === day.planId && state.journeyId === day.journeyId && state.day === day.day;
   const status = isThisDay ? state.status : "idle";
   // The reading heard, said when it changes (Android reads the label's own live region).
   useAnnounce(status === "playing" || status === "paused" ? state.label : null);
-  // The card is set in the reader's page: on the black one it is a dark pane with white words, and rose where this is plum.
-  const { dark, card: paneOfPage } = useReaderLook();
-  const pane = dark ? paneOfPage : "card";
-  const title = dark ? "text-white" : "text-plum-deep";
-  const quiet = dark ? "text-white/70" : "text-mauve";
+  // The card is set in the reader's page, in the theme's colours.
+  const pane = "card";
+  const title = "text-plum-deep";
+  const quiet = "text-mauve";
 
   if (status === "idle" || status === "done") {
     return (
@@ -62,7 +61,6 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
           label={words.a11y.play}
           icon={icons.play}
           busy={false}
-          dark={dark}
           onPress={() => void startReadings(day)}
         />
         <Text className={`flex-1 text-section ${title}`}>{words.listen.title}</Text>
@@ -92,21 +90,18 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
             label={words.a11y.previous}
             icon={icons.previous}
             disabled={state.readingIndex <= 0}
-            dark={dark}
             onPress={previousReading}
           />
           <RoundButton
             label={isPlaying ? words.a11y.pause : words.a11y.play}
             icon={isPlaying ? icons.pause : icons.play}
             busy={isBuffering}
-            dark={dark}
             onPress={toggleReadings}
           />
           <StepButton
             label={words.a11y.next}
             icon={icons.next}
             disabled={state.readingIndex >= state.readingCount - 1}
-            dark={dark}
             onPress={nextReading}
           />
         </View>
@@ -132,15 +127,14 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
       </View>
       {status === "offline" || status === "failed" ? (
         <View className="self-start">
-          <PrimaryButton label={words.state.tryAgain} tone="ghost" dark={dark} onPress={retryReadings} />
+          <PrimaryButton label={words.state.tryAgain} tone="ghost" onPress={retryReadings} />
         </View>
       ) : null}
       <ProgressScrubber
         value={shownMs}
         max={durationMs}
         step={SKIP_MS}
-        color={dark ? colors.rose : colors.plum}
-        trackColor={dark ? `${colors.card}3D` : undefined}
+        color={colors.plum}
         trackHeight={6}
         disabled={durationMs <= 0}
         accessibilityLabel={words.a11y.scrubber}
@@ -160,8 +154,8 @@ export function ReadingPlayerCard({ day, onTouchingChange }: ReadingPlayerCardPr
           onPress={() => setReadingRate(nextRate(state.rate))}
           style={({ pressed }) => pressed && styles.pressed}
         >
-          <View className={`min-h-11 min-w-16 items-center justify-center rounded-full px-4 ${dark ? "bg-white/10" : "bg-blush"}`}>
-            <Text className={`text-label-lg ${dark ? "text-white" : "text-plum"}`}>{words.listen.speed(state.rate)}</Text>
+          <View className="min-h-11 min-w-16 items-center justify-center rounded-full px-4 bg-blush">
+            <Text className="text-label-lg text-plum">{words.listen.speed(state.rate)}</Text>
           </View>
         </Pressable>
       </View>

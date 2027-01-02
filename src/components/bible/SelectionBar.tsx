@@ -13,12 +13,13 @@ import { MARK_COLORS } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { penIcon } from "@/constants/icons";
 import { playerScenes } from "@/constants/images";
-import { colors, layout, markClasses, radii, shadows } from "@/constants/theme";
+import { layout, lightColors, markClasses, radii, shadows } from "@/constants/theme";
 import type { VersePlace } from "@/constants/verseOfDay";
 import { highlightVerses, saveVerses } from "@/data/marksRepository";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { useAskScholar } from "@/hooks/useAskScholar";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
+import { useColors } from "@/hooks/useColors";
 import { useToast, type SayToast } from "@/hooks/useToast";
 import type { SelectedPassage, VerseSelection } from "@/hooks/useVerseSelection";
 import { useVerseShare } from "@/hooks/useVerseShare";
@@ -66,6 +67,7 @@ type Action = {
 // screen adds this one element; the bar owns its toast, its share panel and (prompt 57) the question before a verse is shared with friends.
 // An action ends the selection once it is done.
 export function SelectionBar({ selection }: { selection: VerseSelection }) {
+  const colors = useColors();
   const { passage, clear, barHeight } = selection;
   const insets = useSafeAreaInsets();
   const share = useVerseShare();
@@ -79,7 +81,7 @@ export function SelectionBar({ selection }: { selection: VerseSelection }) {
       {passage !== null ? (
         <View style={styles.foot} onLayout={(event) => selection.onBarHeight(event.nativeEvent.layout.height)}>
           <FadeIn rise={12}>
-            <View style={[styles.bar, shadows.sheet]}>
+            <View style={[styles.bar, { backgroundColor: colors.card, borderColor: colors.petal }, shadows.sheet]}>
               <Bar
                 passage={passage}
                 share={share}
@@ -127,6 +129,7 @@ type BarProps = {
 };
 
 function Bar({ passage, share, onFriends, onDone, onSay, bottomInset }: BarProps) {
+  const colors = useColors();
   const { place, text, translation } = passage;
   const reference = referenceOf(passage);
   const navigation = useNavigation<RootStackScreenProps<"BibleChapter">["navigation"]>();
@@ -249,7 +252,7 @@ function Bar({ passage, share, onFriends, onDone, onSay, bottomInset }: BarProps
             >
               <View className="size-11 items-center justify-center">
                 <View className={`size-7 items-center justify-center rounded-full border border-mauve ${markClasses[color]}`}>
-                  {chosen ? <Icon name={icons.check} size={14} color={colors.plumDeep} /> : null}
+                  {chosen ? <Icon name={icons.check} size={14} color={lightColors.plumDeep} /> : null}
                 </View>
               </View>
             </Pressable>
@@ -266,6 +269,7 @@ function Bar({ passage, share, onFriends, onDone, onSay, bottomInset }: BarProps
 }
 
 function ActionCell({ action, width }: { action: Action; width: number }) {
+  const colors = useColors();
   const { icon, label, spoken, pro = false, busy = false, onPress } = action;
   return (
     <Pressable
@@ -300,8 +304,6 @@ const styles = StyleSheet.create({
   foot: { bottom: 0, left: 0, position: "absolute", right: 0 },
   // The sheets' corners, edge and shadow.
   bar: {
-    backgroundColor: colors.card,
-    borderColor: colors.petal,
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
     borderTopWidth: 1,

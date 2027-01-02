@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const icons = {
   cloudOff: { android: "cloud_off", ios: "icloud.slash" },
@@ -16,6 +16,7 @@ type OfflineBannerProps = {
 
 // A polite live region: a screen reader announces it when the device goes offline.
 export function OfflineBanner({ unsyncedCount }: OfflineBannerProps) {
+  const colors = useColors();
   return (
     <View accessibilityLiveRegion="polite" className="card card--blush flex-row items-start gap-3">
       <View className="mt-0.5 size-8 items-center justify-center rounded-full bg-petal">
@@ -25,7 +26,7 @@ export function OfflineBanner({ unsyncedCount }: OfflineBannerProps) {
         <Text className="font-dm-semibold text-[13px] leading-[18px] text-plum-deep">
           {copy.journal.offline.title}
         </Text>
-        <Text className="text-body-sm text-ink/80">{copy.journal.offline.body(unsyncedCount)}</Text>
+        <Text className="text-body-sm text-ink-80">{copy.journal.offline.body(unsyncedCount)}</Text>
       </View>
     </View>
   );

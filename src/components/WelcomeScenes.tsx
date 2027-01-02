@@ -2,7 +2,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { StyleSheet, View } from "react-native";
 
 import { SceneStack } from "@/components/SceneStack";
-import { colors, gradients } from "@/constants/theme";
+import { useColors, useGradients } from "@/hooks/useColors";
 
 // With more than one scene they cross-fade every HOLD_MS, so a person who hesitates on the first screen sees a second
 // person in a second moment. The breathing and the cross-fade itself are SceneStack's.
@@ -37,12 +37,14 @@ export function WelcomeScenes({
   fadeTop,
   fadeBottom = BOTTOM_FADE,
 }: WelcomeScenesProps) {
+  const colors = useColors();
+  const gradients = useGradients();
   return (
     <View
       accessible={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.box, { minHeight }]}
+      style={[styles.box, { backgroundColor: colors.linen, minHeight }]}
     >
       <SceneStack sources={sources} holdMs={HOLD_MS} moving={active} contentPosition="top" />
       <LinearGradient
@@ -62,7 +64,7 @@ export function WelcomeScenes({
 }
 
 const styles = StyleSheet.create({
-  box: { flex: 1, width: "100%", overflow: "hidden", backgroundColor: colors.linen },
+  box: { flex: 1, width: "100%", overflow: "hidden" },
   top: { position: "absolute", top: 0, left: 0, right: 0 },
   bottom: { position: "absolute", bottom: 0, left: 0, right: 0 },
 });

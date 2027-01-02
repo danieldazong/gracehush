@@ -6,7 +6,8 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
 import { scholarScenes } from "@/constants/images";
-import { colors, gradients } from "@/constants/theme";
+import { gradients } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const waveIcon = { android: "graphic_eq", ios: "waveform" } satisfies SymbolViewProps["name"];
 
@@ -34,6 +35,7 @@ type ScholarHeroProps = {
 // from the right. The scene is decorative; the title and the button carry the meaning. Flat, with no shadow: the plum carries
 // the weight.
 export function ScholarHero({ onTalk, showPro }: ScholarHeroProps) {
+  const colors = useColors();
   const { width } = useWindowDimensions();
   const narrow = width < NARROW_WINDOW;
   return (
@@ -77,9 +79,10 @@ export function ScholarHero({ onTalk, showPro }: ScholarHeroProps) {
             onPress={onTalk}
             style={({ pressed }) => [styles.cta, pressed && styles.pressed]}
           >
-            <View className="min-h-11 flex-row items-center gap-2 rounded-full bg-white pl-2 pr-2.5">
+            {/* A white pill in both themes: what is in it keeps the light theme's colours. */}
+            <View className="keep-light min-h-11 flex-row items-center gap-2 rounded-full bg-white pl-2 pr-2.5">
               <View className="size-7 items-center justify-center rounded-full bg-plum">
-                <Icon name={waveIcon} size={14} color={colors.card} />
+                <Icon name={waveIcon} size={14} color={colors.white} />
               </View>
               <Text className="shrink text-label-lg text-plum-deep">{copy.scholar.hero.cta}</Text>
               {showPro ? (

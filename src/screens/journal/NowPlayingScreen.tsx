@@ -27,6 +27,7 @@ import { playerScenes } from "@/constants/images";
 import { colors, layout, radii, shadows } from "@/constants/theme";
 import { updateProfile } from "@/data/journalRepository";
 import { getPlaybackTrack, getPlayerSceneForHour } from "@/data/selectors";
+import { useColors } from "@/hooks/useColors";
 import { usePlayback } from "@/hooks/usePlayback";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { useReflection } from "@/hooks/useReflection";
@@ -75,6 +76,7 @@ const sidePadding = (width: number) =>
   width < layout.narrowBreakpoint ? layout.screenPaddingNarrow : layout.screenPadding;
 
 function CloseRow({ onClose }: { onClose: () => void }) {
+  const colors = useColors();
   return (
     <View className="min-h-11 flex-row items-center">
       <Pressable
@@ -148,6 +150,7 @@ function Artwork({ scenes, playing, buffering }: ArtworkProps) {
 // replay_10 and replay_30), so it draws the plain replay arrow with the number inside it, mirrored for forward.
 // The number does not scale with the font, because the icon does not either.
 function SkipGlyph({ forward }: { forward: boolean }) {
+  const colors = useColors();
   const isAndroid = Platform.OS === "android";
 
   return (
@@ -176,6 +179,7 @@ type PlayerViewProps = {
 
 // The loaded player, drawn from the store alone: a slow or failed reflection load never hides it.
 function PlayerView({ playback, padding, onClose }: PlayerViewProps) {
+  const colors = useColors();
   const { title, subtitle, durationMs, scenes, positionMs, status, rate, ambientSound, ambientVolume } =
     playback;
   // The position under the finger while dragging. A tick of the store cannot move the thumb meanwhile.
@@ -405,6 +409,7 @@ function NowPlayingLoading({ artworkHeight }: { artworkHeight: number }) {
 }
 
 export function NowPlayingScreen({ navigation, route }: RootStackScreenProps<"NowPlaying">) {
+  const colors = useColors();
   const { entryId } = route.params;
   const { width } = useWindowDimensions();
   const playback = usePlayback();
@@ -427,7 +432,7 @@ export function NowPlayingScreen({ navigation, route }: RootStackScreenProps<"No
   // Once the store holds this entry the screen draws from the store alone.
   if (playback.entryId === entryId) {
     return (
-      <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+      <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
         <PlayerView playback={playback} padding={padding} onClose={close} />
       </SafeAreaView>
     );
@@ -468,7 +473,7 @@ export function NowPlayingScreen({ navigation, route }: RootStackScreenProps<"No
   }
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View style={{ paddingHorizontal: padding }}>
         <CloseRow onClose={close} />
       </View>
@@ -478,13 +483,13 @@ export function NowPlayingScreen({ navigation, route }: RootStackScreenProps<"No
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   content: { gap: 12, paddingTop: 0, paddingBottom: 32 },
   artwork: {
     width: "100%",
     aspectRatio: 4 / 3,
     borderRadius: radii.hero,
-    backgroundColor: colors.plum,
+    backgroundColor: colors.plumFill,
   },
   artworkClip: { flex: 1, borderRadius: radii.hero, overflow: "hidden" },
   mirror: { transform: [{ scaleX: -1 }] },

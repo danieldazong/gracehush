@@ -7,7 +7,8 @@ import { GlassSurface } from "@/components/GlassSurface";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
 import { penIcon } from "@/constants/icons";
-import { colors, layout, shadows } from "@/constants/theme";
+import { layout, shadows } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 import type { RootStackScreenProps } from "@/navigation/types";
 
 const icons = {
@@ -21,6 +22,8 @@ const icons = {
 // their choice (prompt 44: `origin: "prayers"`).
 export function FloatingInputDock() {
   // Inside the tab bar, the navigation object is the one of the MainTabs route.
+  const colors = useColors();
+  const dark = useDark();
   const navigation = useNavigation<RootStackScreenProps<"MainTabs">["navigation"]>();
   const isFocused = useIsFocused();
   // Blocks a second tap before NewEntry has taken focus. It resets when the tabs are focused again.
@@ -54,7 +57,10 @@ export function FloatingInputDock() {
       >
         <View className="items-center justify-center" style={styles.button}>
           <GlassSurface material="bar" />
-          <View className="absolute inset-0 rounded-full border border-white/80" style={shadows.glass} />
+          <View
+            className={dark ? "absolute inset-0 rounded-full border border-white/15" : "absolute inset-0 rounded-full border border-white/80"}
+            style={shadows.glass}
+          />
           <Icon name={icons.pen} size={26} color={colors.plum} />
         </View>
       </Pressable>

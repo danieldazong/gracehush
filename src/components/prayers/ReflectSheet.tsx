@@ -46,7 +46,7 @@ function Body({
       <View accessible accessibilityLabel={text.preparing} className="items-center gap-4 py-6">
         <View className="items-center justify-center" style={styles.pulse}>
           <Animated.View style={[styles.halo, { transform: [{ scale: haloScale }] }]}>
-            <View className="flex-1 rounded-full bg-plum/15" />
+            <View className="flex-1 rounded-full bg-plum-15" />
           </Animated.View>
           <View className="items-center justify-center rounded-full bg-plum" style={[styles.mark, shadows.orb]}>
             <Icon name={icons.reflect} size={28} color="white" />

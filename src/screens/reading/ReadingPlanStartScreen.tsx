@@ -17,8 +17,8 @@ import { StepProgress } from "@/components/StepProgress";
 import { READING_START_DAYS_AHEAD } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { PLAN_ARRANGEMENTS, PLAN_SPANS, planFor, type PlanArrangement, type PlanSpan } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { startReadingJourney } from "@/data/readingRepository";
+import { useColors } from "@/hooks/useColors";
 import { useGroupsOpen } from "@/hooks/useReadingGroups";
 import { useOpenJourney, usePlanFile, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -63,6 +63,7 @@ function stepsOf(withPace: boolean, withGroups: boolean): readonly StepKind[] {
 // its start (four steps either way). The steps are fixed when the wizard opens, so a switch's answer arriving meanwhile never
 // moves a step under the person.
 export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenProps<"ReadingPlanStart">) {
+  const colors = useColors();
   const { loading, journeys, today, setLead, canStartWhole } = useReadingPlans();
   const groupsOpen = useGroupsOpen();
   const [steps] = useState(() => stepsOf(route.params?.span === undefined, groupsOpen));
@@ -335,7 +336,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="border-b border-petal bg-linen">
         <View className="screen__content">
           <View className="h-14 flex-row items-center">
@@ -397,7 +398,7 @@ export function ReadingPlanStartScreen({ navigation, route }: RootStackScreenPro
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   content: { paddingBottom: 24 },
   pressed: { opacity: 0.7 },
 });

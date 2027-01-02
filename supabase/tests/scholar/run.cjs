@@ -1689,7 +1689,7 @@ function sourceChecks() {
     const answer = read("src/components/scholar/ScholarAnswer.tsx");
     assert.match(answer, /className="max-w-\[92%\] gap-3 self-start border border-rose\/50 bg-rose\/25 px-4 pb-1 pt-3" style=\{styles\.bubble\}/, "the answer sits in a rose-tinted bubble of its own, at most 92% wide");
     assert.match(answer, /borderBottomLeftRadius: radii\.bubbleTail/, "the small corner is the answer's, bottom-left: the mirror of the person's");
-    assert.match(answer, /<View className="h-px bg-plum\/10" \/>/, "a hairline above the icon row");
+    assert.match(answer, /<View className="h-px bg-plum-10" \/>/, "a hairline above the icon row");
     assert.equal((answer.match(/bg-plum"/g) ?? []).length, 1, "the only plum fill in an answer is Listen's playing circle");
     assert.match(answer, /<ScriptureCard scripture=\{block\.scripture\} tone="white" \/>/, "the verse card is white inside the tint");
     assert.match(answer, /rounded-xl border border-petal bg-card p-3/, "the prayer panel is white inside the tint");
@@ -3605,7 +3605,7 @@ function talkSourceChecks() {
     assert.match(view, /pointerEvents="none"/);
     assert.ok(!/useNativeDriver: false|console\.|from "@elevenlabs/.test(view));
     assert.match(view, /if \(reduceMotion \|\| !grew\) \{\s+offset\.setValue\(target\);/, "under Reduce Motion the words just appear");
-    assert.match(view, /className=\{word\.lit \? "text-ink" : "text-ink\/35"\}/, "dim, then lit");
+    assert.match(view, /className=\{word\.lit \? "text-ink" : "text-ink-35"\}/, "dim, then lit");
     assert.match(view, /className="text-center text-body text-mauve"/, "the person’s sentence is centred");
     assert.match(view, /className="text-center font-dm-medium text-\[20px\] leading-\[30px\] text-ink"/, "Scholar’s words are centred");
   });
@@ -3664,7 +3664,7 @@ function historySourceChecks() {
     assert.match(screen, /keyboardShouldPersistTaps="handled"/, "a tap on a row works with the keyboard up");
     assert.match(screen, /keyboardDismissMode="on-drag"/);
     assert.match(screen, /autoCorrect=\{false\}/, "a search is not autocorrected");
-    assert.match(screen, /keyboardAppearance="light"/);
+    assert.match(screen, /keyboardAppearance=\{dark \? "dark" : "light"\}/, "the keyboard follows the app's theme");
     assert.match(screen, /<BottomSheet visible=\{menuOpen\} onClose=\{\(\) => setMenuOpen\(false\)\} onDismiss=\{runAfterMenu\} closeButton>/, "the sheet hands over to the dialog once it has gone, and has an X");
     assert.match(screen, /if \(Platform\.OS === "ios"\) setTimeout\(runAfterMenu, MODAL_HANDOFF_FALLBACK_MS\);\s+else runAfterMenu\(\);/);
     assert.ok(!/scholarRepository|scholarRemote/.test(screen), "the screen never calls the repository: its hook does");
@@ -4088,7 +4088,7 @@ function voiceAvatarSourceChecks() {
     assert.match(rows, /const rows = SCHOLAR_VOICE_ORDER\.map\(/, "the rows follow the display order, not the server's");
     assert.ok(!/SCHOLAR_VOICE_KEYS/.test(rows), "nothing in the rows reads the server's order");
     assert.match(rows, /<VoiceAvatar voice=\{key\} size=\{40\} selected=\{checked\} \/>/, "each row shows the voice's portrait");
-    assert.match(rows, /\{checked \? \(\s*<View\s+className="items-center justify-center rounded-full bg-plum"\s+style=\{styles\.check\}/, "a check on the chosen one only");
+    assert.match(rows, /\{checked \? \(\s*<View\s+className="items-center justify-center rounded-full bg-plum"\s+style=\{\[styles\.check, \{ borderColor: colors\.card \}\]\}/, "a check on the chosen one only");
     assert.ok(!/size-2\.5 rounded-full bg-plum/.test(rows), "the radio dot beside the portrait is gone");
     assert.match(rows, /accessibilityRole=\{pro \? "button" : "radio"\}/, "a screen reader still hears a radio button, and whether it is checked");
     assert.match(rows, /accessibilityState=\{pro \? undefined : \{ checked \}\}/);

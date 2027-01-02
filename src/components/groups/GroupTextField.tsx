@@ -1,6 +1,7 @@
 import { Text, TextInput, View } from "react-native";
 
-import { colors } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
+
 
 type GroupTextFieldProps = {
   label: string;
@@ -26,6 +27,8 @@ export function GroupTextField({
   code = false,
   multiline = false,
 }: GroupTextFieldProps) {
+  const dark = useDark();
+  const colors = useColors();
   return (
     <View className="gap-1.5">
       <Text className="text-label-md text-ink">{label}</Text>
@@ -40,7 +43,7 @@ export function GroupTextField({
         autoCorrect={!code}
         multiline={multiline}
         textAlignVertical={multiline ? "top" : undefined}
-        keyboardAppearance="light"
+        keyboardAppearance={dark ? "dark" : "light"}
         editable={editable}
       />
     </View>

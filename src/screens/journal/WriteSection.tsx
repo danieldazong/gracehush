@@ -14,7 +14,8 @@ import {
 import { Icon } from "@/components/Icon";
 import { MAX_TEXT_LENGTH, TEXT_COUNTER_FROM } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { countWords } from "@/utils/format";
 
@@ -34,6 +35,8 @@ type WriteSectionProps = {
 
 // The text lives in the screen's state until it is submitted, and nowhere else.
 export function WriteSection({ text, onChangeText, inputRef, prayer = false, children }: WriteSectionProps) {
+  const dark = useDark();
+  const colors = useColors();
   const { write } = copy.newEntry;
   const words = prayer ? copy.newEntry.prayer.write : write;
   const reduceMotion = useReduceMotion();
@@ -73,7 +76,7 @@ export function WriteSection({ text, onChangeText, inputRef, prayer = false, chi
           <Text accessibilityRole="header" className="text-center text-headline text-plum-deep">
             {words.title}
           </Text>
-          {prayer ? null : <Text className="mt-1 text-center text-body-sm text-ink/80">{write.helper}</Text>}
+          {prayer ? null : <Text className="mt-1 text-center text-body-sm text-ink-80">{write.helper}</Text>}
         </View>
       )}
       {children}
@@ -97,7 +100,7 @@ export function WriteSection({ text, onChangeText, inputRef, prayer = false, chi
           maxLength={MAX_TEXT_LENGTH}
           placeholder={words.placeholder}
           placeholderTextColor={colors.mauve}
-          keyboardAppearance="light"
+          keyboardAppearance={dark ? "dark" : "light"}
           underlineColorAndroid="transparent"
         />
         <View className="mt-3 flex-row items-center justify-between border-t border-petal pt-3">

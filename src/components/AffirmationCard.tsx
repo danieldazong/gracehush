@@ -4,7 +4,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { AffirmationVerseBlock } from "@/components/AffirmationVerseBlock";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { Affirmation, TimeSlot } from "@/types";
 
 // Android's symbols are outline only, so its saved heart is a different glyph (a heart with a check).
@@ -27,6 +28,7 @@ type AffirmationCardProps = {
 };
 
 export function AffirmationCard({ affirmation, footer, onToggleFavorite, saveFailed }: AffirmationCardProps) {
+  const colors = useColors();
   const favorite = affirmation.isFavorite;
   const slotName = copy.onboarding.rhythm.slots[affirmation.slot].name;
 
@@ -53,7 +55,7 @@ export function AffirmationCard({ affirmation, footer, onToggleFavorite, saveFai
       </View>
       <Text className="text-section tracking-[-0.5px] text-ink">{affirmation.headline}</Text>
       {affirmation.verse ? <AffirmationVerseBlock verse={affirmation.verse} /> : null}
-      <Text className="text-body text-ink/80">{affirmation.text}</Text>
+      <Text className="text-body text-ink-80">{affirmation.text}</Text>
       <View className="flex-row items-center gap-1.5 pt-1">
         <Icon name={icons.clock} size={14} color={colors.mauve} />
         <Text className="flex-1 text-body-sm text-mauve">{footer}</Text>

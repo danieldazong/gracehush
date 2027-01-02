@@ -603,9 +603,10 @@ async function selectionChecks() {
     ]);
     const [bar] = nodes.filter((node) => node.type === "View" && node.at.includes("/SelectionBar") && node.props.onLayout !== undefined);
     assert.deepEqual(bar.props.style, { position: "absolute", bottom: 0, left: 0, right: 0 });
-    // The whole bar fades in and rises, its white with it.
+    // The whole bar fades in and rises, its own ground with it: the card's colour in the theme the app is in (white in the light one).
     const [moving, white] = inside(nodes, bar);
-    assert.deepEqual([moving.type, moving.props.style.transform.length, white.props.style[0].backgroundColor], ["Animated.View", 1, "#FFFFFF"]);
+    const ground = Object.assign({}, ...white.props.style.flat(Infinity).filter(Boolean));
+    assert.deepEqual([moving.type, moving.props.style.transform.length, ground.backgroundColor, ground.borderColor], ["Animated.View", 1, "#FFFFFF", "#EADFDB"]);
     assert.ok(nodes.findIndex((node) => node === bar) > nodes.findIndex((node) => node === page), "after the page, so it is the last thing a screen reader comes to");
     nodes = await screen.tap(20);
     assert.deepEqual(selectedOn(nodes), [20], "a far verse starts it again");

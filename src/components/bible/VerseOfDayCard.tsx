@@ -6,7 +6,7 @@ import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { VerseListening } from "@/hooks/useVerseListen";
 import type { VerseOfDayState } from "@/hooks/useVerseOfDay";
 import { flowVerse, quoteVerse } from "@/utils/format";
@@ -40,6 +40,7 @@ type VerseOfDayCardProps = {
 // one element for a screen reader and the controls are buttons of their own. With no connection and nothing kept it shows the
 // reference alone: Scripture that was not read from the server is never shown.
 export function VerseOfDayCard(props: VerseOfDayCardProps) {
+  const colors = useColors();
   const { state, onRetry, listening, onListen, saved, onSave, onShare, sharing, onMore } = props;
   if (state.status === "loading") {
     return (
@@ -91,7 +92,7 @@ export function VerseOfDayCard(props: VerseOfDayCardProps) {
             {loading ? (
               <ActivityIndicator size="small" color="white" />
             ) : (
-              <Icon name={playing ? icons.pause : icons.play} size={20} color={colors.card} />
+              <Icon name={playing ? icons.pause : icons.play} size={20} color={colors.white} />
             )}
           </View>
         </Control>

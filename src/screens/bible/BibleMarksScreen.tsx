@@ -8,10 +8,11 @@ import { Icon } from "@/components/Icon";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors, markClasses } from "@/constants/theme";
+import { markClasses } from "@/constants/theme";
 import type { VersePlace } from "@/constants/verseOfDay";
 import { highlightVerses, saveVerses } from "@/data/marksRepository";
 import { useMarks } from "@/hooks/useChapterMarks";
+import { useColors } from "@/hooks/useColors";
 import { type ChapterWords, useMarkedWords } from "@/hooks/useMarkedWords";
 import type { RootStackScreenProps } from "@/navigation/types";
 import type { MarkColor } from "@/types";
@@ -40,6 +41,7 @@ const keyOf = (item: Item): string => (item.kind === "color" ? item.color : refe
 // translation (useMarkedWords); it opens the chapter at the passage, and the "⋯" beside it takes the mark off. Nothing here is
 // counted, and no event says the screen was opened.
 export function BibleMarksScreen({ navigation }: RootStackScreenProps<"BibleMarks">) {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const marks = useMarks();
   const { want, wordsOf, offline } = useMarkedWords();
@@ -73,7 +75,7 @@ export function BibleMarksScreen({ navigation }: RootStackScreenProps<"BibleMark
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 px-2">
         <Pressable
           accessibilityRole="button"
@@ -153,7 +155,7 @@ export function BibleMarksScreen({ navigation }: RootStackScreenProps<"BibleMark
             >
               <View className="min-h-14 flex-row items-center gap-3 rounded-card border border-petal bg-card px-4 py-3">
                 <View className="size-9 items-center justify-center rounded-full bg-plum">
-                  <Icon name={shown === "saved" ? icons.remove : icons.erase} size={16} color={colors.card} />
+                  <Icon name={shown === "saved" ? icons.remove : icons.erase} size={16} color={colors.white} />
                 </View>
                 <Text className="flex-1 text-label-lg text-plum-deep">
                   {shown === "saved" ? words.removeSaved : words.removeHighlight}
@@ -188,6 +190,7 @@ type MarkRowProps = {
 };
 
 function MarkRow({ place, words: chapter, want, onOpen, onMore }: MarkRowProps) {
+  const colors = useColors();
   const reference = referenceOf(place);
   // A row is drawn only on or near the screen, so its chapter is wanted while it is drawn.
   useEffect(() => want(place.book, place.chapter), [want, place.book, place.chapter]);
@@ -235,7 +238,7 @@ function MarkRow({ place, words: chapter, want, onOpen, onMore }: MarkRowProps) 
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   words: { flex: 1 },
   pressed: { opacity: 0.7 },
 });

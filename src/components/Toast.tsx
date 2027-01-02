@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Animated, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
-import { emotionColors, layout } from "@/constants/theme";
+import { layout } from "@/constants/theme";
+import { useEmotionColors } from "@/hooks/useColors";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
 
@@ -27,6 +28,7 @@ type ToastProps = {
 // `visible` true. It disappears on its own, so it announces itself: a live region on Android and
 // announceForAccessibility on iOS.
 export function Toast({ message, visible, tone = "done", bottom }: ToastProps) {
+  const emotionColors = useEmotionColors();
   const [opacity] = useState(() => new Animated.Value(0));
   // Mounted from the moment `visible` turns true until the fade-out ends. An Android live region
   // announces content that appears, not an opacity change, so nothing is rendered the rest of the time.

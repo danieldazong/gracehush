@@ -807,7 +807,7 @@ async function musicChecks() {
     assert.deepEqual(bedNow(w), under("off", true), "none, once the voice is heard");
     // The reader's other settings are not the bed's business.
     const calls = w.rig.bed.calls.length;
-    reader(w).getState().setTheme("dark");
+    reader(w).getState().setSpacing("relaxed");
     reader(w).getState().stepTextSize(1);
     assert.equal(w.rig.bed.calls.filter((call, at) => at >= calls && JSON.stringify(call) !== JSON.stringify(under("off", true))).length, 0);
     // No connection at the next part: the voice stops, and the music with it.

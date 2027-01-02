@@ -5,7 +5,7 @@ import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import { FadeIn } from "@/components/FadeIn";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 const { words, quote } = copy.reflection;
@@ -25,6 +25,7 @@ type TranscriptRowProps = {
 
 // A collapsible row that shows what the user said or wrote. Collapsed by default.
 export function TranscriptRow({ title, transcript }: TranscriptRowProps) {
+  const colors = useColors();
   const reduceMotion = useReduceMotion();
   const [expanded, setExpanded] = useState(false);
   const [turn] = useState(() => new Animated.Value(0));
@@ -70,7 +71,7 @@ export function TranscriptRow({ title, transcript }: TranscriptRowProps) {
         <View className="px-3.5 pb-3.5">
           <FadeIn>
             <View className="rounded-xl border border-petal bg-linen p-3">
-              <Text className="text-scripture text-ink/80">{quote(transcript)}</Text>
+              <Text className="text-scripture text-ink-80">{quote(transcript)}</Text>
             </View>
           </FadeIn>
         </View>

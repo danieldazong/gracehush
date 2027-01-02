@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Animated, Easing, StyleSheet, TurboModuleRegistry, View } from "react-native";
 
 import { images } from "@/constants/images";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { usePulse } from "@/hooks/usePulse";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { ORB_ALPHA, type OrbState, type VoiceDrive } from "@/utils/orbShape";
@@ -131,6 +131,7 @@ function createNodes() {
 }
 
 function ImageOrb({ size, state, agentTrack, micTrack }: VoiceOrbProps) {
+  const colors = useColors();
   const reduceMotion = useReduceMotion();
   const [nodes] = useState(createNodes);
   const breath = usePulse(BREATH_TO, state === "listening", BREATH_HALF_MS);
@@ -251,6 +252,7 @@ function ImageOrb({ size, state, agentTrack, micTrack }: VoiceOrbProps) {
         style={[
           styles.layer,
           styles.ring,
+          { borderColor: colors.plum },
           {
             width: size,
             height: size,
@@ -273,5 +275,5 @@ const styles = StyleSheet.create({
   // The ribbons and the sheen are screen-blended into the sphere, which clips them to its circle.
   sphere: { overflow: "hidden" },
   blend: { mixBlendMode: "screen" },
-  ring: { borderWidth: 2, borderColor: colors.plum },
+  ring: { borderWidth: 2 },
 });

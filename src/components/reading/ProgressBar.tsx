@@ -1,6 +1,7 @@
 import { StyleSheet, View } from "react-native";
 
-import { colors, radii } from "@/constants/theme";
+import { colors as fixed, radii } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 type ProgressBarProps = {
   // Whole percent, 0 to 100.
@@ -18,6 +19,7 @@ type ProgressBarProps = {
 // hears the share from its value. A bar that has begun shows it: its fill is never narrower than the bar is high, so 1 of 365
 // is a round dot and not a sliver nobody sees.
 export function ProgressBar({ percent, label, tone = "light", thin = false }: ProgressBarProps) {
+  const colors = useColors();
   const shown = Math.min(100, Math.max(0, Math.round(percent)));
   const least = shown > 0 ? (thin ? styles.thin.height : styles.track.height) : 0;
   return (
@@ -25,18 +27,20 @@ export function ProgressBar({ percent, label, tone = "light", thin = false }: Pr
       accessibilityRole="progressbar"
       accessibilityLabel={label}
       accessibilityValue={{ min: 0, max: 100, now: shown }}
-      style={[styles.track, thin && styles.thin, tone === "dark" && styles.trackDark]}
+      style={[styles.track, { backgroundColor: colors.petal }, thin && styles.thin, tone === "dark" && styles.trackDark]}
     >
-      <View style={[styles.fill, tone === "dark" && styles.fillDark, { width: `${shown}%`, minWidth: least }]} />
+      <View
+        style={[styles.fill, { backgroundColor: colors.plumFill }, tone === "dark" && styles.fillDark, { width: `${shown}%`, minWidth: least }]}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  track: { height: 6, borderRadius: radii.full, backgroundColor: colors.petal, overflow: "hidden" },
+  track: { height: 6, borderRadius: radii.full, overflow: "hidden" },
   thin: { height: 4 },
-  // White at 24%, the plan tag's way of writing a see-through white.
-  trackDark: { backgroundColor: `${colors.card}3D` },
-  fill: { height: "100%", borderRadius: radii.full, backgroundColor: colors.plum },
-  fillDark: { backgroundColor: colors.rose },
+  // On a plum card, in both themes: white at 24%, the plan tag's way of writing a see-through white, and a rose fill.
+  trackDark: { backgroundColor: `${fixed.white}3D` },
+  fill: { height: "100%", borderRadius: radii.full },
+  fillDark: { backgroundColor: fixed.rose },
 });

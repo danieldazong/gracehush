@@ -9,7 +9,8 @@ import { HeroPill, ReadingHeroFrame, ReadingHeroLoading } from "@/components/rea
 import { planBanner, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { lightColors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { heroStateOf, type HeroState, type JourneyView } from "@/hooks/useReadingPlans";
 import { formatCalendarDate } from "@/utils/format";
 import { planNameParts, planReadLine, planReadSpoken } from "@/utils/planName";
@@ -182,6 +183,7 @@ function dayLine(view: JourneyView): string | null {
 // The first of a plan's readings (2026-12-18): a blush card under "Today" with the day's title and, while today has a reading
 // left, the 44 plum play button; a partly read day shows how much ("1 of 3 read" with a thin bar). The card opens the day.
 function PlanToday({ view, state, face, listen }: { view: JourneyView; state: HeroState; face: Face; listen: (() => void) | null }) {
+  const colors = useColors();
   const day = state.kind === "reading" ? state.day : null;
   const total = day === null ? 0 : (view.file?.days[day - 1]?.readings.length ?? 0);
   const ticked = day === null ? 0 : new Set(view.ticks.filter((tick) => tick.day === day).map((tick) => tick.position)).size;
@@ -238,6 +240,7 @@ function PlanToday({ view, state, face, listen }: { view: JourneyView; state: He
 // The round play button (2026-12-18): 48 and rose on the hero and Today's card, as the Reflection player's; 44 and plum on a
 // plan's today card. It starts the day's readings aloud and opens the day, where the player is.
 function ListenButton({ size, onPress }: { size: "large" | "small"; onPress: () => void }) {
+  const colors = useColors();
   const large = size === "large";
   return (
     <Pressable
@@ -254,7 +257,7 @@ function ListenButton({ size, onPress }: { size: "large" | "small"; onPress: () 
             : "size-11 items-center justify-center rounded-full bg-plum"
         }
       >
-        <Icon name={icons.play} size={large ? 24 : 20} color={large ? colors.plumDeep : colors.card} />
+        <Icon name={icons.play} size={large ? 24 : 20} color={large ? lightColors.plumDeep : colors.white} />
       </View>
     </Pressable>
   );

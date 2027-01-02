@@ -35,7 +35,6 @@ import {
   PRAYER_ANSWER_MAX_LENGTH,
 } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { bellLines, heartShare, isNewLine, removeShare } from "@/data/friendFeedRepository";
 import { answerRequest, dropDraft, prayFor, removeRequest, reportRequest } from "@/data/friendPrayerRepository";
 import {
@@ -55,6 +54,7 @@ import {
 } from "@/data/friendRepository";
 import type { GroupOutcome } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
+import { useColors } from "@/hooks/useColors";
 import { useFriends } from "@/hooks/useFriends";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { useTabBarClearance } from "@/hooks/useTabScreenBottomPadding";
@@ -193,6 +193,7 @@ function confirmWords(confirm: Confirm): { title: string; body: string; label: s
 // the session; offline, what this session loaded still shows, and every action says it needs the internet. Nobody is told that they
 // were passed over, removed, blocked or reported.
 export function FriendsView({ onOpenPlan }: { onOpenPlan: (planId: string) => void }) {
+  const colors = useColors();
   const navigation = useNavigation<MainTabScreenProps<"Bible">["navigation"]>();
   const { user } = useUser();
   const { allowed } = useAiPermission();

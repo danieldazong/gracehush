@@ -6,8 +6,9 @@ import { HelpLine } from "@/components/HelpLine";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { SUPPORT_EMAIL } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
 import { report, type GroupOutcome } from "@/data/groupRepository";
+import { useColors } from "@/hooks/useColors";
 import type { GroupReportReason } from "@/types";
 
 const words = copy.groups.report;
@@ -41,6 +42,7 @@ type GroupReportSheetProps = {
 // A report of the group itself (prompt 50), or of someone in Friends (prompt 55), offers the first three reasons.
 export function GroupReportSheet({ visible, target, onReported, onClose }: GroupReportSheetProps) {
   // The thanks belongs to the target it was given for: a new target opens on the reasons again.
+  const colors = useColors();
   const [shownFor, setShownFor] = useState<ReportTarget | null>(target);
   const [sent, setSent] = useState<GroupReportReason | null>(null);
   const [sending, setSending] = useState<GroupReportReason | null>(null);

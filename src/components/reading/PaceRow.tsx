@@ -5,7 +5,7 @@ import { Icon } from "@/components/Icon";
 import { pacePicture, ReadingPicture } from "@/components/reading/ReadingPicture";
 import { copy } from "@/constants/copy";
 import type { PlanSpan } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const chevron = { android: "chevron_right", ios: "chevron.right" } satisfies SymbolViewProps["name"];
 const PICTURE = 72;
@@ -13,6 +13,7 @@ const PICTURE = 72;
 // The whole Bible at one pace, under Find plans (2026-12-28): the pace's painting, its name and its honest line, as the wizard's first
 // step says them. One button.
 export function PaceRow({ span, onPress }: { span: PlanSpan; onPress: () => void }) {
+  const colors = useColors();
   const { title, body } = copy.reading.wizard.pace[span];
   return (
     <Pressable

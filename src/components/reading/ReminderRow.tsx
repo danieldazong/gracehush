@@ -3,7 +3,7 @@ import { Linking, Pressable, StyleSheet, Switch, Text, View } from "react-native
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { formatTime12 } from "@/utils/format";
 
 const bell = { android: "notifications", ios: "bell" } satisfies SymbolViewProps["name"];
@@ -23,6 +23,7 @@ type ReminderRowProps = {
 // target, as the trial reminder's row is (the native Switch alone is 31 tall), so the Switch is only a picture of the state; the
 // time is a button of its own.
 export function ReminderRow({ on, time, onToggle, onChangeTime, denied }: ReminderRowProps) {
+  const colors = useColors();
   const words = copy.reading;
   return (
     <View className="card gap-3 p-3.5">
@@ -42,8 +43,8 @@ export function ReminderRow({ on, time, onToggle, onChangeTime, denied }: Remind
             <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
               <Switch
                 value={on}
-                trackColor={{ false: colors.petal, true: colors.plum }}
-                thumbColor={colors.card}
+                trackColor={{ false: colors.petal, true: colors.plumFill }}
+                thumbColor={colors.white}
                 ios_backgroundColor={colors.petal}
               />
             </View>

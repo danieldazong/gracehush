@@ -23,8 +23,9 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { MODAL_HANDOFF_FALLBACK_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useScholarHistory } from "@/hooks/useScholarHistory";
 import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
 import { formatEntryTimestamp } from "@/utils/format";
@@ -66,6 +67,7 @@ function HistoryRow({
   // The row that is being swiped open.
   onSwipe: (row: SwipeableMethods | null) => void;
 }) {
+  const colors = useColors();
   const { conversation, first, last } = item;
   const swipe = useRef<SwipeableMethods>(null);
   const [swiped, setSwiped] = useState(false);
@@ -93,9 +95,9 @@ function HistoryRow({
                   accessibilityRole="button"
                   accessibilityLabel={text.swipeDelete}
                   onPress={() => onDelete(conversation)}
-                  style={({ pressed }) => [styles.delete, pressed && styles.deletePressed]}
+                  style={({ pressed }) => [styles.delete, { backgroundColor: colors.crisisFill }, pressed && styles.deletePressed]}
                 >
-                  <Icon name={icons.delete} size={20} color={colors.card} />
+                  <Icon name={icons.delete} size={20} color={colors.white} />
                   <Text maxFontSizeMultiplier={1.3} className="font-dm-medium text-[11px] leading-[14px] text-white">
                     {text.swipeDelete}
                   </Text>
@@ -112,7 +114,7 @@ function HistoryRow({
               onPress={() => onOpen({ conversationId: conversation.id })}
               onLongPress={() => onMenu(conversation)}
               delayLongPress={350}
-              style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+              style={({ pressed }) => ({ backgroundColor: pressed ? colors.linen : colors.card })}
             >
               <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
                 <Text numberOfLines={2} className="flex-1 font-dm-medium text-[15px] leading-[22px] text-ink">
@@ -159,6 +161,8 @@ function SkeletonCards() {
 // by title, loaded 30 at a time as the list is scrolled. Nothing is cached on the phone. The gesture root is here and not round the
 // app: no other screen uses the gesture library, and the navigator loads this file only when the route opens.
 export function ScholarHistoryScreen({ navigation }: RootStackScreenProps<"ScholarHistory">) {
+  const dark = useDark();
+  const colors = useColors();
   const { bottom } = useSafeAreaInsets();
   const [query, setQuery] = useState("");
   const history = useScholarHistory(query);
@@ -278,8 +282,8 @@ export function ScholarHistoryScreen({ navigation }: RootStackScreenProps<"Schol
     );
 
   return (
-    <GestureHandlerRootView style={styles.screen}>
-      <SafeAreaView edges={["top"]} style={styles.screen}>
+    <GestureHandlerRootView style={[styles.screen, { backgroundColor: colors.linen }]}>
+      <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
         <View className="min-h-14 flex-row items-center gap-1 px-2">
           <Pressable
             accessibilityRole="button"
@@ -312,7 +316,7 @@ export function ScholarHistoryScreen({ navigation }: RootStackScreenProps<"Schol
                 autoCapitalize="none"
                 autoCorrect={false}
                 clearButtonMode="never"
-                keyboardAppearance="light"
+                keyboardAppearance={dark ? "dark" : "light"}
                 underlineColorAndroid="transparent"
               />
               {query.length > 0 ? (
@@ -451,13 +455,12 @@ export function ScholarHistoryScreen({ navigation }: RootStackScreenProps<"Schol
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   input: { minHeight: 44, paddingVertical: 10 },
   listContent: { flexGrow: 1 },
-  // The row slides over the red button, so it has a background of its own.
-  row: { backgroundColor: colors.card },
-  rowPressed: { backgroundColor: colors.linen },
-  delete: { flex: 1, width: 88, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: colors.crisis },
+  // The row slides over the red button, so it has a background of its own (the card's, and the page's while pressed), set where it
+  // is drawn, in the theme's colours.
+  delete: { flex: 1, width: 88, alignItems: "center", justifyContent: "center", gap: 2 },
   deletePressed: { opacity: 0.85 },
   pressed: { opacity: 0.6 },
   hidden: { position: "absolute", width: 1, height: 1, opacity: 0.01 },

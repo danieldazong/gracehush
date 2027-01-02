@@ -19,9 +19,9 @@ import { Skeleton } from "@/components/Skeleton";
 import { Toast } from "@/components/Toast";
 import { copy } from "@/constants/copy";
 import { mayShareFinish } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { leaveGroup } from "@/data/groupRepository";
 import { stopReadingJourney } from "@/data/readingRepository";
+import { useColors } from "@/hooks/useColors";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import { listenToDay, nextJourneys, useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useToast } from "@/hooks/useToast";
@@ -53,6 +53,7 @@ const BOTTOM_AIR = 36;
 // (Today holds the readings, the reminder and what the plan is, and the menu stops it), every way to the plan opens the group, and
 // a page of it that is still open leaves the stack. A plan read alone and a finished one keep this page.
 export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"ReadingPlan">) {
+  const colors = useColors();
   const { journeyId } = route.params;
   const plans = useReadingPlans();
   const { loading, journeys, today, setLead, retryFile } = plans;
@@ -262,7 +263,7 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="border-b border-petal bg-linen">
         <View className="screen__content h-16 flex-row items-center">
           <Pressable
@@ -312,6 +313,6 @@ export function ReadingPlanScreen({ navigation, route }: RootStackScreenProps<"R
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   pressed: { opacity: 0.7 },
 });

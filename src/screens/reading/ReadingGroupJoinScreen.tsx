@@ -16,9 +16,9 @@ import { Skeleton } from "@/components/Skeleton";
 import { GROUP_DISPLAY_NAME_MAX_LENGTH, PRIVACY_POLICY_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { calendarPlanById } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { askToJoin, joinGroup, joinGroupById, previewGroup, previewGroupById } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
+import { useColors } from "@/hooks/useColors";
 import { useDefaultGroupName, useDiscoverableOpen } from "@/hooks/useReadingGroups";
 import { todayCalendar, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -64,6 +64,7 @@ type Door = "member" | "sent" | "notTaking" | "anyone" | "request" | "invitation
 // A link's invitation is a card over the screen the person was on (2026-12-30, InvitationCard), with the group shown as Find a
 // group shows one, by its plan's picture; a typed code and a found group's page stay this screen.
 export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenProps<"ReadingGroupJoin">) {
+  const colors = useColors();
   const { setLead, journeys } = useReadingPlans();
   const { allowed, setAllowed } = useAiPermission();
   const defaultName = useDefaultGroupName();
@@ -410,7 +411,7 @@ export function ReadingGroupJoinScreen({ navigation, route }: RootStackScreenPro
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"
@@ -460,7 +461,7 @@ function doorOf(group: ReadingGroupPreviewResponse, page: boolean, answered: "se
 const KNOWN_REFUSALS = new Set(["GROUPS_OFF", "BARRED", "INVITE_INVALID", "GROUP_FULL", "NOT_TAKING_MEMBERS"]);
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   content: { paddingBottom: 24 },
   pressed: { opacity: 0.7 },
 });

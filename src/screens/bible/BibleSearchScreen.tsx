@@ -11,11 +11,11 @@ import { BIBLE_SEARCH_LIMIT } from "@/constants/app";
 import type { BibleBookInfo } from "@/constants/bibleBooks";
 import { copy } from "@/constants/copy";
 import type { ReadingPlanInfo } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
 import type { FoundVerse } from "@/db/bibleText";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { useBibleSearch } from "@/hooks/useBibleSearch";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
 import { useOpenPlan, useReadingPlans } from "@/hooks/useReadingPlans";
 import { useWholeBible, wholeBibleProgress } from "@/hooks/useWholeBible";
@@ -83,6 +83,8 @@ function bibleNote(state: WholeBible | null, online: boolean): string | null {
 // hurting oneself, the app's own quiet help line stands first and the results do not change (Decision 9); for that reason the
 // screen is not among the ones analytics counts.
 export function BibleSearchScreen({ navigation }: RootStackScreenProps<"BibleSearch">) {
+  const dark = useDark();
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const [typed, setTyped] = useState("");
   const text = typed.trim();
@@ -197,7 +199,7 @@ export function BibleSearchScreen({ navigation }: RootStackScreenProps<"BibleSea
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 px-2">
         <Pressable
           accessibilityRole="button"
@@ -229,7 +231,7 @@ export function BibleSearchScreen({ navigation }: RootStackScreenProps<"BibleSea
             autoCapitalize="none"
             autoCorrect={false}
             clearButtonMode="never"
-            keyboardAppearance="light"
+            keyboardAppearance={dark ? "dark" : "light"}
             underlineColorAndroid="transparent"
           />
           {typed.length > 0 ? (
@@ -310,7 +312,7 @@ function VerseRow({ reference, text, found, onOpen }: VerseRowProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   input: { minHeight: 44, paddingVertical: 10 },
   pressed: { opacity: 0.6 },
 });

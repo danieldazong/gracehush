@@ -21,7 +21,7 @@ import { Toast } from "@/components/Toast";
 import { SHORT_PLANS_OFFERED } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { mayShareFinish, PLAN_SPANS, type ReadingPlanInfo } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useFriendsChip } from "@/hooks/useFriends";
 import { useGroupsOpen, useMyGroups } from "@/hooks/useReadingGroups";
 import {
@@ -56,6 +56,7 @@ type PartProps = { plans: Plans; navigation: MainTabScreenProps<"Plans">["naviga
 // only while Friends is open, with how many people wait for an answer. A screen or a notification can lead to one of them (the reading
 // store's `plansChip`); it opens on My plans. No event says what anyone reads.
 export function PlansScreen({ navigation }: MainTabScreenProps<"Plans">) {
+  const colors = useColors();
   const asked = useReadingStore((state) => state.plansChip);
   const setChip = useReadingStore((state) => state.setPlansChip);
   const friendsOpen = useFriendsChip(asked === "friends");
@@ -76,7 +77,7 @@ export function PlansScreen({ navigation }: MainTabScreenProps<"Plans">) {
   const part = { plans, navigation, onChip: setChip };
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <ScreenHeader title={copy.tabs.plans} />
       {/* The rows' gap keeps each chip's touch area clear of the next row's, where a narrow screen or large text wraps them. */}
       <View className="screen__content flex-row flex-wrap gap-2 pb-1 pt-4">
@@ -330,6 +331,6 @@ function JoinGroupLink({ tone, onPress }: { tone: "white" | "plum"; onPress: () 
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   pressed: { opacity: 0.7 },
 });

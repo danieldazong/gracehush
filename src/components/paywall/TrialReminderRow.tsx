@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const bell = { android: "notifications", ios: "bell" } satisfies SymbolViewProps["name"];
 
@@ -18,6 +18,7 @@ type TrialReminderRowProps = {
 // is (the native Switch alone is 31 tall on iOS), so the Switch is only a picture of the state, hidden from the touch system and
 // from screen readers. The tick on a change belongs to the hook, once per change.
 export function TrialReminderRow({ value, onChange, disabled = false }: TrialReminderRowProps) {
+  const colors = useColors();
   const { reminder } = copy.paywall;
   return (
     <Pressable
@@ -40,8 +41,8 @@ export function TrialReminderRow({ value, onChange, disabled = false }: TrialRem
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Switch
             value={value}
-            trackColor={{ false: colors.petal, true: colors.plum }}
-            thumbColor={colors.card}
+            trackColor={{ false: colors.petal, true: colors.plumFill }}
+            thumbColor={colors.white}
             ios_backgroundColor={colors.petal}
           />
         </View>

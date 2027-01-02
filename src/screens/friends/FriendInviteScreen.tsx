@@ -13,8 +13,8 @@ import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { addFriend, previewFriend } from "@/data/friendRepository";
+import { useColors } from "@/hooks/useColors";
 import { useFriendName } from "@/hooks/useFriendName";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { useFriendStore } from "@/store/friendStore";
@@ -42,6 +42,7 @@ const KNOWN_REFUSALS = new Set(["FRIENDS_OFF", "BARRED", "INVITE_INVALID"]);
 // the same screen, and the one button saves the name first. A code nobody has, a block either way and a barred person say the same.
 // A link's invitation is a card over the screen the person was on (2026-12-30, InvitationCard); a code typed here stays this screen.
 export function FriendInviteScreen({ navigation, route }: RootStackScreenProps<"FriendInvite">) {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const joined = useFriendStore((state) => state.joined);
   // Each link has its own screen (getId in RootNavigator), so the code never changes under this one.
@@ -183,7 +184,7 @@ export function FriendInviteScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"
@@ -219,7 +220,7 @@ export function FriendInviteScreen({ navigation, route }: RootStackScreenProps<"
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   content: { paddingBottom: 24 },
   pressed: { opacity: 0.7 },
 });

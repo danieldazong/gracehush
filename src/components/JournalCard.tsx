@@ -4,8 +4,9 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { EmotionBadge } from "@/components/EmotionBadge";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
 import { isAudioPending } from "@/data/selectors";
+import { useColors } from "@/hooks/useColors";
 import type { HomeEntry, JournalEntry } from "@/types";
 import {
   formatDuration,
@@ -169,6 +170,7 @@ function PillButton({
   icon?: SymbolViewProps["name"];
   onPress: () => void;
 }) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
@@ -197,6 +199,7 @@ type PendingFooterProps = {
 
 // The footer of a reflection that is saved on this phone and not prepared yet.
 function PendingFooter({ entry, line, online, heldForPermission, onReview, onUnlock }: PendingFooterProps) {
+  const colors = useColors();
   const { card } = copy.journal;
   const status = entry.pending?.status;
   if (status === "needs_action") {
@@ -264,6 +267,7 @@ function CardFooter({
   onUnlock?: (entry: HomeEntry) => void;
   onPlay?: (entry: HomeEntry) => void;
 }) {
+  const colors = useColors();
   const { card } = copy.journal;
   if (pendingLine !== null) {
     return (

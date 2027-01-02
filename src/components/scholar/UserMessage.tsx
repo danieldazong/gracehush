@@ -4,7 +4,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { FadeIn } from "@/components/FadeIn";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, radii } from "@/constants/theme";
+import { radii } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { ScholarMessage } from "@/types";
 import { messageText, type FailureKind } from "@/utils/scholarRows";
 
@@ -30,6 +31,7 @@ type UserMessageProps = {
 // apart at a glance. A spoken message reads "Voice message" until its words arrive, and says it was transcribed in a caption
 // under the bubble, not inside it. A message that got no answer carries its way to try again under the same id.
 export function UserMessage({ message, failure, onRetry, retryDisabled, animate }: UserMessageProps) {
+  const colors = useColors();
   const text = messageText(message);
   const spoken = message.inputType === "audio";
   const content = (
@@ -44,7 +46,7 @@ export function UserMessage({ message, failure, onRetry, retryDisabled, animate 
           <Text className="text-body text-white">{text}</Text>
         ) : (
           <View className="flex-row items-center gap-2">
-            <Icon name={icons.voice} size={16} color={`${colors.card}D9`} />
+            <Icon name={icons.voice} size={16} color={`${colors.white}D9`} />
             <Text className="text-body text-white/85">{copy.scholar.speak.voiceMessage}</Text>
           </View>
         )}

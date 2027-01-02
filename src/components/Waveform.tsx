@@ -1,22 +1,13 @@
 import { useEffect, useState } from "react";
 import { Animated, View } from "react-native";
 
-import { colors } from "@/constants/theme";
+import type { Palette } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 // The design's nine bars, rest heights and colors (its brown bar is `rosewood`).
 const RESTING_HEIGHTS = [16, 28, 42, 52, 36, 46, 26, 34, 18];
-const BAR_COLORS = [
-  colors.rose,
-  colors.plum,
-  colors.plum,
-  colors.plumDeep,
-  colors.rosewood,
-  colors.plum,
-  colors.rose,
-  colors.plum,
-  colors.rose,
-];
+const BAR_COLORS: readonly (keyof Palette)[] = ["rose", "plum", "plum", "plumDeep", "rosewood", "plum", "rose", "plum", "rose"];
 const MIN_ACTIVE_HEIGHT = 12;
 const ACTIVE_RANGE = 40; // a level of 1 reaches 52
 const LEVEL_MS = 100;
@@ -33,6 +24,7 @@ type WaveformProps = {
 // Bars that follow the recording level, and rest at the design's heights otherwise. Decorative, so a
 // screen reader skips it. With Reduce Motion on, the bars still show the level, without easing.
 export function Waveform({ levels, active, size = "default" }: WaveformProps) {
+  const colors = useColors();
   const reduceMotion = useReduceMotion();
   const scale = size === "compact" ? 0.5 : 1;
   const [heights] = useState(() => RESTING_HEIGHTS.map((height) => new Animated.Value(height * scale)));
@@ -74,7 +66,7 @@ export function Waveform({ levels, active, size = "default" }: WaveformProps) {
             width: size === "compact" ? 4 : 6,
             height,
             borderRadius: size === "compact" ? 2 : 3,
-            backgroundColor: BAR_COLORS[index],
+            backgroundColor: colors[BAR_COLORS[index]],
           }}
         />
       ))}

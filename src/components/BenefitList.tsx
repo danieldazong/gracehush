@@ -4,7 +4,7 @@ import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 
 import { FadeIn } from "@/components/FadeIn";
 import { Icon } from "@/components/Icon";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 // How an icon takes its turn once the rows have arrived (2026-11-01, round 7, the user's request): two soft beats like
@@ -121,6 +121,7 @@ function pageOpacity(value: Animated.Value) {
 // block to the column, and a clamped width is definite, so a long line wraps. The caller's wrapper must stretch, or the
 // percentage has nothing definite to resolve against.
 export function BenefitList({ items, active = true, size = "default" }: BenefitListProps) {
+  const colors = useColors();
   const { tile, icon: iconSize, gap } = SIZES[size];
   const reduceMotion = useReduceMotion();
   // One progress value per row, 0 at rest; only a row with a motion ever moves it.
@@ -186,6 +187,7 @@ export function BenefitList({ items, active = true, size = "default" }: BenefitL
                       pointerEvents="none"
                       style={[
                         styles.page,
+                        { borderColor: colors.plum, backgroundColor: colors.blush },
                         pageBox(iconSize),
                         { opacity: pageOpacity(value), transform: pageTransforms(value, iconSize) },
                       ]}
@@ -213,7 +215,5 @@ const styles = StyleSheet.create({
     position: "absolute",
     borderRadius: 1,
     borderWidth: 1,
-    borderColor: colors.plum,
-    backgroundColor: colors.blush,
   },
 });

@@ -26,6 +26,7 @@ import { VoiceRows } from "@/components/scholar/VoiceRows";
 import { PlanCard } from "@/components/profile/PlanCard";
 import { RemindersPanel } from "@/components/profile/RemindersPanel";
 import { BlockedPeopleSheet } from "@/components/groups/BlockedPeopleSheet";
+import { AppearanceSheet } from "@/components/profile/AppearanceSheet";
 import { SettingsGroup } from "@/components/profile/SettingsGroup";
 import { SettingsRow } from "@/components/profile/SettingsRow";
 import { openAndroidTimeDialog, ReminderTimePicker } from "@/components/ReminderTimePicker";
@@ -34,9 +35,9 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { HEALTH_DATA_POLICY_URL, PRIVACY_POLICY_URL, SUPPORT_EMAIL, TERMS_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { analyticsEnv } from "@/constants/env";
-import { colors } from "@/constants/theme";
 import { useAiPermission, useScholarVoice, useVoicePermission } from "@/hooks/useAiPermission";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { useEntitlement } from "@/hooks/useEntitlement";
 import { useProfileSettings } from "@/hooks/useProfileSettings";
 import { usePulse } from "@/hooks/usePulse";
@@ -60,6 +61,7 @@ import { haptics } from "@/services/haptics";
 import { requestNotificationPermission } from "@/services/notifications";
 import { restorePurchases } from "@/services/purchases";
 import { voiceSupported } from "@/services/voiceSupport";
+import { useAppearanceStore } from "@/store/appearanceStore";
 import { useBibleStore } from "@/store/bibleStore";
 import { useOnboardingStore } from "@/store/onboardingStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -73,6 +75,7 @@ const SLOTS: readonly TimeSlot[] = ["morning", "afternoon", "evening"];
 
 const icons = {
   back: { android: "chevron_left", ios: "chevron.left" },
+  appearance: { android: "contrast", ios: "circle.lefthalf.filled" },
   reminders: { android: "schedule", ios: "clock" },
   ambient: { android: "graphic_eq", ios: "waveform" },
   affirmations: { android: "notifications", ios: "bell" },
@@ -100,25 +103,22 @@ const icons = {
   blocked: { android: "block", ios: "nosign" },
 } satisfies Record<string, SymbolViewProps["name"]>;
 
-// The trailing pictures of the rows: a chevron for a row that opens something, and the external-link mark for a
-// page that leaves the app.
-const chevron = <Icon name={icons.chevron} size={20} color={colors.mauve} />;
-const externalMark = <Icon name={icons.external} size={20} color={colors.mauve} />;
 
 // The Export Journal row's trailing picture while the export is ready (step 31): a plum disc with a download arrow in the
 // chevron's place, and a soft halo that grows and fades every 2 seconds until the person taps the row (or leaves Profile).
 // Under Reduce Motion it never moves (usePulse rests at 1).
 function DownloadBadge() {
+  const colors = useColors();
   const scale = usePulse(1.45, true);
   const opacity = scale.interpolate({ inputRange: [1, 1.45], outputRange: [0, 0.45] });
 
   return (
     <View className="size-8 items-center justify-center">
       <Animated.View style={[StyleSheet.absoluteFill, { opacity, transform: [{ scale }] }]}>
-        <View className="flex-1 rounded-full bg-plum/40" />
+        <View className="flex-1 rounded-full bg-plum-40" />
       </Animated.View>
       <View className="size-8 items-center justify-center rounded-full bg-plum">
-        <Icon name={icons.download} size={16} color={colors.card} />
+        <Icon name={icons.download} size={16} color={colors.white} />
       </View>
     </View>
   );
@@ -293,6 +293,7 @@ function DeleteFirstExtras({
   onExportFirst: () => void;
   onManage: () => void;
 }) {
+  const colors = useColors();
   const { deleteFirst } = text.dialogs;
 
   return (
@@ -330,6 +331,7 @@ function DeleteFirstExtras({
 }
 
 function Footer() {
+  const colors = useColors();
   const version = Constants.expoConfig?.version ?? null;
   // The credit names the four while the server offers a choice of translation (prompt 43b).
   const translations = useBibleStore((state) => state.offered.length > 1);
@@ -350,6 +352,11 @@ function Footer() {
 // Profile and settings: since prompt 43 a screen pushed on the root stack from the profile picture on every tab, with a back
 // button, in place of the fourth tab. Everything in it stayed: the plan card, the settings, sign out, the export and the deletion.
 export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
+  const colors = useColors();
+  // The trailing pictures of the rows: a chevron for a row that opens something, and the external-link mark for a
+  // page that leaves the app.
+  const chevron = <Icon name={icons.chevron} size={20} color={colors.mauve} />;
+  const externalMark = <Icon name={icons.external} size={20} color={colors.mauve} />;
   const state = useProfileSettings();
   // RevenueCat's own link to this customer's subscription page, when it has one (step 30).
   const { managementUrl } = useEntitlement();
@@ -379,6 +386,9 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
   const groupsOpen = useGroupsOpen();
   const friendsOpen = useFriendsOpen();
   const [blockedOpen, setBlockedOpen] = useState(false);
+  // The app light, dark or as the phone is set (2027-01-01): the row says the choice and opens its sheet.
+  const appearance = useAppearanceStore((state) => state.appearance);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   // iOS only: the slot shown in the time sheet. Android uses its native dialog.
   const [editingSlot, setEditingSlot] = useState<TimeSlot | null>(null);
   // True while a finger is on the volume track: the page does not scroll then.
@@ -632,7 +642,7 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
     : "";
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       {/* The back chevron and the title, as Scholar's History screen draws them; no picture here, this is where it leads. */}
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
@@ -708,6 +718,14 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
 
               <View className="gap-2">
                 <SettingsGroup title={text.groups.preferences}>
+                  <SettingsRow
+                    icon={icons.appearance}
+                    title={copy.appearance.title}
+                    subtitle={copy.appearance.choices[appearance]}
+                    trailing={chevron}
+                    onPress={() => setAppearanceOpen(true)}
+                    accessibilityLabel={text.rowLabel(copy.appearance.title, copy.appearance.choices[appearance])}
+                  />
                   <View>
                     <SettingsRow
                       icon={icons.reminders}
@@ -826,8 +844,8 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
                     trailing={
                       <Switch
                         value={ready.profile.affirmationsEnabled}
-                        trackColor={{ false: colors.petal, true: colors.plum }}
-                        thumbColor={colors.card}
+                        trackColor={{ false: colors.petal, true: colors.plumFill }}
+                        thumbColor={colors.white}
                         ios_backgroundColor={colors.petal}
                       />
                     }
@@ -876,8 +894,8 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
                     trailing={
                       <Switch
                         value={aiAllowed}
-                        trackColor={{ false: colors.petal, true: colors.plum }}
-                        thumbColor={colors.card}
+                        trackColor={{ false: colors.petal, true: colors.plumFill }}
+                        thumbColor={colors.white}
                         ios_backgroundColor={colors.petal}
                       />
                     }
@@ -898,8 +916,8 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
                       trailing={
                         <Switch
                           value={voiceAllowed}
-                          trackColor={{ false: colors.petal, true: colors.plum }}
-                          thumbColor={colors.card}
+                          trackColor={{ false: colors.petal, true: colors.plumFill }}
+                          thumbColor={colors.white}
                           ios_backgroundColor={colors.petal}
                         />
                       }
@@ -921,8 +939,8 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
                       trailing={
                         <Switch
                           value={sharing}
-                          trackColor={{ false: colors.petal, true: colors.plum }}
-                          thumbColor={colors.card}
+                          trackColor={{ false: colors.petal, true: colors.plumFill }}
+                          thumbColor={colors.white}
                           ios_backgroundColor={colors.petal}
                         />
                       }
@@ -1056,6 +1074,7 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
       </ScrollView>
 
       <BlockedPeopleSheet visible={blockedOpen} onClose={() => setBlockedOpen(false)} />
+      <AppearanceSheet visible={appearanceOpen} onClose={() => setAppearanceOpen(false)} />
       <ReminderTimePicker
         visible={editingSlot !== null}
         value={reminders[editingSlot ?? "morning"]}
@@ -1095,7 +1114,7 @@ export function ProfileScreen({ navigation }: RootStackScreenProps<"Profile">) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   // A pushed screen: no tab bar to clear, only the home indicator (the bottom edge) and a little air.
   content: { paddingBottom: 32 },
   pressed: { opacity: 0.7 },

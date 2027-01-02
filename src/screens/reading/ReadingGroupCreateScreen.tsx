@@ -14,9 +14,9 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { GROUP_DISPLAY_NAME_MAX_LENGTH, GROUP_NAME_MAX_LENGTH, PRIVACY_POLICY_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { calendarPlanById } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { createGroup } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
+import { useColors } from "@/hooks/useColors";
 import { useDefaultGroupName, useDiscoverableOpen } from "@/hooks/useReadingGroups";
 import { todayCalendar, useReadingPlans } from "@/hooks/useReadingPlans";
 import type { RootStackParamList, RootStackScreenProps } from "@/navigation/types";
@@ -58,6 +58,7 @@ export function replaceWithGroup(
 // draft 06's cards in place of the privacy line (Private, or Discoverable with who can join and a description, screened with
 // the names); a refusal of Decision 5 shows its line above "Create group" and puts the choice back to Private.
 export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenProps<"ReadingGroupCreate">) {
+  const colors = useColors();
   const params: RootStackParamList["ReadingGroupCreate"] = route.params;
   const { setLead } = useReadingPlans();
   const { allowed, setAllowed } = useAiPermission();
@@ -154,7 +155,7 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"
@@ -212,7 +213,7 @@ export function ReadingGroupCreateScreen({ navigation, route }: RootStackScreenP
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   content: { paddingBottom: 24 },
   pressed: { opacity: 0.7 },
 });

@@ -28,7 +28,50 @@ export const colors = {
   nightRaised: "#1C1C1E",
   wordsOfJesus: "#A8281F",
   wordsOfJesusNight: "#FF8A7A",
+  // White on a plum or a red fill, in both themes (2027-01-01; `card` stood for it while the app was light alone).
+  white: "#FFFFFF",
+  // A fill, where the dark theme gives the words of the same name another colour. In the light theme each is the colour itself.
+  plumFill: "#5B3A5E",
+  plumDeepFill: "#3E2741",
+  crisisFill: "#B4443A",
 } as const;
+
+// The colours by name, in whichever theme: what `useColors()` gives (hooks/useColors.ts). `colors` above is the light theme, and
+// also what never changes with the theme: the inks on a painting, the picture a person shares.
+export type Palette = Readonly<Record<keyof typeof colors, string>>;
+
+// The light theme by its own name, for an island that stays light inside the dark theme (a verse on a pale highlight).
+export const lightColors: Palette = colors;
+
+// The dark theme (2027-01-01, the lead), name for name with the dark values of global.css. The page is black; a card, a tinted
+// pane and a chip are each a shade lighter, in a grey that carries a little plum; words are a soft white. Plum, plum-deep,
+// rosewood, terracotta and crisis are here the colour of WORDS AND ICONS, which is light on black (a class does the same:
+// `text-plum`); the fill of the same name is `plumFill`, `plumDeepFill` and `crisisFill` (`bg-plum`).
+export const darkColors: Palette = {
+  plum: "#DDB9E0",
+  plumDeep: "#FFFFFF",
+  rose: "#D4A5A5",
+  rosewood: "#E2AAAD",
+  terracotta: "#E39572",
+  sage: "#8FA58A",
+  linen: "#000000",
+  linenDeep: "#2E2730",
+  blush: "#241E24",
+  card: "#1C181D",
+  ink: "#F2EDE8",
+  mauve: "#A99EA8",
+  petal: "#383039",
+  crisis: "#F3796D",
+  glass: "#F7E9DF",
+  night: "#000000",
+  nightRaised: "#1C181D",
+  wordsOfJesus: "#FF8A7A",
+  wordsOfJesusNight: "#FF8A7A",
+  white: "#FFFFFF",
+  plumFill: "#86598B",
+  plumDeepFill: "#3E2741",
+  crisisFill: "#B4443A",
+};
 
 export type EmotionColors = { bg: string; fg: string };
 
@@ -40,13 +83,22 @@ export const emotionColors: Record<EmotionKey, EmotionColors> = {
   hopeful: { bg: "#F7E9DF", fg: "#9A4F31" },
 };
 
+// The same in the dark theme: a deep tint with a light word on it (global.css's dark --color-*-bg and --color-*-fg).
+export const darkEmotionColors: Record<EmotionKey, EmotionColors> = {
+  anxious: { bg: "#2F2231", fg: "#E3C1E2" },
+  weary: { bg: "#2C2724", fg: "#D2C4BC" },
+  grateful: { bg: "#222C21", fg: "#B9D4B2" },
+  grieving: { bg: "#2A2436", fg: "#CDBFE6" },
+  hopeful: { bg: "#33261D", fg: "#EEB291" },
+};
+
 function isEmotionKey(value: string): value is EmotionKey {
   return Object.prototype.hasOwnProperty.call(emotionColors, value);
 }
 
-export function getEmotionColors(emotion: string): EmotionColors {
+export function getEmotionColors(emotion: string, dark = false): EmotionColors {
   const key = emotion.toLowerCase();
-  return isEmotionKey(key) ? emotionColors[key] : emotionColors.weary;
+  return (dark ? darkEmotionColors : emotionColors)[isEmotionKey(key) ? key : "weary"];
 }
 
 // The background of a highlighted verse, by its color (prompt 52; the colors themselves are global.css's --color-mark-*). Each class
@@ -135,8 +187,10 @@ export const layout = {
   askBarClearance: 112,
 } as const;
 
-export const gradients = {
-  brand: { colors: [colors.plum, colors.rose], locations: [0, 1] },
+// Each gradient in one theme's colours. What melts into the page (linen) follows the theme; what melts into a plum card keeps the
+// card's own plum in both, and a shine is white in both.
+const makeGradients = (colors: Palette) => ({
+  brand: { colors: [colors.plumFill, colors.rose], locations: [0, 1] },
   // The Welcome scene's soft edges (2026-11-01): linen over the scene's top, where the status bar and the progress row
   // sit (95% at the edge, 65% halfway, so plum pills read on a dark roof as well as a pale sky), and linen under it,
   // where the lockup and the headline begin, so the picture has no hard edge on either side.
@@ -157,7 +211,7 @@ export const gradients = {
   // a third of the way in, gone by two thirds, so the faces and the lamp stay clear), and the linen the list dissolves into
   // behind the ask bar and the tab bar, so two glass pills never sit over a row of words.
   scholarHeroFade: {
-    colors: [colors.plumDeep, `${colors.plumDeep}99`, `${colors.plumDeep}00`],
+    colors: [colors.plumDeepFill, `${colors.plumDeepFill}99`, `${colors.plumDeepFill}00`],
     locations: [0, 0.35, 0.65],
   },
   askFade: {
@@ -171,7 +225,13 @@ export const gradients = {
   // brightest pixel, the verse at 8.9:1 and the reference at 8.8:1; a two-line headline over a four-line verse reaches the
   // light part of the fade, 2.8:1 on the brightest pixel and 4.3:1 on the 95th percentile, as the first four do (2.9:1).
   wordFade: {
-    colors: [`${colors.plumDeep}00`, `${colors.plumDeep}00`, `${colors.plumDeep}B8`, `${colors.plumDeep}EB`, `${colors.plumDeep}F5`],
+    colors: [
+      `${colors.plumDeepFill}00`,
+      `${colors.plumDeepFill}00`,
+      `${colors.plumDeepFill}B8`,
+      `${colors.plumDeepFill}EB`,
+      `${colors.plumDeepFill}F5`,
+    ],
     locations: [0, 0.26, 0.4, 0.54, 1],
   },
   // The reading plans' hero (2026-12-18): the reading plans' painting shows clear in its top 40% and melts into the card's plum-deep
@@ -179,17 +239,21 @@ export const gradients = {
   // (the three orders' too, 2026-12-28) at 288 to 408 wide: the eyebrow (70% white) at 5.1:1 or better on the brightest pixel under
   // it, the title at 10.2:1. White paint would leave the eyebrow at 5.1:1, so any painting is safe here.
   readingHeroFade: {
-    colors: [`${colors.plumDeep}00`, `${colors.plumDeep}00`, `${colors.plumDeep}D9`, colors.plumDeep],
+    colors: [`${colors.plumDeepFill}00`, `${colors.plumDeepFill}00`, `${colors.plumDeepFill}D9`, colors.plumDeepFill],
     locations: [0, 0.4, 0.69, 1],
   },
   // The plan tag on the profile picture (2026-11-19, PlanTag): a body lit from above (plum to plum-deep for Pro and a trial,
   // blush to petal for Free) and a white shine over its top 60%, which with the rim and the drop shadow make the pill read as a
   // raised, glossy chip.
-  planTagPro: { colors: [colors.plum, colors.plumDeep], locations: [0, 1] },
+  planTagPro: { colors: [colors.plumFill, colors.plumDeepFill], locations: [0, 1] },
   planTagFree: { colors: [colors.blush, colors.petal], locations: [0, 1] },
-  planTagShinePro: { colors: [`${colors.card}47`, `${colors.card}00`], locations: [0, 0.6] },
-  planTagShineFree: { colors: [`${colors.card}BF`, `${colors.card}00`], locations: [0, 0.6] },
-} as const;
+  planTagShinePro: { colors: [`${colors.white}47`, `${colors.white}00`], locations: [0, 0.6] },
+  planTagShineFree: { colors: [`${colors.white}BF`, `${colors.white}00`], locations: [0, 0.6] },
+}) as const;
+
+// The light theme's, and what never changes with the theme; `useGradients()` gives the ones of the theme the app is in.
+export const gradients = makeGradients(colors);
+export const darkGradients = makeGradients(darkColors);
 
 // iOS shadowRadius is half the CSS blur. iOS has no spread and Android has no offset, so both approximate the CSS shadow.
 export const shadows = StyleSheet.create({

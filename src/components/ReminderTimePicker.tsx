@@ -3,6 +3,7 @@ import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { Platform } from "react-native";
 
 import { PickerSheet, wheelStyle } from "@/components/PickerSheet";
+import { useDark } from "@/hooks/useColors";
 
 // The picker needs a Date; only its time of day is used.
 function toDate(value: string): Date {
@@ -36,12 +37,13 @@ type ReminderTimePickerProps = {
 
 // iOS only: the time wheel itself, for a place that is in a sheet already (a picker's sheet is never opened from inside another Modal).
 export function TimeWheel({ value, onChange }: Pick<ReminderTimePickerProps, "value" | "onChange">) {
+  const dark = useDark();
   return (
     <DateTimePicker
       value={toDate(value)}
       mode="time"
       display="spinner"
-      themeVariant="light"
+      themeVariant={dark ? "dark" : "light"}
       style={wheelStyle}
       onValueChange={(_event, date) => onChange(toTimeString(date))}
     />

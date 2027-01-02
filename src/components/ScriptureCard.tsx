@@ -38,13 +38,13 @@ export function ScriptureCard({ scripture, tone = "blush", onReadChapter }: Scri
         {/* No flex-1 on the reference, so the pill drops under it when they do not fit side by side. */}
         <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <Text className="text-scripture-ref">{reference}</Text>
-          <View className="shrink-0 rounded-full border border-petal bg-card/70 px-2 py-0.5">
+          <View className="shrink-0 rounded-full border border-petal bg-card-70 px-2 py-0.5">
             <Text className="eyebrow">{translation}</Text>
           </View>
         </View>
         {flowed ? (
           <Text
-            className="mt-2.5 text-scripture text-ink/90"
+            className="mt-2.5 text-scripture text-ink-90"
             textBreakStrategy="balanced"
             lineBreakStrategyIOS="push-out"
           >

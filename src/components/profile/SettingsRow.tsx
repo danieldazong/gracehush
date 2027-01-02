@@ -1,16 +1,9 @@
 import type { SymbolViewProps } from "expo-symbols";
 import type { ReactNode } from "react";
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type AccessibilityRole,
-  type AccessibilityState,
-} from "react-native";
+import { Pressable, Text, View, type AccessibilityRole, type AccessibilityState } from "react-native";
 
 import { Icon } from "@/components/Icon";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 // Literal class names, because NativeWind finds classes by scanning the source.
 const titleClass = {
@@ -53,6 +46,7 @@ function RowIcon({
   tone: "default" | "destructive" | "bare";
   muted: boolean;
 }) {
+  const colors = useColors();
   if (tone === "bare") {
     return <Icon name={icon} size={20} color={muted ? colors.mauve : colors.rosewood} />;
   }
@@ -87,6 +81,7 @@ export function SettingsRow({
   accessibilityRole = "button",
   accessibilityState,
 }: SettingsRowProps) {
+  const colors = useColors();
   const content = (
     <View className="min-h-14 flex-row items-center gap-4 px-4 py-3">
       <RowIcon icon={icon} tone={iconTone} muted={titleTone === "muted"} />
@@ -122,13 +117,9 @@ export function SettingsRow({
       accessibilityHint={accessibilityHint}
       accessibilityState={accessibilityState}
       onPress={onPress}
-      style={({ pressed }) => pressed && styles.pressed}
+      style={({ pressed }) => pressed && { backgroundColor: colors.linen }}
     >
       {content}
     </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  pressed: { backgroundColor: colors.linen },
-});

@@ -26,9 +26,10 @@ import { TranscriptRow } from "@/components/TranscriptRow";
 import { SettingsRow } from "@/components/profile/SettingsRow";
 import { MAX_AFFIRMATIONS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, layout, shadows } from "@/constants/theme";
+import { layout, shadows } from "@/constants/theme";
 import { getPlaybackTrack } from "@/data/selectors";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { useDeleteReflection } from "@/hooks/useDeleteReflection";
 import { useReflection } from "@/hooks/useReflection";
 import { useShareSheet } from "@/hooks/useShareSheet";
@@ -84,6 +85,7 @@ type ReflectionHeaderProps = {
 };
 
 function ReflectionHeader({ date, onBack }: ReflectionHeaderProps) {
+  const colors = useColors();
   return (
     <View className="border-b border-petal">
       <View className="screen__content min-h-14 flex-row items-center gap-1">
@@ -121,6 +123,7 @@ type PrayerRequestRowProps = {
 // (step 29): a change shows at once and the sync engine sends it. Turning it off on an answered prayer asks
 // first, because its answered date and gratitude note go with it.
 function PrayerRequestRow({ entryId, heavy, prayer, onSetTracked }: PrayerRequestRowProps) {
+  const colors = useColors();
   const checked = prayer !== null;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -177,8 +180,8 @@ function PrayerRequestRow({ entryId, heavy, prayer, onSetTracked }: PrayerReques
           >
             <Switch
               value={checked}
-              trackColor={{ false: colors.petal, true: colors.plum }}
-              thumbColor={colors.card}
+              trackColor={{ false: colors.petal, true: colors.plumFill }}
+              thumbColor={colors.white}
               ios_backgroundColor={colors.petal}
             />
           </View>
@@ -254,6 +257,7 @@ function ReadyView({
   onOpenScholar,
   onReadChapter,
 }: ReadyViewProps) {
+  const colors = useColors();
   const { width } = useWindowDimensions();
   const { scripture } = entry;
   const transcript = entry.transcript?.trim() ?? "";
@@ -430,6 +434,7 @@ function WordsOnlyView({ transcript, isVoice, onReturn, onDelete, deleteOffline 
 }
 
 export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Reflection">) {
+  const colors = useColors();
   const state = useReflection(route.params.entryId);
   // Delete reflection (step 29b): the dialog is shared with Prayers. A delete takes the person back to where they came from.
   // A heavy moment can be deleted like any reflection, with no analytics event (Analytics Rules: no event is about a heavy
@@ -577,7 +582,7 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
   }
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <ReflectionHeader
         date={state.status === "ready" ? formatEntryDate(state.entry.createdAt) : null}
         onBack={goBack}
@@ -589,7 +594,7 @@ export function ReflectionScreen({ navigation, route }: RootStackScreenProps<"Re
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   content: { gap: 16, paddingTop: 16, paddingBottom: 32 },
   pressed: { opacity: 0.6 },
 });

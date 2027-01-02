@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { PlanTag } from "@/components/PlanTag";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { usePlanTier } from "@/hooks/usePlanTier";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { getInitials } from "@/utils/format";
@@ -30,6 +30,7 @@ const PHOTO_FADE: ImageTransition = { duration: 200, skipOnCacheHit: "all" };
 // Since 2026-11-19 the plan's tag (Free, Trial or Pro) hangs on the circle's bottom edge, once the plan is known; it sits
 // outside the circle, which clips, so the tag is never cut.
 export function UserAvatar({ size }: { size: keyof typeof SIZES }) {
+  const colors = useColors();
   const { user } = useUser();
   const tier = usePlanTier();
   const reduceMotion = useReduceMotion();

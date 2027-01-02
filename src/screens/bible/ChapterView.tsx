@@ -1,5 +1,4 @@
 import { useIsFocused, useScrollToTop } from "@react-navigation/native";
-import { StatusBar } from "expo-status-bar";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, type ScrollViewInstance, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -65,8 +64,6 @@ type ChapterViewProps = {
   actions?: ReactNode;
   // Whether verses are selected, whose actions then stand at the foot of the screen.
   onSelecting?: (selecting: boolean) => void;
-  // Whether the page is black now (the reader's dark theme, while a chapter is open), for what floats over the screen.
-  onDark?: (dark: boolean) => void;
 };
 
 // The Bible, chapter by chapter (prompt 43): the Bible tab, and since prompt 45 the screen pushed over the tabs too (BibleChapter, with a
@@ -80,12 +77,12 @@ type ChapterViewProps = {
 // chooses another: the open chapter is read again in it. A minute with the words on the screen makes a day with the Bible (prompt 59):
 // the date alone, never which chapter. Since 2026-12-28 the chapter can be heard: a play button floats at its foot (FloatingPlayer), and
 // while the voice reads it the page and the voice stay together (useChapterListen). The same day a gear came before the translation's
-// chip: the reader's settings (ReaderSettings), which the page follows (useReaderLook): in the dark theme the page is black and its
-// words white, from the header down, while the books to choose from stay light. Since 2026-12-29 another translation takes nothing from
+// chip: the reader's settings (ReaderSettings), which the page follows (useReaderLook); the page is light or dark as the whole app is
+// (2027-01-01). Since 2026-12-29 another translation takes nothing from
 // the person: the old words stay until the new ones come, the page is as far down them as it was (useKeptPlace), and a voice that
 // reads the chapter goes on in the new translation from the verse it was at (useListenCarry). The same day the page began to move
 // with the voice that reads it (useVoiceFollow).
-export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelecting, onDark }: ChapterViewProps) {
+export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelecting }: ChapterViewProps) {
   const offered = useBibleStore((state) => state.offered);
   const reference = params.reference ?? null;
   const onlyBook = bookAlone(params);
@@ -112,10 +109,9 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
   // The books show with nothing to open, for a chapter the Bible does not have, and while the picker is open.
   const nothingOpen = state.phase === "idle" || state.phase === "notFound";
   const step: PickerStep | null = picker ?? (nothingOpen ? { step: "books" } : null);
-  // The person's look for the page; the books are no page of the Bible, and light.
-  const look = useReaderLook(step === null);
+  // The person's look for the page.
+  const look = useReaderLook();
   const focused = useIsFocused();
-  useEffect(() => onDark?.(look.dark), [onDark, look.dark]);
   // The next chapter on its way is still reading: the minute goes on.
   useBibleMinute(step === null && (state.phase === "ready" || state.phase === "loading"));
   const marks = useChapterMarks(ready?.bookId ?? null, ready?.chapter ?? null);
@@ -218,7 +214,7 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
         <Text className={`text-center text-body ${look.words}`}>
           {state.phase === "offline" ? words.offline : words.unavailable}
         </Text>
-        <PrimaryButton label={words.tryAgain} dark={look.dark} onPress={retry} />
+        <PrimaryButton label={words.tryAgain} onPress={retry} />
       </View>
     );
   } else {
@@ -227,8 +223,6 @@ export function ChapterView({ params, onOpen, onClose, bottom, actions, onSelect
 
   return (
     <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: look.screen }]}>
-      {/* On the black page the clock and the battery are white, while this screen is the one in front. */}
-      {look.dark && focused ? <StatusBar style="light" /> : null}
       <View className={look.bar}>
         <View className="screen__content h-16 flex-row items-center gap-1">
           {onClose !== null || inBooks || backToChapter ? (

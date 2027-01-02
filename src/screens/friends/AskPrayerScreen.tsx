@@ -12,9 +12,9 @@ import { PrimaryButton } from "@/components/PrimaryButton";
 import { ChoiceCard } from "@/components/reading/ChoiceCard";
 import { MIN_TEXT_LENGTH, PRAYER_REQUEST_MAX_LENGTH, PRIVACY_POLICY_URL } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { dropDraft, keepDraft, readDraft, shareRequest, type PrayerDraft } from "@/data/friendPrayerRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
+import { useColors } from "@/hooks/useColors";
 import { useFriends } from "@/hooks/useFriends";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { AiPermissionSheet } from "@/screens/journal/AiPermissionSheet";
@@ -34,6 +34,7 @@ const icons = {
 // line, and the words stay in the field. The check takes a few seconds and nothing covers the screen: what is typed is kept for the
 // session, and someone who has left hears the answer on the Friends view.
 export function AskPrayerScreen({ navigation }: RootStackScreenProps<"AskPrayer">) {
+  const colors = useColors();
   const { allowed, setAllowed } = useAiPermission();
   const friends = useFriends().home?.friends ?? [];
   const sharing = useFriendStore((state) => state.sharing);
@@ -94,7 +95,7 @@ export function AskPrayerScreen({ navigation }: RootStackScreenProps<"AskPrayer"
   }
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
           <Pressable
@@ -164,7 +165,7 @@ export function AskPrayerScreen({ navigation }: RootStackScreenProps<"AskPrayer"
                             <View
                               className={`size-6 items-center justify-center rounded ${ticked ? "bg-plum" : "border border-petal"}`}
                             >
-                              {ticked ? <Icon name={icons.check} size={14} color={colors.card} /> : null}
+                              {ticked ? <Icon name={icons.check} size={14} color={colors.white} /> : null}
                             </View>
                           </View>
                         </Pressable>
@@ -187,8 +188,8 @@ export function AskPrayerScreen({ navigation }: RootStackScreenProps<"AskPrayer"
                 <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                   <Switch
                     value={draft.keep}
-                    trackColor={{ false: colors.petal, true: colors.plum }}
-                    thumbColor={colors.card}
+                    trackColor={{ false: colors.petal, true: colors.plumFill }}
+                    thumbColor={colors.white}
                     ios_backgroundColor={colors.petal}
                   />
                 </View>
@@ -224,7 +225,7 @@ export function AskPrayerScreen({ navigation }: RootStackScreenProps<"AskPrayer"
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   flex: { flex: 1 },
   content: { paddingBottom: 24 },
   pressed: { opacity: 0.7 },

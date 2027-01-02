@@ -6,7 +6,7 @@ import { Icon } from "@/components/Icon";
 import { SettingsGroup } from "@/components/profile/SettingsGroup";
 import type { BibleTestament } from "@/constants/bibleBooks";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useWholeBible, wholeBibleProgress } from "@/hooks/useWholeBible";
 import { getWholeBible } from "@/services/wholeBible";
 import type { BibleTranslation } from "@/types";
@@ -67,6 +67,8 @@ export function BiblePicker(props: BiblePickerProps) {
 }
 
 function Books({ current, translation, onBook, onChapter }: BiblePickerProps) {
+  const dark = useDark();
+  const colors = useColors();
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
   const found = findBooks(query);
@@ -89,7 +91,7 @@ function Books({ current, translation, onBook, onChapter }: BiblePickerProps) {
           autoCapitalize="none"
           autoCorrect={false}
           clearButtonMode="never"
-          keyboardAppearance="light"
+          keyboardAppearance={dark ? "dark" : "light"}
           underlineColorAndroid="transparent"
         />
         {query.length > 0 ? (
@@ -160,6 +162,7 @@ function Books({ current, translation, onBook, onChapter }: BiblePickerProps) {
 // "Keep the whole Bible on this phone" (prompt 53): the row that asks for it, then how far it is, then that it is there. A Bible that
 // stopped halfway goes on when the books open; one never begun waits for this tap or for the search.
 function WholeBibleRow({ translation }: { translation: BibleTranslation }) {
+  const colors = useColors();
   const { state } = useWholeBible(translation, false);
   if (state === null) return null;
   const { search } = copy.bible;

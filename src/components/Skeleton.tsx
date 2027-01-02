@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Animated, type DimensionValue } from "react-native";
 
-import { colors, radii } from "@/constants/theme";
+import { radii } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 const PULSE_MS = 600;
@@ -15,6 +16,7 @@ type SkeletonProps = {
 // A loading placeholder that pulses between full and half opacity. Static while Reduce Motion is on.
 // The parent decides what a screen reader hears: a Skeleton has no label of its own.
 export function Skeleton({ height, width = "100%", radius = radii.card }: SkeletonProps) {
+  const colors = useColors();
   const reduceMotion = useReduceMotion();
   const [opacity] = useState(() => new Animated.Value(1));
 

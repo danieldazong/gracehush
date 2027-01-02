@@ -5,7 +5,7 @@ import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
 import { penIcon } from "@/constants/icons";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const { bible: words } = copy;
 const icons = {
@@ -52,6 +52,7 @@ export function VerseSheet({ visible, content, onClose, onReadChapter, onAskScho
 type ActionProps = { icon: SymbolViewProps["name"]; label: string; pro?: boolean; onPress: () => void };
 
 function Action({ icon, label, pro = false, onPress }: ActionProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
@@ -61,7 +62,7 @@ function Action({ icon, label, pro = false, onPress }: ActionProps) {
     >
       <View className="min-h-14 flex-row items-center gap-3 rounded-card border border-petal bg-card px-4 py-3">
         <View className="size-9 items-center justify-center rounded-full bg-plum">
-          <Icon name={icon} size={16} color={colors.card} />
+          <Icon name={icon} size={16} color={colors.white} />
         </View>
         <Text className="flex-1 text-label-lg text-plum-deep">{label}</Text>
         {pro ? (

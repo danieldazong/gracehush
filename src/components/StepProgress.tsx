@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Animated, Easing, Text, View } from "react-native";
 
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 // The steps a new person walks through: Welcome, "How did you hear about GraceHush?" (2026-11-20), Rhythm, Permissions, and
@@ -30,6 +30,7 @@ type StepProgressProps = {
 // goal-gradient effect, step 34b): plum dots behind, the long plum pill for the current step, petal dots ahead. The pills
 // are decorative; the counter carries the spoken label.
 export function StepProgress({ step, total, label, accessibilityLabel, tone = "default" }: StepProgressProps) {
+  const colors = useColors();
   const reduceMotion = useReduceMotion();
   const [widths] = useState(() =>
     Array.from({ length: total }, (_, index) => new Animated.Value(index === step ? PILL : DOT)),

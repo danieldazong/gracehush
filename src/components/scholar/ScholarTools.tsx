@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const icons = {
   history: { android: "history", ios: "clock.arrow.circlepath" },
@@ -21,6 +21,7 @@ type ScholarToolsProps = {
 
 // The Scholar tab's two buttons in the header, before the profile picture (2027-01-01, the lead): every conversation, and the live talk.
 export function ScholarTools({ onHistory, onTalk, showPro }: ScholarToolsProps) {
+  const colors = useColors();
   return (
     <View className="flex-row">
       <Tool label={copy.scholar.history.title} hint={copy.scholar.history.a11y.openHint} onPress={onHistory}>
@@ -41,13 +42,16 @@ export function ScholarTools({ onHistory, onTalk, showPro }: ScholarToolsProps) 
 
 // A microphone with sound on both sides of it, so it is not taken for the ask bar's, which records one message.
 function TalkIcon() {
+  const colors = useColors();
+  // The bars are part of the icon: they take its colour (the words' plum, which is light in the dark theme), not a fill's.
+  const bar = { backgroundColor: colors.plum };
   return (
     <View className="flex-row items-center gap-0.5">
-      <View className="h-1.5 w-0.5 rounded-full bg-plum" />
-      <View className="h-2.5 w-0.5 rounded-full bg-plum" />
+      <View className="h-1.5 w-0.5 rounded-full" style={bar} />
+      <View className="h-2.5 w-0.5 rounded-full" style={bar} />
       <Icon name={icons.mic} size={20} color={colors.plum} />
-      <View className="h-2.5 w-0.5 rounded-full bg-plum" />
-      <View className="h-1.5 w-0.5 rounded-full bg-plum" />
+      <View className="h-2.5 w-0.5 rounded-full" style={bar} />
+      <View className="h-1.5 w-0.5 rounded-full" style={bar} />
     </View>
   );
 }

@@ -16,8 +16,8 @@ import { QuietRing } from "@/components/bible/QuietRing";
 import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { type PrayerStatus, type PrayerVerse, useGuidedPrayer } from "@/hooks/useGuidedPrayer";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -51,6 +51,7 @@ const LINES: Partial<Record<PrayerStatus, string>> = {
 // "Speak your prayer" opens an entry of the person's own, with the microphone waiting for a tap. Nothing here records, and a screen reader is
 // told nothing while the voice speaks.
 export function GuidedPrayerScreen({ navigation, route }: RootStackScreenProps<"GuidedPrayer">) {
+  const colors = useColors();
   const { verse, moments, status, waiting, at, retry } = useGuidedPrayer(route.params.date);
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
@@ -117,9 +118,9 @@ export function GuidedPrayerScreen({ navigation, route }: RootStackScreenProps<"
           >
             <View className="size-16 items-center justify-center rounded-full bg-plum">
               {isWaiting ? (
-                <ActivityIndicator color={colors.card} />
+                <ActivityIndicator color={colors.white} />
               ) : (
-                <Icon name={isPlaying ? icons.pause : icons.play} size={30} color={colors.card} />
+                <Icon name={isPlaying ? icons.pause : icons.play} size={30} color={colors.white} />
               )}
             </View>
           </Pressable>
@@ -136,7 +137,7 @@ export function GuidedPrayerScreen({ navigation, route }: RootStackScreenProps<"
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="border-b border-petal bg-linen">
         <View className="screen__content h-14 flex-row items-center">
           <Pressable
@@ -235,6 +236,7 @@ type StepButtonProps = { label: string; icon: SymbolViewProps["name"]; disabled:
 
 // Back to the words before, or on to the next moment: a 44-point target, dimmed where there is none.
 function StepButton({ label, icon, disabled, onPress }: StepButtonProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
@@ -252,7 +254,7 @@ function StepButton({ label, icon, disabled, onPress }: StepButtonProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   column: { paddingTop: 20, paddingBottom: 36 },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.35 },

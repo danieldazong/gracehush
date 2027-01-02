@@ -291,20 +291,25 @@ const countOf = (nodes, type) => nodes.filter((node) => node.type === type).leng
 function drawCard(w, home, extra = {}) {
   const { VerseOfDayCard } = w.use("@/components/bible/VerseOfDayCard");
   const { state, retry, listen, share } = home.now;
-  return draw(
-    VerseOfDayCard({
-      state,
-      onRetry: retry,
-      listening: listen.listening,
-      onListen: listen.toggle,
-      saved: false,
-      onSave: () => undefined,
-      onShare: () => undefined,
-      sharing: share.preparing,
-      onMore: () => undefined,
-      ...extra,
-    }),
+  // The card reads the theme's colours (2027-01-01), so it is drawn as React draws a component, where a hook has a place.
+  const drawn = w.renderHook(() =>
+    draw(
+      VerseOfDayCard({
+        state,
+        onRetry: retry,
+        listening: listen.listening,
+        onListen: listen.toggle,
+        saved: false,
+        onSave: () => undefined,
+        onShare: () => undefined,
+        sharing: share.preparing,
+        onMore: () => undefined,
+        ...extra,
+      }),
+    ),
   );
+  drawn.unmount();
+  return drawn.result.current;
 }
 const words = (w) => w.use("@/constants/copy").copy.bible.verseOfDay;
 
@@ -727,7 +732,12 @@ async function actionChecks() {
     await until(() => home.now.sheet.visible, "the sheet");
     assert.equal(home.now.sheet.content.reference, "Philippians 4:6-7");
     const { VerseSheet } = w.use("@/components/bible/VerseSheet");
-    const drawSheet = (props) => draw(VerseSheet({ visible: true, content: { reference: "John 3:16", showPro: false }, onClose() {}, onAskScholar() {}, ...props }));
+    // Drawn where a hook has a place: its rows read the theme's colours (2027-01-01).
+    const drawSheet = (props) => {
+      const drawn = w.renderHook(() => draw(VerseSheet({ visible: true, content: { reference: "John 3:16", showPro: false }, onClose() {}, onAskScholar() {}, ...props })));
+      drawn.unmount();
+      return drawn.result.current;
+    };
     const actions = drawSheet({ onReadChapter() {}, onWrite() {} });
     assert.deepEqual(textOf(actions), ["John 3:16", "Read the whole chapter", "Ask Scholar about this", "Write about this verse"]);
     assert.deepEqual(labels(drawSheet({ content: { reference: "John 3:16", showPro: true } })), ["Ask Scholar about this, Pro"]);

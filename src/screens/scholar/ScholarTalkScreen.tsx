@@ -18,9 +18,10 @@ import { type OrbState, type OrbTrack, VoiceOrb } from "@/components/scholar/Voi
 import { subscribeMicLevel } from "@/components/scholar/voiceLevels";
 import { SCHOLAR_TALK_WARNING_S, SUPPORT_EMAIL } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
 import { useTalkCaptions } from "@/hooks/useAiPermission";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import type { RootStackScreenProps } from "@/navigation/types";
 import {
   attachTalkControls,
@@ -260,6 +261,7 @@ type ControlProps = {
 // The microphone is a 72 circle, plum with a white icon while it is on and white with a petal rim otherwise. Hold and End are
 // bare plum icons in a 56 touch area beside it, with no circle (the owner's reference, 2026-11-15).
 function ControlButton({ label, icon, onPress, large = false, filled = false, selected = false, disabled = false }: ControlProps) {
+  const colors = useColors();
   const box = large ? `size-[72px] rounded-full ${filled ? "bg-plum" : "border border-petal bg-card"}` : "size-14";
   return (
     <Pressable
@@ -271,13 +273,14 @@ function ControlButton({ label, icon, onPress, large = false, filled = false, se
       style={({ pressed }) => [disabled && styles.disabled, pressed && styles.pressed]}
     >
       <View className={`${box} items-center justify-center`} style={filled ? shadows.orb : undefined}>
-        <Icon name={icon} size={large ? 30 : 26} color={filled ? colors.card : colors.plum} />
+        <Icon name={icon} size={large ? 30 : 26} color={filled ? colors.white : colors.plum} />
       </View>
     </Pressable>
   );
 }
 
 function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
+  const colors = useColors();
   const { conversationId, entryId } = route.params;
   const state = useSyncExternalStore(subscribeTalk, getTalkState);
   const { width } = useWindowDimensions();
@@ -426,7 +429,7 @@ function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
   }
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="items-center gap-0.5 px-14 pt-3">
         <Text accessibilityRole="header" className="text-section text-plum-deep">
           {talk.title}
@@ -500,7 +503,7 @@ function TalkBody({ navigation, route }: RootStackScreenProps<"ScholarTalk">) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   middle: { flex: 1 },
   // The orb, its line, the captions and the help line are centred in the space between the name and the controls; they
   // scroll only when large text leaves too little room.

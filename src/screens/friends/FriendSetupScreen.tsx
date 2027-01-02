@@ -8,7 +8,7 @@ import { Icon } from "@/components/Icon";
 import { NoticeBanner } from "@/components/NoticeBanner";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useFriendName } from "@/hooks/useFriendName";
 import type { RootStackScreenProps } from "@/navigation/types";
 
@@ -20,13 +20,14 @@ const BOTTOM_AIR = 16;
 // group rules above "Start". It goes back to the Friends view, where the person's code and link are. Someone in Friends comes here to
 // change their name when the AI permission has to be asked again.
 export function FriendSetupScreen({ navigation }: RootStackScreenProps<"FriendSetup">) {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const name = useFriendName(() => {
     if (navigation.isFocused()) navigation.goBack();
   });
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"
@@ -61,7 +62,7 @@ export function FriendSetupScreen({ navigation }: RootStackScreenProps<"FriendSe
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   content: { paddingBottom: 24 },
   pressed: { opacity: 0.7 },
 });

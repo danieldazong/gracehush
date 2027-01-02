@@ -550,21 +550,31 @@ async function barChecks() {
     back.close();
   });
 
-  // 2026-12-28, the owner: over the reader's black page the light glass was a grey smear with words nobody could read.
-  await test("over a black page the bar is dark glass with white icons and words, while that tab is in front; over any other it is as it was", async (w) => {
-    const night = { Bible: { tabBarStyle: { backgroundColor: "#000000" } } };
+  // 2026-12-28, the owner: over the reader's black page the light glass was a grey smear with words nobody could read. Since 2027-01-01
+  // (the lead) the whole app has a dark theme, and the bar follows it on every tab; no screen tells it any more.
+  await test("in the dark theme the bar is dark glass with white icons and words, on every tab; in the light theme it is as it was, whatever a tab asks", async (w) => {
+    const theme = w.use("@/store/appearanceStore").useAppearanceStore;
     const seen = (nodes) => ({
       glass: nodes.filter((node) => node.type === "GlassSurface").map((node) => `${node.props.material} ${node.props.tone}`),
       icons: [...new Set(nodes.filter((node) => node.type === "Icon").map((node) => node.props.color))],
       words: [...new Set(nodes.filter((node) => node.type === "Text").map((node) => /\btext-(?:white\/\d+|[a-z]+)(?= |$)/.exec(node.props.className)[0]))],
       rims: nodes.filter((node) => node.type === "View" && /\bborder-white\/\d+/.test(node.props.className ?? "")).map((node) => /border-white\/\d+/.exec(node.props.className)[0]),
     });
-    const { bar: dark } = drawBar(w, 1, night);
-    assert.deepEqual(seen(await dark.still()), { glass: ["bar dark", "lens dark"], icons: ["#FFFFFFB3", "#FFFFFF"], words: ["text-white/70"], rims: ["border-white/15", "border-white/25"] });
-    dark.close();
-    const { bar: light } = drawBar(w, 0, night);
-    assert.deepEqual(seen(await light.still()), { glass: ["bar light", "lens light"], icons: ["#6E636D", "#5B3A5E"], words: ["text-mauve"], rims: ["border-white/80", "border-white/90"] });
-    light.close();
+    const LIGHT = { glass: ["bar light", "lens light"], icons: ["#6E636D", "#5B3A5E"], words: ["text-mauve"], rims: ["border-white/80", "border-white/90"] };
+    const DARK = { glass: ["bar dark", "lens dark"], icons: ["#FFFFFFB3", "#FFFFFF"], words: ["text-white/70"], rims: ["border-white/15", "border-white/25"] };
+    // A tab's own colour for the bar, as the Bible asked for until 2027-01-01, changes nothing.
+    const asks = { Bible: { tabBarStyle: { backgroundColor: "#000000" } } };
+    for (const index of [0, 1]) {
+      const { bar: light } = drawBar(w, index, asks);
+      assert.deepEqual(seen(await light.still()), LIGHT, `light, tab ${index}`);
+      light.close();
+    }
+    theme.getState().setScheme("dark");
+    for (const index of [0, 1, 4]) {
+      const { bar: dark } = drawBar(w, index);
+      assert.deepEqual(seen(await dark.still()), DARK, `dark, tab ${index}`);
+      dark.close();
+    }
     // The material itself: a dark blur, a dark tint where nothing blurs, dark glass where the system has it.
     const glass = fs.readFileSync(path.join(REPO, "src", "components", "GlassSurface.tsx"), "utf8");
     for (const needle of ['tint={dark ? "dark" : "light"}', 'colorScheme={dark ? "dark" : "light"}', "bg-night-raised/90"]) assert.ok(glass.includes(needle), needle);
@@ -1487,6 +1497,10 @@ async function followChecks() {
 
 // ================================================================== the reader's settings (2026-12-28, the lead)
 const reader = (w) => w.use("@/store/readerStore").useReaderStore;
+// The app's theme (2027-01-01, the lead): `appearance` is the person's choice and `scheme` what is drawn. The service that turns one
+// into the other needs the phone's own Appearance, so a check sets the scheme as that service would.
+const theme = (w) => w.use("@/store/appearanceStore").useAppearanceStore;
+const goDark = (w) => theme(w).getState().setScheme("dark");
 const flat = (style) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 // A verse's words: the text that holds its number and its parts.
 const wordsOfVerse = (nodes, number) => inside(nodes, versesOf(nodes).find((verse) => verse.number === number)).find((node) => node.type === "Text");
@@ -1495,7 +1509,7 @@ const clockOf = (nodes) => nodes.filter((node) => node.type === "StatusBar").map
 const JESUS = (code) => JSON.parse(fs.readFileSync(path.join(REPO, "src", "constants", "wordsOfJesus", `${code}.json`), "utf8")).books;
 
 async function readerChecks() {
-  await test("a gear before the translation opens the reader's settings; the page follows each at once and keeps it: dark is a black page with white words from the header down, a size and a spacing are the words' own, and the books to choose from stay light", async (w) => {
+  await test("a gear before the translation opens the reader's settings; the page follows each at once and keeps it: light or dark is the whole app's choice, made here too, and the page is black under it with the theme's own classes; a size and a spacing are the words' own", async (w) => {
     bible(w).getState().setLast({ bookId: "JHN", chapter: 3 });
     const tab = openTab(w);
     let nodes = await tab.shown(reads("JHN 3"), "John 3");
@@ -1508,36 +1522,37 @@ async function readerChecks() {
     const sheet = () => inside(tab.draw(), tab.draw().find((node) => node.type === "BottomSheet"));
     // The page stays in view behind the sheet, undimmed: it is the preview of what is chosen.
     assert.equal(nodes.find((node) => node.type === "BottomSheet").props.scrim, false);
-    for (const line of ["Reading settings", "Light", "Dark", "Compact", "Normal", "Relaxed", "Jesus’ words in red"]) assert.ok(textOf(sheet()).includes(line), line);
-    // Two pages to choose between, and three spacings: each one choice among its own.
+    for (const line of ["Reading settings", "Light", "Dark", "Automatic", "Compact", "Normal", "Relaxed", "Jesus’ words in red"]) assert.ok(textOf(sheet()).includes(line), line);
+    // Three pages to choose between (the app's theme, 2027-01-01), and three spacings: each one choice among its own.
     const groups = () => sheet().filter((node) => node.props?.accessibilityRole === "radiogroup").map((group) => [group.props.accessibilityLabel, inside(tab.draw(), group).filter((node) => node.props?.accessibilityRole === "radio").map((node) => `${node.props.accessibilityLabel}${node.props.accessibilityState.checked ? " ✓" : ""}`)]);
-    assert.deepEqual(groups(), [["Theme", ["Light ✓", "Dark"]], ["Line spacing", ["Compact", "Normal ✓", "Relaxed"]], ["Background music", ["Background music, Gentle Piano ✓", "Background music, Soft Rain", "Background music, Morning Birds", "Background music, Off"]]]);
+    assert.deepEqual(groups(), [["Appearance", ["Light ✓", "Dark", "Automatic"]], ["Line spacing", ["Compact", "Normal ✓", "Relaxed"]], ["Background music", ["Background music, Gentle Piano ✓", "Background music, Soft Rain", "Background music, Morning Birds", "Background music, Off"]]]);
     const size = () => [only(tab.draw(), "Smaller text"), only(tab.draw(), "Larger text")].map((node) => node.props.accessibilityValue.text);
     assert.deepEqual(size(), ["17 pt", "17 pt"]);
     // The steps of the size, drawn: seven, the third reached.
     const steps = () => sheet().filter((node) => node.type === "View" && /\bsize-(1\.5|2\.5) rounded-full\b/.test(node.props.className ?? "")).map((node) => (/\bsize-2\.5\b/.test(node.props.className) ? "●" : /\bbg-plum\b/.test(node.props.className) ? "•" : "·")).join("");
     assert.equal(steps(), "••●····");
-    // Dark.
+    // Dark: the choice is the whole app's, kept by the theme's own store, and no longer a look of the page's own.
     nodes = await tab.press("Dark");
-    assert.equal(reader(w).getState().theme, "dark");
-    assert.deepEqual([barOf(nodes), clockOf(nodes)], ["border-b border-white/15 bg-night", ["light"]]);
-    assert.match(wordsOfVerse(nodes, 1).props.className, /\btext-white\b/);
-    assert.deepEqual(groups()[0], ["Theme", ["Light", "Dark ✓"]]);
-    // What stands on the black page is of it: the tab bar is told, the translation's chip is glass, the play button rose.
-    const nightBar = () => w.rig.options.at(-1)?.tabBarStyle?.backgroundColor === "#000000";
-    assert.equal(nightBar(), true, "the tab bar is told the page is black");
-    assert.match(inside(nodes, only(nodes, "Bible translation, Berean Standard Bible")).find((node) => node.type === "View").props.className, /border-white\/25 bg-white\/10/);
-    assert.match(inside(nodes, only(nodes, "Listen to this chapter")).find((node) => node.type === "View").props.className, /\bbg-rose\b/);
-    // And what is set in it: the chapters before and after are dark panes, never white cards.
+    assert.equal(theme(w).getState().appearance, "dark");
+    assert.deepEqual(groups()[0], ["Appearance", ["Light", "Dark ✓", "Automatic"]]);
+    goDark(w);
+    nodes = await tab.still();
+    // The same classes, which the theme turns dark by themselves; the clock and the tab bar are the app's to turn, not this screen's.
+    assert.deepEqual([barOf(nodes), clockOf(nodes)], ["border-b border-petal bg-linen", []]);
+    assert.match(wordsOfVerse(nodes, 1).props.className, /\btext-ink\b/);
+    assert.equal(w.rig.options.some((asked) => asked?.tabBarStyle?.backgroundColor !== undefined), false, "the tab bar is told nothing: it reads the theme itself");
+    assert.match(inside(nodes, only(nodes, "Bible translation, Berean Standard Bible")).find((node) => node.type === "View").props.className, /border-petal bg-card/);
+    assert.match(inside(nodes, only(nodes, "Listen to this chapter")).find((node) => node.type === "View").props.className, /\bbg-plum\b/);
     const move = (all, label) => inside(all, only(all, label));
     assert.deepEqual(
       ["Previous chapter, John 2", "Next chapter, John 4"].map((label) => [move(nodes, label).find((node) => node.type === "View").props.className, ...move(nodes, label).filter((node) => node.type === "Text").map((node) => /\btext-(?:white\/70|rose|mauve|plum)\b/.exec(node.props.className)[0])]),
-      [0, 1].map(() => ["min-h-14 justify-center px-4 py-3 rounded-card border border-white/15 bg-night-raised", "text-white/70", "text-rose"]),
+      [0, 1].map(() => ["min-h-14 justify-center px-4 py-3 rounded-card border border-petal bg-card", "text-mauve", "text-plum"]),
     );
+    // What the page colours by hand is the dark theme's: its ground black, its tools light.
     const screen = nodes.find((node) => node.type === "SafeAreaView");
     assert.equal(flat(screen.props.style).backgroundColor, "#000000", "a black page");
     const tools = nodes.filter((node) => node.type === "Icon" && ["gearshape", "magnifyingglass", "bookmark"].includes(node.props.name.ios)).map((node) => node.props.color);
-    assert.deepEqual(tools, ["#D4A5A5", "#D4A5A5", "#D4A5A5"], "the header's tools are seen on black");
+    assert.deepEqual(tools, ["#DDB9E0", "#DDB9E0", "#DDB9E0"], "the header's tools are seen on black");
     // The size: one step at a time, to the largest and no further.
     nodes = await tab.press("Larger text");
     assert.deepEqual([reader(w).getState().textSize, flat(wordsOfVerse(nodes, 1).props.style), size(), steps()], [19, { fontSize: 19, lineHeight: 29 }, ["19 pt", "19 pt"], "•••●···"]);
@@ -1561,14 +1576,14 @@ async function readerChecks() {
     tab.draw().find((node) => node.type === "BottomSheet").props.onClose();
     nodes = await tab.still();
     assert.equal(nodes.some((node) => node.type === "BottomSheet"), false);
-    // The books are no page of the Bible: light, with a dark clock, under a light tab bar.
+    // The books follow the theme as every screen does.
     nodes = await tab.press(titled("JHN 3"));
-    assert.deepEqual([barOf(nodes), clockOf(nodes), nightBar()], ["border-b border-petal bg-linen", [], false]);
+    assert.deepEqual([barOf(nodes), clockOf(nodes)], ["border-b border-petal bg-linen", []]);
     tab.close();
     // Kept: another screen of the reader opens as it was left.
     const over = await openOver(w, { bookId: "JHN", chapter: 4 });
     nodes = await over.still();
-    assert.deepEqual([barOf(nodes), clockOf(nodes), flat(wordsOfVerse(nodes, 1).props.style)], ["border-b border-white/15 bg-night", ["light"], { fontSize: 13, lineHeight: 18 }]);
+    assert.deepEqual([barOf(nodes), clockOf(nodes), flat(wordsOfVerse(nodes, 1).props.style)], ["border-b border-petal bg-linen", [], { fontSize: 13, lineHeight: 18 }]);
     over.close();
   });
 
@@ -1601,8 +1616,9 @@ async function readerChecks() {
     tab.close();
   });
 
-  // 2026-12-28, the owner: what floats on the black page is of it. A white capsule there was a lamp in a dark room.
-  await test("while the voice reads on a black page its capsule is dark with white words and rose buttons; on the light page it is as it was", async (w) => {
+  // 2026-12-28, the owner: what floats on the black page is of it. A white capsule there was a lamp in a dark room. Since 2027-01-01 its
+  // classes are the theme's own, which turn dark by themselves, and what it colours by hand comes from the theme's list.
+  await test("while the voice reads its capsule is of the theme: the same classes in both, and its icons in the theme's colours", async (w) => {
     const tab = openTab(w);
     await tab.shown(reads("JHN 1"), "John 1");
     hears(w, 1);
@@ -1615,9 +1631,10 @@ async function readerChecks() {
         discs: mine.filter((node) => node.type === "View" && /\bbg-(?:plum|rose|blush|white\/10)\b/.test(node.props.className ?? "")).map((node) => /\bbg-(?:plum|rose|blush|white\/10)\b/.exec(node.props.className)[0]),
       };
     };
-    assert.deepEqual(seen(await tab.still()), { capsule: "border border-petal bg-card", words: ["text-plum-deep", "text-mauve", "text-plum"], icons: ["#5B3A5E", "white"], discs: ["bg-plum", "bg-blush", "bg-plum"] });
-    reader(w).getState().setTheme("dark");
-    assert.deepEqual(seen(await tab.still()), { capsule: "border border-white/15 bg-night-raised", words: ["text-white", "text-white/70"], icons: ["#FFFFFF", "#3E2741"], discs: ["bg-rose", "bg-white/10", "bg-rose"] });
+    const LIGHT = { capsule: "border border-petal bg-card", words: ["text-plum-deep", "text-mauve", "text-plum"], icons: ["#5B3A5E", "#FFFFFF"], discs: ["bg-plum", "bg-blush", "bg-plum"] };
+    assert.deepEqual(seen(await tab.still()), LIGHT);
+    goDark(w);
+    assert.deepEqual(seen(await tab.still()), { ...LIGHT, icons: ["#DDB9E0", "#FFFFFF"] });
     tab.close();
   });
 
@@ -1648,7 +1665,7 @@ async function readerChecks() {
     assert.deepEqual(redIn(nodes, Number(all)), [[`Words of JHN 3:${all}.`.padEnd(index[all][0], "x"), "#A8281F"]]);
     assert.equal(textOf(inside(nodes, wordsOfVerse(nodes, 3))).join(""), `3 ${whole}`, "every word of the verse is there, once");
     assert.equal(versesOf(nodes).find((verse) => verse.number === 3).props.accessibilityLabel, `Verse 3. ${whole}`, "a screen reader hears the verse as before");
-    reader(w).getState().setTheme("dark");
+    goDark(w);
     nodes = await tab.still();
     assert.deepEqual(redIn(nodes, 3), [[whole.slice(start, end), "#FF8A7A"]], "a lighter red on the black page");
     // The ASV: no marks, and the sheet says so.
@@ -1659,27 +1676,32 @@ async function readerChecks() {
     nodes = await tab.press("Reading settings");
     assert.ok(textOf(nodes).includes("The American Standard Version doesn’t mark Jesus’ words."));
     tab.close();
-    // A reflection's passage stands on blush in both themes: its words are ink.
+    // A reflection's passage stands on blush in both themes: its pane is an island that keeps the light theme's colours, so its words
+    // are ink; the verse before it is the page's.
     const over = await openOver(w, { reference: "Philippians 4:6-7" });
     nodes = await over.still();
+    const paneOf = (all, number) => inside(all, versesOf(all).find((verse) => verse.number === number)).find((node) => node.type === "View").props.className;
+    assert.match(paneOf(nodes, 6), /^keep-light .*\bbg-blush\b/);
+    assert.doesNotMatch(paneOf(nodes, 5), /keep-light/);
     assert.match(wordsOfVerse(nodes, 6).props.className, /\btext-ink\b/);
-    assert.match(wordsOfVerse(nodes, 5).props.className, /\btext-white\b/);
     over.close();
   });
 
   await test("the reader's settings on the phone: what is kept is read back, and a damaged save changes nothing it cannot read", async (w) => {
     const store = reader(w);
     const { READER_TEXT_SIZES } = w.use("@/constants/app");
-    assert.deepEqual([store.getState().theme, store.getState().textSize, store.getState().spacing, store.getState().wordsOfJesus, store.getState().music], ["light", 17, "normal", false, "gentle-piano"]);
+    assert.deepEqual([store.getState().textSize, store.getState().spacing, store.getState().wordsOfJesus, store.getState().music], [17, "normal", false, "gentle-piano"]);
     assert.ok(READER_TEXT_SIZES.includes(17) && [...READER_TEXT_SIZES].every((size, at, all) => at === 0 || size > all[at - 1]));
     const { merge } = store.persist.getOptions();
-    const kept = (saved) => { const { theme, textSize, spacing, wordsOfJesus, music } = merge(saved, store.getState()); return [theme, textSize, spacing, wordsOfJesus, music]; };
-    assert.deepEqual(kept({ theme: "dark", textSize: 21, spacing: "relaxed", wordsOfJesus: true, music: "off" }), ["dark", 21, "relaxed", true, "off"]);
-    assert.deepEqual(kept({ theme: "sepia", textSize: 18, spacing: "wide", wordsOfJesus: "yes", music: "jazz" }), ["light", 17, "normal", false, "gentle-piano"]);
-    assert.deepEqual(kept(null), ["light", 17, "normal", false, "gentle-piano"]);
+    const kept = (saved) => { const { textSize, spacing, wordsOfJesus, music } = merge(saved, store.getState()); return [textSize, spacing, wordsOfJesus, music]; };
+    assert.deepEqual(kept({ textSize: 21, spacing: "relaxed", wordsOfJesus: true, music: "off" }), [21, "relaxed", true, "off"]);
+    assert.deepEqual(kept({ textSize: 18, spacing: "wide", wordsOfJesus: "yes", music: "jazz" }), [17, "normal", false, "gentle-piano"]);
+    assert.deepEqual(kept(null), [17, "normal", false, "gentle-piano"]);
     // A save from before there was music keeps its page, and has the music every reader starts with.
-    assert.deepEqual(kept({ theme: "dark", textSize: 21, spacing: "relaxed", wordsOfJesus: true }), ["dark", 21, "relaxed", true, "gentle-piano"]);
-    assert.deepEqual(Object.keys(store.persist.getOptions().partialize(store.getState())).sort(), ["music", "spacing", "textSize", "theme", "wordsOfJesus"]);
+    assert.deepEqual(kept({ textSize: 21, spacing: "relaxed", wordsOfJesus: true }), [21, "relaxed", true, "gentle-piano"]);
+    // The page's own theme of an older save (2026-12-28 to 2027-01-01) is left behind: light or dark is the whole app's now.
+    assert.equal(merge({ theme: "dark", textSize: 21 }, store.getState()).theme, undefined);
+    assert.deepEqual(Object.keys(store.persist.getOptions().partialize(store.getState())).sort(), ["music", "spacing", "textSize", "wordsOfJesus"]);
     // It is how a phone shows a page, nothing of a person: a sign-out leaves it.
     assert.ok(!fs.readFileSync(path.join(REPO, "src", "services", "account.ts"), "utf8").includes("readerStore"));
   });

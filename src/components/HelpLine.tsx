@@ -11,7 +11,7 @@ import {
   EMERGENCY_NUMBER,
   HELPLINE_NUMBER,
 } from "@/constants/crisisResources";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { type LinkResult, openPhoneCall, openTextMessage, openWebPage } from "@/services/externalLinks";
 import type { HelpKind } from "@/types";
 import { type HelpAction, helpActions } from "@/utils/helpLine";
@@ -90,6 +90,7 @@ function run(action: HelpAction): Promise<LinkResult> {
 // no haptic, and nothing logged (AGENTS.md Crisis Safety Rules). The phone app asks before it dials, and the messages app sends
 // nothing by itself.
 export function HelpLine({ kind = "crisis" }: { kind?: HelpKind | null }) {
+  const colors = useColors();
   const [failed, setFailed] = useState<string | null>(null);
   const region = deviceRegion();
   const helpKind = kind ?? "crisis";

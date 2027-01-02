@@ -4,7 +4,8 @@ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { MODAL_HANDOFF_FALLBACK_MS } from "@/constants/app";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { ListedPrayer } from "@/types";
 import { getPrayerName } from "@/utils/format";
 import type { PrayerMenuAction, PrayerMenuItem } from "@/utils/prayerMenu";
@@ -37,6 +38,7 @@ export function PrayerMenuSheet<A extends string = PrayerMenuAction>({
   onPick,
   onClose,
 }: PrayerMenuSheetProps<A>) {
+  const colors = useColors();
   const heading = prayer !== null ? getPrayerName(prayer) : caption;
   // What was chosen, waiting for the sheet to finish closing.
   const afterClose = useRef<(() => void) | null>(null);

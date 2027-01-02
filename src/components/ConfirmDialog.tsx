@@ -12,7 +12,7 @@ import {
 } from "react-native";
 
 import { Icon } from "@/components/Icon";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 type ConfirmDialogProps = {
   visible: boolean;
@@ -52,6 +52,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const colors = useColors();
   const destructive = tone === "destructive";
   const { height } = useWindowDimensions();
 
@@ -70,7 +71,7 @@ export function ConfirmDialog({
     >
       <View className="screen__content flex-1 items-center justify-center">
         {/* The cancel button does the same as the scrim, so the scrim is not a second control. */}
-        <Pressable accessible={false} className="absolute inset-0 bg-ink/40" onPress={cancel} />
+        <Pressable accessible={false} className="absolute inset-0 bg-veil" onPress={cancel} />
         {/* The card clips its scrolling content to its rounded corners. */}
         <View
           accessibilityViewIsModal
@@ -98,7 +99,7 @@ export function ConfirmDialog({
             <Text accessibilityRole="header" className="text-center text-section text-plum-deep">
               {title}
             </Text>
-            {body !== "" ? <Text className="mt-2 text-center text-body text-ink/80">{body}</Text> : null}
+            {body !== "" ? <Text className="mt-2 text-center text-body text-ink-80">{body}</Text> : null}
             {children}
             <View className="mt-6 w-full gap-3">
               <Pressable

@@ -2,12 +2,13 @@ import type { SymbolViewProps } from "expo-symbols";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const more = { android: "more_horiz", ios: "ellipsis" } satisfies SymbolViewProps["name"];
 
 // The "⋯" at the top corner of a card of the Friends view: a prayer request's, or something shared.
 export function CardMenuButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"

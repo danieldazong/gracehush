@@ -7,7 +7,7 @@ import { useEffect, type ReactElement } from "react";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { SignInScreen } from "@/screens/auth/SignInScreen";
 import { BibleChapterScreen } from "@/screens/bible/BibleChapterScreen";
 import { BibleMarksScreen } from "@/screens/bible/BibleMarksScreen";
@@ -44,10 +44,6 @@ import type { RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-const screenOptions: NativeStackNavigationOptions = {
-  headerShown: false,
-  contentStyle: { backgroundColor: colors.linen },
-};
 
 // Now Playing is a full-screen page on iOS, not a sheet: a sheet's swipe-down gesture takes a sideways drag of the
 // scrubber from the finger as soon as it drifts downward (seen on the iPhone in the step 26 walk-through), and nothing in
@@ -102,6 +98,9 @@ export function RootNavigator() {
   const hasCompletedOnboarding = useOnboardingStore((state) => state.hasCompletedOnboarding);
   const completeOnboarding = useOnboardingStore((state) => state.completeOnboarding);
   const markSignedIn = useOnboardingStore((state) => state.markSignedIn);
+  // The ground behind every screen is the page of the theme the app is in.
+  const colors = useColors();
+  const screenOptions: NativeStackNavigationOptions = { headerShown: false, contentStyle: { backgroundColor: colors.linen } };
 
   // A signed-in user has already been through the first screens (on another device, or before this
   // flag existed). Marking it done keeps Welcome from showing after they sign out, and the device now

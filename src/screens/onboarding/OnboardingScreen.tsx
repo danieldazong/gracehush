@@ -26,7 +26,8 @@ import { DEFAULT_BIBLE_TRANSLATION } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { analyticsEnv } from "@/constants/env";
 import { images, onboardingScenes } from "@/constants/images";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { RootStackParamList } from "@/navigation/types";
 import { track } from "@/services/analytics";
 import { getNotificationPermission, requestNotificationPermission } from "@/services/notifications";
@@ -112,6 +113,7 @@ function permissionCardsFor(times: { morning: string; afternoon: string; evening
 
 // The Permissions step's cards: an icon in a blush circle, a title and a line under it.
 function StepCards({ cards }: { cards: readonly StepCard[] }) {
+  const colors = useColors();
   return (
     <View className="mt-6 gap-3.5">
       {cards.map(({ icon, title, body }) => (
@@ -131,6 +133,7 @@ function StepCards({ cards }: { cards: readonly StepCard[] }) {
 
 // The blush line with a lock under those cards.
 function PrivacyLine({ text }: { text: string }) {
+  const colors = useColors();
   return (
     <View className="mt-5 flex-row items-center justify-center gap-2 rounded-input bg-blush px-3 py-2">
       <Icon name={icons.privacy} size={14} color={colors.plum} />
@@ -142,6 +145,7 @@ function PrivacyLine({ text }: { text: string }) {
 type OnboardingScreenProps = NativeStackScreenProps<RootStackParamList, "Onboarding">;
 
 export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
+  const colors = useColors();
   const [step, setStep] = useState(0);
   const reminders = useOnboardingStore((state) => state.reminders);
   const setReminder = useOnboardingStore((state) => state.setReminder);
@@ -335,7 +339,7 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
   );
 
   return (
-    <SafeAreaView edges={["bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       {cover ? null : (
         <>
           <View className="screen__content" style={{ paddingTop: insets.top }}>
@@ -524,7 +528,7 @@ export function OnboardingScreen({ navigation }: OnboardingScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   fill: { flex: 1 },
   scrollContent: { paddingTop: 16 },
   // The cover's content fills the viewport, so the scene (flex 1) takes what the text leaves.

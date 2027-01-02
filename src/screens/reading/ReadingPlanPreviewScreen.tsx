@@ -15,8 +15,8 @@ import { Skeleton } from "@/components/Skeleton";
 import { SHORT_PLANS_OFFERED } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { planById, SHORT_PLANS, type ShortPlan } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { setBookmark } from "@/data/readingRepository";
+import { useColors } from "@/hooks/useColors";
 import { planCardLine, usePlanFile, useReadingPlans, useStartShortPlan } from "@/hooks/useReadingPlans";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { planAbout, planLength, planName } from "@/utils/planName";
@@ -39,6 +39,7 @@ const FOOT_AIR = 16;
 // starts today, and waits for the person from then on. The days wait for the plan's file; everything else is on the phone, so the
 // plan can be started and saved offline too. A plan that runs opens its own page instead.
 export function ReadingPlanPreviewScreen({ navigation, route }: RootStackScreenProps<"ReadingPlanPreview">) {
+  const colors = useColors();
   const found = planById(route.params.planId);
   const plan = found?.kind === "short" ? found : null;
   const { loading, journeys, saved } = useReadingPlans();
@@ -67,7 +68,7 @@ export function ReadingPlanPreviewScreen({ navigation, route }: RootStackScreenP
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="border-b border-petal bg-linen">
         <View className="screen__content h-16 flex-row items-center">
           <Pressable
@@ -169,7 +170,7 @@ export function ReadingPlanPreviewScreen({ navigation, route }: RootStackScreenP
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   page: { paddingBottom: PAGE_AIR },
   pressed: { opacity: 0.7 },
 });

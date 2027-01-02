@@ -12,9 +12,9 @@ import {
 import { BottomSheet } from "@/components/BottomSheet";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
 import { useAuthActions } from "@/hooks/useAuthActions";
+import { useColors, useDark } from "@/hooks/useColors";
 
 const { sheet } = copy.auth;
 
@@ -37,6 +37,8 @@ function boxClassName(isActive: boolean, hasError: boolean): string {
 }
 
 export function EmailSheet({ visible, onClose }: EmailSheetProps) {
+  const dark = useDark();
+  const colors = useColors();
   const { sendEmailCode, verifyEmailCode, resendEmailCode } = useAuthActions();
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
@@ -204,7 +206,7 @@ export function EmailSheet({ visible, onClose }: EmailSheetProps) {
             autoComplete="email"
             textContentType="emailAddress"
             returnKeyType="send"
-            keyboardAppearance="light"
+            keyboardAppearance={dark ? "dark" : "light"}
           />
           {error ? (
             <Text accessibilityLiveRegion="polite" className="mt-2 text-body-sm text-rosewood">
@@ -254,7 +256,7 @@ export function EmailSheet({ visible, onClose }: EmailSheetProps) {
               keyboardType="number-pad"
               textContentType="oneTimeCode"
               autoComplete="one-time-code"
-              keyboardAppearance="light"
+              keyboardAppearance={dark ? "dark" : "light"}
             />
           </View>
 

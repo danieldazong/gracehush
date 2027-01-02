@@ -27,11 +27,12 @@ import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors, emotionColors, layout, radii } from "@/constants/theme";
+import { layout, radii } from "@/constants/theme";
 import { canDeleteNow, isHeavyMoment } from "@/data/journalRepository";
 import { isOnlyOnPhone } from "@/data/selectors";
 import { useAiPermission } from "@/hooks/useAiPermission";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors, useEmotionColors } from "@/hooks/useColors";
 import { useDeleteReflection } from "@/hooks/useDeleteReflection";
 import { usePlanTier } from "@/hooks/usePlanTier";
 import { usePrayers } from "@/hooks/usePrayers";
@@ -115,6 +116,7 @@ function ErrorState({ onRetry, style, onLayout }: ListEmptyProps & { onRetry: ()
 }
 
 function EmptyState({ tab, style, onLayout }: ListEmptyProps & { tab: PrayerTab }) {
+  const colors = useColors();
   const text = copy.prayers.empty[tab];
 
   return (
@@ -129,6 +131,7 @@ function EmptyState({ tab, style, onLayout }: ListEmptyProps & { tab: PrayerTab 
 }
 
 function AnsweredBanner({ count }: { count: number }) {
+  const emotionColors = useEmotionColors();
   return (
     <View className="card card--blush flex-row items-center gap-3 p-6">
       <View className="size-10 items-center justify-center rounded-full bg-grateful-bg">
@@ -224,6 +227,7 @@ function CardGap() {
 }
 
 export function PrayersScreen({ navigation }: MainTabScreenProps<"Prayers">) {
+  const colors = useColors();
   const state = usePrayers();
   const { allowed } = useAiPermission();
   const online = useOfflineStore(selectIsOnline);
@@ -516,7 +520,7 @@ export function PrayersScreen({ navigation }: MainTabScreenProps<"Prayers">) {
   }
 
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <ScreenHeader title={copy.tabs.prayers} />
       <FlatList
         ref={listRef}
@@ -651,6 +655,6 @@ export function PrayersScreen({ navigation }: MainTabScreenProps<"Prayers">) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   pressed: { opacity: 0.7 },
 });

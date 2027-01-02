@@ -21,10 +21,10 @@ import { EntryCard } from "@/components/today/EntryCard";
 import { EntrySheets } from "@/components/today/EntrySheets";
 import { ENTRIES_SEARCH_DEBOUNCE_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { filterEntries, type JournalFilter } from "@/data/selectors";
 import { useAiPermission } from "@/hooks/useAiPermission";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useEntryActions, type EntryNotice } from "@/hooks/useEntryActions";
 import { useJournalHome } from "@/hooks/useJournalHome";
 import type { RootStackScreenProps } from "@/navigation/types";
@@ -74,6 +74,8 @@ function SkeletonCards() {
 // filter and the search look through what the phone holds (the words typed never leave it), and while either is on, the older
 // pages keep coming until every entry has been looked through. Coming back from an entry keeps the place in the list.
 export function EntriesScreen({ navigation }: RootStackScreenProps<"Entries">) {
+  const dark = useDark();
+  const colors = useColors();
   const state = useJournalHome({ listOnly: true });
   const ready = state.status === "ready" ? state : null;
   const { allowed: aiAllowed } = useAiPermission();
@@ -168,7 +170,7 @@ export function EntriesScreen({ navigation }: RootStackScreenProps<"Entries">) {
     ) : undefined;
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 px-2">
         <Pressable
           accessibilityRole="button"
@@ -217,7 +219,7 @@ export function EntriesScreen({ navigation }: RootStackScreenProps<"Entries">) {
             autoCapitalize="none"
             autoCorrect={false}
             clearButtonMode="never"
-            keyboardAppearance="light"
+            keyboardAppearance={dark ? "dark" : "light"}
             underlineColorAndroid="transparent"
           />
           {query.length > 0 ? (
@@ -307,7 +309,7 @@ export function EntriesScreen({ navigation }: RootStackScreenProps<"Entries">) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   input: { minHeight: 44, paddingVertical: 10 },
   listContent: { flexGrow: 1, paddingBottom: 24 },
   pressed: { opacity: 0.6 },

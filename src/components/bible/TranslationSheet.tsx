@@ -5,7 +5,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { BibleTranslation } from "@/types";
 
 const words = copy.bible.translations;
@@ -27,6 +28,7 @@ type TranslationSheetProps = {
 // them saying that new reflections, verses and Scholar's cards use it too. A tap chooses at once and closes the sheet; the
 // chosen one closes it too.
 export function TranslationSheet({ visible, offered, chosen, onChoose, onClose }: TranslationSheetProps) {
+  const colors = useColors();
   const rows = SHEET_ORDER.filter((code) => offered.includes(code));
   return (
     <BottomSheet visible={visible} onClose={onClose}>

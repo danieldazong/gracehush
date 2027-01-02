@@ -15,7 +15,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors, radii, shadows } from "@/constants/theme";
+import { radii, shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 type BottomSheetProps = {
   visible: boolean;
@@ -63,6 +64,7 @@ type SheetFrameProps = {
 // nothing slides inside it. Let go short of PULL, or refused by `onClose`, it goes back up by itself. Android has no bounce: there the
 // veil, the X and the back key close it.
 export function SheetFrame({ top, bottom, onClose, scrim = true, closeButton = false, footer, children }: SheetFrameProps) {
+  const colors = useColors();
   const [scrollY] = useState(() => new Animated.Value(0));
   const onScroll = useMemo(
     () => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }),
@@ -73,6 +75,8 @@ export function SheetFrame({ top, bottom, onClose, scrim = true, closeButton = f
   // The free room at the foot scrolls with the rest, so a sheet taller than the screen runs to the screen's edge, with no empty band
   // under a row that is cut (2026-12-31). Under a footer it is the footer's.
   const foot = { paddingBottom: PADDING + bottom };
+  // The sheet's own surface and the line along its top, in the theme's colours.
+  const surface = { backgroundColor: colors.blush, borderTopColor: colors.petal };
 
   function letGo({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
     // With the keyboard up nothing that is being typed goes by a pull.
@@ -88,11 +92,11 @@ export function SheetFrame({ top, bottom, onClose, scrim = true, closeButton = f
         accessible={!closeButton}
         accessibilityRole="button"
         accessibilityLabel={copy.common.close}
-        className={scrim ? "absolute inset-0 bg-ink/40" : "absolute inset-0"}
+        className={scrim ? "absolute inset-0 bg-veil" : "absolute inset-0"}
         onPress={onClose}
       />
       <Animated.View
-        style={[styles.sheet, shadows.sheet, !scrim && styles.lifted, { transform: [{ translateY: pulled }] }]}
+        style={[styles.sheet, surface, shadows.sheet, !scrim && styles.lifted, { transform: [{ translateY: pulled }] }]}
       >
         <Animated.ScrollView
           keyboardShouldPersistTaps="handled"
@@ -106,8 +110,8 @@ export function SheetFrame({ top, bottom, onClose, scrim = true, closeButton = f
         </Animated.ScrollView>
         {footer !== undefined ? <View style={[styles.footer, foot]}>{footer}</View> : null}
         {/* Over what scrolls, which passes under it; a pull on the strip goes through to the scroll. */}
-        <View pointerEvents="box-none" style={styles.strip}>
-          <View pointerEvents="none" style={styles.handle} />
+        <View pointerEvents="box-none" style={[styles.strip, { backgroundColor: colors.blush }]}>
+          <View pointerEvents="none" style={[styles.handle, { backgroundColor: colors.petal }]} />
           {closeButton ? (
             <View pointerEvents="box-none" style={styles.close}>
               <Pressable
@@ -160,11 +164,9 @@ const styles = StyleSheet.create({
   // the scroll's own, so a finger on it pulls the sheet too.
   sheet: {
     flexShrink: 1,
-    backgroundColor: colors.blush,
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
     borderTopWidth: 1,
-    borderTopColor: colors.petal,
   },
   // With no veil the sheet's own shadow is all that lifts it off the page behind.
   lifted: { shadowOpacity: 0.16, shadowRadius: 24, elevation: 16 },
@@ -178,11 +180,10 @@ const styles = StyleSheet.create({
     height: STRIP,
     alignItems: "center",
     paddingTop: PADDING,
-    backgroundColor: colors.blush,
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
   },
-  handle: { ...HANDLE, borderRadius: radii.full, backgroundColor: colors.petal },
+  handle: { ...HANDLE, borderRadius: radii.full },
   // The circle ends where the sheet's cards end, level with the handle.
   close: { position: "absolute", top: 5, right: PADDING - 4 },
   pressed: { opacity: 0.6 },

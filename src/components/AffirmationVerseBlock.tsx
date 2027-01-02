@@ -11,9 +11,9 @@ import { flowVerse, quoteVerse } from "@/utils/format";
 // says the verse in its own label.
 export function AffirmationVerseBlock({ verse }: { verse: AffirmationVerse }) {
   return (
-    <View className="self-stretch rounded-xl border border-petal bg-blush/60 px-3 py-2.5">
+    <View className="self-stretch rounded-xl border border-petal bg-blush-60 px-3 py-2.5">
       {/* Fraunces italic takes its width from the layout (the vendor note on italic text that measures itself). */}
-      <Text className="self-stretch font-fraunces-italic text-[15px] leading-[22px] text-ink/90">
+      <Text className="self-stretch font-fraunces-italic text-[15px] leading-[22px] text-ink-90">
         {quoteVerse(flowVerse(verse.text))}
       </Text>
       <Text className="mt-1 font-dm-semibold text-[13px] leading-[18px] text-rosewood">

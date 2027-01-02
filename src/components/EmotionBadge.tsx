@@ -1,6 +1,7 @@
 import { Text, View } from "react-native";
 
 import { getEmotionColors } from "@/constants/theme";
+import { useDark } from "@/hooks/useColors";
 
 type EmotionBadgeProps = {
   emotion: string;
@@ -9,7 +10,7 @@ type EmotionBadgeProps = {
 // The emotion is the raw lowercase string from the AI. An unknown one still shows its own label, in
 // the weary colors.
 export function EmotionBadge({ emotion }: EmotionBadgeProps) {
-  const { bg, fg } = getEmotionColors(emotion);
+  const { bg, fg } = getEmotionColors(emotion, useDark());
   const label = emotion.charAt(0).toUpperCase() + emotion.slice(1);
 
   return (

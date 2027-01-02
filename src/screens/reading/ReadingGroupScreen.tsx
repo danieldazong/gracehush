@@ -47,7 +47,6 @@ import {
 } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import { calendarPlanById } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
 import { mayBeFriend, personBlocked } from "@/data/friendRepository";
 import {
   answerPost,
@@ -65,6 +64,7 @@ import {
   type GroupOutcome,
 } from "@/data/groupRepository";
 import { useAiPermission } from "@/hooks/useAiPermission";
+import { useColors, useDark } from "@/hooks/useColors";
 import {
   useDiscoverableOpen,
   useGroupSpace,
@@ -239,6 +239,7 @@ const NO_MEMBERS: GroupMember[] = [];
 // the leader is told so under the composer. GraceHush's own checks come first and nothing about them changes here: a heavy post
 // still opens the private sheet alone, and the leader never learns of it.
 export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"ReadingGroup">) {
+  const colors = useColors();
   const { groupId } = route.params;
   const { userId } = useAuth();
   const { user } = useUser();
@@ -1079,7 +1080,7 @@ export function ReadingGroupScreen({ navigation, route }: RootStackScreenProps<"
 
   // The composer stands on the safe area. With none, the page runs to the screen's edge, as a plan's own page does.
   return (
-    <SafeAreaView edges={showComposer ? ["top", "bottom"] : ["top"]} style={styles.screen}>
+    <SafeAreaView edges={showComposer ? ["top", "bottom"] : ["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         {/* Under the permission sheet nothing here can be reached by a screen reader until the person has answered. */}
         <View
@@ -1263,6 +1264,7 @@ function DayChevron({
   disabled: boolean;
   onPress: () => void;
 }) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
@@ -1294,6 +1296,8 @@ type GroupComposerProps = {
 // The Discussion's composer, pinned under the thread and riding on the keyboard as the Conversation's does: a white pill and
 // one plum Send circle. While a reply is written it says whom it answers, with the way back to a new post.
 function GroupComposer({ value, onChange, replyName, onCancelReply, sending, note, onSend }: GroupComposerProps) {
+  const dark = useDark();
+  const colors = useColors();
   const disabled = sending || value.trim().length === 0;
   const placeholder = replyName === null ? words.group.composer : words.group.replyComposer(replyName);
   return (
@@ -1330,7 +1334,7 @@ function GroupComposer({ value, onChange, replyName, onCancelReply, sending, not
             maxLength={GROUP_POST_MAX_LENGTH}
             placeholder={placeholder}
             placeholderTextColor={colors.mauve}
-            keyboardAppearance="light"
+            keyboardAppearance={dark ? "dark" : "light"}
             underlineColorAndroid="transparent"
           />
         </View>
@@ -1344,7 +1348,7 @@ function GroupComposer({ value, onChange, replyName, onCancelReply, sending, not
             style={({ pressed }) => [disabled && !sending && styles.disabled, pressed && styles.pressed]}
           >
             <View className="size-11 items-center justify-center rounded-full bg-plum">
-              {sending ? <ActivityIndicator color={colors.card} /> : <Icon name={icons.send} size={20} color={colors.card} />}
+              {sending ? <ActivityIndicator color={colors.white} /> : <Icon name={icons.send} size={20} color={colors.white} />}
             </View>
           </Pressable>
         </View>
@@ -1355,7 +1359,7 @@ function GroupComposer({ value, onChange, replyName, onCancelReply, sending, not
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   flex: { flex: 1 },
   grow: { flex: 1 },
   // "Show all" keeps its own width under the posts that wait.

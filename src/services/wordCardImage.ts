@@ -46,9 +46,9 @@ function color(hex: string, alpha = 1): SkColor {
 }
 
 // The card's own colours: white text (90% for the verse, 85% for the reference) on the plum-deep fade.
-const WHITE = color(colors.card);
-const VERSE = color(colors.card, 0.9);
-const REFERENCE = color(colors.card, 0.85);
+const WHITE = color(colors.white);
+const VERSE = color(colors.white, 0.9);
+const REFERENCE = color(colors.white, 0.85);
 const ROSE = color(colors.rose);
 const PLUM_DEEP = color(colors.plumDeep);
 const FADE = gradients.wordFade.colors.map((stop) => color(stop));

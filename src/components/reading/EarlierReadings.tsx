@@ -6,7 +6,7 @@ import { Icon } from "@/components/Icon";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ProgressBar } from "@/components/reading/ProgressBar";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { JourneyView } from "@/hooks/useReadingPlans";
 import { formatCalendarDayShort } from "@/utils/format";
 import { cameRound, dayOneOf, dayTitle, parseIsoDate } from "@/utils/planCalendar";
@@ -29,6 +29,7 @@ type EarlierReadingsProps = {
 // first, seven and then all, each with its date and title and, for a partly read day, how much. They carry no count (Decision 3):
 // nobody is told how far behind they are. A short plan has none: its days wait for the person.
 export function EarlierReadings({ view, today, onOpenDay }: EarlierReadingsProps) {
+  const colors = useColors();
   const [showAll, setShowAll] = useState(false);
   const { file } = view;
   if (file === null || view.plan.kind === "short") return null;

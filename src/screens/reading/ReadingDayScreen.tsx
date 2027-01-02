@@ -1,5 +1,4 @@
 import { useIsFocused } from "@react-navigation/native";
-import { StatusBar } from "expo-status-bar";
 import type { SymbolViewProps } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, useWindowDimensions, View } from "react-native";
@@ -19,10 +18,11 @@ import { PlanProgress } from "@/components/reading/PlanProgress";
 import { ReadingPlayerCard } from "@/components/reading/ReadingPlayerCard";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors, layout } from "@/constants/theme";
+import { layout } from "@/constants/theme";
 import { bibleTranslationToRead } from "@/data/bibleRepository";
 import { useBibleMinute } from "@/hooks/useBibleMinute";
 import { useChapterMarks } from "@/hooks/useChapterMarks";
+import { useColors } from "@/hooks/useColors";
 import { useKeptPlace } from "@/hooks/useKeptPlace";
 import { useKnownTranslation } from "@/hooks/useKnownTranslation";
 import { type ReadingOnPage, useListenCarry } from "@/hooks/useListenCarry";
@@ -74,6 +74,7 @@ const BOTTOM_AIR = 36;
 // comments it has, and whom a comment is shared with. Read alone it opens a card that says the plan has no group yet, with the way to
 // start one and to join one. "Write about this reading" stays, and its page can speak. Everywhere else the day ends as before.
 export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"ReadingDay">) {
+  const colors = useColors();
   const { params } = route;
   const { day } = params;
   const journeyId = params.journeyId ?? null;
@@ -180,7 +181,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
         <Text className={`text-center text-body ${look.words}`}>
           {state.status === "offline" ? words.state.offlinePlan : words.state.unavailablePlan}
         </Text>
-        <PrimaryButton label={words.state.tryAgain} dark={look.dark} onPress={state.retry} />
+        <PrimaryButton label={words.state.tryAgain} onPress={state.retry} />
       </View>
     );
   } else if (state.status !== "ready") {
@@ -263,7 +264,6 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
                   label={words.find.start}
                   accessibilityHint={words.find.a11y.startHint}
                   loading={starting}
-                  dark={look.dark}
                   onPress={start}
                 />
               </View>
@@ -271,14 +271,14 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
               <View
                 accessible
                 accessibilityLabel={words.day.complete}
-                className={`min-h-12 flex-row items-center justify-center gap-2 rounded-full px-6 ${look.dark ? "bg-white/10" : "bg-blush"}`}
+                className="min-h-12 flex-row items-center justify-center gap-2 rounded-full px-6 bg-blush"
               >
                 <Icon name={icons.check} size={18} color={look.accent} />
-                <Text className={`text-label-lg ${look.dark ? "text-white" : "text-plum"}`}>{words.day.complete}</Text>
+                <Text className="text-label-lg text-plum">{words.day.complete}</Text>
               </View>
             ) : !shown.finished ? (
               <View className="gap-3">
-                <PrimaryButton label={words.day.markComplete} dark={look.dark} onPress={completeDay} />
+                <PrimaryButton label={words.day.markComplete} onPress={completeDay} />
                 <Text className={`text-center text-body-sm ${look.words}`}>{words.listen.ticks}</Text>
               </View>
             ) : null}
@@ -289,7 +289,6 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
                   accessibilityHint={groupId === null ? undefined : words.day.commentHint}
                   iconLeft={icons.comment}
                   tone="ghost"
-                  dark={look.dark}
                   onPress={() =>
                     groupId === null
                       ? setNoGroupOpen(true)
@@ -303,7 +302,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
                 ) : null}
               </View>
             ) : (
-              <PrimaryButton label={words.day.speakPrayer} iconLeft={icons.speak} tone="ghost" dark={look.dark} onPress={() => ownWords("speak")} />
+              <PrimaryButton label={words.day.speakPrayer} iconLeft={icons.speak} tone="ghost" onPress={() => ownWords("speak")} />
             )}
             <Pressable
               accessibilityRole="button"
@@ -323,8 +322,6 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
 
   return (
     <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: look.screen }]}>
-      {/* On the black page the clock and the battery are white, while this screen is the one in front. */}
-      {look.dark && focused ? <StatusBar style="light" /> : null}
       <View className={look.bar}>
         <View className="screen__content gap-2 pb-3">
           <View className="h-14 flex-row items-center">
@@ -353,7 +350,7 @@ export function ReadingDayScreen({ navigation, route }: RootStackScreenProps<"Re
             <ReaderSettingsButton translation={view?.translation ?? null} />
           </View>
           {view !== null && readLine !== null ? (
-            <PlanProgress line={readLine} percent={view.percent} tone={look.dark ? "dark" : "light"} />
+            <PlanProgress line={readLine} percent={view.percent} />
           ) : null}
         </View>
       </View>
@@ -487,7 +484,7 @@ function Reading({ look, reading, selection, follow, ticks, readOnly, onToggle, 
             {passage.status === "offline" ? words.state.offlinePassage : words.state.unavailablePassage}
           </Text>
           <View className="self-start">
-            <PrimaryButton label={words.state.tryAgain} tone="ghost" dark={look.dark} onPress={onRetry} />
+            <PrimaryButton label={words.state.tryAgain} tone="ghost" onPress={onRetry} />
           </View>
         </View>
       )}

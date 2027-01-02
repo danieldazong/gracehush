@@ -29,10 +29,11 @@ import {
   PRIVACY_POLICY_URL,
 } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, layout } from "@/constants/theme";
+import { layout } from "@/constants/theme";
 import { readCachedEntry } from "@/data/journalRepository";
 import * as outbox from "@/db/outbox";
 import { useAiPermission } from "@/hooks/useAiPermission";
+import { useColors, useDark } from "@/hooks/useColors";
 import { useRecorder } from "@/hooks/useRecorder";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { keepOutOfAnalytics } from "@/services/analytics";
@@ -80,6 +81,8 @@ type EditStart = { text: string; name: string };
 
 // New Prayer's name field (prompt 42): optional, one line, at most MAX_PRAYER_NAME_LENGTH.
 function PrayerNameField({ value, onChangeText }: { value: string; onChangeText: (text: string) => void }) {
+  const dark = useDark();
+  const colors = useColors();
   const { name } = prayerText;
   return (
     <View className="mb-4 gap-1.5">
@@ -95,7 +98,7 @@ function PrayerNameField({ value, onChangeText }: { value: string; onChangeText:
         autoCapitalize="sentences"
         autoCorrect
         returnKeyType="done"
-        keyboardAppearance="light"
+        keyboardAppearance={dark ? "dark" : "light"}
         underlineColorAndroid="transparent"
       />
     </View>
@@ -103,6 +106,7 @@ function PrayerNameField({ value, onChangeText }: { value: string; onChangeText:
 }
 
 export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewEntry">) {
+  const colors = useColors();
   const { width, fontScale } = useWindowDimensions();
   const { allowed, setAllowed } = useAiPermission();
   // New Entry for an entry of the person's own (prompt 42; prompt 44: from Today or from Prayers, `origin`), saved as it is, with
@@ -540,7 +544,7 @@ export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewE
   const nameField = isPrayer ? <PrayerNameField value={name} onChangeText={setName} /> : null;
 
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         {/* The editing view stays mounted under the overlay, so a retry keeps the text and the recording, and under the AI permission
             sheet, where screen readers cannot reach it until the person has answered. */}
@@ -617,7 +621,7 @@ export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewE
               className="min-h-11 justify-center px-5"
               onPress={() => navigation.goBack()}
             >
-              <Text className="text-label-lg text-ink/80">{footer.cancel}</Text>
+              <Text className="text-label-lg text-ink-80">{footer.cancel}</Text>
             </Pressable>
             <View className="flex-1" style={{ minWidth: BUTTON_CHROME + LONGEST_BUTTON_LABEL * fontScale }}>
               <PrimaryButton
@@ -677,7 +681,7 @@ export function NewEntryScreen({ navigation, route }: RootStackScreenProps<"NewE
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   flex: { flex: 1 },
   pressed: { opacity: 0.6 },
 });

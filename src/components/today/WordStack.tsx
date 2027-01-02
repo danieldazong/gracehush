@@ -13,9 +13,10 @@ import {
 
 import { WordCard } from "@/components/today/WordCard";
 import { copy } from "@/constants/copy";
-import { colors, radii, shadows } from "@/constants/theme";
+import { radii, shadows } from "@/constants/theme";
 import type { WordStackCard } from "@/data/selectors";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { formatResetDay } from "@/utils/format";
 
@@ -132,6 +133,7 @@ type PageProps = {
 // One card of the deck, in its page. Only the top card can be touched or reached by a screen reader.
 function StackPage({ card, position, depth, scrollX, clamped, width, side, shifts, reduced, ...rest }: PageProps) {
   // Away from Reduce Motion a card's motion does not depend on which card is on top, so it is made once.
+  const colors = useColors();
   const motionDepth = reduced ? depth : 0;
   const motion = useMemo(
     () => cardMotion(scrollX, clamped, position, motionDepth, width, shifts, reduced),
@@ -165,7 +167,7 @@ function StackPage({ card, position, depth, scrollX, clamped, width, side, shift
         onPrevious={top ? rest.onPrevious : null}
         style={styles.fill}
       />
-      <Animated.View pointerEvents="none" style={[styles.veil, { opacity: motion.veil }]} />
+      <Animated.View pointerEvents="none" style={[styles.veil, { backgroundColor: colors.linen, opacity: motion.veil }]} />
     </Animated.View>
   );
 }
@@ -398,7 +400,7 @@ const styles = StyleSheet.create({
   // moves, scales and fades with its card, and the top card's shadow falls on the card behind it.
   lift: { borderRadius: radii.hero, ...shadows.deckCard },
   fill: { flexGrow: 1 },
-  veil: { ...StyleSheet.absoluteFill, borderRadius: radii.hero, backgroundColor: colors.linen },
+  veil: { ...StyleSheet.absoluteFill, borderRadius: radii.hero },
   heading: { zIndex: 1 },
   pressed: { opacity: 0.6 },
 });

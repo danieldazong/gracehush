@@ -15,7 +15,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors, radii, shadows } from "@/constants/theme";
+import { radii, shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 
 const text = copy.aiPermission;
@@ -55,6 +56,7 @@ type AiPermissionSheetProps = {
 // text, so they are on screen at every text size. Someone may reach it at a very hard moment, so it stays calm: one slide, no
 // haptic, no event, no log line, and nothing red.
 export function AiPermissionSheet({ onAllow, onNotNow, onOpenPrivacy }: AiPermissionSheetProps) {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
@@ -110,7 +112,7 @@ export function AiPermissionSheet({ onAllow, onNotNow, onOpenPrivacy }: AiPermis
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={copy.common.close}
-          className="absolute inset-0 bg-ink/40"
+          className="absolute inset-0 bg-veil"
           onPress={() => finish(onNotNow)}
         />
       </Animated.View>
@@ -118,11 +120,12 @@ export function AiPermissionSheet({ onAllow, onNotNow, onOpenPrivacy }: AiPermis
       <Animated.View
         style={[
           styles.sheet,
+          { backgroundColor: colors.blush, borderTopColor: colors.petal },
           shadows.sheet,
           { maxHeight: windowHeight - insets.top, paddingBottom: 24 + insets.bottom, transform: [{ translateY }] },
         ]}
       >
-        <View style={styles.handle} />
+        <View style={[styles.handle, { backgroundColor: colors.petal }]} />
         <ScrollView showsVerticalScrollIndicator={false}>
           <View className="items-center gap-3">
             <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
@@ -174,11 +177,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: colors.blush,
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
     borderTopWidth: 1,
-    borderTopColor: colors.petal,
     paddingHorizontal: 24,
     paddingTop: 24,
   },
@@ -187,7 +188,6 @@ const styles = StyleSheet.create({
     width: 48,
     height: 6,
     borderRadius: radii.full,
-    backgroundColor: colors.petal,
     marginBottom: 20,
   },
   mark: { width: 56, height: 56 },

@@ -5,7 +5,8 @@ import { Icon } from "@/components/Icon";
 import { VoiceOrb } from "@/components/scholar/VoiceOrb";
 import { copy } from "@/constants/copy";
 import { penIcon } from "@/constants/icons";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const icons = {
   mic: { android: "mic", ios: "mic.fill" },
@@ -27,6 +28,7 @@ type CaptureBarProps = {
 };
 
 export function CaptureBar({ active, onSpeak, onWrite }: CaptureBarProps) {
+  const colors = useColors();
   const { hero } = copy.today;
   return (
     <View className="card min-h-[80px] flex-row items-center gap-3 px-3 py-3" style={shadows.card}>

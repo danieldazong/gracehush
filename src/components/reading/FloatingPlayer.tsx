@@ -5,8 +5,8 @@ import { FadeIn } from "@/components/FadeIn";
 import { Icon } from "@/components/Icon";
 import { RoundButton, StepButton } from "@/components/reading/PlayerButtons";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
-import { useReaderLook } from "@/hooks/useReaderLook";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { nextReading, previousReading, retryReadings, setReadingRate, toggleReadings } from "@/services/readingPlayer";
 import { useReadingPlayerStore } from "@/store/readingPlayerStore";
 import { formatDuration, formatDurationSpoken } from "@/utils/format";
@@ -48,11 +48,11 @@ type FloatingPlayerProps = {
 // and the speed, over a thin line that fills as the reading goes. It reads the reading player's store, as the player's card does, so the
 // two and the lock screen always agree. No haptic.
 export function FloatingPlayer({ mine, onStart, startLabel, bottom, chapters }: FloatingPlayerProps) {
+  const colors = useColors();
   const state = useReadingPlayerStore();
   const status = mine ? state.status : "idle";
-  // It floats over the reader's page, and is of it: on the black one the button is rose, as the plan card's play button on plum,
-  // and the capsule is a dark pane with white words, where a white one was a lamp in a dark room.
-  const { dark } = useReaderLook();
+  // It floats over the reader's page, and is of it: its classes are the theme's, so in the dark theme the capsule is a dark pane
+  // with white words, where a white one was a lamp in a dark room.
 
   if (status === "idle" || status === "done") {
     return (
@@ -64,8 +64,8 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom, chapters }: 
             onPress={onStart}
             style={({ pressed }) => pressed && styles.pressed}
           >
-            <View className={`size-14 items-center justify-center rounded-full ${dark ? "bg-rose" : "bg-plum"}`} style={shadows.orb}>
-              <Icon name={icons.play} size={28} color={dark ? colors.plumDeep : colors.card} />
+            <View className="size-14 items-center justify-center rounded-full bg-plum" style={shadows.orb}>
+              <Icon name={icons.play} size={28} color={colors.white} />
             </View>
           </Pressable>
         </FadeIn>
@@ -75,7 +75,7 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom, chapters }: 
 
   const isPlaying = status === "playing";
   const stopped = status === "offline" || status === "failed" || status === "unavailable";
-  const quiet = dark ? "text-white/70" : "text-mauve";
+  const quiet = "text-mauve";
   const durationMs = state.durationMs ?? 0;
   const heardMs = Math.min(state.positionMs, durationMs > 0 ? durationMs : state.positionMs);
   const line =
@@ -95,21 +95,19 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom, chapters }: 
   return (
     <View pointerEvents="box-none" className="screen__content" style={[styles.layer, { bottom: bottom + GAP }]}>
       <FadeIn key="player" rise={8}>
-        <View className={`overflow-hidden rounded-full border ${dark ? "border-white/15 bg-night-raised" : "border-petal bg-card"}`} style={shadows.glass}>
+        <View className="overflow-hidden rounded-full border border-petal bg-card" style={shadows.glass}>
           <View className="h-16 flex-row items-center gap-2 px-1">
             <View className="flex-row items-center">
               <StepButton
                 label={chapters === undefined ? words.a11y.previous : copy.bible.previous}
                 icon={icons.previous}
                 disabled={back === null}
-                dark={dark}
                 onPress={() => back?.()}
               />
               <RoundButton
                 label={isPlaying ? words.a11y.pause : startLabel}
                 icon={isPlaying ? icons.pause : icons.play}
                 busy={status === "loading" || (isPlaying && state.isBuffering)}
-                dark={dark}
                 onPress={stopped ? retryReadings : toggleReadings}
               />
             </View>
@@ -120,7 +118,7 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom, chapters }: 
                 minimumFontScale={NAME_SHRINKS_TO}
                 numberOfLines={1}
                 ellipsizeMode="middle"
-                className={`text-label-lg ${dark ? "text-white" : "text-plum-deep"}`}
+                className="text-label-lg text-plum-deep"
               >
                 {state.label}
               </Text>
@@ -149,15 +147,14 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom, chapters }: 
                 onPress={() => setReadingRate(nextRate(state.rate))}
                 style={({ pressed }) => pressed && styles.pressed}
               >
-                <View className={`min-h-11 min-w-12 items-center justify-center rounded-full px-3 ${dark ? "bg-white/10" : "bg-blush"}`}>
-                  <Text className={`text-label-md ${dark ? "text-white" : "text-plum"}`}>{words.listen.speed(state.rate)}</Text>
+                <View className="min-h-11 min-w-12 items-center justify-center rounded-full px-3 bg-blush">
+                  <Text className="text-label-md text-plum">{words.listen.speed(state.rate)}</Text>
                 </View>
               </Pressable>
               <StepButton
                 label={chapters === undefined ? words.a11y.next : copy.bible.next}
                 icon={icons.next}
                 disabled={on === null}
-                dark={dark}
                 onPress={() => on?.()}
               />
             </View>
@@ -165,7 +162,7 @@ export function FloatingPlayer({ mine, onStart, startLabel, bottom, chapters }: 
           <View
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
-            className={dark ? "bg-rose" : "bg-plum"}
+            className="bg-plum"
             style={[styles.heard, { width: `${durationMs > 0 ? Math.min(100, (heardMs / durationMs) * 100) : 0}%` }]}
           />
         </View>

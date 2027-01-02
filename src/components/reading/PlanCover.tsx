@@ -24,7 +24,7 @@ function wordsOf(plan: CoverPlan): CoverWords {
 }
 
 function tintOf(plan: CoverPlan): string {
-  return plan !== "whole" && plan.kind === "short" ? coverTints[plan.season ?? plan.group] : colors.plumDeep;
+  return plan !== "whole" && plan.kind === "short" ? coverTints[plan.season ?? plan.group] : colors.plumDeepFill;
 }
 
 // Room under a line's box, in points: iOS cuts text at its box, and the foot of an italic g reaches the very edge of it.
@@ -77,5 +77,5 @@ const styles = StyleSheet.create({
   word: { color: coverInk.word, fontFamily: fonts.frauncesSemibold },
   small: { color: coverInk.line, fontFamily: fonts.frauncesItalic },
   // A hair of light around the picture, so a pale painting keeps its edge on the linen.
-  rim: { ...StyleSheet.absoluteFill, borderColor: `${colors.card}1A`, borderRadius: radii.input, borderWidth: 1 },
+  rim: { ...StyleSheet.absoluteFill, borderColor: `${colors.white}1A`, borderRadius: radii.input, borderWidth: 1 },
 });

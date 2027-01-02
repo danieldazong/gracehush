@@ -8,6 +8,7 @@ import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
 import { playerScenes } from "@/constants/images";
 import { colors, gradients, radii } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { Affirmation } from "@/types";
 import { flowVerse, quoteVerse } from "@/utils/format";
 import { WORD_CARD, wordFadeLocations } from "@/utils/wordCardLayout";
@@ -63,6 +64,7 @@ export function WordCard({
   onPrevious,
   style,
 }: WordCardProps) {
+  const colors = useColors();
   const { word } = copy.today;
   const verse = affirmation.verse;
   const favorite = affirmation.isFavorite;
@@ -155,7 +157,7 @@ const styles = StyleSheet.create({
   card: {
     minHeight: WORD_CARD.minHeight,
     borderRadius: radii.hero,
-    backgroundColor: colors.plumDeep,
+    backgroundColor: colors.plumDeepFill,
     justifyContent: "flex-end",
   },
   body: { paddingTop: WORD_CARD.sceneRoom, paddingHorizontal: WORD_CARD.sidePadding },

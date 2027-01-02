@@ -10,7 +10,7 @@ import { Fraunces_400Regular } from "@expo-google-fonts/fraunces/400Regular";
 import { Fraunces_400Regular_Italic } from "@expo-google-fonts/fraunces/400Regular_Italic";
 import { Fraunces_500Medium } from "@expo-google-fonts/fraunces/500Medium";
 import { Fraunces_600SemiBold } from "@expo-google-fonts/fraunces/600SemiBold";
-import { NavigationContainer } from "@react-navigation/native";
+import { DarkTheme, NavigationContainer } from "@react-navigation/native";
 import { isRunningInExpoGo } from "expo";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
@@ -21,17 +21,22 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { SupabaseAuthBridge } from "@/components/SupabaseAuthBridge";
 import { analyticsEnv, supabaseEnv } from "@/constants/env";
-import { fonts } from "@/constants/theme";
+import { darkColors, fonts } from "@/constants/theme";
+import { useDark } from "@/hooks/useColors";
 import { useStoreHydrated } from "@/hooks/useStoreHydrated";
 import { RootNavigator } from "@/navigation/RootNavigator";
 import { navigationRef } from "@/navigation/navigationRef";
 import { startAnalytics, trackCurrentScreen } from "@/services/analytics";
+import { startAppearance } from "@/services/appearance";
 import { openPendingInvite, startGroupLinks } from "@/services/groupLinks";
 import { openPendingTap, startNotificationRouting } from "@/services/notificationRouting";
+import { useAppearanceStore } from "@/store/appearanceStore";
 import { useOnboardingStore } from "@/store/onboardingStore";
 import { useProfilePrefsStore } from "@/store/profilePrefsStore";
 
 SplashScreen.preventAutoHideAsync();
+// The light or the dark theme (2027-01-01), from before the first screen is drawn.
+startAppearance();
 // The launch screen fades into the first screen rather than cutting to it. Expo Go has no launch screen of ours, and warns.
 if (!isRunningInExpoGo()) SplashScreen.setOptions({ fade: true, duration: 400 });
 
@@ -41,6 +46,20 @@ if (!isRunningInExpoGo()) SplashScreen.setOptions({ fade: true, duration: 400 })
 LogBox.ignoreLogs(["Error while flushing PostHog"]);
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+// What React Navigation draws by itself in the dark theme (the ground behind a screen while it slides in). The light theme keeps
+// the navigator's own, as before there was a choice.
+const darkNavigation = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    primary: darkColors.plum,
+    background: darkColors.linen,
+    card: darkColors.card,
+    text: darkColors.ink,
+    border: darkColors.petal,
+  },
+};
 
 // The navigator, ready or changed: a tapped notification waiting for the signed-in screens opens (step 28), and so does a reading
 // group's invitation link (prompt 47), and the screen is counted when the person shares usage data (step 34).
@@ -54,6 +73,8 @@ function AppShell() {
   const { isLoaded } = useAuth();
   const hydrated = useStoreHydrated(useOnboardingStore);
   const prefsHydrated = useStoreHydrated(useProfilePrefsStore);
+  const themeHydrated = useStoreHydrated(useAppearanceStore);
+  const dark = useDark();
   const [loaded, error] = useFonts({
     [fonts.fraunces]: Fraunces_400Regular,
     [fonts.frauncesMedium]: Fraunces_500Medium,
@@ -83,28 +104,34 @@ function AppShell() {
   // person says yes.
   useEffect(() => startAnalytics(), []);
 
-  // The fonts, Clerk and the two saved stores load in parallel. Waiting for all of them means the
+  // The fonts, Clerk and the saved stores (the theme's among them, so the first screen is drawn in the theme chosen) load in parallel. Waiting for all of them means the
   // navigator first renders with everything known: a signed-in user never sees Onboarding flash by, a
   // finished onboarding never shows Welcome, and the profile sync never writes to a store that is
   // still loading (step 17).
-  const ready = Boolean((loaded || error) && isLoaded && hydrated && prefsHydrated);
+  const ready = Boolean((loaded || error) && isLoaded && hydrated && prefsHydrated && themeHydrated);
   useEffect(() => {
     if (ready) SplashScreen.hideAsync();
   }, [ready]);
 
   // Nothing is rendered while waiting: the splash screen is still visible.
-  if ((!loaded && !error) || !hydrated || !prefsHydrated) {
+  if ((!loaded && !error) || !hydrated || !prefsHydrated || !themeHydrated) {
     return null;
   }
 
   return (
     <SafeAreaProvider>
       <SupabaseAuthBridge />
-      <NavigationContainer ref={navigationRef} onReady={onNavigationChange} onStateChange={onNavigationChange}>
+      <NavigationContainer
+        ref={navigationRef}
+        theme={dark ? darkNavigation : undefined}
+        onReady={onNavigationChange}
+        onStateChange={onNavigationChange}
+      >
         <RootNavigator />
       </NavigationContainer>
-      {/* Dark over the linen launch screen and over the app's linen (the launch screen was plum, under a light clock, until 2026-12-29). */}
-      <StatusBar style="dark" animated />
+      {/* Dark over the linen launch screen and over the app's linen (the launch screen was plum, under a light clock, until
+          2026-12-29), and light over the dark theme's black. */}
+      <StatusBar style={dark ? "light" : "dark"} animated />
     </SafeAreaProvider>
   );
 }

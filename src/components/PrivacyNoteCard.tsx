@@ -1,8 +1,9 @@
 import { Text, View } from "react-native";
 
-import { colors } from "@/constants/theme";
 
 import { Icon } from "./Icon";
+
+import { useColors } from "@/hooks/useColors";
 
 type PrivacyNoteCardProps = {
   title?: string;
@@ -10,6 +11,7 @@ type PrivacyNoteCardProps = {
 };
 
 export function PrivacyNoteCard({ title, body }: PrivacyNoteCardProps) {
+  const colors = useColors();
   return (
     <View className="card card--blush flex-row items-start gap-3.5">
       <View className="mt-0.5 size-7 items-center justify-center rounded-full border border-petal bg-card">

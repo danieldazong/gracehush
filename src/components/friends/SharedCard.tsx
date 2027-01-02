@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/Skeleton";
 import { FRIEND_NAMES_SHOWN } from "@/constants/app";
 import { copy } from "@/constants/copy";
 import type { ReadingPlanInfo } from "@/constants/readingPlans";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { ChapterWords } from "@/hooks/useMarkedWords";
 import type { FriendShare, SharedVerse } from "@/types";
 import { passageReference } from "@/utils/bible";
@@ -45,6 +45,7 @@ type SharedCardProps = {
 // Something shared with friends (prompt 57): a verse, or a plan someone finished, with who and when. A tap opens it. Under a friend's stands
 // the heart, which fills for this person alone; under one's own, the friends who put one, by their names. No number, to anyone.
 export function SharedCard({ share, what, person, own, nameOf, now, chapterOf, want, onOpen, onHeart, onMenu }: SharedCardProps) {
+  const colors = useColors();
   const verse = what.kind === "verse" && !share.referenceOnly ? what.verse : null;
   const book = verse?.book;
   const chapter = verse?.chapter;

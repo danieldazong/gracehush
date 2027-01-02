@@ -6,8 +6,8 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { MemberAvatar } from "@/components/groups/MemberAvatar";
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
 import { BELL_PARTS, bellLines, isNewLine, seeBell } from "@/data/friendFeedRepository";
+import { useColors } from "@/hooks/useColors";
 import { useFriends } from "@/hooks/useFriends";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { useFriendStore } from "@/store/friendStore";
@@ -22,6 +22,7 @@ const BOTTOM_AIR = 36;
 // Opening it marks every line it shows as seen; the ones that were new keep a dot until the person leaves. A tap goes back to the view, to
 // the part that holds it.
 export function FriendInboxScreen({ navigation }: RootStackScreenProps<"FriendInbox">) {
+  const colors = useColors();
   const { home } = useFriends();
   const insets = useSafeAreaInsets();
   // What had been seen when the screen opened.
@@ -33,7 +34,7 @@ export function FriendInboxScreen({ navigation }: RootStackScreenProps<"FriendIn
   const lines = home === null ? [] : bellLines(home);
   const now = new Date();
   return (
-    <SafeAreaView edges={["top"]} style={styles.screen}>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       <View className="min-h-14 flex-row items-center gap-1 border-b border-petal px-2">
         <Pressable
           accessibilityRole="button"
@@ -95,6 +96,6 @@ export function FriendInboxScreen({ navigation }: RootStackScreenProps<"FriendIn
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   pressed: { opacity: 0.6 },
 });

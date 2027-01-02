@@ -15,8 +15,9 @@ import { Icon } from "@/components/Icon";
 import { Waveform } from "@/components/Waveform";
 import { MAX_RECORDING_MS, RECORDING_WARNING_MS } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, layout, shadows } from "@/constants/theme";
+import { layout, shadows } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { usePulse } from "@/hooks/usePulse";
 import type { Recorder } from "@/hooks/useRecorder";
 import { haptics } from "@/services/haptics";
@@ -41,6 +42,7 @@ type SpeakSectionProps = {
 };
 
 export function SpeakSection({ recorder, onRecordAgain, onWriteInstead, prayer = false, children }: SpeakSectionProps) {
+  const colors = useColors();
   const { speak } = copy.newEntry;
   const words = prayer ? copy.newEntry.prayer.speak : speak;
   const { state, durationMs, levels, error } = recorder;
@@ -116,7 +118,7 @@ export function SpeakSection({ recorder, onRecordAgain, onWriteInstead, prayer =
         <Text accessibilityRole="header" className="text-center text-headline text-plum-deep">
           {words.title}
         </Text>
-        <Text className="mt-2 max-w-[320px] self-center text-center text-body text-ink/80">
+        <Text className="mt-2 max-w-[320px] self-center text-center text-body text-ink-80">
           {words.helper}
         </Text>
       </View>
@@ -246,7 +248,7 @@ export function SpeakSection({ recorder, onRecordAgain, onWriteInstead, prayer =
           </View>
           <View className="flex-1">
             <Text className="text-label-md text-plum-deep">{speak.info.title}</Text>
-            <Text className="mt-0.5 text-body-sm text-ink/80">{speak.info.body}</Text>
+            <Text className="mt-0.5 text-body-sm text-ink-80">{speak.info.body}</Text>
           </View>
         </View>
       )}

@@ -6,7 +6,7 @@ import { AmbientSoundPicker } from "@/components/AmbientSoundPicker";
 import { Icon } from "@/components/Icon";
 import { ProgressScrubber } from "@/components/ProgressScrubber";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { AmbientSound } from "@/types";
 
 const { nowPlaying } = copy;
@@ -51,6 +51,7 @@ export function AmbientPanel({
   onDragVolume,
 }: AmbientPanelProps) {
   // The volume under the finger while dragging. Only the end of the drag is saved.
+  const colors = useColors();
   const [dragVolume, setDragVolume] = useState<number | null>(null);
   const shown = dragVolume ?? volume;
   const isOff = sound === "off";

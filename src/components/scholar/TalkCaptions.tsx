@@ -2,7 +2,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, Easing, type LayoutChangeEvent, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
-import { gradients } from "@/constants/theme";
+import { useGradients } from "@/hooks/useColors";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import {
   CAPTION_CUT_MS,
@@ -92,6 +92,7 @@ function PersonLine({ caption }: { caption: PersonCaption }) {
 }
 
 function ScholarBlock({ caption, windowHeight }: { caption: ScholarCaption; windowHeight: number }) {
+  const gradients = useGradients();
   const reduceMotion = useReduceMotion();
   const [opacity] = useState(() => new Animated.Value(1));
   const [offset] = useState(() => new Animated.Value(0));
@@ -142,7 +143,7 @@ function ScholarBlock({ caption, windowHeight }: { caption: ScholarCaption; wind
       <Animated.View style={[styles.lines, { transform: [{ translateY: offset }] }]}>
         <Text onLayout={onLayout} maxFontSizeMultiplier={TEXT_SCALE_MAX} className="text-center font-dm-medium text-[20px] leading-[30px] text-ink">
           {caption.words.map((word, index) => (
-            <Text key={word.key} className={word.lit ? "text-ink" : "text-ink/35"}>
+            <Text key={word.key} className={word.lit ? "text-ink" : "text-ink-35"}>
               {index === 0 ? word.text : ` ${word.text}`}
             </Text>
           ))}

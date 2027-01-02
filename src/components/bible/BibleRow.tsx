@@ -2,7 +2,7 @@ import type { SymbolViewProps } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const chevron = { android: "chevron_right", ios: "chevron.right" } satisfies SymbolViewProps["name"];
 
@@ -20,6 +20,7 @@ type BibleRowProps = {
 // One row that opens something: a passage, a book or a plan the Bible's search found (prompt 53), and the count of the person's year
 // under Completed (prompt 59). One button, at least 60 high, and its words wrap.
 export function BibleRow({ icon, label, line, hint, tone = "white", onPress }: BibleRowProps) {
+  const colors = useColors();
   const blush = tone === "blush";
   return (
     <Pressable

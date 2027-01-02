@@ -6,7 +6,7 @@ import { MemberAvatar } from "@/components/groups/MemberAvatar";
 import { Icon } from "@/components/Icon";
 import { FRIEND_NAMES_SHOWN } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { FriendPrayer, OwnPrayerRequest } from "@/types";
 import { formatEntryTimestamp } from "@/utils/format";
 
@@ -129,6 +129,7 @@ type ChipButtonProps = {
 };
 
 function ChipButton({ label, a11y = label, icon, disabled, onPress }: ChipButtonProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"

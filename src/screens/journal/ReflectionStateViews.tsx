@@ -6,7 +6,7 @@ import { HelpLine } from "@/components/HelpLine";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Skeleton } from "@/components/Skeleton";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { HelpKind } from "@/types";
 
 const { states, footer } = copy.reflection;
@@ -32,6 +32,7 @@ type MessageViewProps = {
 
 // "Still preparing", "failed", "not found" and "error" differ only in their strings and buttons.
 export function MessageView({ title, body, busy = false, help = null, children }: MessageViewProps) {
+  const colors = useColors();
   return (
     <CenteredScroll>
       <View className="items-center gap-3">

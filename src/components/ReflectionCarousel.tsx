@@ -73,7 +73,7 @@ function AffirmationsPane({ affirmations, add }: { affirmations: Affirmation[]; 
                 )
               : null,
           )}
-          className="flex-row items-start gap-3 rounded-xl border border-petal bg-linen/80 p-3"
+          className="flex-row items-start gap-3 rounded-xl border border-petal bg-linen-80 p-3"
         >
           {/* The mark at 28: a GraceHush affirmation. */}
           <Image source={images.logoMark} contentFit="contain" style={styles.mark} />
@@ -84,7 +84,7 @@ function AffirmationsPane({ affirmations, add }: { affirmations: Affirmation[]; 
                 <AffirmationVerseBlock verse={affirmation.verse} />
               </View>
             ) : null}
-            <Text className="mt-2 text-body text-ink/80">{affirmation.text}</Text>
+            <Text className="mt-2 text-body text-ink-80">{affirmation.text}</Text>
           </View>
         </View>
       ))}
@@ -157,8 +157,8 @@ export function ReflectionCarousel({ devotional, affirmations, initialTab, add }
     pane = <AffirmationsPane affirmations={affirmations} add={add} />;
   } else if (selected === "prayer") {
     pane = (
-      <View className="rounded-xl border border-petal bg-blush/60 p-3">
-        <Text className="text-scripture text-ink/90">{closingPrayerCopy(closingPrayer)}</Text>
+      <View className="rounded-xl border border-petal bg-blush-60 p-3">
+        <Text className="text-scripture text-ink-90">{closingPrayerCopy(closingPrayer)}</Text>
       </View>
     );
   } else {

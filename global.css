@@ -54,6 +54,32 @@
   --color-hopeful-bg: #F7E9DF;
   --color-hopeful-fg: #9A4F31;
 
+  /* A colour that is a fill and also the colour of words (2027-01-01, the dark theme). Tailwind reads --text-color-* for a text-*
+     class and --background-color-* for a bg-* class before --color-*. In the light theme each pair is one colour; the dark theme
+     below gives the words a light one and leaves the fill. */
+  --text-color-plum: #5B3A5E;
+  --text-color-plum-deep: #3E2741;
+  --text-color-rosewood: #96555D;
+  --text-color-terracotta: #C4704F;
+  --text-color-crisis: #B4443A;
+
+  /* A colour of the two themes at a share of itself, by name: `text-ink-80`, never `text-ink/80`. The styling library cannot mix a
+     colour that has a value in each theme (react-native-css 3.1.0-rc.0: its mix gives nothing, and the colour is not drawn; seen on
+     the iPhone on 2027-01-01), so each share in use has its own two values here. `veil` is what dims the app behind a sheet or a
+     dialog: ink at 40% on the light theme, black at 60% on the dark one. A colour with one value in both themes (rose, crisis as a
+     fill, white) keeps the slash. */
+  --color-ink-90: #2E2A33E6;
+  --color-ink-80: #2E2A33CC;
+  --color-ink-35: #2E2A3359;
+  --color-veil: #2E2A3366;
+  --color-plum-40: #5B3A5E66;
+  --color-plum-30: #5B3A5E4D;
+  --color-plum-15: #5B3A5E26;
+  --color-plum-10: #5B3A5E1A;
+  --color-blush-60: #F5ECE899;
+  --color-linen-80: #FBF7F2CC;
+  --color-card-70: #FFFFFFB3;
+
   --radius-sm: 4px;
   --radius: 8px;
   --radius-input: 12px;
@@ -74,6 +100,52 @@
   --font-dm-medium: "DMSans_500Medium";
   --font-dm-semibold: "DMSans_600SemiBold";
   --font-dm-bold: "DMSans_700Bold";
+}
+
+/* The dark theme (2027-01-01, the lead): the same names with their dark values, so a screen asks for "linen" or "ink" and never
+   for a theme. The page is black, as the Bible's page was from 2026-12-28; what stands on it is a shade lighter each step (a card,
+   a tinted pane, a chip), in a grey that carries a little plum; words are a soft white, and plum, rosewood, terracotta and crisis
+   red are light as words and keep their own colour as fills (plum a little lighter, so a button stands off the black). Every pair
+   a word can stand in is 4.5:1 or better (supabase/tests/appearance/run.cjs holds them). services/appearance.ts says which theme
+   is on; src/constants/theme.ts has the same values for what a component colours by itself (an icon, a gradient). */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-linen: #000000;
+    --color-card: #1C181D;
+    --color-blush: #241E24;
+    --color-linen-deep: #2E2730;
+    --color-petal: #383039;
+    --color-ink: #F2EDE8;
+    --color-mauve: #A99EA8;
+    --color-plum: #86598B;
+    --color-words-of-jesus: #FF8A7A;
+    --text-color-plum: #DDB9E0;
+    --text-color-plum-deep: #FFFFFF;
+    --text-color-rosewood: #E2AAAD;
+    --text-color-terracotta: #E39572;
+    --text-color-crisis: #F3796D;
+    --color-ink-90: #F2EDE8E6;
+    --color-ink-80: #F2EDE8CC;
+    --color-ink-35: #F2EDE859;
+    --color-veil: #00000099;
+    --color-plum-40: #86598B66;
+    --color-plum-30: #86598B80;
+    --color-plum-15: #86598B40;
+    --color-plum-10: #86598B33;
+    --color-blush-60: #241E24;
+    --color-linen-80: #000000CC;
+    --color-card-70: #1C181DB3;
+    --color-anxious-bg: #2F2231;
+    --color-anxious-fg: #E3C1E2;
+    --color-weary-bg: #2C2724;
+    --color-weary-fg: #D2C4BC;
+    --color-grateful-bg: #222C21;
+    --color-grateful-fg: #B9D4B2;
+    --color-grieving-bg: #2A2436;
+    --color-grieving-fg: #CDBFE6;
+    --color-hopeful-bg: #33261D;
+    --color-hopeful-fg: #EEB291;
+  }
 }
 
 /* Type scale. @utility (not @layer) so the scale can be @apply'd by the components below. */
@@ -140,6 +212,46 @@
 
 /* Native has no reliable descendant styling, so variants are modifiers on each part. */
 @layer components {
+  /* An island that keeps the light theme's colours inside the dark one: a white pill on a painting, a verse on a pale highlight.
+     Whatever is inside it reads these values in place of the dark ones above (the same list, with the light values of @theme). */
+  .keep-light {
+    --color-linen: #FBF7F2;
+    --color-card: #FFFFFF;
+    --color-blush: #F5ECE8;
+    --color-linen-deep: #F1EDE8;
+    --color-petal: #EADFDB;
+    --color-ink: #2E2A33;
+    --color-mauve: #6E636D;
+    --color-plum: #5B3A5E;
+    --color-words-of-jesus: #A8281F;
+    --text-color-plum: #5B3A5E;
+    --text-color-plum-deep: #3E2741;
+    --text-color-rosewood: #96555D;
+    --text-color-terracotta: #C4704F;
+    --text-color-crisis: #B4443A;
+    --color-ink-90: #2E2A33E6;
+    --color-ink-80: #2E2A33CC;
+    --color-ink-35: #2E2A3359;
+    --color-veil: #2E2A3366;
+    --color-plum-40: #5B3A5E66;
+    --color-plum-30: #5B3A5E4D;
+    --color-plum-15: #5B3A5E26;
+    --color-plum-10: #5B3A5E1A;
+    --color-blush-60: #F5ECE899;
+    --color-linen-80: #FBF7F2CC;
+    --color-card-70: #FFFFFFB3;
+    --color-anxious-bg: #F3E6EE;
+    --color-anxious-fg: #5B3A5E;
+    --color-weary-bg: #F0EAE6;
+    --color-weary-fg: #6B5D57;
+    --color-grateful-bg: #E8EFE6;
+    --color-grateful-fg: #4F6B4A;
+    --color-grieving-bg: #ECE6F0;
+    --color-grieving-fg: #4A3B5C;
+    --color-hopeful-bg: #F7E9DF;
+    --color-hopeful-fg: #9A4F31;
+  }
+
   .screen {
     @apply flex-1 bg-linen;
   }
@@ -217,8 +329,9 @@
     @apply min-h-11 flex-1 items-center justify-center rounded-full py-2;
   }
 
+  /* In the dark theme the chosen part is lighter than its track, as in the light one: a card would be darker there. */
   .segmented__item--active {
-    @apply bg-card;
+    @apply bg-card dark:bg-petal;
   }
 
   .segmented__item--active-plum {

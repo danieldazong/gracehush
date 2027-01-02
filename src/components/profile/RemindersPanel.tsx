@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { TimeSlot } from "@/types";
 import { formatTime12 } from "@/utils/format";
 
@@ -28,6 +28,7 @@ type RemindersPanelProps = {
 // time zone they follow. They are editable whether Daily Affirmations is on or off: they also decide which
 // affirmation the Journal shows for the time of day. It is indented to line up with the row's title.
 export function RemindersPanel({ reminders, timezone, onChangeTime }: RemindersPanelProps) {
+  const colors = useColors();
   return (
     <View className="pb-3 pl-[68px] pr-4">
       {SLOTS.map((slot) => {

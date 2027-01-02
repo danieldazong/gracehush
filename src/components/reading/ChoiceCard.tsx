@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/components/Icon";
 import { copy } from "@/constants/copy";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 
 const icons = {
   check: { android: "check", ios: "checkmark" },
@@ -15,6 +15,7 @@ const words = copy.reading;
 // A choice's symbol in a blush circle, in place of a painting (the wizard's "how" step, draft 05; since prompt 50 also the
 // choices of who can find a group and who can join it, draft 06).
 export function SymbolCircle({ icon }: { icon: SymbolViewProps["name"] }) {
+  const colors = useColors();
   return (
     <View className="size-16 items-center justify-center rounded-full bg-blush">
       <Icon name={icon} size={28} color={colors.plum} />
@@ -38,6 +39,7 @@ type ChoiceCardProps = {
 // One choice of a step: a picture where the step has one, a title, a line, and a mark when it is chosen. Moved here unchanged
 // from ReadingPlanStartScreen (prompt 50): the wizard, Create a reading group and the group's listing sheet use it.
 export function ChoiceCard({ picture, title, body, chosen, onOpenPlan, value, onPress }: ChoiceCardProps) {
+  const colors = useColors();
   const text = (
     <>
       {picture !== null ? <View style={styles.picture}>{picture}</View> : null}
@@ -80,7 +82,7 @@ export function ChoiceCard({ picture, title, body, chosen, onOpenPlan, value, on
       <View className={`card flex-row items-center gap-3 p-3 ${chosen ? "border-plum" : ""}`}>
         {text}
         <View className={`size-6 items-center justify-center rounded-full ${chosen ? "bg-plum" : "border border-petal"}`}>
-          {chosen ? <Icon name={icons.check} size={14} color={colors.card} /> : null}
+          {chosen ? <Icon name={icons.check} size={14} color={colors.white} /> : null}
         </View>
       </View>
     </Pressable>

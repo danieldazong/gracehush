@@ -2,9 +2,13 @@ import appStoreBadge from "@/assets/images/app-store-badge.png";
 import appleLogo from "@/assets/images/apple-logo.svg";
 import appIcon from "@/assets/images/favicon.png";
 import googleG from "@/assets/images/google-g.svg";
+import iconAnxiousDark from "@/assets/images/icon-anxious-dark.svg";
 import iconAnxious from "@/assets/images/icon-anxious.svg";
+import iconCheckBadgeDark from "@/assets/images/icon-check-badge-dark.svg";
 import iconCheckBadge from "@/assets/images/icon-check-badge.svg";
+import iconOpenBookDark from "@/assets/images/icon-open-book-dark.svg";
 import iconOpenBook from "@/assets/images/icon-open-book.svg";
+import iconSunriseDark from "@/assets/images/icon-sunrise-dark.svg";
 import iconSunrise from "@/assets/images/icon-sunrise.svg";
 import logoMark from "@/assets/images/logo-mark.png";
 import onboardingScene1 from "@/assets/images/onboarding-scene-1.jpg";
@@ -86,6 +90,7 @@ import shareMessages from "@/assets/images/share-messages.svg";
 import shareWhatsApp from "@/assets/images/share-whatsapp.svg";
 import signInScene4 from "@/assets/images/sign-in-scene-4.jpg";
 import sourceAppStore from "@/assets/images/source-appstore.svg";
+import sourceChurchDark from "@/assets/images/source-church-dark.svg";
 import sourceChurch from "@/assets/images/source-church.svg";
 import sourceFacebook from "@/assets/images/source-facebook.svg";
 import sourceGoogle from "@/assets/images/source-google.svg";
@@ -124,6 +129,12 @@ export const images = {
   iconAnxious,
   iconSunrise,
   iconCheckBadge,
+  // The same five drawn icons for the dark theme (2027-01-01): their plum lines are lighter, so they read on black.
+  iconOpenBookDark,
+  iconAnxiousDark,
+  iconSunriseDark,
+  iconCheckBadgeDark,
+  sourceChurchDark,
   // The share panel's app tiles (2026-11-16): each brand's colour as a 56-point circle with its mark in white, like the apps'
   // own icons, so people recognise them at once. WhatsApp's mark and Messages' bubble are Simple Icons glyphs (CC0); brand
   // logos, like Google's G.

@@ -2,15 +2,17 @@ import type { SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
 import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
+import { AppearanceCards } from "@/components/AppearanceCards";
 import { BottomSheet } from "@/components/BottomSheet";
 import { Icon } from "@/components/Icon";
 import { READER_TEXT_SIZES } from "@/constants/app";
 import { copy } from "@/constants/copy";
-import { colors, shadows } from "@/constants/theme";
+import { shadows } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { useReaderLook } from "@/hooks/useReaderLook";
 import { haptics } from "@/services/haptics";
 import { previewReadingMusic, stopReadingMusicPreview } from "@/services/readingPlayer";
-import { type ReaderSpacing, type ReaderTheme, useReaderStore } from "@/store/readerStore";
+import { type ReaderSpacing, useReaderStore } from "@/store/readerStore";
 import type { AmbientSound, BibleTranslation } from "@/types";
 import { marksWordsOfJesus } from "@/utils/wordsOfJesus";
 
@@ -20,7 +22,6 @@ const icons = {
   check: { android: "check", ios: "checkmark" },
   music: { android: "music_note", ios: "music.note" },
 } satisfies Record<string, SymbolViewProps["name"]>;
-const THEMES: readonly ReaderTheme[] = ["light", "dark"];
 // Each spacing with the room its picture leaves between three lines.
 const SPACINGS: readonly { value: ReaderSpacing; gap: number }[] = [
   { value: "compact", gap: 2 },
@@ -67,13 +68,14 @@ type ReaderSettingsSheetProps = { visible: boolean; translation: BibleTranslatio
 
 // The reader's settings (redrawn 2026-12-28, the owner: the first sheet was a form). The page stays in view behind the sheet
 // with no veil over it, and follows each choice at once, so the page itself is the preview. Four groups, each a thing to look at
-// more than to read: the theme as two small pages to choose between; the text in one card, its size as two letters with the
+// more than to read: the theme as small pages to choose between (the whole app's since 2027-01-01, AppearanceCards); the text in one card, its size as two letters with the
 // steps between them and its spacing as three pictures of lines; Jesus' words as a switch beside red letters; and, since
 // 2026-12-29 (the lead), the music under the voice when the Bible is read aloud, as four pictures: a reflection's three sounds, or
 // none. Each choice is kept on the phone the moment it is made (store/readerStore.ts). Where the page's translation marks no words
 // of Jesus (the ASV), a line under the switch says so; the switch stays, because it is for the other translations too.
 function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSheetProps) {
-  const { theme, textSize, spacing, wordsOfJesus, music, setTheme, stepTextSize, setSpacing, setWordsOfJesus, setMusic } = useReaderStore();
+  const colors = useColors();
+  const { textSize, spacing, wordsOfJesus, music, stepTextSize, setSpacing, setWordsOfJesus, setMusic } = useReaderStore();
   const sizeAt = READER_TEXT_SIZES.findIndex((size) => size === textSize);
   const unmarked = translation !== null && !marksWordsOfJesus(translation);
   // A sound is kept the moment it is chosen and handed to the player: under the voice it changes at once, and while nothing is read
@@ -94,10 +96,8 @@ function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSh
         {words.title}
       </Text>
 
-      <View accessibilityRole="radiogroup" accessibilityLabel={words.theme} className="mt-5 flex-row gap-3">
-        {THEMES.map((value) => (
-          <ThemeCard key={value} theme={value} chosen={theme === value} onPress={() => setTheme(value)} />
-        ))}
+      <View className="mt-5">
+        <AppearanceCards />
       </View>
 
       <View className="mt-3 rounded-card border border-petal bg-card" style={shadows.card}>
@@ -150,8 +150,8 @@ function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSh
             <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
               <Switch
                 value={wordsOfJesus}
-                trackColor={{ false: colors.petal, true: colors.plum }}
-                thumbColor={colors.card}
+                trackColor={{ false: colors.petal, true: colors.plumFill }}
+                thumbColor={colors.white}
                 ios_backgroundColor={colors.petal}
               />
             </View>
@@ -180,39 +180,6 @@ function ReaderSettingsSheet({ visible, translation, onClose }: ReaderSettingsSh
         </View>
       </View>
     </BottomSheet>
-  );
-}
-
-// A theme as the page it gives: its letters and two lines of words on its own colour, its name under them, and a plum rim and a
-// check on the one chosen.
-function ThemeCard({ theme, chosen, onPress }: { theme: ReaderTheme; chosen: boolean; onPress: () => void }) {
-  const dark = theme === "dark";
-  const line = dark ? "bg-white/25" : "bg-ink/15";
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{ checked: chosen }}
-      accessibilityLabel={words.themes[theme]}
-      onPress={() => {
-        if (!chosen) haptics.selection();
-        onPress();
-      }}
-      style={({ pressed }) => [styles.grow, pressed && styles.pressed]}
-    >
-      <View className={`overflow-hidden rounded-card border-2 bg-card ${chosen ? "border-plum" : "border-petal"}`}>
-        <View className={`h-20 justify-center gap-1.5 px-4 ${dark ? "bg-night" : "bg-linen"}`}>
-          <Text className={`font-fraunces-medium text-[22px] leading-[26px] ${dark ? "text-white" : "text-plum-deep"}`}>{words.sample}</Text>
-          <View className={`h-[3px] w-4/5 rounded-full ${line}`} />
-          <View className={`h-[3px] w-3/5 rounded-full ${line}`} />
-        </View>
-        <View className="min-h-11 flex-row items-center justify-between gap-2 px-3">
-          <Text className="shrink text-label-lg text-ink">{words.themes[theme]}</Text>
-          <View className={`size-5 items-center justify-center rounded-full ${chosen ? "bg-plum" : "border border-petal"}`}>
-            {chosen ? <Icon name={icons.check} size={12} color={colors.card} /> : null}
-          </View>
-        </View>
-      </View>
-    </Pressable>
   );
 }
 
@@ -275,6 +242,7 @@ type MusicChoiceProps = { sound: AmbientSound; icon: SymbolViewProps["name"]; ch
 
 // A sound as its picture over one word; the one chosen stands on blush, in plum. A screen reader hears the sound's whole name.
 function MusicChoice({ sound, icon, chosen, onPress }: MusicChoiceProps) {
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="radio"

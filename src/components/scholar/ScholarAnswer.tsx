@@ -9,7 +9,8 @@ import { Icon } from "@/components/Icon";
 import { ScriptureCard } from "@/components/ScriptureCard";
 import { copy } from "@/constants/copy";
 import { images } from "@/constants/images";
-import { colors, radii } from "@/constants/theme";
+import { radii } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import type { ScholarBlock, ScholarMessage } from "@/types";
 
 const icons = {
@@ -41,7 +42,7 @@ function Block({ block }: { block: ScholarBlock }) {
   if (block.type === "prayer") {
     return (
       <View className="rounded-xl border border-petal bg-card p-3">
-        <Text className="text-scripture text-ink/90">{copy.reflection.closingPrayer(block.text)}</Text>
+        <Text className="text-scripture text-ink-90">{copy.reflection.closingPrayer(block.text)}</Text>
       </View>
     );
   }
@@ -64,6 +65,7 @@ function Block({ block }: { block: ScholarBlock }) {
 // and Share. The help line follows an answer to a flagged
 // message and every written answer; Listen reads it aloud. The bubble arrives as one piece (a fade and a rise).
 export function ScholarAnswer({ message, animate, listen, onListen, onStopListening, onShare, onDelete }: ScholarAnswerProps) {
+  const colors = useColors();
   const parts: ReactElement[] = message.blocks.map((block, index) => <Block key={index} block={block} />);
   if (message.helpLine !== null) parts.push(<HelpLine key="help" kind={message.helpLine} />);
 
@@ -73,7 +75,7 @@ export function ScholarAnswer({ message, animate, listen, onListen, onStopListen
   const bubble = (
     <View className="max-w-[92%] gap-3 self-start border border-rose/50 bg-rose/25 px-4 pb-1 pt-3" style={styles.bubble}>
       {parts}
-      <View className="h-px bg-plum/10" />
+      <View className="h-px bg-plum-10" />
       {/* The icons sit in 44 boxes; the row is pulled left by the 12 that is blank inside the first box, so the first icon lines up with the text. */}
       <View className="-ml-3 flex-row flex-wrap items-center gap-x-2">
         <Pressable
@@ -88,7 +90,7 @@ export function ScholarAnswer({ message, animate, listen, onListen, onStopListen
               <ActivityIndicator size="small" color={colors.plum} />
             ) : playing ? (
               <View className="size-9 items-center justify-center rounded-full bg-plum">
-                <Icon name={icons.stop} size={16} color={colors.card} />
+                <Icon name={icons.stop} size={16} color={colors.white} />
               </View>
             ) : (
               <Icon name={icons.listen} size={20} color={colors.mauve} />

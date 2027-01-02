@@ -74,7 +74,7 @@ export function HeroPill({ label, tone, onPress, hint }: HeroPillProps) {
     <View
       className={
         tone === "dark"
-          ? "min-h-12 justify-center rounded-full bg-white px-5"
+          ? "keep-light min-h-12 justify-center rounded-full bg-white px-5"
           : "min-h-12 justify-center rounded-full bg-plum px-5"
       }
     >

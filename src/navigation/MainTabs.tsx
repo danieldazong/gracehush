@@ -1,7 +1,7 @@
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 
 import { GracehushTabBar } from "@/components/GracehushTabBar";
-import { colors } from "@/constants/theme";
+import { useColors } from "@/hooks/useColors";
 import { JournalFeedScreen } from "@/screens/journal/JournalFeedScreen";
 import { BibleScreen } from "@/screens/bible/BibleScreen";
 import { PlansScreen } from "@/screens/plans/PlansScreen";
@@ -13,6 +13,7 @@ import type { MainTabParamList } from "./types";
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 export function MainTabs() {
+  const colors = useColors();
   return (
     <Tab.Navigator
       initialRouteName="Journal"

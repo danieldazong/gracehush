@@ -22,8 +22,8 @@ import { Skeleton } from "@/components/Skeleton";
 import { WelcomeScenes } from "@/components/WelcomeScenes";
 import { copy } from "@/constants/copy";
 import { paywallScenes } from "@/constants/images";
-import { colors } from "@/constants/theme";
 import { useAnnounce } from "@/hooks/useAnnounce";
+import { useColors } from "@/hooks/useColors";
 import { usePaywall, type PaywallNotice, type PaywallState } from "@/hooks/usePaywall";
 import type { RootStackScreenProps } from "@/navigation/types";
 import { MessageView } from "@/screens/journal/ReflectionStateViews";
@@ -306,6 +306,7 @@ function PaywallReady({
 }
 
 export function PaywallScreen({ navigation, route }: RootStackScreenProps<"Paywall">) {
+  const colors = useColors();
   const { source, entryId, reason, returnTo } = route.params;
   const state = usePaywall(entryId);
   const { height, fontScale } = useWindowDimensions();
@@ -495,7 +496,7 @@ export function PaywallScreen({ navigation, route }: RootStackScreenProps<"Paywa
   return (
     // On the cover the scene runs under the top edge (the header applies the top inset itself); the message states keep
     // the safe area on every side.
-    <SafeAreaView edges={cover ? ["bottom"] : ["top", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={cover ? ["bottom"] : ["top", "bottom"]} style={[styles.screen, { backgroundColor: colors.linen }]}>
       {cover ? null : header}
       {body}
       {cover ? (
@@ -508,7 +509,7 @@ export function PaywallScreen({ navigation, route }: RootStackScreenProps<"Paywa
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.linen },
+  screen: { flex: 1 },
   flex: { flex: 1 },
   scrollContent: { paddingBottom: 12 },
   // The cover's content fills the viewport, so the scene (flex 1) takes what the page leaves, never less than SCENE_MIN.
