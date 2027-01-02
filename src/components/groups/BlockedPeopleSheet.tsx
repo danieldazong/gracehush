@@ -69,7 +69,7 @@ export function BlockedPeopleSheet({ visible, onClose }: BlockedPeopleSheetProps
           {blocks.map((block, index) => (
             <View key={block.blockedId}>
               {index > 0 ? <View className="divider mx-4" /> : null}
-              <View className="list-row justify-between">
+              <View className="list-row justify-between pl-4 pr-2">
                 <Text numberOfLines={1} className="shrink text-body text-ink">
                   {block.name}
                 </Text>

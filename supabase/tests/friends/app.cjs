@@ -1030,6 +1030,9 @@ async function endChecks() {
     const sheet = openScreen(w, BlockedPeopleSheet, { visible: true, onClose: () => undefined });
     nodes = await settled(sheet);
     assert.ok(buttons(nodes).includes("Unblock Ben Kindly") && buttons(nodes).includes("Unblock Cal Morrow"));
+    const insets = nodes.filter((node) => node.type === "View" && /\blist-row\b/.test(node.props?.className ?? "")).map((node) => node.props.className.split(" ").filter((name) => /^p[lrx]-/.test(name)).join(" "));
+    assert.deepEqual(insets, ["pl-4 pr-2", "pl-4 pr-2"], "a name starts where the line between the rows does, and Unblock ends where it ends");
+    assert.deepEqual(nodes.filter((node) => node.type === "View" && /\bdivider\b/.test(node.props?.className ?? "")).map((node) => node.props.className), ["divider mx-4"]);
     sheet.close();
     screen.close();
   });
